@@ -146,7 +146,8 @@ jobs:
             if [ "$i" = 60 ]; then docker logs smoke; exit 1; fi
             sleep 2
           done
-          curl -fsSk https://localhost:8443/setup | grep -q "Set up TopFeed"
+          curl -fsSk https://localhost:8443/setup -o setup.html
+          grep -q "Set up TopFeed" setup.html
           docker exec smoke test -s /app/wwwroot/_framework/blazor.web.js
           test "$(docker exec smoke id -u)" != "0"
           docker logs smoke 2>&1 | tail -n 20
