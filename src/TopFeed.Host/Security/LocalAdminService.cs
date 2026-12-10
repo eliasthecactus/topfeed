@@ -85,6 +85,60 @@ public sealed class LocalAdminService
         _log.LogWarning("The local administrator was removed because LocalAdmin:Reset is set. Remove the setting after the new password is chosen.");
     }
 
+    /// <summary>
+    /// Unattended installation: creates the administrator from <c>LocalAdmin:Password</c> (or the file named by
+    /// <c>LocalAdmin:PasswordFile</c>, for container secrets) and <c>LocalAdmin:Username</c> (default "admin").
+    /// Does nothing when the administrator already exists: the setting never overwrites a password that was changed
+    /// later. An unusable password is reported in the log and the browser setup stays available.
+    /// </summary>
+    /// <returns>True when the account was created now.</returns>
+    public async Task<bool> ProvisionFromConfigurationAsync(IConfiguration config, CancellationToken ct = default)
+    {
+        var password = config["LocalAdmin:Password"];
+        var file = config["LocalAdmin:PasswordFile"];
+        if (string.IsNullOrEmpty(password) && !string.IsNullOrWhiteSpace(file))
+        {
+            try { password = (await File.ReadAllTextAsync(file, ct)).TrimEnd('\r', '\n'); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.LogError("LocalAdmin:PasswordFile {File} cannot be read ({Reason}). The administrator was not created.", file, ex.Message);
+                return false;
+            }
+        }
+        if (string.IsNullOrEmpty(password)) return false;
+
+        var username = (config["LocalAdmin:Username"] ?? "admin").Trim();
+        if ((ValidateUsername(username) ?? ValidatePassword(password, password, username)) is { } error)
+        {
+            _log.LogError("The administrator from the configuration (LocalAdmin:Username / LocalAdmin:Password) was not created: {Reason}", error);
+            return false;
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            if (await db.Settings.AnyAsync(s => s.Key == SettingKey, ct))
+            {
+                _exists = true;
+                _log.LogInformation("The local administrator already exists; LocalAdmin:Password is ignored. To set a new password start once with LocalAdmin:Reset=true.");
+                return false;
+            }
+            var now = _time.GetUtcNow();
+            var state = new LocalAdminState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, PasswordChangedAt = now };
+            db.Settings.Add(new SettingEntity { Key = SettingKey, ValueJson = Json.Write(state), UpdatedAt = now, UpdatedBy = "system" });
+            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = "system", Area = "local_admin", Key = "account", OldValue = null, NewValue = $"created from the configuration (user name {username})" });
+            await db.SaveChangesAsync(ct);
+            _exists = true;
+            _log.LogWarning("Local administrator {Username} created from the configuration. Change the password under Account and remove LocalAdmin:Password from the configuration.", username);
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Creates the administrator. Only possible once and only while the setup window is open.</summary>
     /// <returns>Null on success, otherwise the message for the user.</returns>
     public async Task<string?> CreateAsync(string username, string password, string confirm, string? remoteAddress, CancellationToken ct = default)

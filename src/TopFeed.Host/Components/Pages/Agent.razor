@@ -4,6 +4,7 @@
 @using TopFeed.Host.Security
 @inject AgentScripts Scripts
 @inject ApiKeyService Keys
+@inject ServerCertificateService Certificates
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject NavigationManager Nav
 @inject IJSRuntime JS
@@ -73,7 +74,23 @@
     <CopyField Value="@_serverUrl" />
 </SectionCard>
 
-<SectionCard Title="3. Install on the device">
+<SectionCard Title="3. Server certificate" Description="Devices only talk to a server whose certificate they trust.">
+    @if (_selfSigned)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" Title="This server uses a self-signed certificate" Class="tf-block">
+            Devices do not trust it. Best: install a certificate from your certificate authority under <a href="certificates">Certificates</a>. Until then the agents can skip the check.
+        </FluentMessageBar>
+    }
+    <div class="tf-switch-row">
+        <FluentSwitch Label="Agents accept an untrusted server certificate" Value="_insecure" ValueChanged="SetInsecure" />
+    </div>
+    <p class="tf-help">
+        @if (_insecure) { <span>The commands and downloads below skip the certificate check. The connection is still encrypted, but a device cannot tell the real server from someone pretending to be it. Use this only inside your own network, and reinstall the agents without it once a trusted certificate is in place.</span> }
+        else { <span>Off: the agents check the certificate. This is what you want with a certificate from an authority the devices trust.</span> }
+    </p>
+</SectionCard>
+
+<SectionCard Title="4. Install on the device">
     <FluentTabs Size="TabsSize.Small">
         <FluentTab Header="Windows">
             <p class="tf-help">Run in PowerShell as administrator. Requires Windows PowerShell 5.1 or PowerShell 7.</p>
@@ -109,6 +126,7 @@
     ];
 
     private string _serverUrl = "";
+    private bool _selfSigned, _insecure;
     private (string Windows, string Unix) _oneLiners;
     private string _keyMode = "none";
     private string? _key, _keyName, _newKeyName, _pastedKey, _pasteError;
@@ -120,6 +138,9 @@
     {
         var configured = Scripts.PublicUrl(null);
         _serverUrl = string.IsNullOrWhiteSpace(configured) ? Nav.BaseUri.TrimEnd('/') : configured;
+        // With the built-in self-signed certificate the commands would simply fail, so the switch starts on.
+        _selfSigned = Certificates.Enabled && Certificates.Info is { IsSelfSigned: true };
+        _insecure = _selfSigned;
         UpdateCommands();
         await using var db = await DbFactory.CreateDbContextAsync();
         _pendingCount = await db.AgentEnrollments.CountAsync(x => x.Status == "pending");
@@ -129,7 +150,7 @@
     {
         try
         {
-            _oneLiners = Scripts.OneLiners(_serverUrl, _key);
+            _oneLiners = Scripts.OneLiners(_serverUrl, _key, _insecure);
         }
         catch (ArgumentException)
         {
@@ -137,8 +158,14 @@
         }
     }
 
-    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_key is null ? "" : $" -EnrollmentKey {_key}")} {action}";
-    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_key is null ? "" : $" --enrollment-key {_key}")} {action}";
+    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_key is null ? "" : $" -EnrollmentKey {_key}")}{(_insecure ? " -Insecure" : "")} {action}";
+    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_key is null ? "" : $" --enrollment-key {_key}")}{(_insecure ? " --insecure" : "")} {action}";
+
+    private void SetInsecure(bool value)
+    {
+        _insecure = value;
+        UpdateCommands();
+    }
 
     private void SetKeyMode(string? mode)
     {
@@ -195,7 +222,7 @@
     {
         try
         {
-            var text = Scripts.Render(platform, _serverUrl, _key);
+            var text = Scripts.Render(platform, _serverUrl, _key, _insecure);
             if (_key is not null)
             {
                 // A script with an embedded key is a credential: record who downloaded it.

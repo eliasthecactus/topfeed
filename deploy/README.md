@@ -64,6 +64,8 @@ Then install a real certificate (section 4), create integrations and API keys, a
 
 Forgotten administrator password: start once with `LocalAdmin__Reset=true`, choose a new password in the setup form, remove the setting again.
 
+Unattended installation: set `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) and the administrator is created at the first start, without step 4. Change the password after the first sign-in and remove the setting.
+
 ### Demo data without sign-in
 
 For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=true` in `.env`. Everyone is then an admin without a password, fake integrations are seeded, and built-in HTTPS is off (use `http://127.0.0.1:8080`). Never expose such an instance.
@@ -111,6 +113,9 @@ All application settings are environment variables in `.env` (passed to the cont
 | `LocalAdmin__Enabled` | `true` | | Local administrator and first-start setup. `false` = Entra ID only (then `AzureAd__ClientId` is required) |
 | `LocalAdmin__SetupWindowMinutes` | `5` | | Minutes after start in which the administrator can be created (1 to 60) |
 | `LocalAdmin__Reset` | `false` | forgotten password | `true` removes the local administrator at start; remove the setting afterwards |
+| `LocalAdmin__Password` | empty | unattended setup | Creates the administrator at start (at least 12 characters). Only while none exists; never replaces a changed password |
+| `LocalAdmin__PasswordFile` | empty | unattended setup | File with the password (container secret), used when `LocalAdmin__Password` is empty |
+| `LocalAdmin__Username` | `admin` | | User name for the administrator created from the configuration |
 | `Tls__Enabled` | `true` outside Development | | Built-in HTTPS. `false` = plain HTTP only, behind your own TLS proxy |
 | `Tls__HttpsPort` / `Tls__HttpPort` | `8443` / `8080` | | Listener ports inside the container |
 | `Tls__PublicPort` | set by Compose from `TOPFEED_HTTPS_PORT` | | HTTPS port clients use; target of the redirect from plain HTTP |
@@ -142,7 +147,7 @@ Everything else (integrations, credentials of the sources, TOPdesk mapping, dry 
 
 The container serves HTTPS itself on 8443 (host port `TOPFEED_HTTPS_PORT`, default 443). Plain HTTP on 8080 redirects to HTTPS, except `/health/*`.
 
-**Certificate.** At the first start the app creates a self-signed certificate (RSA 2048, 397 days) and renews it 30 days before expiry. Browsers warn about it and **push agents refuse it**: the agent scripts cannot skip the check or pin a certificate. Replace it on the admin UI page **Certificates** before the agent rollout:
+**Certificate.** At the first start the app creates a self-signed certificate (RSA 2048, 397 days) and renews it 30 days before expiry. Browsers warn about it and **push agents refuse it** unless they are started with `--insecure` (Windows: `-Insecure`), which skips the check and is meant for tests only. Replace it on the admin UI page **Certificates** before the agent rollout:
 
 - "Request a certificate" creates the key and a CSR; have it signed and upload the result, or
 - "Upload a certificate": `.pfx`/`.p12` with password, or PEM/DER/`.p7b` certificate plus PEM key.

@@ -18,7 +18,7 @@
            irm https://topfeed.example.ch/agent/windows | iex
          Installs the agent as a scheduled task when run elevated, otherwise sends one report.
          Options as environment variables: TOPFEED_ENROLLMENT_KEY, TOPFEED_SERVER, TOPFEED_INTERVAL_HOURS,
-         TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_ACTION=install|run|uninstall.
+         TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_INSECURE=1, TOPFEED_ACTION=install|run|uninstall.
 
       2. One-liner with parameters:
            & ([scriptblock]::Create((irm https://topfeed.example.ch/agent/windows))) -Install -EnrollmentKey tf_xxx
@@ -36,6 +36,8 @@
 .PARAMETER DryRun        Collect and print the payload, send nothing.
 .PARAMETER IntervalHours Report interval for the scheduled task (default 4).
 .PARAMETER NoSoftware    Do not collect installed software.
+.PARAMETER Insecure      Accept a server certificate the device does not trust (self-signed). Alias -SkipCertificateCheck.
+                         The connection is still encrypted, but the server is not verified. Remembered by -Install.
 #>
 [CmdletBinding()]
 param(
@@ -45,7 +47,8 @@ param(
     [switch]$Uninstall,
     [switch]$DryRun,
     [int]$IntervalHours = 0,
-    [switch]$NoSoftware
+    [switch]$NoSoftware,
+    [Alias('SkipCertificateCheck')][switch]$Insecure
 )
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -53,6 +56,8 @@ param(
 # without it the device waits for approval by an administrator. (The admin UI download fills these in for you.)
 $ConfiguredServer = '__TOPFEED_SERVER__'
 $ConfiguredEnrollmentKey = '__TOPFEED_ENROLLMENT_KEY__'
+# Set to '1' to accept a server certificate the device does not trust (same as -Insecure).
+$ConfiguredInsecure = '__TOPFEED_INSECURE__'
 # ---------------------------------------------------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Stop'
@@ -460,6 +465,37 @@ function Get-Inventory([bool]$WithSoftware) {
 # Sending
 # ---------------------------------------------------------------------------------------------------------------------
 
+function Disable-CertificateCheck {
+    # PowerShell 7: the web cmdlets have their own switch. Windows PowerShell 5.1: a process-wide callback, which must
+    # be compiled code (a script block fails on the worker threads the handshake runs on).
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        $global:PSDefaultParameterValues['Invoke-WebRequest:SkipCertificateCheck'] = $true
+        $global:PSDefaultParameterValues['Invoke-RestMethod:SkipCertificateCheck'] = $true
+        return
+    }
+    if (-not ('TopFeedTrustAll' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class TopFeedTrustAll {
+    public static bool Accept(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors) { return true; }
+    public static RemoteCertificateValidationCallback Callback { get { return new RemoteCertificateValidationCallback(Accept); } }
+}
+'@
+    }
+    [Net.ServicePointManager]::ServerCertificateValidationCallback = [TopFeedTrustAll]::Callback
+}
+
+function Test-CertificateError([Exception]$Exception) {
+    # Retrying does not help when the certificate is not trusted: Windows PowerShell reports a WebException with
+    # TrustFailure, PowerShell 7 an AuthenticationException somewhere in the chain.
+    for ($e = $Exception; $e; $e = $e.InnerException) {
+        if ($e -is [System.Security.Authentication.AuthenticationException]) { return $true }
+        if ($e -is [System.Net.WebException] -and $e.Status -eq [System.Net.WebExceptionStatus]::TrustFailure) { return $true }
+    }
+    return $false
+}
+
 function Invoke-AgentRequest([string]$Uri, [string]$Json, [hashtable]$Headers) {
     # Returns @{ Code = <int, 0 on network error>; Status = <server status string>; Message = ... } with retries for
     # network errors, 429 and 5xx.
@@ -474,6 +510,10 @@ function Invoke-AgentRequest([string]$Uri, [string]$Json, [hashtable]$Headers) {
             if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
             $text = $_.ErrorDetails.Message
             $err = $_.Exception.Message
+            if (-not $code -and (Test-CertificateError $_.Exception)) {
+                $hint = "This device does not trust the certificate of $(([uri]$Uri).GetLeftPart([UriPartial]::Authority)) (for example a self-signed one). Install a certificate from a trusted CA on the server, add its CA to this device, or run the agent with -Insecure."
+                return @{ Code = 0; Status = $null; Message = $hint; Bytes = $body.Length }
+            }
         }
         if ($code -ge 200 -and $code -lt 500 -and $code -ne 429) {
             $parsed = Invoke-Safely { $text | ConvertFrom-Json }
@@ -551,7 +591,7 @@ function Clear-EnrollmentKey {
 # Install / uninstall
 # ---------------------------------------------------------------------------------------------------------------------
 
-function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours) {
+function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipCertificateCheck) {
     if (-not (Test-Admin)) { throw 'Installing needs an elevated PowerShell (Run as administrator).' }
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     # Only SYSTEM and Administrators may read the folder (it holds the agent secret).
@@ -562,6 +602,7 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours) {
         if ((Resolve-Path $PSCommandPath).Path -ne $target) { Copy-Item $PSCommandPath $target -Force }
     } else {
         # Started via irm | iex: fetch the script from the server.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/agent/windows" -UseBasicParsing -OutFile $target
     }
 
@@ -570,6 +611,7 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours) {
         interval_hours = $Hours
         installed_at   = (Get-Date).ToUniversalTime().ToString('o')
     }
+    if ($SkipCertificateCheck) { $cfg.insecure = $true }
     # Kept only until the first registration succeeds (removed by Clear-EnrollmentKey).
     if ($Key -and -not (Read-AgentSecret)) { $cfg.enrollment_key = Protect-Secret $Key }
     $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
@@ -619,12 +661,20 @@ if ($Uninstall) { $action = 'uninstall' } elseif ($Install) { $action = 'install
 elseif ($env:TOPFEED_ACTION) { $action = $env:TOPFEED_ACTION.ToLowerInvariant() }
 elseif (-not $PSCommandPath -and -not $installed -and -not $DryRun -and (Test-Admin)) { $action = 'install' }
 
+if ($env:TOPFEED_INSECURE -eq '1' -or (Get-Placeholder $ConfiguredInsecure) -eq '1') { $Insecure = [switch]$true }
+# The installed setting only counts for scheduled runs; a new install without -Insecure switches it off again.
+if (-not $Insecure -and $action -ne 'install' -and $installed -and $installed.PSObject.Properties['insecure'] -and $installed.insecure) { $Insecure = [switch]$true }
+if ($Insecure -and $action -ne 'uninstall') {
+    Disable-CertificateCheck
+    Write-AgentLog 'The server certificate is not verified (-Insecure). Install a trusted certificate on the server and remove this option.' 'WARN'
+}
+
 try {
     switch ($action) {
         'uninstall' { Uninstall-Agent; return }
         'install' {
             if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
-            Install-Agent $Server $EnrollmentKey $IntervalHours
+            Install-Agent $Server $EnrollmentKey $IntervalHours ([bool]$Insecure)
         }
     }
 

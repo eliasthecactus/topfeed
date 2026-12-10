@@ -20,6 +20,10 @@ public sealed record ServerCertificateState
     /// <summary>Extra names for the self-signed certificate (kept for renewals).</summary>
     public List<string> Hostnames { get; init; } = [];
     public PendingCsr? Csr { get; init; }
+    /// <summary>Readable without the key (used by the expiry alert).</summary>
+    public string? Subject { get; init; }
+    public string? Fingerprint { get; init; }
+    public DateTimeOffset? NotAfter { get; init; }
 }
 
 public sealed record PendingCsr
@@ -109,7 +113,13 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
                     _current = loaded;
                     log.LogInformation("Server certificate loaded: {Subject}, valid until {NotAfter:dd.MM.yyyy} ({Source})", loaded!.Info.Subject, loaded.Info.NotAfter, loaded.Info.Source);
                 }
-                if (loaded!.Info.NotAfter < now)
+                // Installations from before the end date was stored next to the certificate.
+                if (state.NotAfter != loaded!.Info.NotAfter || state.Fingerprint != loaded.Info.Sha256)
+                {
+                    entity!.ValueJson = Json.Write(Describe(state, loaded));
+                    await db.SaveChangesAsync(ct);
+                }
+                if (loaded.Info.NotAfter < now)
                     log.LogError("The uploaded server certificate expired on {NotAfter:dd.MM.yyyy}. Upload a new one or switch back to a self-signed certificate.", loaded.Info.NotAfter);
                 else if (loaded.Info.NotAfter - now < RenewBefore)
                     log.LogWarning("The uploaded server certificate expires on {NotAfter:dd.MM.yyyy}", loaded.Info.NotAfter);
@@ -118,8 +128,9 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
 
             var reason = loaded is null ? "created" : "renewed (the previous one was about to expire)";
             var next = state with { PfxProtected = Protect(CreateSelfSigned(state.Hostnames)), Source = SelfSigned, InstalledAt = now, InstalledBy = "system" };
-            await SaveAsync(db, entity, next, "system", $"self-signed certificate {reason}", ct);
-            _current = Load(next);
+            var created = Load(next);
+            await SaveAsync(db, entity, Describe(next, created), "system", $"self-signed certificate {reason}", ct);
+            _current = created;
             log.LogWarning("Self-signed server certificate {Reason}: SHA-256 {Fingerprint}, valid until {NotAfter:dd.MM.yyyy}", reason, _current.Info.Sha256, _current.Info.NotAfter);
         }
         finally
@@ -202,6 +213,7 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
             var (entity, state) = await ReadAsync(db, ct);
             var (next, audit) = change(state);
             var loaded = reload ? Load(next) : null;
+            if (loaded is not null) next = Describe(next, loaded);
             await SaveAsync(db, entity, next, user, audit, ct);
             if (loaded is not null) _current = loaded;
         }
@@ -228,6 +240,9 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
         db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = user, Area = "server_certificate", Key = "https", OldValue = null, NewValue = audit });
         await db.SaveChangesAsync(ct);
     }
+
+    private static ServerCertificateState Describe(ServerCertificateState state, Loaded loaded) =>
+        state with { Subject = loaded.Info.Subject, Fingerprint = loaded.Info.Sha256, NotAfter = loaded.Info.NotAfter };
 
     private string Protect(byte[] pfx) => protector.Protect(Convert.ToBase64String(pfx));
 

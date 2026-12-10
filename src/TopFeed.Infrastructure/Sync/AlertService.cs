@@ -127,6 +127,12 @@ public static class AlertService
                 + (pendingAgents.Count > 50 ? $"\n... and {pendingAgents.Count - 50} more" : "")));
         }
 
+        // Certificates an administrator uploaded (the self-signed one renews itself). Never part of the baseline.
+        candidates.AddRange(CertificateAlerts.Evaluate(
+            Json.TryRead<StoredServerCertificate>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.ServerCertificateKey, ct))?.ValueJson),
+            Json.TryRead<Security.TrustedCaConfig>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.TrustedCasKey, ct))?.ValueJson)?.Items ?? [],
+            now));
+
         // Only enabled types
         candidates = candidates.Where(c => notifications.Types.TryGetValue(c.Type, out var t) ? t.Enabled : true)
             .GroupBy(c => c.DedupKey).Select(g => g.First()).ToList();
@@ -153,7 +159,7 @@ public static class AlertService
                 Id = Guid.CreateVersion7(), Type = c.Type.ToString(), DedupKey = c.DedupKey, Title = c.Title, Details = c.Details, DeviceId = c.DeviceId,
                 FirstRaisedAt = now, LastRaisedAt = now,
                 // First evaluation of a type: goes into the baseline report, no individual mails (spec 9.2).
-                Baseline = c.Type != AlertType.AgentApprovalPending && !typesSeenBefore.Contains(c.Type.ToString()),
+                Baseline = c.Type is not (AlertType.AgentApprovalPending or AlertType.CertificateExpiry) && !typesSeenBefore.Contains(c.Type.ToString()),
             };
             db.Alerts.Add(a);
             existing[c.DedupKey] = a;

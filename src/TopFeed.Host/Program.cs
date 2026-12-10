@@ -153,6 +153,7 @@ var firstStartSetup = !devAuth && localAdminEnabled;
 if (firstStartSetup)
 {
     if (app.Configuration.GetValue("LocalAdmin:Reset", false)) await localAdmin.ResetAsync();
+    await localAdmin.ProvisionFromConfigurationAsync(app.Configuration);
     app.Lifetime.ApplicationStarted.Register(() =>
     {
         localAdmin.StartSetupWindow();

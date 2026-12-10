@@ -45,6 +45,9 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `LocalAdmin__Enabled` | `true` | The local administrator and the first-start setup. `false` means Entra ID only and then needs `AzureAd__ClientId`. |
 | `LocalAdmin__SetupWindowMinutes` | `5` | Minutes after start in which the administrator password can be chosen. 1 to 60. |
 | `LocalAdmin__Reset` | `false` | `true` removes the local administrator at start, so the setup opens again. For a forgotten password. Remove it afterwards. |
+| `LocalAdmin__Password` | empty | Creates the local administrator at start with this password, without the browser setup. Only while no administrator exists: a password changed later is never replaced. At least 12 characters; an unusable value is reported in the log and the browser setup stays available. Together with `LocalAdmin__Reset=true` it sets the password again at every start. |
+| `LocalAdmin__PasswordFile` | empty | Path of a file with the password (container secret). Used when `LocalAdmin__Password` is empty. A line break at the end is ignored. |
+| `LocalAdmin__Username` | `admin` | User name for the administrator created from `LocalAdmin__Password`. |
 | `DevAuth__Enabled` | `true` | Development only: `false` switches the automatic admin sign-in off, so the local administrator is used as in Production. |
 | `Tls__Enabled` | `true` outside Development, `false` in Development | Built-in HTTPS. With `false` the application listens on plain HTTP only. |
 | `Tls__HttpsPort` | `8443` | HTTPS port the application listens on |
@@ -277,7 +280,7 @@ Edited on the **Notifications** page. Defaults per alert type are in [Alerts and
 | --- | --- |
 | Per alert type: on | All on, except "Missing security agent" and "Manual edit in TOPdesk" |
 | Per alert type: send as | E-mail |
-| Per alert type: daily digest | On, except Matching conflict, Sync failure, Too many alerts at once, Push agent waiting for approval |
+| Per alert type: daily digest | On, except Matching conflict, Sync failure, Too many alerts at once, Push agent waiting for approval, Certificate expires |
 | Recipient groups | Support, Asset managers, Security, Administrators, all empty |
 | Mail server port | 587 |
 | Encrypt with STARTTLS | On |

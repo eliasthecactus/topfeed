@@ -139,6 +139,7 @@ If the 5 minutes pass without that, the setup page says so and no longer accepts
 | Sign out | Same page. |
 | Forgotten password | Start once with `LocalAdmin__Reset=true`. The account is removed and the setup form opens again. Remove the setting afterwards, or every start removes the account. |
 | Other setup time | `LocalAdmin__SetupWindowMinutes` (1 to 60, default 5). |
+| Create the administrator without a browser | Set `LocalAdmin__Password` (at least 12 characters), or `LocalAdmin__PasswordFile` with the path of a container secret, and optionally `LocalAdmin__Username` (default `admin`). The account is created at the first start and the setup page is not needed. The setting is ignored once an administrator exists. Change the password after the first sign-in and remove the setting. |
 
 After 5 failed sign-ins in a row, sign-in is locked for 5 minutes.
 
@@ -147,7 +148,7 @@ After 5 failed sign-ins in a row, sign-in is locked for 5 minutes.
 The application serves HTTPS itself. At the first start it creates a **self-signed certificate** and renews it by itself 30 days before it expires.
 
 !!! warning "Replace the self-signed certificate before you roll out agents"
-    Browsers show a warning for a self-signed certificate, and the push agents refuse the connection. The agent scripts have no option to skip the check or to pin a certificate. Install a certificate from a certificate authority your devices trust.
+    Browsers show a warning for a self-signed certificate, and the push agents refuse the connection. For a test or as a stopgap the agents can skip the check (`-Insecure` / `--insecure`, see [Push agent](agent.md#untrusted-server-certificate)); the Agent deployment page adds the option to its commands while the certificate is self-signed. A device that skips the check cannot tell the real server from a false one. Install a certificate from a certificate authority your devices trust.
 
 Everything is done on the **Certificates** page of the admin UI (Settings), without a restart:
 

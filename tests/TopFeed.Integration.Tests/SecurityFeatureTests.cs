@@ -22,25 +22,27 @@ internal sealed class TestCa : IDisposable
     private readonly RSA _key = RSA.Create(2048);
     public X509Certificate2 Certificate { get; }
 
-    public TestCa(string name = "Test Root CA")
+    public TestCa(string name = "Test Root CA", int validDays = 5 * 365)
     {
         var req = new CertificateRequest($"CN={name}", _key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
-        Certificate = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+        Certificate = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(validDays));
     }
 
     public byte[] Pem => Encoding.ASCII.GetBytes(Certificate.ExportCertificatePem());
 
     /// <summary>Issues a server certificate (with its key) for the given DNS names.</summary>
-    public X509Certificate2 IssueServer(params string[] dnsNames)
+    public X509Certificate2 IssueServer(params string[] dnsNames) => IssueServer(90, dnsNames);
+
+    public X509Certificate2 IssueServer(int validDays, params string[] dnsNames)
     {
         using var key = RSA.Create(2048);
         var req = new CertificateRequest($"CN={dnsNames[0]}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
         foreach (var n in dnsNames) san.AddDnsName(n);
         req.CertificateExtensions.Add(san.Build());
-        using var issued = Sign(req);
+        using var issued = Sign(req, validDays);
         using var withKey = issued.CopyWithPrivateKey(key);
         // Round trip through PKCS#12 so the key is usable for SslStream on every platform.
         return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.Exportable);
@@ -54,9 +56,9 @@ internal sealed class TestCa : IDisposable
         return Encoding.ASCII.GetBytes(issued.ExportCertificatePem());
     }
 
-    private X509Certificate2 Sign(CertificateRequest req) =>
+    private X509Certificate2 Sign(CertificateRequest req, int validDays = 90) =>
         req.Create(Certificate.SubjectName, X509SignatureGenerator.CreateForRSA(_key, RSASignaturePadding.Pkcs1),
-            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(90), RandomNumberGenerator.GetBytes(12));
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(validDays), RandomNumberGenerator.GetBytes(12));
 
     public void Dispose()
     {
@@ -220,6 +222,49 @@ public sealed class LocalAdminTests
     }
 
     [Fact]
+    public async Task Admin_can_be_created_from_the_configuration_without_overwriting_a_later_password()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        static IConfiguration Config(params (string Key, string Value)[] v) =>
+            new ConfigurationBuilder().AddInMemoryCollection(v.ToDictionary(x => x.Key, x => (string?)x.Value)).Build();
+
+        // Too short: nothing is created and the browser setup stays possible.
+        var admin = Service(p, time);
+        Assert.False(await admin.ProvisionFromConfigurationAsync(Config(("LocalAdmin:Password", "short"))));
+        Assert.False(await admin.ExistsAsync());
+        Assert.False(await admin.ProvisionFromConfigurationAsync(Config()));
+
+        // From a file (container secret), with a trailing newline and an own user name. Works after the setup window too.
+        var file = Path.Combine(Path.GetTempPath(), "topfeed-test-" + Guid.NewGuid().ToString("N"));
+        await File.WriteAllTextAsync(file, Password + "\n");
+        try
+        {
+            time.Now += TimeSpan.FromMinutes(30);
+            Assert.True(await admin.ProvisionFromConfigurationAsync(Config(("LocalAdmin:PasswordFile", file), ("LocalAdmin:Username", "operator"))));
+        }
+        finally { File.Delete(file); }
+        Assert.True(await admin.ExistsAsync());
+        Assert.Equal(SignInResult.Success, (await admin.VerifyAsync("operator", Password, null)).Result);
+        var json = await p.QueryAsync(db => db.Settings.Where(s => s.Key == LocalAdminService.SettingKey).Select(s => s.ValueJson).SingleAsync());
+        Assert.DoesNotContain(Password, json);
+        Assert.Contains(await p.QueryAsync(db => db.ConfigAudit.Where(a => a.Area == "local_admin").Select(a => a.NewValue).ToListAsync()),
+            v => v!.Contains("from the configuration") && !v.Contains(Password));
+
+        // The next start with another configured password changes nothing.
+        const string changed = "changed in the browser 77";
+        Assert.Null(await admin.ChangePasswordAsync("operator", Password, changed, changed));
+        var restarted = Service(p, time);
+        Assert.False(await restarted.ProvisionFromConfigurationAsync(Config(("LocalAdmin:Password", "another configured one 1"))));
+        Assert.Equal(SignInResult.Success, (await restarted.VerifyAsync("operator", changed, null)).Result);
+
+        // Reset plus password: the configured one applies.
+        await restarted.ResetAsync();
+        Assert.True(await restarted.ProvisionFromConfigurationAsync(Config(("LocalAdmin:Password", "another configured one 1"))));
+        Assert.Equal(SignInResult.Success, (await restarted.VerifyAsync("admin", "another configured one 1", null)).Result);
+    }
+
+    [Fact]
     public async Task Sign_in_locks_after_repeated_failures_and_password_can_be_changed()
     {
         await using var p = await Pipeline.CreateAsync();
@@ -369,4 +414,78 @@ public sealed class ServerCertificateTests
         Assert.DoesNotContain(audit, a => a.Contains("PRIVATE KEY"));
         Assert.Equal(3, audit.Count);
     }
+}
+
+[Collection("pipeline")]
+public sealed class CertificateExpiryAlertTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 10, 8, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Rules_cover_uploaded_server_certificates_and_trusted_cas_only()
+    {
+        StoredServerCertificate Server(string source, double days) =>
+            new() { Source = source, Subject = "CN=topfeed.example.ch", Fingerprint = "AB:CD:EF:01", NotAfter = Now.AddDays(days) };
+        TrustedCa Ca(string name, double days) => new() { Name = name, Subject = $"CN={name}", Thumbprint = name.ToUpperInvariant(), NotAfter = Now.AddDays(days) };
+
+        Assert.Empty(CertificateAlerts.Evaluate(null, [], Now));
+        Assert.Empty(CertificateAlerts.Evaluate(Server("self-signed", 3), [], Now));
+        Assert.Empty(CertificateAlerts.Evaluate(Server("uploaded", 31), [Ca("fresh", 400)], Now));
+
+        var soon = Assert.Single(CertificateAlerts.Evaluate(Server("uploaded", 12.5), [], Now));
+        Assert.Equal(Core.Alerts.AlertType.CertificateExpiry, soon.Type);
+        Assert.Equal("cert:server:ABCDEF01:soon", soon.DedupKey);
+        Assert.Contains("12 days", soon.Title);
+        Assert.Contains("22.12.2026", soon.Details);
+
+        // Expired: another key, so the expiry is reported again.
+        var expired = Assert.Single(CertificateAlerts.Evaluate(Server("uploaded", -1), [], Now));
+        Assert.Equal("cert:server:ABCDEF01:expired", expired.DedupKey);
+        Assert.Contains("has expired", expired.Title);
+
+        var cas = CertificateAlerts.Evaluate(null, [Ca("old", -2), Ca("ending", 5), Ca("fresh", 90)], Now).ToList();
+        Assert.Equal(["cert:ca:OLD:expired", "cert:ca:ENDING:soon"], cas.Select(c => c.DedupKey));
+    }
+
+    [Fact]
+    public async Task Expiring_uploaded_certificates_are_mailed_once_and_resolve_after_the_renewal()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        using var ca = new TestCa("Short Lived CA", validDays: 9);
+        var certificates = new ServerCertificateService(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(),
+            new ConfigurationBuilder().Build(), new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
+        await certificates.EnsureAsync();
+
+        // Self-signed: no alert.
+        await p.RunAsync();
+        Assert.Empty(await Alerts(p));
+
+        using (var server = ca.IssueServer(12, "topfeed.example.ch"))
+            await certificates.InstallAsync(server.Export(X509ContentType.Pkcs12), null, null, "tester");
+        Assert.Single(await p.Services.GetRequiredService<TrustedCaStore>().AddAsync("Short Lived CA", ca.Pem, "tester"));
+
+        await p.RunAsync();
+        var open = await Alerts(p);
+        Assert.Equal(2, open.Count);
+        Assert.All(open, a => Assert.False(a.Baseline));
+        var mails = p.Email.Sent.Where(m => m.Subject.Contains("expires in")).ToList();
+        Assert.Equal(2, mails.Count);
+        Assert.All(mails, m => Assert.Equal(["it-admins@example.ch"], m.Recipients));
+
+        // No repeat on the next run.
+        await p.RunAsync();
+        Assert.Equal(2, p.Email.Sent.Count(m => m.Subject.Contains("expires in")));
+
+        // Renewed certificate and removed CA: the alerts resolve.
+        using var longLived = new TestCa();
+        using (var renewed = longLived.IssueServer(200, "topfeed.example.ch"))
+            await certificates.InstallAsync(renewed.Export(X509ContentType.Pkcs12), null, null, "tester");
+        var store = p.Services.GetRequiredService<TrustedCaStore>();
+        foreach (var item in await store.ListAsync()) await store.RemoveAsync(item.Id, "tester");
+        await p.RunAsync();
+        Assert.Empty(await Alerts(p));
+    }
+
+    private static Task<List<Infrastructure.Persistence.AlertEntity>> Alerts(Pipeline p) =>
+        p.QueryAsync(db => db.Alerts.Where(a => a.Type == nameof(Core.Alerts.AlertType.CertificateExpiry) && a.Status == "open").ToListAsync());
 }

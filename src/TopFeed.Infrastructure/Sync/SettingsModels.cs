@@ -212,6 +212,7 @@ public sealed record NotificationConfig
         [AlertType.Anomaly] = new() { RecipientGroup = "admins", Digest = false },
         [AlertType.ManualChangeConflict] = new() { RecipientGroup = "asset_manager", Enabled = false },
         [AlertType.AgentApprovalPending] = new() { RecipientGroup = "admins", Digest = false },
+        [AlertType.CertificateExpiry] = new() { RecipientGroup = "admins", Digest = false },
     };
 
     public Dictionary<string, List<string>> RecipientGroups { get; init; } = new()

@@ -155,7 +155,7 @@ Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, dig
 
 ## Agent deployment
 
-Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, then copy the install command or download the script for Windows or for Linux and macOS. A banner shows how many devices wait for approval.
+Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), then copy the install command or download the script for Windows or for Linux and macOS. A banner shows how many devices wait for approval.
 
 ## API keys
 
@@ -175,7 +175,7 @@ Path `/certificates`. Changes here apply at once, without a restart. Viewers see
 - the certificate as PEM, `.cer`, `.crt` or `.p7b` (with the intermediate certificates if you have them) plus its private key as a PEM file, with the password if the key is encrypted
 - the certificate that was issued for the signing request above, without a key
 
-A confirmation is asked before the current certificate is replaced. Uploaded certificates are not renewed automatically.
+A confirmation is asked before the current certificate is replaced. Uploaded certificates are not renewed automatically; the alert "Certificate expires" announces the end 30 days ahead.
 
 **Self-signed certificate.** Go back to a certificate TopFeed creates and renews itself, optionally for further names.
 

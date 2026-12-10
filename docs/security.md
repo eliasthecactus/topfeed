@@ -57,6 +57,7 @@ flowchart LR
 - The session cookie is `HttpOnly` and `SameSite=Lax` and lasts 12 hours, extended while in use. A password change does not end other open sessions.
 - Creation, password changes, a lock and a reset are written to the audit log.
 - `LocalAdmin__Reset=true` removes the account at start. Whoever can change the container's configuration can therefore take over the administrator. That is the same level of access as reading the database and the key ring.
+- `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) creates the account at start without the browser setup, for unattended installations. It only applies while no administrator exists and never replaces a password that was changed later. The password is then readable by everyone who can read the container's configuration, so prefer the file form with a container secret, change the password after the first sign-in and remove the setting.
 - `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only.
 
 !!! danger "The first minutes after a fresh start"
@@ -124,10 +125,10 @@ Outbound connections go to TOPdesk, Microsoft Graph, the Falcon API, Splashtop, 
 ## Server certificate
 
 - At the first start the application creates a self-signed certificate (RSA 2048, valid 397 days) and replaces it 30 days before it expires. It checks at start and every 12 hours.
-- **A self-signed certificate is not trusted by browsers or by the push agents.** The agent scripts have no option to skip the check or to pin a certificate. Install a certificate from an authority your devices trust before you roll out agents.
+- **A self-signed certificate is not trusted by browsers or by the push agents.** Install a certificate from an authority your devices trust before you roll out agents. As a stopgap the agents can be told to skip the check (`-Insecure` on Windows, `--insecure` on Linux and macOS, see [Push agent](agent.md#untrusted-server-certificate)). The connection stays encrypted, but the device can no longer tell the real server from someone pretending to be it. Use it inside your own network and remove it once the server has a certificate the devices trust. An agent that skips the check sends its inventory and its secret to whoever answers under the server's address. There is no certificate pinning.
 - An admin can create a signing request on the Certificates page. The private key is created in the application and stays there. Or upload an existing certificate with its key.
 - An upload is checked: the key must belong to the certificate, the certificate must be within its validity and usable for server authentication. The names in the certificate are not compared with the address you use.
-- Uploaded certificates are not renewed automatically.
+- Uploaded certificates are not renewed automatically. The alert "Certificate expires" tells the administrators 30 days before the end and again after it, by e-mail or TOPdesk incident as set under Notifications. See [Alerts](alerts.md#certificate-expiry).
 - Every change is in the audit log with subject, fingerprint and expiry.
 
 ## Trusted certificate authorities

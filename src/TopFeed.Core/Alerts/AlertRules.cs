@@ -20,6 +20,8 @@ public enum AlertType
     ManualChangeConflict,
     /// <summary>Push agents that registered without an enrollment key and wait for an admin.</summary>
     AgentApprovalPending,
+    /// <summary>An uploaded server certificate or trusted CA certificate expires soon or has expired.</summary>
+    CertificateExpiry,
 }
 
 public enum AlertChannel { Email, TopdeskIncident, Both, Off }

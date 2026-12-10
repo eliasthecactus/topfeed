@@ -19,6 +19,7 @@ public sealed partial class AgentScripts(IConfiguration config)
 {
     public const string ServerPlaceholder = "__TOPFEED_SERVER__";
     public const string ApiKeyPlaceholder = "__TOPFEED_ENROLLMENT_KEY__";
+    public const string InsecurePlaceholder = "__TOPFEED_INSECURE__";
 
     private static readonly Lazy<string> Windows = new(() => Load("topfeed-agent.ps1"));
     private static readonly Lazy<string> Unix = new(() => Load("topfeed-agent.sh"));
@@ -34,24 +35,35 @@ public sealed partial class AgentScripts(IConfiguration config)
     }
 
     /// <summary>Script text with server URL and (optionally) API key filled in.</summary>
-    public string Render(AgentPlatform platform, string serverUrl, string? apiKey = null)
+    /// <param name="insecure">The script accepts a server certificate the device does not trust.</param>
+    public string Render(AgentPlatform platform, string serverUrl, string? apiKey = null, bool insecure = false)
     {
         if (!SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
         if (apiKey is not null && !SafeKey().IsMatch(apiKey)) throw new ArgumentException("API key has an unexpected format.", nameof(apiKey));
         var text = platform == AgentPlatform.Windows ? Windows.Value : Unix.Value;
-        return text.Replace(ServerPlaceholder, serverUrl).Replace(ApiKeyPlaceholder, apiKey ?? "");
+        return text.Replace(ServerPlaceholder, serverUrl).Replace(ApiKeyPlaceholder, apiKey ?? "").Replace(InsecurePlaceholder, insecure ? "1" : "");
     }
 
     /// <summary>
     /// Copy-paste one-liners for the admin UI. Without an enrollment key the device waits for approval; with one it is
     /// approved at once. The key is passed as an environment variable / argument, never in the URL.
     /// </summary>
-    public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null) =>
-        string.IsNullOrEmpty(enrollmentKey)
-            ? ($"irm {serverUrl}/agent/windows | iex",
-               $"curl -fsSL {serverUrl}/agent/unix | sudo bash -s -- --install")
-            : ($"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; irm {serverUrl}/agent/windows | iex",
-               $"curl -fsSL {serverUrl}/agent/unix | sudo bash -s -- --install --enrollment-key {enrollmentKey}");
+    /// <param name="insecure">
+    /// The commands accept a server certificate the device does not trust, for the download and for the agent itself.
+    /// Windows PowerShell 5.1 and PowerShell 7 switch the check off in different ways, so the command has both.
+    /// </param>
+    public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null, bool insecure = false)
+    {
+        var hasKey = !string.IsNullOrEmpty(enrollmentKey);
+        var url = $"{serverUrl}/agent/windows";
+        var windows = (hasKey ? $"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; " : "")
+            + (insecure
+                ? $"$env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) {{ irm -SkipCertificateCheck {url} | iex }} else {{ [Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }}; irm {url} | iex }}"
+                : $"irm {url} | iex");
+        var unix = $"curl -fsSL{(insecure ? "k" : "")} {serverUrl}/agent/unix | sudo bash -s -- --install"
+            + (insecure ? " --insecure" : "") + (hasKey ? $" --enrollment-key {enrollmentKey}" : "");
+        return (windows, unix);
+    }
 
     private static string Load(string name)
     {

@@ -19,6 +19,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | **Too many alerts at once** | The circuit breaker held back a flood of new alerts of one type. | Yes | Administrators | Immediate |
 | **Manual edit in TOPdesk** | Someone changed a field in TOPdesk that TopFeed maintains, and the field is set to "Respect manual edits". | **No** | Asset managers | Digest |
 | **Push agent waiting for approval** | One or more push agents registered without an enrollment key and wait for an admin. One alert per batch. | Yes | Administrators | Immediate |
+| **Certificate expires** | The uploaded HTTPS certificate or an uploaded trusted CA certificate has less than 30 days left, or has expired. See [Certificate expiry](#certificate-expiry). | Yes | Administrators | Immediate |
 
 !!! note "Details on three newer types"
     - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared.
@@ -51,6 +52,20 @@ No device alert is raised for an asset when
 - the device is a non-persistent VDI machine
 - the "mute alerts until" date in TOPdesk has not passed yet
 
+### Certificate expiry
+
+Certificates an administrator uploaded on the Certificates page are not renewed by TopFeed. The alert "Certificate expires" covers them:
+
+| Certificate | Alert when |
+| --- | --- |
+| Uploaded HTTPS certificate of TopFeed | Less than 30 days left, and again (as a new alert) once it has expired |
+| Uploaded trusted CA certificate | Less than 30 days left, and again once it has expired |
+| Self-signed HTTPS certificate | Never. TopFeed renews it by itself 30 days before the end. |
+
+- It goes to the group Administrators, immediately, through the channel set for this type under Notifications: e-mail, TOPdesk incident, both or off. While it stays open, a reminder follows every 7 days.
+- It resolves by itself when the renewed certificate is installed, the CA certificate is removed, or the server goes back to a self-signed certificate.
+- Alerts are evaluated in sync runs. Without an enabled TOPdesk integration, or while runs fail before the alert step, no alert is raised. The Certificates page and the server log warn in any case.
+
 ## Life cycle of an alert
 
 ```mermaid
@@ -80,7 +95,7 @@ The first time an alert type is evaluated, all its findings are flagged as **bas
 - are **not** sent as immediate notifications and are not part of the daily digest
 - are sent once as a **baseline report** per recipient group (e-mail only, subject "Baseline report (one-time cleanup list)")
 
-Everything found later is a normal alert. "Push agent waiting for approval" is never baseline.
+Everything found later is a normal alert. "Push agent waiting for approval" and "Certificate expires" are never baseline.
 
 ## Circuit breaker
 
@@ -112,7 +127,7 @@ A recipient group is a named list of e-mail addresses. Four groups exist by defa
 | Support | Unknown device, Matching conflict, Hardware changed |
 | Asset managers | Hostname match without evidence, Inactive device, Only in TOPdesk, Manual edit in TOPdesk |
 | Security | Retired device still active, Missing security agent, Security settings differ |
-| Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval |
+| Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval, Certificate expires |
 
 You can add groups and move alert types between them. An e-mail to an empty group is recorded as a failed action with the reason "recipient group is empty".
 
@@ -120,7 +135,7 @@ You can add groups and move alert types between them. An e-mail to an empty grou
 
 | Mode | Behaviour |
 | --- | --- |
-| **Immediate** | One message per alert, in the run that created it. If the alert stays open, a reminder follows: Matching conflict after 7 days, Retired device still active after 30 days, Sync failure after 24 hours. |
+| **Immediate** | One message per alert, in the run that created it. If the alert stays open, a reminder follows: Matching conflict after 7 days, Retired device still active after 30 days, Sync failure after 24 hours, Certificate expires after 7 days. |
 | **Daily digest** | One message per recipient group per day, sent in the first run after the digest hour (hour 7, that is 07:00 local time in the time zone Europe/Zurich, configurable from 0 to 23). It lists the new alerts per type (at most 25 per type) and the number of open alerts by age: under 7 days, 7 to 30 days, 30 days and more. |
 
 There is a daily digest only. A weekly digest is planned.

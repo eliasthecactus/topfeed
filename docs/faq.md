@@ -176,7 +176,7 @@ The administrator password can only be chosen in the first 5 minutes after TopFe
 
 ### The browser warns about the certificate
 
-A fresh installation uses a self-signed certificate. That is expected. On the **Certificates** page, create a signing request and have it signed by your certificate authority, or upload an existing certificate. See [Deployment](deployment.md#certificates). Push agents refuse a self-signed certificate, so do this before the rollout.
+A fresh installation uses a self-signed certificate. That is expected. On the **Certificates** page, create a signing request and have it signed by your certificate authority, or upload an existing certificate. See [Deployment](deployment.md#certificates). Push agents refuse a self-signed certificate, so do this before the rollout. For a test they can skip the check, see [Push agent](agent.md#untrusted-server-certificate).
 
 ### A connection test fails with a certificate error
 

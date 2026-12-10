@@ -22,9 +22,11 @@
 #   --dry-run           Collect and print the payload, send nothing
 #   --interval HOURS    Report interval when installed (default 4)
 #   --no-software       Do not collect installed software
+#   --insecure          Accept a server certificate the device does not trust (self-signed). Alias -k.
+#                       The connection is still encrypted, but the server is not verified. Remembered by --install.
 #   --help
-# Environment variables TOPFEED_SERVER, TOPFEED_ENROLLMENT_KEY, TOPFEED_INTERVAL_HOURS, TOPFEED_DRY_RUN=1
-# and TOPFEED_NO_SOFTWARE=1
+# Environment variables TOPFEED_SERVER, TOPFEED_ENROLLMENT_KEY, TOPFEED_INTERVAL_HOURS, TOPFEED_DRY_RUN=1,
+# TOPFEED_NO_SOFTWARE=1 and TOPFEED_INSECURE=1
 # work as well (note: sudo drops the environment unless you use sudo -E).
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -32,6 +34,8 @@
 # without it the device waits for approval by an administrator. (The admin UI download fills these in for you.)
 CONFIGURED_SERVER='__TOPFEED_SERVER__'
 CONFIGURED_ENROLLMENT_KEY='__TOPFEED_ENROLLMENT_KEY__'
+# Set to 1 to accept a server certificate the device does not trust (same as --insecure).
+CONFIGURED_INSECURE='__TOPFEED_INSECURE__'
 # -----------------------------------------------------------------------------------------------------------------------
 
 set -u
@@ -60,7 +64,7 @@ if [ "$(id -u)" != "0" ] && [ -n "${HOME:-}" ]; then
 fi
 LAUNCHD_LABEL="ch.topfeed.agent"
 
-SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1
+SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1; INSECURE=0
 [ "${TOPFEED_NO_SOFTWARE:-0}" = 1 ] && WITH_SOFTWARE=0
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -446,7 +450,8 @@ post_json() {
     local url="$1" file="$2" attempt code wait
     shift 2
     for attempt in 1 2 3 4; do
-        code="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' --max-time 60 \
+        # $CURL_TLS is empty or "-k" (unquoted on purpose).
+        code="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -w '%{http_code}' --max-time 60 \
             -H 'Content-Type: application/json; charset=utf-8' "$@" --data-binary "@$file" "$url" 2>/dev/null)" || code="000"
         case "$code" in 429|5??|000) ;; *) echo "$code"; return ;; esac
         wait=$(( (1 << attempt) * 15 + RANDOM % 30 ))
@@ -455,6 +460,19 @@ post_json() {
         [ "$attempt" -lt 4 ] && sleep "$wait"
     done
     echo "$code"
+}
+
+# Stops at once with a clear message when the device does not trust the server certificate (curl exit 60, or 51 for
+# a name mismatch on older versions). Without this the run would retry for minutes and only report "HTTP 000".
+check_server_certificate() {
+    local rc=0
+    [ "$INSECURE" = 1 ] && return 0
+    case "$SERVER" in https://*) ;; *) return 0 ;; esac
+    curl -sS -o /dev/null --max-time 20 "${SERVER%/}/health/live" 2>/dev/null || rc=$?
+    case "$rc" in
+        60|51) die "This device does not trust the certificate of $SERVER (for example a self-signed one). Install a certificate from a trusted CA on the server, add its CA to this device, or run the agent with --insecure." ;;
+    esac
+    return 0
 }
 
 # "status" field of the last response.
@@ -567,13 +585,14 @@ install_agent() {
         cp "$self" "$target"
     elif [ ! -f "$self" ]; then
         # Started via "curl | bash": fetch the script from the server.
-        curl -fsSL "${SERVER%/}/agent/unix" -o "$target" || die "Could not download the agent from $SERVER."
+        curl -fsSL $CURL_TLS "${SERVER%/}/agent/unix" -o "$target" || die "Could not download the agent from $SERVER."
     fi
     chmod 700 "$target"
     {
         echo "# TopFeed agent configuration (readable by root only)"
         echo "SERVER='$SERVER'"
         echo "INTERVAL='$INTERVAL'"
+        [ "$INSECURE" = 1 ] && echo "INSECURE='1'"
         # Kept only until the first registration succeeds.
         [ -n "$ENROLL_KEY" ] && [ ! -s "$SECRET_FILE" ] && echo "ENROLLMENT_KEY='$ENROLL_KEY'"
     } > "$CONFIG_FILE"
@@ -659,7 +678,7 @@ uninstall_agent() {
 # Main
 # -----------------------------------------------------------------------------------------------------------------------
 
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,30p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -673,17 +692,19 @@ while [ $# -gt 0 ]; do
         --interval) INTERVAL="${2:-}"; shift 2 ;;
         --interval=*) INTERVAL="${1#*=}"; shift ;;
         --no-software) WITH_SOFTWARE=0; shift ;;
+        --insecure|-k) INSECURE=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown option: $1 (see --help)" ;;
     esac
 done
 
 # Parameters win over environment variables, then the installed config, then the configuration block above.
-INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""
+INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""; INSTALLED_INSECURE=""
 if [ -r "$CONFIG_FILE" ]; then
     INSTALLED_SERVER="$(sed -n "s/^SERVER='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_KEY="$(sed -n "s/^ENROLLMENT_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_INTERVAL="$(sed -n "s/^INTERVAL='\(.*\)'$/\1/p" "$CONFIG_FILE")"
+    INSTALLED_INSECURE="$(sed -n "s/^INSECURE='\(.*\)'$/\1/p" "$CONFIG_FILE")"
 fi
 [ -z "$SERVER" ] && SERVER="${TOPFEED_SERVER:-}"
 [ -z "$SERVER" ] && SERVER="$INSTALLED_SERVER"
@@ -691,6 +712,15 @@ fi
 [ -z "$ENROLL_KEY" ] && ENROLL_KEY="${TOPFEED_ENROLLMENT_KEY:-${TOPFEED_API_KEY:-}}"
 [ -z "$ENROLL_KEY" ] && ENROLL_KEY="$INSTALLED_KEY"
 [ -z "$ENROLL_KEY" ] && ENROLL_KEY="$(placeholder "$CONFIGURED_ENROLLMENT_KEY")"
+[ "$INSECURE" = 1 ] || [ "${TOPFEED_INSECURE:-}" != 1 ] || INSECURE=1
+[ "$INSECURE" = 1 ] || [ "$(placeholder "$CONFIGURED_INSECURE")" != 1 ] || INSECURE=1
+# The installed setting only counts for scheduled runs; a new --install without --insecure switches it off again.
+[ "$INSECURE" = 1 ] || [ "$ACTION" = install ] || [ "$INSTALLED_INSECURE" != 1 ] || INSECURE=1
+CURL_TLS=""
+if [ "$INSECURE" = 1 ]; then
+    CURL_TLS="-k"
+    log WARN "The server certificate is not verified (--insecure). Install a trusted certificate on the server and remove this option."
+fi
 [ -z "$INTERVAL" ] && INTERVAL="${TOPFEED_INTERVAL_HOURS:-}"
 [ -z "$INTERVAL" ] && INTERVAL="$INSTALLED_INTERVAL"
 [ -z "$INTERVAL" ] && INTERVAL=4
@@ -720,5 +750,6 @@ fi
 [ -n "$SERVER" ] || die "The server is required: --server https://..."
 # One run at a time: after an install, launchd (RunAtLoad) or a timer can start a run while this one is still going.
 # Two parallel first runs would register twice with different secrets.
+check_server_certificate
 acquire_lock
 send_payload "$PAYLOAD_FILE" "$(agent_id)"

@@ -105,6 +105,7 @@ Test and remove:
 | `-DryRun` | Collects and prints the data, sends nothing. |
 | `-IntervalHours <n>` | Report interval, 1 to 24, default 4. |
 | `-NoSoftware` | Does not collect software. |
+| `-Insecure` | Accepts a server certificate the device does not trust, for example the self-signed one. Alias `-SkipCertificateCheck`. See [Untrusted server certificate](#untrusted-server-certificate). |
 
 What `-Install` creates:
 
@@ -172,6 +173,43 @@ Without root, the agent ID and secret are kept in the home directory (`~/.topfee
 
 The Unix script takes a run lock, so two runs on the same machine do not overlap. A lock left behind by a run that died is removed after 30 minutes.
 
+## Untrusted server certificate
+
+A fresh TopFeed server uses a self-signed certificate, and devices do not trust it. The agents check the certificate by default and stop with a clear message when the check fails. The proper fix is a certificate from an authority your devices trust (see [Deployment](deployment.md#certificates)).
+
+Until then, or for a test, the agents can skip the check:
+
+| Platform | Option |
+| --- | --- |
+| Windows | `-Insecure` (alias `-SkipCertificateCheck`) |
+| Linux and macOS | `--insecure` (alias `-k`) |
+| Both | Environment variable `TOPFEED_INSECURE=1` |
+
+The connection stays encrypted, but the device can no longer tell the real server from someone pretending to be it. Use it inside your own network and remove it once the server has a certificate the devices trust.
+
+- The **Agent deployment** page has a switch "Agents accept an untrusted server certificate". It is on while the server uses its self-signed certificate. The install commands and the downloadable scripts on that page then contain the option.
+- An installation remembers the option (`config.json` on Windows, `agent.conf` on Linux and macOS), so the scheduled runs use it too. Every run writes a warning to the agent log.
+- To switch it off, install again without the option. A new installation does not take the option over from the old one.
+
+=== "Windows, one command"
+
+    ```powershell
+    $env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) { irm -SkipCertificateCheck https://topfeed.example.com/agent/windows | iex } else { [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }; irm https://topfeed.example.com/agent/windows | iex }
+    ```
+
+=== "Linux and macOS, one command"
+
+    ```bash
+    curl -fsSLk https://topfeed.example.com/agent/unix | sudo bash -s -- --install --insecure
+    ```
+
+=== "Downloaded script"
+
+    ```
+    .\topfeed-agent.ps1 -Server https://topfeed.example.com -Insecure -Install
+    sudo bash topfeed-agent.sh --server https://topfeed.example.com --insecure --install
+    ```
+
 ## Environment variables
 
 Both scripts read these variables. Note that `sudo` drops the environment unless you use `sudo -E`.
@@ -183,6 +221,7 @@ Both scripts read these variables. Note that `sudo` drops the environment unless
 | `TOPFEED_INTERVAL_HOURS` | Report interval |
 | `TOPFEED_DRY_RUN=1` | Dry run |
 | `TOPFEED_NO_SOFTWARE=1` | No software collection |
+| `TOPFEED_INSECURE=1` | Accept an untrusted server certificate |
 | `TOPFEED_ACTION=install|run|uninstall` | Action for the Windows one-liner, where parameters cannot be passed |
 
 Order of precedence: parameter, then environment variable, then the installed configuration, then the configuration block inside the script.
@@ -218,4 +257,5 @@ The full payload format is in the [API reference](api.md#post-apiv1ingestdevice)
 | "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
+| "This device does not trust the certificate of ..." | The server still uses its self-signed certificate, or one from an authority this device does not know. The run stops at once. | Install a trusted certificate on the server, or see [Untrusted server certificate](#untrusted-server-certificate). |
 | HTTP 429 | The rate limit was reached. | Do not run the agent more often than the limit allows. |

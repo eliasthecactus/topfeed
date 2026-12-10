@@ -276,6 +276,7 @@ public static class Display
         Core.Alerts.AlertType.Anomaly => "Too many alerts at once",
         Core.Alerts.AlertType.ManualChangeConflict => "Manual edit in TOPdesk",
         Core.Alerts.AlertType.AgentApprovalPending => "Push agent waiting for approval",
+        Core.Alerts.AlertType.CertificateExpiry => "Certificate expires",
         _ => t.ToString(),
     };
 
@@ -297,6 +298,7 @@ public static class Display
         Core.Alerts.AlertType.Anomaly => "One run produced unusually many alerts of one type, so they were held back.",
         Core.Alerts.AlertType.ManualChangeConflict => "Someone edited a field in TOPdesk that TopFeed also maintains.",
         Core.Alerts.AlertType.AgentApprovalPending => "A push agent registered without an enrollment key and waits for an admin to approve it.",
+        Core.Alerts.AlertType.CertificateExpiry => "An uploaded server certificate or trusted CA certificate expires within 30 days or has expired.",
         _ => "",
     };
 

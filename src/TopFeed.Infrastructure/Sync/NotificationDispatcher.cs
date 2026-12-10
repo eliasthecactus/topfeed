@@ -117,6 +117,7 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
             nameof(AlertType.MatchConflict) => TimeSpan.FromDays(7),
             nameof(AlertType.GhostDevice) => TimeSpan.FromDays(30),
             nameof(AlertType.SyncFailure) => TimeSpan.FromHours(24),
+            nameof(AlertType.CertificateExpiry) => TimeSpan.FromDays(7),
             _ => TimeSpan.MaxValue,
         };
         return interval != TimeSpan.MaxValue && now - a.LastSentAt.Value >= interval;

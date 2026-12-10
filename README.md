@@ -162,8 +162,8 @@ docker run -d --name topfeed --restart unless-stopped \
 
 ### After the start
 
-1. Open `https://<server>/` **within 5 minutes** and choose the administrator password. After 5 minutes the setup closes and the container must be restarted. This keeps a forgotten installation from being claimed later. Start it on a network you trust.
-2. The server starts with a self-signed certificate that it renews itself. Under **Settings > Certificates** you create a signing request or upload your own certificate. Push agents only accept a certificate their device trusts, so do this before you roll them out.
+1. Open `https://<server>/` **within 5 minutes** and choose the administrator password. After 5 minutes the setup closes and the container must be restarted. This keeps a forgotten installation from being claimed later. Start it on a network you trust. For an unattended installation set `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) instead; it creates the administrator at the first start.
+2. The server starts with a self-signed certificate that it renews itself. Under **Settings > Certificates** you create a signing request or upload your own certificate. Push agents only accept a certificate their device trusts, so do this before you roll them out. For a test they can skip the check with `--insecure` (Windows: `-Insecure`). When an uploaded certificate is about to expire, the administrators get an alert by e-mail or TOPdesk incident.
 3. If TOPdesk or other internal systems use certificates from a company certificate authority, upload that authority on the same page.
 4. Add the TOPdesk integration and the sources. Everything starts in dry run.
 
