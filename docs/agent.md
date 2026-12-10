@@ -106,6 +106,7 @@ Test and remove:
 | `-IntervalHours <n>` | Report interval, 1 to 24, default 4. |
 | `-NoSoftware` | Does not collect software. |
 | `-Insecure` | Accepts a server certificate the device does not trust, for example the self-signed one. Alias `-SkipCertificateCheck`. See [Untrusted server certificate](#untrusted-server-certificate). |
+| `-Insecure:$false` | Checks the certificate again, also when the script or the installation has `-Insecure` switched on. |
 
 What `-Install` creates:
 
@@ -132,8 +133,10 @@ Run as root.
 === "One command, with enrollment key"
 
     ```bash
-    curl -fsSL https://topfeed.example.com/agent/unix | sudo bash -s -- --install --enrollment-key tf_xxx
+    (echo "TOPFEED_ENROLLMENT_KEY='tf_xxx'"; curl -fsSL https://topfeed.example.com/agent/unix) | sudo bash -s -- --install
     ```
+
+    The key goes into the script stream instead of onto the command line: command lines are visible to every local user (`ps`) while the agent runs.
 
 === "Downloaded script"
 
@@ -157,6 +160,8 @@ sudo bash topfeed-agent.sh --uninstall
 | `--dry-run` | Collects and prints the data, sends nothing. |
 | `--interval HOURS` | Report interval when installed, default 4. |
 | `--no-software` | Does not collect software. |
+| `--insecure` | Accepts a server certificate the device does not trust. Alias `-k`. See [Untrusted server certificate](#untrusted-server-certificate). |
+| `--no-insecure` | Checks the certificate again, also when the script or the installation has `--insecure` switched on. |
 | `--help` | Prints the usage text. |
 
 What `--install` creates:
@@ -189,7 +194,7 @@ The connection stays encrypted, but the device can no longer tell the real serve
 
 - The **Agent deployment** page has a switch "Agents accept an untrusted server certificate". It is on while the server uses its self-signed certificate. The install commands and the downloadable scripts on that page then contain the option.
 - An installation remembers the option (`config.json` on Windows, `agent.conf` on Linux and macOS), so the scheduled runs use it too. Every run writes a warning to the agent log.
-- To switch it off, install again without the option. A new installation does not take the option over from the old one.
+- To switch it off, install again without the option. A new installation does not take the option over from the old one. A downloaded script that has the option built in keeps it; there, add `--no-insecure` (Linux and macOS), `-Insecure:$false` (Windows) or `TOPFEED_INSECURE=0`.
 
 === "Windows, one command"
 
@@ -222,6 +227,7 @@ Both scripts read these variables. Note that `sudo` drops the environment unless
 | `TOPFEED_DRY_RUN=1` | Dry run |
 | `TOPFEED_NO_SOFTWARE=1` | No software collection |
 | `TOPFEED_INSECURE=1` | Accept an untrusted server certificate |
+| `TOPFEED_INSECURE=0` | Check the certificate, also when the script or the installation says otherwise |
 | `TOPFEED_ACTION=install|run|uninstall` | Action for the Windows one-liner, where parameters cannot be passed |
 
 Order of precedence: parameter, then environment variable, then the installed configuration, then the configuration block inside the script.
@@ -258,4 +264,5 @@ The full payload format is in the [API reference](api.md#post-apiv1ingestdevice)
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
 | "This device does not trust the certificate of ..." | The server still uses its self-signed certificate, or one from an authority this device does not know. The run stops at once. | Install a trusted certificate on the server, or see [Untrusted server certificate](#untrusted-server-certificate). |
+| HTTP 422 `identity_missing` | The device is approved, but the report has no serial number or UUID (Linux and macOS: run without root). It is not processed; the approval stays. | Run the agent as root or administrator. The installed schedule does that already. |
 | HTTP 429 | The rate limit was reached. | Do not run the agent more often than the limit allows. |

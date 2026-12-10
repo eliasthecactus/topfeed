@@ -60,8 +60,11 @@ public sealed partial class AgentScripts(IConfiguration config)
             + (insecure
                 ? $"$env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) {{ irm -SkipCertificateCheck {url} | iex }} else {{ [Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }}; irm {url} | iex }}"
                 : $"irm {url} | iex");
-        var unix = $"curl -fsSL{(insecure ? "k" : "")} {serverUrl}/agent/unix | sudo bash -s -- --install"
-            + (insecure ? " --insecure" : "") + (hasKey ? $" --enrollment-key {enrollmentKey}" : "");
+        // The key goes into the script stream, not onto a command line: command lines are visible to every local user
+        // (ps) for the whole run. echo is a shell builtin, so no process gets it as an argument.
+        var download = $"curl -fsSL{(insecure ? "k" : "")} {serverUrl}/agent/unix";
+        var unix = (hasKey ? $"(echo \"TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'\"; {download})" : download)
+            + " | sudo bash -s -- --install" + (insecure ? " --insecure" : "");
         return (windows, unix);
     }
 

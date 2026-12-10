@@ -1,0 +1,11 @@
+@inject NavigationManager Nav
+
+@code {
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+        // A full page load, so the server sees the missing cookie and runs the normal sign-in challenge.
+        var returnUrl = "/" + Nav.ToBaseRelativePath(Nav.Uri);
+        Nav.NavigateTo("/login?returnUrl=" + Uri.EscapeDataString(returnUrl), forceLoad: true);
+    }
+}

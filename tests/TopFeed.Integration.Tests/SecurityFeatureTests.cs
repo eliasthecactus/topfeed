@@ -35,13 +35,20 @@ internal sealed class TestCa : IDisposable
     /// <summary>Issues a server certificate (with its key) for the given DNS names.</summary>
     public X509Certificate2 IssueServer(params string[] dnsNames) => IssueServer(90, dnsNames);
 
-    public X509Certificate2 IssueServer(int validDays, params string[] dnsNames)
+    public X509Certificate2 IssueServer(int validDays, params string[] dnsNames) => Issue(validDays, null, dnsNames);
+
+    /// <summary>A certificate for a name but only for client authentication (e.g. a user or device certificate).</summary>
+    public X509Certificate2 IssueClientOnly(params string[] dnsNames) => Issue(90, "1.3.6.1.5.5.7.3.2", dnsNames);
+
+    private X509Certificate2 Issue(int validDays, string? onlyUsage, string[] dnsNames)
     {
         using var key = RSA.Create(2048);
         var req = new CertificateRequest($"CN={dnsNames[0]}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
         foreach (var n in dnsNames) san.AddDnsName(n);
         req.CertificateExtensions.Add(san.Build());
+        if (onlyUsage is not null)
+            req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(onlyUsage)], false));
         using var issued = Sign(req, validDays);
         using var withKey = issued.CopyWithPrivateKey(key);
         // Round trip through PKCS#12 so the key is usable for SslStream on every platform.
@@ -161,6 +168,11 @@ public sealed class TrustedCaTests
         using (var http = Client())
             await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync($"https://127.0.0.1:{server.Port}/"));
 
+        // Right name and trusted authority, but a client certificate: not accepted as a server.
+        await using (var clientOnly = new TlsTestServer(ca.IssueClientOnly("localhost")))
+        using (var http = Client())
+            await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync($"https://localhost:{clientOnly.Port}/"));
+
         await store.RemoveAsync(added[0].Id, "tester");
         using (var http = Client())
             await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync($"https://localhost:{server.Port}/"));
@@ -262,6 +274,44 @@ public sealed class LocalAdminTests
         await restarted.ResetAsync();
         Assert.True(await restarted.ProvisionFromConfigurationAsync(Config(("LocalAdmin:Password", "another configured one 1"))));
         Assert.Equal(SignInResult.Success, (await restarted.VerifyAsync("admin", "another configured one 1", null)).Result);
+    }
+
+    [Fact]
+    public async Task Sessions_end_when_the_password_changes_or_the_account_is_reset()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var admin = Service(p, time);
+        Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
+        var (_, state) = await admin.VerifyStateAsync("admin", Password, null);
+        var session = LocalAdminService.Stamp(state!);
+        Assert.True(await admin.IsSessionValidAsync(session));
+        Assert.False(await admin.IsSessionValidAsync(null));
+        Assert.False(await admin.IsSessionValidAsync("forged"));
+
+        const string next = "another long passphrase 42";
+        Assert.Null(await admin.ChangePasswordAsync("admin", Password, next, next));
+        Assert.False(await admin.IsSessionValidAsync(session));
+        var (_, changed) = await admin.VerifyStateAsync("admin", next, null);
+        var newSession = LocalAdminService.Stamp(changed!);
+        Assert.True(await admin.IsSessionValidAsync(newSession));
+
+        // Another instance sees the reset within the cache time.
+        await Service(p, time).ResetAsync();
+        time.Now += TimeSpan.FromSeconds(31);
+        Assert.False(await admin.IsSessionValidAsync(newSession));
+    }
+
+    [Fact]
+    public async Task Lockout_is_per_client_address()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var admin = Service(p, new ManualTime(DateTimeOffset.UtcNow));
+        Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
+        for (var i = 0; i < 5; i++) await admin.VerifyAsync("admin", "wrong password " + i, "203.0.113.9");
+        Assert.Equal(SignInResult.LockedOut, (await admin.VerifyAsync("admin", Password, "203.0.113.9")).Result);
+        // The real administrator, elsewhere, is not locked out by a stranger.
+        Assert.Equal(SignInResult.Success, (await admin.VerifyAsync("admin", Password, "10.0.0.20")).Result);
     }
 
     [Fact]
@@ -488,4 +538,58 @@ public sealed class CertificateExpiryAlertTests
 
     private static Task<List<Infrastructure.Persistence.AlertEntity>> Alerts(Pipeline p) =>
         p.QueryAsync(db => db.Alerts.Where(a => a.Type == nameof(Core.Alerts.AlertType.CertificateExpiry) && a.Status == "open").ToListAsync());
+}
+
+[Collection("pipeline")]
+public sealed class FailedRunTests
+{
+    /// <summary>A TOPdesk client whose every call fails like an expired application password.</summary>
+    private class FailingTopdesk : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) =>
+            throw new Infrastructure.Topdesk.TopdeskApiException(System.Net.HttpStatusCode.Unauthorized, "GET", "/tas/api/assetmgmt/assets", null);
+    }
+
+    [Fact]
+    public async Task Topdesk_failures_are_counted_and_alerts_are_still_sent()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        p.TopdeskOverride = System.Reflection.DispatchProxy.Create<Infrastructure.Topdesk.ITopdeskClient, FailingTopdesk>();
+
+        // An uploaded HTTPS certificate that expires soon: its alert must not depend on TOPdesk.
+        using var ca = new TestCa();
+        var certificates = new ServerCertificateService(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(),
+            new ConfigurationBuilder().Build(), new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
+        await certificates.EnsureAsync();
+        using (var server = ca.IssueServer(10, "topfeed.example.ch"))
+            await certificates.InstallAsync(server.Export(X509ContentType.Pkcs12), null, null, "tester");
+
+        for (var i = 0; i < 3; i++)
+            Assert.Equal("failed", (await p.Orchestrator.RunAsync("manual")).Status);
+
+        var topdesk = await p.QueryAsync(db => db.Integrations.SingleAsync(x => x.Id == "topdesk"));
+        Assert.Equal(3, topdesk.ConsecutiveFailures);
+        Assert.Contains("401", topdesk.LastError);
+        var open = await p.QueryAsync(db => db.Alerts.Where(a => a.Status == "open").Select(a => a.Type).ToListAsync());
+        Assert.Contains(nameof(Core.Alerts.AlertType.SyncFailure), open);
+        Assert.Contains(nameof(Core.Alerts.AlertType.CertificateExpiry), open);
+        Assert.Contains(p.Email.Sent, m => m.Subject.Contains("expires in"));
+        Assert.Contains(p.Email.Sent, m => m.Subject.Contains("topdesk", StringComparison.OrdinalIgnoreCase));
+    }
+}
+
+public sealed class AgentOneLinerTests
+{
+    [Fact]
+    public void Unix_one_liner_keeps_the_enrollment_key_off_the_command_line()
+    {
+        var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
+        var (_, unix) = scripts.OneLiners("https://topfeed.example.ch", "tf_secret_key", insecure: false);
+        Assert.Equal("(echo \"TOPFEED_ENROLLMENT_KEY='tf_secret_key'\"; curl -fsSL https://topfeed.example.ch/agent/unix) | sudo bash -s -- --install", unix);
+        Assert.DoesNotContain("--enrollment-key", unix);
+
+        var (_, insecure) = scripts.OneLiners("https://topfeed.example.ch", null, insecure: true);
+        Assert.Equal("curl -fsSLk https://topfeed.example.ch/agent/unix | sudo bash -s -- --install --insecure", insecure);
+    }
 }

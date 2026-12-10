@@ -10,6 +10,9 @@ set -euo pipefail
 
 DATA=${TOPFEED_DATA:-/data}
 PGDATA="$DATA/postgres"
+# The key ring lives next to the database unless DataProtection__KeyDirectory says otherwise (follows TOPFEED_DATA).
+KEYS=${DataProtection__KeyDirectory:-$DATA/keys}
+export DataProtection__KeyDirectory="$KEYS"
 SOCKET_DIR=/var/run/topfeed
 DB_NAME=topfeed
 DB_USER=$(id -un 2>/dev/null) || {
@@ -19,11 +22,11 @@ DB_USER=$(id -un 2>/dev/null) || {
 
 log() { echo "topfeed-full: $*"; }
 
-if ! mkdir -p "$PGDATA" "$DATA/keys" 2>/dev/null || [ ! -w "$DATA" ]; then
+if ! mkdir -p "$PGDATA" "$KEYS" 2>/dev/null || [ ! -w "$DATA" ]; then
   echo "topfeed-full: $DATA is not writable for uid $(id -u). With a bind mount run: chown -R $(id -u):$(id -g) <host directory>" >&2
   exit 1
 fi
-chmod 700 "$PGDATA" "$DATA/keys"
+chmod 700 "$PGDATA" "$KEYS"
 
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
   log "creating the database cluster in $PGDATA"

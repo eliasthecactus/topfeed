@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using TopFeed.Core.Matching;
+using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,6 +19,17 @@ public sealed record EnrollResult(string Status, string Message);
 public enum AgentAuthStatus { Unknown, Pending, Approved, Rejected, Revoked }
 
 public sealed record AgentAuthResult(AgentAuthStatus Status, AgentEnrollmentEntity? Enrollment);
+
+/// <summary>Result of comparing an approved agent's inventory with the machine it was approved for.</summary>
+public enum AgentIdentityCheck
+{
+    /// <summary>Same machine (or nothing pinned yet): process the inventory.</summary>
+    Ok,
+    /// <summary>Another serial number or UUID: the agent is back in "pending".</summary>
+    Changed,
+    /// <summary>Serial number and UUID missing (e.g. a run without root): not processed, the approval stays.</summary>
+    Incomplete,
+}
 
 /// <summary>
 /// Per-device credentials for push agents (spec 8.1). An agent without an enrollment key registers with a secret it generated
@@ -80,13 +92,13 @@ public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> d
         {
             e.Warning = "This agent ID is already enrolled with another secret. Expected after a reinstall; otherwise another machine may be impersonating it.";
         }
-        else if (await SameMachine(db, e).AnyAsync(ct))
+        else if ((await SameMachineAsync(db, e, ct)).Count > 0)
         {
             e.Warning = "Another approved agent already reports this serial number and UUID. Expected after a wipe or reinstall of the device "
                         + "(approving replaces the old agent); otherwise another machine may be impersonating it.";
         }
         if (e.Status == "approved")
-            foreach (var old in await SameMachine(db, e).ToListAsync(ct)) { old.Status = "revoked"; old.DecidedAt = now; old.DecisionNote = "replaced: the device was set up again"; }
+            foreach (var old in await SameMachineAsync(db, e, ct)) { old.Status = "revoked"; old.DecidedAt = now; old.DecisionNote = "replaced: the device was set up again"; }
         db.AgentEnrollments.Add(e);
         await db.SaveChangesAsync(ct);
         return new(e.Status, Describe(e.Status));
@@ -130,28 +142,40 @@ public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> d
     /// administrator decides again. Without this, an approved agent (or a copied secret) could write into any asset
     /// by reporting its serial. Values the agent had not reported before approval are pinned on first use.
     /// </summary>
-    /// <returns>True when the inventory may be processed.</returns>
-    public async Task<bool> VerifyIdentityAsync(Guid enrollmentId, PushPayload payload, CancellationToken ct = default)
+    /// <remarks>
+    /// Values are compared after normalization, so placeholders such as "To be filled by O.E.M." or an all-F UUID
+    /// count as "not reported". A missing value is not a change (a run without root cannot read the serial on
+    /// Linux), but an inventory that confirms none of the pinned values is not processed either.
+    /// </remarks>
+    public async Task<AgentIdentityCheck> VerifyIdentityAsync(Guid enrollmentId, PushPayload payload, CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var e = await db.AgentEnrollments.FirstOrDefaultAsync(x => x.Id == enrollmentId, ct);
-        if (e is null || e.Status != "approved") return false;
+        if (e is null || e.Status != "approved") return AgentIdentityCheck.Changed;
 
         var serial = Clip(payload.SerialNumber, 100);
         var uuid = Clip(payload.SmbiosUuid, 64);
+        string? pinnedSerial = SerialNormalizer.Normalize(e.Serial), reportedSerial = SerialNormalizer.Normalize(serial);
+        string? pinnedUuid = UuidNormalizer.Normalize(e.SmbiosUuid), reportedUuid = UuidNormalizer.Normalize(uuid);
         var changes = new List<string>();
-        if (Differs(e.Serial, serial)) changes.Add($"serial number {e.Serial} → {serial ?? "(none)"}");
-        if (Differs(e.SmbiosUuid, uuid)) changes.Add($"SMBIOS UUID {e.SmbiosUuid} → {uuid ?? "(none)"}");
+        if (pinnedSerial is not null && reportedSerial is not null && pinnedSerial != reportedSerial)
+            changes.Add($"serial number {e.Serial} → {serial}");
+        if (pinnedUuid is not null && reportedUuid is not null && pinnedUuid != reportedUuid)
+            changes.Add($"SMBIOS UUID {e.SmbiosUuid} → {uuid}");
         if (changes.Count == 0)
         {
-            if (e.Serial is null && serial is not null || e.SmbiosUuid is null && uuid is not null)
+            var anyPinned = pinnedSerial is not null || pinnedUuid is not null;
+            var confirmed = pinnedSerial is not null && pinnedSerial == reportedSerial || pinnedUuid is not null && pinnedUuid == reportedUuid;
+            if (anyPinned && !confirmed) return AgentIdentityCheck.Incomplete;
+            // Pin real values the agent had not reported before (a placeholder counts as not reported).
+            if (pinnedSerial is null && reportedSerial is not null || pinnedUuid is null && reportedUuid is not null)
             {
-                e.Serial ??= serial;
-                e.SmbiosUuid ??= uuid;
+                if (pinnedSerial is null && reportedSerial is not null) e.Serial = serial;
+                if (pinnedUuid is null && reportedUuid is not null) e.SmbiosUuid = uuid;
                 await db.SaveChangesAsync(ct);
             }
-            return true;
+            return AgentIdentityCheck.Ok;
         }
 
         var approvedAs = e.Hostname;
@@ -166,11 +190,7 @@ public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> d
         await HoldAsync(db, e, payload, now, ct);
         Audit(db, "system", e.AgentId, "approved", $"back to pending, identity changed ({string.Join(", ", changes)})", now);
         await db.SaveChangesAsync(ct);
-        return false;
-
-        // A pinned value must stay the same; "not pinned yet" accepts anything.
-        static bool Differs(string? pinned, string? reported) =>
-            pinned is not null && !string.Equals(pinned.Trim(), reported?.Trim(), StringComparison.OrdinalIgnoreCase);
+        return AgentIdentityCheck.Changed;
     }
 
     private async Task HoldAsync(TopFeedDbContext db, AgentEnrollmentEntity e, PushPayload payload, DateTimeOffset now, CancellationToken ct)
@@ -201,7 +221,7 @@ public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> d
             old.DecisionNote = "replaced by a newer approved enrolment";
         }
         // The device was wiped and set up again: its previous agent (other agent ID, same machine) is replaced.
-        foreach (var old in await SameMachine(db, e).ToListAsync(ct))
+        foreach (var old in await SameMachineAsync(db, e, ct))
         {
             old.Status = "revoked";
             old.DecidedAt = now;
@@ -216,7 +236,9 @@ public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> d
         if (e.PendingPayloadJson is { } json)
         {
             var p = Json.Read<PushPayload>(json);
-            db.IngestQueue.Add(new IngestQueueEntity { Id = Guid.CreateVersion7(), AgentId = e.AgentId, CollectedAt = p.CollectedAt, ReceivedAt = now, PayloadJson = json });
+            // The same inventory may already be queued (unique per agent and collection time).
+            if (!await db.IngestQueue.AnyAsync(q => q.AgentId == e.AgentId && q.CollectedAt == p.CollectedAt, ct))
+                db.IngestQueue.Add(new IngestQueueEntity { Id = Guid.CreateVersion7(), AgentId = e.AgentId, CollectedAt = p.CollectedAt, ReceivedAt = now, PayloadJson = json });
             e.PendingPayloadJson = null;
         }
         Audit(db, user, e.AgentId, "pending", $"approved ({e.Hostname}){(createAsset ? ", create TOPdesk asset" : "")}{(note is null ? "" : $": {note}")}", now);
@@ -226,13 +248,19 @@ public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> d
             : "Approved. The inventory is processed in the next sync run.");
     }
 
-    /// <summary>Approved agents with another agent ID that report the same serial number and SMBIOS UUID (both must be known).</summary>
-    private static IQueryable<AgentEnrollmentEntity> SameMachine(TopFeedDbContext db, AgentEnrollmentEntity e) =>
-        e.Serial is null || e.SmbiosUuid is null
-            ? db.AgentEnrollments.Where(x => false)
-            : db.AgentEnrollments.Where(x => x.Status == "approved" && x.AgentId != e.AgentId
-                && x.Serial != null && x.SmbiosUuid != null
-                && x.Serial.ToLower() == e.Serial.ToLower() && x.SmbiosUuid.ToLower() == e.SmbiosUuid.ToLower());
+    /// <summary>
+    /// Approved agents with another agent ID that report the same serial number and SMBIOS UUID. Both must be real
+    /// values: placeholders ("To be filled by O.E.M.", an all-F UUID) are shared by unrelated machines.
+    /// </summary>
+    private static async Task<List<AgentEnrollmentEntity>> SameMachineAsync(TopFeedDbContext db, AgentEnrollmentEntity e, CancellationToken ct)
+    {
+        var serial = SerialNormalizer.Normalize(e.Serial);
+        var uuid = UuidNormalizer.Normalize(e.SmbiosUuid);
+        if (serial is null || uuid is null) return [];
+        var candidates = await db.AgentEnrollments
+            .Where(x => x.Status == "approved" && x.AgentId != e.AgentId && x.Serial != null && x.SmbiosUuid != null).ToListAsync(ct);
+        return candidates.Where(x => SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
+    }
 
     public Task<ResolutionResult> RejectAsync(Guid id, string user, string? note = null, CancellationToken ct = default) =>
         DecideAsync(id, user, "pending", "rejected", note, ct);

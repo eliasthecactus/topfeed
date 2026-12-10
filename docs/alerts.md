@@ -15,15 +15,15 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | **Retired device still active** | The asset is archived or inactive in TOPdesk, or a source has reported it as disabled for at least 14 days, and Splashtop or CrowdStrike has still seen the device within the last 7 days (for the disabled case: at least 7 days after it was disabled). One alert per tool. | Yes | Security | Digest |
 | **Missing security agent** | A Windows device was seen by Intune or Active Directory within the last 7 days, but neither CrowdStrike nor the push agent has seen it for more than 7 days. Mobile devices are excluded. | **No** | Security | Digest |
 | **Security settings differ** | The push agent and Intune disagree about disk encryption: the agent reports the OS volume as protected or not, and Intune's "is encrypted" says the opposite. | Yes | Security | Digest |
-| **Sync failure** | An integration failed three times in a row. | Yes | Administrators | Immediate |
+| **Sync failure** | An integration failed three times in a row. TOPdesk counts too: a run whose TOPdesk read fails is a failure of the TOPdesk integration. | Yes | Administrators | Immediate |
 | **Too many alerts at once** | The circuit breaker held back a flood of new alerts of one type. | Yes | Administrators | Immediate |
 | **Manual edit in TOPdesk** | Someone changed a field in TOPdesk that TopFeed maintains, and the field is set to "Respect manual edits". | **No** | Asset managers | Digest |
 | **Push agent waiting for approval** | One or more push agents registered without an enrollment key and wait for an admin. One alert per batch. | Yes | Administrators | Immediate |
 | **Certificate expires** | The uploaded HTTPS certificate or an uploaded trusted CA certificate has less than 30 days left, or has expired. See [Certificate expiry](#certificate-expiry). | Yes | Administrators | Immediate |
 
 !!! note "Details on three newer types"
-    - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared.
-    - **Missing security agent** uses fixed windows of 7 days. They cannot be changed in the UI yet.
+    - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared. Both reports must be current: each source must have seen the device within its merge timeout (14 days by default, set under Rules), and weak links do not count.
+    - **Missing security agent** uses fixed windows of 7 days. They cannot be changed in the UI yet. A device counts as Windows when a source reports a Windows OS family or OS name, so devices known only to Active Directory or Intune are covered too.
     - **Only in TOPdesk** does not use the "TOPdesk only days" setting shown under Rules. See [Status and known limitations](status.md#behaviour-you-might-not-expect).
 
 ### Inactivity thresholds
@@ -64,7 +64,7 @@ Certificates an administrator uploaded on the Certificates page are not renewed 
 
 - It goes to the group Administrators, immediately, through the channel set for this type under Notifications: e-mail, TOPdesk incident, both or off. While it stays open, a reminder follows every 7 days.
 - It resolves by itself when the renewed certificate is installed, the CA certificate is removed, or the server goes back to a self-signed certificate.
-- Alerts are evaluated in sync runs. Without an enabled TOPdesk integration, or while runs fail before the alert step, no alert is raised. The Certificates page and the server log warn in any case.
+- Alerts are evaluated in sync runs, also in runs that fail, for example because TOPdesk cannot be read. Without an enabled TOPdesk integration scheduled runs are skipped and no alert is raised. The Certificates page and the server log warn in any case.
 
 ## Life cycle of an alert
 

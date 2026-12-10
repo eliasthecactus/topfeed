@@ -141,7 +141,7 @@ If the 5 minutes pass without that, the setup page says so and no longer accepts
 | Other setup time | `LocalAdmin__SetupWindowMinutes` (1 to 60, default 5). |
 | Create the administrator without a browser | Set `LocalAdmin__Password` (at least 12 characters), or `LocalAdmin__PasswordFile` with the path of a container secret, and optionally `LocalAdmin__Username` (default `admin`). The account is created at the first start and the setup page is not needed. The setting is ignored once an administrator exists. Change the password after the first sign-in and remove the setting. |
 
-After 5 failed sign-ins in a row, sign-in is locked for 5 minutes.
+After 5 failed sign-ins in a row from one client address, sign-in from that address is locked for 5 minutes. Changing the password ends all sessions of the account, including your own: sign in again with the new password.
 
 ## Certificates
 
@@ -163,7 +163,7 @@ Good to know:
 - An uploaded certificate is **not** renewed automatically. The page warns below 30 days and reports an expired certificate.
 - The names in the self-signed certificate come from `Tls__Hostnames`, the host of `Agent__PublicUrl`, the machine name and `localhost`. In a container the machine name is the random container ID, so set `Tls__Hostnames`.
 - The certificate and its private key are stored in the database, encrypted with the key ring. Keep and back up the key ring volume.
-- Plain HTTP on port 8080 redirects to HTTPS, except `/health/*`. The redirect goes to the port in `Tls__PublicPort`. The compose files set it from `TOPFEED_HTTPS_PORT`.
+- Plain HTTP on port 8080 redirects to HTTPS, except `/health/*`. The redirect goes to the port in `Tls__PublicPort`. The compose files set it from `TOPFEED_PUBLIC_HTTPS_PORT`, or `TOPFEED_HTTPS_PORT` when that is not set.
 
 ### Certificate authorities for outbound connections
 
@@ -208,10 +208,12 @@ In Development every visitor is signed in as an admin without a password, and bu
 
 You do not need a reverse proxy: the application terminates TLS itself. Use one if you want public certificates obtained automatically, or if you already have a proxy in front of everything.
 
-**Bundled Caddy.** With the `proxy` profile, Caddy obtains a certificate for `TOPFEED_DOMAIN` automatically and forwards to the application's plain HTTP port. Ports 80 and 443 must be reachable for the certificate challenge. Because the application itself also publishes HTTPS on 443 by default, move it away first:
+**Bundled Caddy.** With the `proxy` profile, Caddy obtains a certificate for `TOPFEED_DOMAIN` automatically and forwards to the application's plain HTTP port. Ports 80 and 443 must be reachable for the certificate challenge. Because the application itself also publishes HTTPS on 443 by default, move it away first and keep it off the network, otherwise it bypasses Caddy and any access rule in the Caddyfile:
 
 ```ini
 TOPFEED_HTTPS_PORT=8443
+TOPFEED_HTTPS_BIND=127.0.0.1
+TOPFEED_PUBLIC_HTTPS_PORT=443
 TOPFEED_DOMAIN=topfeed.example.com
 ForwardedHeaders__Enabled=true
 ForwardedHeaders__KnownNetworks__0=172.30.50.0/24

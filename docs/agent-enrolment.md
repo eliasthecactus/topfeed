@@ -100,7 +100,7 @@ Every decision is written to the audit log (area "agent").
 | "Another approved agent already reports this serial number and UUID. Expected after a wipe or reinstall of the device (approving replaces the old agent); otherwise another machine may be impersonating it." | A different agent ID claims a machine that already has an approved agent. | Normal after a wipe. Approving **revokes the old agent**. |
 | "Approved as X, but now reports a different machine: ..." | An approved agent sent a payload with another serial number or UUID. | See identity pinning below. |
 
-When a request is approved, older approvals of the **same agent ID** and of the **same machine** (serial number and UUID) are revoked. With an enrollment key this happens automatically at registration.
+When a request is approved, older approvals of the **same agent ID** and of the **same machine** (serial number and UUID, both real values) are revoked. With an enrollment key this happens automatically at registration.
 
 ## Identity pinning
 
@@ -113,6 +113,10 @@ Each later report is checked against the pinned values. If the payload states a 
 - the administrators are **notified again**
 
 This stops a copied secret from being used to feed data for another machine. If the change is legitimate, for example a mainboard replacement, approve the request again.
+
+Values are compared after normalization. Placeholders such as "To be filled by O.E.M.", "Default string" or an all-zero or all-F UUID count as "not reported", so two machines with the same placeholders are never treated as the same machine, and approving one does not revoke the other.
+
+A report **without** serial number and UUID (for example a run without root on Linux, where the agent cannot read them) is not a change: the approval stays. But such a report cannot be checked against the approved machine, so it is **not processed** either. The server answers HTTP 422 with the status `identity_missing`, and the agent log says to run it as root or administrator. One matching value is enough: a report with the right UUID and no serial number is processed.
 
 ## Limits and housekeeping
 

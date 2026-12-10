@@ -38,6 +38,8 @@
 .PARAMETER NoSoftware    Do not collect installed software.
 .PARAMETER Insecure      Accept a server certificate the device does not trust (self-signed). Alias -SkipCertificateCheck.
                          The connection is still encrypted, but the server is not verified. Remembered by -Install.
+                         -Insecure:$false verifies the certificate again, also when the script or the installation has
+                         it switched on.
 #>
 [CmdletBinding()]
 param(
@@ -466,8 +468,9 @@ function Get-Inventory([bool]$WithSoftware) {
 # ---------------------------------------------------------------------------------------------------------------------
 
 function Disable-CertificateCheck {
-    # PowerShell 7: the web cmdlets have their own switch. Windows PowerShell 5.1: a process-wide callback, which must
-    # be compiled code (a script block fails on the worker threads the handshake runs on).
+    # PowerShell 7: the web cmdlets have their own switch. Windows PowerShell 5.1: a process-wide callback. Compiled
+    # code, because a script block callback only works when the handshake runs on the PowerShell thread (true for the
+    # one-liner's single synchronous download, not guaranteed for everything the agent does).
     if ($PSVersionTable.PSVersion.Major -ge 6) {
         $global:PSDefaultParameterValues['Invoke-WebRequest:SkipCertificateCheck'] = $true
         $global:PSDefaultParameterValues['Invoke-RestMethod:SkipCertificateCheck'] = $true
@@ -661,9 +664,15 @@ if ($Uninstall) { $action = 'uninstall' } elseif ($Install) { $action = 'install
 elseif ($env:TOPFEED_ACTION) { $action = $env:TOPFEED_ACTION.ToLowerInvariant() }
 elseif (-not $PSCommandPath -and -not $installed -and -not $DryRun -and (Test-Admin)) { $action = 'install' }
 
-if ($env:TOPFEED_INSECURE -eq '1' -or (Get-Placeholder $ConfiguredInsecure) -eq '1') { $Insecure = [switch]$true }
-# The installed setting only counts for scheduled runs; a new install without -Insecure switches it off again.
-if (-not $Insecure -and $action -ne 'install' -and $installed -and $installed.PSObject.Properties['insecure'] -and $installed.insecure) { $Insecure = [switch]$true }
+# An explicit -Insecure or -Insecure:$false wins, then TOPFEED_INSECURE (1 or 0), then the value written into the script,
+# then the installed setting (scheduled runs only; a new install without -Insecure switches it off again).
+if (-not $PSBoundParameters.ContainsKey('Insecure')) {
+    if ($env:TOPFEED_INSECURE -eq '1') { $Insecure = [switch]$true }
+    elseif ($env:TOPFEED_INSECURE -ne '0') {
+        if ((Get-Placeholder $ConfiguredInsecure) -eq '1') { $Insecure = [switch]$true }
+        elseif ($action -ne 'install' -and $installed -and $installed.PSObject.Properties['insecure'] -and $installed.insecure) { $Insecure = [switch]$true }
+    }
+}
 if ($Insecure -and $action -ne 'uninstall') {
     Disable-CertificateCheck
     Write-AgentLog 'The server certificate is not verified (-Insecure). Install a trusted certificate on the server and remove this option.' 'WARN'

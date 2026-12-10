@@ -185,8 +185,8 @@ A confirmation is asked before the current certificate is replaced. Uploaded cer
 
 Path `/account`, reached through the user name in the header.
 
-- **Change password** for the local administrator: current password, new password twice, at least 12 characters. Users signed in through Entra ID change their password there.
-- **Sign out.**
+- **Change password** for the local administrator: current password, new password twice, at least 12 characters. The change ends all sessions of the account, including this one: the page goes to the sign-in form. Users signed in through Entra ID change their password there.
+- **Sign out.** For an Entra ID user this also signs out at Microsoft.
 
 ## Audit log
 

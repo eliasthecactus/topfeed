@@ -8,6 +8,7 @@ set -euo pipefail
 
 DATA=${TOPFEED_DATA:-/data}
 DIR=${1:-$DATA/backups}
+KEYS=${DataProtection__KeyDirectory:-$DATA/keys}
 RETENTION=${BACKUP_RETENTION_DAYS:-14}
 ts=$(date +%Y%m%d-%H%M%S)
 
@@ -16,6 +17,9 @@ mkdir -p "$DIR"
 pg_dump --host=/var/run/topfeed --format=custom --compress=6 --no-owner --file="$DIR/.topfeed-$ts.dump.partial" topfeed
 pg_restore --list "$DIR/.topfeed-$ts.dump.partial" > /dev/null
 mv "$DIR/.topfeed-$ts.dump.partial" "$DIR/topfeed-$ts.dump"
-tar -czf "$DIR/dp-keys-$ts.tar.gz" -C "$DATA/keys" .
+# Same pattern as the dump: an interrupted run never leaves a file that looks complete.
+tar -czf "$DIR/.dp-keys-$ts.tar.gz.partial" -C "$KEYS" .
+mv "$DIR/.dp-keys-$ts.tar.gz.partial" "$DIR/dp-keys-$ts.tar.gz"
+find "$DIR" -maxdepth 1 -type f -name '.*.partial' -mmin +60 -delete
 find "$DIR" -maxdepth 1 -type f \( -name 'topfeed-*.dump' -o -name 'dp-keys-*.tar.gz' \) -mtime +"$((RETENTION - 1))" -delete
 echo "wrote $DIR/topfeed-$ts.dump and $DIR/dp-keys-$ts.tar.gz"

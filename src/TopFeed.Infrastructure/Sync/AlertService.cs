@@ -18,6 +18,7 @@ public static class AlertService
     {
         var candidates = new List<AlertCandidate>();
         var inactivity = rules.ToInactivity();
+        var mergePolicy = rules.ToMergePolicy();
 
         // Device rules (inactivity, TOPdesk only, ghost)
         var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
@@ -37,8 +38,10 @@ public static class AlertService
                                    || recs.Any(r => r.Source == nameof(SourceKind.Intune) && Json.Read<SourceRecord>(r.NormalizedJson).Field("join_type") is { } jt && jt.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
                                    || !recs.Any(r => r.Source == nameof(SourceKind.Intune));
             var merged = Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson) ?? new();
-            string? Reported(SourceKind source, string key) => recs.Where(r => r.Source == source.ToString())
+            // Only strong links count for posture: a weak link may belong to another device.
+            string? Reported(SourceKind source, string key) => recs.Where(r => r.Source == source.ToString() && !r.IsWeakLink)
                 .OrderByDescending(r => r.LastSeenAt).Select(r => Json.Read<SourceRecord>(r.NormalizedJson).Field(key)).FirstOrDefault(v => v is not null);
+            DateTimeOffset? LastSeen(SourceKind source) => recs.Where(r => r.Source == source.ToString() && !r.IsWeakLink).Max(r => r.LastSeenAt);
             var activity = new DeviceActivity
             {
                 DeviceId = d.Id,
@@ -55,14 +58,22 @@ public static class AlertService
                 LastSeenBySource = recs.Where(r => r.LastSeenAt is not null)
                     .GroupBy(r => Enum.Parse<SourceKind>(r.Source))
                     .ToDictionary(g => g.Key, g => g.Max(r => r.LastSeenAt!.Value)),
-                IsWindows = merged.GetValueOrDefault(FieldKeys.OsFamily)?.Value?.Contains("windows", StringComparison.OrdinalIgnoreCase) == true,
+                // Only CrowdStrike, vCenter and the push agent report an OS family; AD and Intune report the OS name.
+                IsWindows = merged.GetValueOrDefault(FieldKeys.OsFamily)?.Value?.Contains("windows", StringComparison.OrdinalIgnoreCase) == true
+                            || Core.Normalization.OsNormalizer.Family(merged.GetValueOrDefault(FieldKeys.OsName)?.Value) == OsFamily.Windows,
                 KnownSince = d.CreatedAt,
             };
             candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity));
 
             // Security posture (spec 5.3): agent-reported encryption vs. Intune. Same exclusions as the device rules.
             var alertsSuppressed = d.IgnoreDynamicSync || d.SuppressAlertsUntil is { } until && DateOnly.FromDateTime(now.UtcDateTime) <= until;
-            if (!alertsSuppressed
+            // Both reports must be current: a device Intune last saw months ago says nothing about today's encryption.
+            var agentSeen = LastSeen(SourceKind.PushAgent);
+            var intuneSeen = LastSeen(SourceKind.Intune);
+            var postureCurrent = agentSeen is not null && intuneSeen is not null
+                                 && now - agentSeen.Value <= mergePolicy.TimeoutFor(SourceKind.PushAgent)
+                                 && now - intuneSeen.Value <= mergePolicy.TimeoutFor(SourceKind.Intune);
+            if (!alertsSuppressed && postureCurrent
                 && AlertRules.EvaluatePosture(d.Id, d.TopdeskName, Reported(SourceKind.PushAgent, FieldKeys.BitLocker), Reported(SourceKind.Intune, FieldKeys.IsEncrypted)) is { } posture)
                 candidates.Add(posture);
 

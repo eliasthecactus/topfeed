@@ -1,0 +1,3 @@
+@* Every page needs at least the viewer role. The endpoint policy checks the first request; this attribute makes an
+   open page check again when the user changes (session ended), so it does not keep showing data. *@
+@attribute [Authorize(Policy = TopFeed.Host.Security.Policies.Viewer)]

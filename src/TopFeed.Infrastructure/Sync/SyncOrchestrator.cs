@@ -86,15 +86,25 @@ public sealed class SyncOrchestrator(
         await db.SaveChangesAsync(ct);
         var actions = new ActionDispatcher(db, dry, run.Id);
         var summary = new List<string>();
+        var topdeskCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.Topdesk && c.Enabled);
+        ITopdeskClient? topdesk = null;
+        string? topdeskError = null;
+        var alertsDone = false;
 
         try
         {
-            var topdeskCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.Topdesk && c.Enabled)
-                             ?? throw new InvalidOperationException("No enabled TOPdesk integration configured.");
-            var topdesk = topdeskFactory.Create(topdeskCfg);
+            if (topdeskCfg is null) throw new InvalidOperationException("No enabled TOPdesk integration configured.");
+            topdesk = topdeskFactory.Create(topdeskCfg);
 
-            // 1. TOPdesk read
-            var (tdStats, templateIds) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct);
+            // 1. TOPdesk read. A failure counts for the TOPdesk integration like for any source (SyncFailure alert).
+            TopdeskReadStats tdStats;
+            Dictionary<TemplateKind, string> templateIds;
+            try { (tdStats, templateIds) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                topdeskError = ex.Message;
+                throw;
+            }
             await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
             summary.Add($"TOPdesk: {tdStats.Assets} assets ({tdStats.New} new, {tdStats.Changed} changed)");
 
@@ -181,6 +191,7 @@ public sealed class SyncOrchestrator(
                         (alerts.SuppressedByCircuitBreaker.Count > 0 ? $", circuit breaker: {string.Join(",", alerts.SuppressedByCircuitBreaker)}" : ""));
             var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
             summary.Add($"Notifications: {sent}");
+            alertsDone = true;
 
             summary.Add($"Actions: {actions.Executed} executed, {actions.Planned} planned (dry run), {actions.Failed} failed");
             run.Status = actions.Failed > 0 ? "partial" : "ok";
@@ -190,11 +201,41 @@ public sealed class SyncOrchestrator(
             log.LogError(ex, "Sync run failed");
             run.Status = "failed";
             run.Error = ex.Message;
+            await AfterFailureAsync();
         }
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.Summary = string.Join("\n", summary);
         await db.SaveChangesAsync(CancellationToken.None);
         return new RunResult(run.Id, run.Status, dry.Global, run.Summary);
+
+        // A failed run must not silence the alerts: the TOPdesk failure is counted, and the alert step runs on the data
+        // already stored (sync failures, certificates, agents waiting for approval). Fresh context: the failed step may
+        // have left half-done changes in the run's context.
+        async Task AfterFailureAsync()
+        {
+            try
+            {
+                await using var recovery = await dbFactory.CreateDbContextAsync(CancellationToken.None);
+                if (topdeskError is not null && topdeskCfg is not null)
+                {
+                    await MarkIntegrationAsync(recovery, topdeskCfg.Id, "TOPdesk read failed: " + topdeskError, null, now, CancellationToken.None);
+                    summary.Add($"TOPdesk: FAILED ({topdeskError})");
+                }
+                if (alertsDone) return;
+                var recoveryActions = new ActionDispatcher(recovery, dry, run.Id);
+                var alerts = await AlertService.EvaluateAsync(recovery, rules, notifications, now, CancellationToken.None);
+                summary.Add($"Alerts (after the failure): {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved");
+                if (topdesk is not null)
+                {
+                    var sent = await notifier.DispatchAsync(recovery, recoveryActions, topdesk, notifications, now, CancellationToken.None);
+                    summary.Add($"Notifications: {sent}");
+                }
+            }
+            catch (Exception ex)
+            {
+                log.LogError(ex, "Evaluating alerts after the failed sync run failed too");
+            }
+        }
     }
 
     private static bool IsInOutage(TopFeedDbContext db, IntegrationConfig c, DateTimeOffset now)

@@ -38,6 +38,8 @@ public sealed class LocalAdminService
     private readonly string _dummyHash;
     private volatile bool _exists;
     private DateTimeOffset _existsCheckedAt = DateTimeOffset.MinValue;
+    private (string? Stamp, DateTimeOffset LoadedAt)? _stamp;
+    private static readonly TimeSpan StampCacheTime = TimeSpan.FromSeconds(30);
 
     public LocalAdminService(IDbContextFactory<TopFeedDbContext> dbFactory, IConfiguration config, ILogger<LocalAdminService> log, TimeProvider? time = null)
     {
@@ -72,6 +74,36 @@ public sealed class LocalAdminService
 
     public async Task<string?> UsernameAsync(CancellationToken ct = default) => (await ReadAsync(ct))?.Username;
 
+    /// <summary>
+    /// Value stored in the session cookie at sign-in. It changes with the password and when the account is removed
+    /// or created again, so older sessions stop working (<see cref="IsSessionValidAsync"/>).
+    /// </summary>
+    public static string Stamp(LocalAdminState state)
+    {
+        var raw = $"{state.Username.ToLowerInvariant()}|{state.CreatedAt.UtcTicks}|{state.PasswordChangedAt.UtcTicks}|{state.PasswordHash}";
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)))[..32];
+    }
+
+    public async Task<string?> CurrentStampAsync(CancellationToken ct = default)
+    {
+        var now = _time.GetUtcNow();
+        if (_stamp is { } cached && now - cached.LoadedAt < StampCacheTime) return cached.Stamp;
+        var state = await ReadAsync(ct);
+        var stamp = state is null ? null : Stamp(state);
+        _stamp = (stamp, now);
+        return stamp;
+    }
+
+    /// <summary>
+    /// A local session is valid while the account is enabled, exists, and the password has not changed since sign-in.
+    /// Changes made by another instance are seen within 30 seconds.
+    /// </summary>
+    public async Task<bool> IsSessionValidAsync(string? stamp, CancellationToken ct = default) =>
+        Enabled && !string.IsNullOrEmpty(stamp) && await CurrentStampAsync(ct) is { } current
+        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(current), System.Text.Encoding.ASCII.GetBytes(stamp));
+
+    private void ForgetStamp() => _stamp = null;
+
     /// <summary>Removes the account so the next start opens a new setup window (<c>LocalAdmin:Reset=true</c>).</summary>
     public async Task ResetAsync(CancellationToken ct = default)
     {
@@ -82,6 +114,7 @@ public sealed class LocalAdminService
         db.ConfigAudit.Add(new ConfigAuditEntity { At = _time.GetUtcNow(), User = "system", Area = "local_admin", Key = "account", OldValue = null, NewValue = "removed at start (LocalAdmin:Reset)" });
         await db.SaveChangesAsync(ct);
         _exists = false;
+        ForgetStamp();
         _log.LogWarning("The local administrator was removed because LocalAdmin:Reset is set. Remove the setting after the new password is chosen.");
     }
 
@@ -130,6 +163,7 @@ public sealed class LocalAdminService
             db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = "system", Area = "local_admin", Key = "account", OldValue = null, NewValue = $"created from the configuration (user name {username})" });
             await db.SaveChangesAsync(ct);
             _exists = true;
+            ForgetStamp();
             _log.LogWarning("Local administrator {Username} created from the configuration. Change the password under Account and remove LocalAdmin:Password from the configuration.", username);
             return true;
         }
@@ -163,6 +197,7 @@ public sealed class LocalAdminService
             db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = username, Area = "local_admin", Key = "account", OldValue = null, NewValue = $"created during first-start setup from {remoteAddress ?? "unknown address"}" });
             await db.SaveChangesAsync(ct);
             _exists = true;
+            ForgetStamp();
             _log.LogWarning("Local administrator {Username} created from {RemoteAddress}", username, remoteAddress);
             return null;
         }
@@ -174,10 +209,18 @@ public sealed class LocalAdminService
 
     public async Task<(SignInResult Result, string? Username)> VerifyAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
     {
+        var (result, state) = await VerifyStateAsync(username, password, remoteAddress, ct);
+        return (result, state?.Username);
+    }
+
+    /// <summary>Like <see cref="VerifyAsync"/>, with the account state on success (for the session stamp).</summary>
+    public async Task<(SignInResult Result, LocalAdminState? State)> VerifyStateAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
+    {
         username = username.Trim();
         var now = _time.GetUtcNow();
-        // One counter for the single account, whatever name is tried: the lock cannot be bypassed by varying the name.
-        const string key = "admin";
+        // Counted per client address, whatever name is tried: one address cannot guess on, and a stranger cannot lock
+        // the administrator out from elsewhere. The rate limit (20 attempts per address in 5 minutes) applies as well.
+        var key = string.IsNullOrEmpty(remoteAddress) ? "unknown" : remoteAddress;
         if (_failures.TryGetValue(key, out var f) && f.Count >= MaxFailures)
         {
             if (f.Until > now) return (SignInResult.LockedOut, null);
@@ -194,12 +237,15 @@ public sealed class LocalAdminService
         {
             _failures.TryRemove(key, out _);
             _log.LogInformation("Local administrator signed in from {RemoteAddress}", remoteAddress);
-            return (SignInResult.Success, state!.Username);
+            return (SignInResult.Success, state);
         }
 
+        // Counted per address now, so keep the table small: drop locks that have ended.
+        if (_failures.Count > 1000)
+            foreach (var (k, v) in _failures) if (v.Until <= now) _failures.TryRemove(k, out _);
         var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => (old.Count + 1, now + LockoutTime));
         _log.LogWarning("Failed sign-in for the local administrator from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
-        if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts (last from {remoteAddress ?? "unknown address"})", ct);
+        if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in from {remoteAddress ?? "unknown address"} locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts", ct);
         return (entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed, null);
     }
 
@@ -222,8 +268,9 @@ public sealed class LocalAdminService
             entity.ValueJson = Json.Write(state with { PasswordHash = _hasher.HashPassword(state.Username, password), PasswordChangedAt = now });
             entity.UpdatedAt = now;
             entity.UpdatedBy = state.Username;
-            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = state.Username, Area = "local_admin", Key = "account", OldValue = null, NewValue = "password changed" });
+            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = state.Username, Area = "local_admin", Key = "account", OldValue = null, NewValue = "password changed, other sessions ended" });
             await db.SaveChangesAsync(ct);
+            ForgetStamp();
             return null;
         }
         finally

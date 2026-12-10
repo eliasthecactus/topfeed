@@ -119,17 +119,25 @@ public class IntuneAdapterTests
     }
 
     [Fact]
-    public async Task Falls_back_without_optional_properties_on_400()
+    public async Task On_400_keeps_the_optional_properties_graph_accepts()
     {
+        const string core = "/v1.0/deviceManagement/managedDevices?$select=id,deviceName,serialNumber,imei,meid,manufacturer,model,operatingSystem,osVersion,lastSyncDateTime,managedDeviceOwnerType,azureADDeviceId,wiFiMacAddress,userPrincipalName,complianceState,isEncrypted";
         var handler = new FakeHandler()
-            .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,deviceName,serialNumber,imei,meid,manufacturer,model,operatingSystem,osVersion,lastSyncDateTime,managedDeviceOwnerType,azureADDeviceId,wiFiMacAddress,userPrincipalName,complianceState,isEncrypted,joinType", HttpStatusCode.BadRequest)
-            .Json("GET", "/v1.0/deviceManagement/managedDevices?$select=id,deviceName,serialNumber,imei,meid,manufacturer,model,operatingSystem,osVersion,lastSyncDateTime,managedDeviceOwnerType,azureADDeviceId,wiFiMacAddress,userPrincipalName,complianceState,isEncrypted", Page2);
+            .Status("GET", core + ",joinType", HttpStatusCode.BadRequest)
+            .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,joinType&$top=1", HttpStatusCode.BadRequest)
+            .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,deviceType&$top=1", HttpStatusCode.BadRequest)
+            .Json("GET", "/v1.0/deviceManagement/managedDevices?$select=id,managementState&$top=1", """{"value":[]}""")
+            .Json("GET", core + ",managementState", Page2);
         var adapter = new IntuneAdapter(new FakeHttpClientFactory(handler), new StaticCredentialFactory(), NullLogger<IntuneAdapter>.Instance);
 
         var result = await adapter.FetchAsync(Config(), CancellationToken.None);
 
-        Assert.Single(result.Records);
-        Assert.Single(result.Warnings);
+        // managementState is kept, so the retire signal of the device still arrives.
+        var record = Assert.Single(result.Records);
+        Assert.NotNull(record.Disabled);
+        var warning = Assert.Single(result.Warnings);
+        Assert.Contains("joinType, deviceType", warning);
+        Assert.DoesNotContain("managementState", warning);
     }
 
     [Fact]

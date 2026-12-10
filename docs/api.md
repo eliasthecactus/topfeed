@@ -166,13 +166,14 @@ No API key is needed or used.
 | Code | `status` | Meaning |
 | --- | --- | --- |
 | 202 | `accepted` | Stored in the queue. The body also has `ingest_id`. |
-| 202 | `duplicate` | The same payload was already received. |
+| 202 | `duplicate` | The same payload (agent ID and `collected_at`) was already received, also when two copies arrive at the same moment. |
 | 202 | `pending_approval` | Received and held. The agent is not approved yet, or it reports another serial number or UUID than the approved one. |
+| 422 | `identity_missing` | The agent is approved, but the payload has neither the serial number nor the UUID of the approved machine (both missing or placeholders). Not processed; the approval stays. Run the agent as root or administrator. |
 | 400 | (problem details) | Invalid JSON, missing or wrong `agent_id`, validation errors, too many entries, or `collected_at` out of range. |
 | 401 | `enrollment_required` | Unknown agent ID or secret. Register first. |
 | 401 | `revoked` | The credential was revoked. Register again. |
 | 403 | `rejected` | The agent was rejected by an admin. |
-| 429 | | Rate limit, 10 requests per agent and hour by default (`Ingest:PerAgentPerHour`). |
+| 429 | | Rate limit: 10 requests per agent and hour by default (`Ingest:PerAgentPerHour`), and 1'000 per client address and hour on all ingest paths (`Ingest:PerAddressPerHour`). |
 
 Example:
 

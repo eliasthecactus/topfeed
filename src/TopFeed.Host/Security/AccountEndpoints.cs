@@ -15,6 +15,21 @@ public static class AccountEndpoints
 {
     public const string RateLimit = "account";
     public const string LocalAuthenticationType = "TopFeed.Local";
+    /// <summary>Claim with <see cref="LocalAdminService.Stamp"/>: a password change or reset ends older sessions.</summary>
+    public const string StampClaim = "topfeed:session_stamp";
+
+    public static bool IsLocalSession(ClaimsPrincipal user) =>
+        user.FindFirst(ClaimTypes.AuthenticationMethod)?.Value == LocalAuthenticationType;
+
+    /// <summary>Cookie check on every request: local sessions end when the password changes or the account is gone.</summary>
+    public static async Task ValidateLocalSessionAsync(CookieValidatePrincipalContext ctx)
+    {
+        if (ctx.Principal is not { } user || !IsLocalSession(user)) return;
+        var admin = ctx.HttpContext.RequestServices.GetRequiredService<LocalAdminService>();
+        if (await admin.IsSessionValidAsync(user.FindFirst(StampClaim)?.Value, ctx.HttpContext.RequestAborted)) return;
+        ctx.RejectPrincipal();
+        await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    }
 
     /// <summary>Paths that stay reachable while no administrator exists.</summary>
     private static readonly string[] OpenDuringSetup = ["/setup", "/health", "/api/v1/ingest", "/api/v1/agent", "/agent/", "/favicon.svg"];
@@ -49,18 +64,25 @@ public static class AccountEndpoints
                 return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", "admin"), 400);
             var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
             var username = form["username"].ToString();
-            var error = await admin.CreateAsync(username, form["password"].ToString(), form["confirm"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            var password = form["password"].ToString();
+            var error = await admin.CreateAsync(username, password, form["confirm"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
             if (error is not null) return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), error, username), 400);
-            await SignInAsync(ctx, username.Trim());
+            var (_, state) = await admin.VerifyStateAsync(username, password, ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            if (state is null) return Results.Redirect("/login");
+            await SignInAsync(ctx, state);
             return Results.Redirect("/");
         }).AllowAnonymous().RequireRateLimiting(RateLimit);
 
-        app.MapGet("/login", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery, string? returnUrl) =>
+        app.MapGet("/login", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery, string? returnUrl, string? changed) =>
         {
             if (!admin.Enabled) return entraConfigured ? Results.Redirect("/MicrosoftIdentity/Account/SignIn") : Results.NotFound();
-            if (!await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/setup");
             if (ctx.User.Identity?.IsAuthenticated == true) return Results.Redirect(SafeReturnUrl(returnUrl));
-            return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), null, "", returnUrl, entraConfigured));
+            // Without a local administrator: the setup form, or with Entra ID the Microsoft sign-in (an Entra admin is
+            // not locked out because nobody chose a local password in time).
+            if (!await admin.ExistsAsync(ctx.RequestAborted))
+                return entraConfigured ? Html(EntraOnlyLoginPage(admin.SetupWindowOpen)) : Results.Redirect("/setup");
+            return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), null, "", returnUrl, entraConfigured,
+                changed == "1" ? "The password was changed. Sign in with the new password." : null));
         }).AllowAnonymous();
 
         app.MapPost("/login", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
@@ -71,31 +93,42 @@ public static class AccountEndpoints
             var returnUrl = form["returnUrl"].ToString();
             if (!await antiforgery.IsRequestValidAsync(ctx))
                 return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", username, returnUrl, entraConfigured), 400);
-            var (result, name) = await admin.VerifyAsync(username, form["password"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
-            if (result != SignInResult.Success)
+            var (result, state) = await admin.VerifyStateAsync(username, form["password"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            if (result != SignInResult.Success || state is null)
             {
                 var message = result == SignInResult.LockedOut ? "Too many failed attempts. Try again in a few minutes." : "User name or password is not correct.";
                 return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), message, username, returnUrl, entraConfigured), 401);
             }
-            await SignInAsync(ctx, name!);
+            await SignInAsync(ctx, state);
             return Results.Redirect(SafeReturnUrl(returnUrl));
         }).AllowAnonymous().RequireRateLimiting(RateLimit);
 
         // No antiforgery token: the cookie is SameSite=Lax, and the worst case of a forged request is a sign-out.
-        app.MapPost("/logout", async (HttpContext ctx) =>
+        // An Entra ID session also ends at Microsoft; otherwise the next page would sign the user in again at once.
+        app.MapPost("/logout", (HttpContext ctx, LocalAdminService admin) =>
         {
-            await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.Redirect("/login");
+            var target = admin.Enabled ? "/login" : "/signed-out";
+            if (entraConfigured && ctx.User.Identity?.IsAuthenticated == true && !IsLocalSession(ctx.User))
+                return Results.SignOut(new AuthenticationProperties { RedirectUri = target },
+                    [CookieAuthenticationDefaults.AuthenticationScheme, Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectDefaults.AuthenticationScheme]);
+            return Results.SignOut(new AuthenticationProperties { RedirectUri = target }, [CookieAuthenticationDefaults.AuthenticationScheme]);
         }).AllowAnonymous();
+
+        app.MapGet("/signed-out", () => Html(Page("Signed out", """
+            <h1>Signed out</h1>
+            <p>You are signed out of TopFeed.</p>
+            <p class="alt"><a href="/">Sign in again</a></p>
+            """))).AllowAnonymous();
     }
 
-    private static Task SignInAsync(HttpContext ctx, string username)
+    private static Task SignInAsync(HttpContext ctx, LocalAdminState state)
     {
         var identity = new ClaimsIdentity(
         [
-            new Claim(ClaimTypes.Name, username),
+            new Claim(ClaimTypes.Name, state.Username),
             new Claim(ClaimTypes.Role, Roles.Admin),
             new Claim(ClaimTypes.AuthenticationMethod, LocalAuthenticationType),
+            new Claim(StampClaim, LocalAdminService.Stamp(state)),
         ], CookieAuthenticationDefaults.AuthenticationScheme);
         return ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
     }
@@ -151,8 +184,9 @@ public static class AccountEndpoints
             """);
     }
 
-    private static string LoginPage(AntiforgeryTokenSet tokens, string? error, string username, string? returnUrl, bool entraConfigured) => Page("Sign in", $$"""
+    private static string LoginPage(AntiforgeryTokenSet tokens, string? error, string username, string? returnUrl, bool entraConfigured, string? notice = null) => Page("Sign in", $$"""
         <h1>Sign in to TopFeed</h1>
+        {{(notice is null ? "" : $"<p>{E(notice)}</p>")}}
         {{Error(error)}}
         <form method="post" action="/login">
             <input type="hidden" name="{{E(tokens.FormFieldName)}}" value="{{E(tokens.RequestToken)}}" />
@@ -164,6 +198,12 @@ public static class AccountEndpoints
             <button type="submit">Sign in</button>
         </form>
         {{(entraConfigured ? """<p class="alt"><a href="/MicrosoftIdentity/Account/SignIn">Sign in with Microsoft</a></p>""" : "")}}
+        """);
+
+    private static string EntraOnlyLoginPage(bool setupOpen) => Page("Sign in", $"""
+        <h1>Sign in to TopFeed</h1>
+        <p>No local administrator has been set up.{(setupOpen ? " You can still <a href=\"/setup\">set it up now</a>." : "")}</p>
+        <p class="alt"><a href="/MicrosoftIdentity/Account/SignIn">Sign in with Microsoft</a></p>
         """);
 
     private static string Error(string? error) => error is null ? "" : $"""<p class="error" role="alert">{E(error)}</p>""";

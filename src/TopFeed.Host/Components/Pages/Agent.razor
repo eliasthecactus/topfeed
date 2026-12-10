@@ -158,8 +158,10 @@
         }
     }
 
-    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_key is null ? "" : $" -EnrollmentKey {_key}")}{(_insecure ? " -Insecure" : "")} {action}";
-    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_key is null ? "" : $" --enrollment-key {_key}")}{(_insecure ? " --insecure" : "")} {action}";
+    // The downloaded script already contains the server, the enrollment key and the certificate setting. The key is
+    // not repeated here: on a command line it is visible to other local users while the agent runs.
+    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_insecure ? " -Insecure" : "")} {action}";
+    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_insecure ? " --insecure" : "")} {action}";
 
     private void SetInsecure(bool value)
     {

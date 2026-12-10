@@ -1,4 +1,5 @@
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -47,7 +48,10 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
     private Snapshot? _snapshot;
     private int _refreshing;
 
-    private sealed record Snapshot(X509Certificate2Collection Roots, X509Certificate2Collection Intermediates, DateTimeOffset LoadedAt);
+    private sealed record Snapshot(X509Certificate2Collection Roots, X509Certificate2Collection Intermediates, DateTimeOffset LoadedAt, string? Source = null);
+
+    /// <summary>Server authentication (id-kp-serverAuth). The system check requires it; the fallback must too.</summary>
+    private static readonly Oid ServerAuthentication = new("1.3.6.1.5.5.7.3.1");
 
     public async Task<IReadOnlyList<TrustedCa>> ListAsync(CancellationToken ct = default)
     {
@@ -146,6 +150,9 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
                 foreach (var element in chain.ChainElements) custom.ChainPolicy.ExtraStore.Add(element.Certificate);
             // Internal PKIs often publish revocation lists where a container cannot reach them.
             custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            // Every caller is a TLS client checking a server: a certificate issued for another purpose (client or user
+            // certificate from the same PKI) must not pass.
+            custom.ChainPolicy.ApplicationPolicy.Add(ServerAuthentication);
             return custom.Build(leaf);
         }
         catch (Exception ex)
@@ -209,6 +216,13 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
 
     private void Apply(TrustedCaConfig cfg)
     {
+        // Unchanged (the usual case of the 60-second refresh): keep the loaded certificates instead of creating new ones.
+        var source = string.Join("\n", cfg.Items.Select(i => i.Thumbprint + (i.IsRoot ? "R" : "I")));
+        if (_snapshot is { } current && current.Source == source)
+        {
+            _snapshot = current with { LoadedAt = DateTimeOffset.UtcNow };
+            return;
+        }
         var roots = new X509Certificate2Collection();
         var intermediates = new X509Certificate2Collection();
         foreach (var item in cfg.Items)
@@ -223,7 +237,7 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
                 _log.LogWarning(ex, "Stored CA certificate {Name} could not be read", item.Name);
             }
         }
-        _snapshot = new Snapshot(roots, intermediates, DateTimeOffset.UtcNow);
+        _snapshot = new Snapshot(roots, intermediates, DateTimeOffset.UtcNow, source);
     }
 
     private static async Task<TrustedCaConfig> ReadAsync(TopFeedDbContext db, CancellationToken ct)

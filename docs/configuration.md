@@ -72,6 +72,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Scheduler__IntervalMinutes` | `15` | Minutes between runs |
 | `Scheduler__StartDelaySeconds` | `10` | Delay before the first run after start |
 | `Ingest__PerAgentPerHour` | `10` | Inventory reports per agent and hour |
+| `Ingest__PerAddressPerHour` | `1000` | Inventory reports per client address and hour, on all ingest paths. Catches a sender that changes the agent header; devices behind one NAT address share it |
 | `Ingest__EnrollPerAddressPerHour` | `30` | Registrations per source address and hour |
 | `Seed__Demo` | `false` | Create demo integrations at start. Keep `false` in production. |
 | `Serilog__MinimumLevel__Default` | `Information` | Log level |

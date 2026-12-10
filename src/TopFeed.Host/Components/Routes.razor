@@ -1,8 +1,16 @@
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)">
-            <NotAuthorized>
-                <FluentMessageBar Intent="MessageBarIntent.Error" Title="Access denied">You are not authorized to use TopFeed.</FluentMessageBar>
+            <NotAuthorized Context="auth">
+                @if (auth.User.Identity?.IsAuthenticated != true)
+                {
+                    @* The session ended while the page was open (password changed, signed out elsewhere): sign in again. *@
+                    <RedirectToLogin />
+                }
+                else
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Error" Title="Access denied">You are not authorized to use TopFeed.</FluentMessageBar>
+                }
             </NotAuthorized>
         </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />

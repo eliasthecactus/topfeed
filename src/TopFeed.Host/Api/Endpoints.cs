@@ -80,8 +80,16 @@ public static class Endpoints
                 if (PushIngest.ValidateTiming(payload, now) is { } timingError) return Results.Problem(timingError, statusCode: 400);
 
                 // An approval covers one machine: a different serial number or UUID sends the agent back to approval.
-                if (auth.Status == AgentAuthStatus.Approved && !await enrollments.VerifyIdentityAsync(auth.Enrollment.Id, payload, ct))
-                    return Results.Json(new { status = "pending_approval", message = "The device reports a different serial number or UUID than the one approved. It waits for a new approval by an administrator." }, statusCode: 202);
+                if (auth.Status == AgentAuthStatus.Approved)
+                {
+                    switch (await enrollments.VerifyIdentityAsync(auth.Enrollment.Id, payload, ct))
+                    {
+                        case AgentIdentityCheck.Changed:
+                            return Results.Json(new { status = "pending_approval", message = "The device reports a different serial number or UUID than the one approved. It waits for a new approval by an administrator." }, statusCode: 202);
+                        case AgentIdentityCheck.Incomplete:
+                            return Results.Json(new { status = "identity_missing", message = "The inventory has no serial number or UUID, so it cannot be checked against the approved device and was not processed. Run the agent as root (Linux, macOS) or as administrator (Windows)." }, statusCode: 422);
+                    }
+                }
 
                 if (auth.Status == AgentAuthStatus.Pending)
                 {
@@ -98,7 +106,12 @@ public static class Endpoints
                     Id = Guid.CreateVersion7(), AgentId = agent, CollectedAt = payload.CollectedAt, ReceivedAt = now, PayloadJson = Json.Write(payload),
                 };
                 db.IngestQueue.Add(entry);
-                await db.SaveChangesAsync(ct);
+                // Two copies of the same inventory at the same moment: the unique index decides, the loser is a duplicate.
+                try { await db.SaveChangesAsync(ct); }
+                catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+                {
+                    return Results.Accepted(value: new { status = "duplicate" });
+                }
                 return Results.Accepted(value: new { status = "accepted", ingest_id = entry.Id });
             })
             .RequireRateLimiting(IngestRateLimit)

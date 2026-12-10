@@ -1,6 +1,7 @@
 @page "/account"
 @inherits AppPage
 @inject LocalAdminService Admin
+@inject NavigationManager Nav
 @attribute [Authorize]
 <PageTitle>Account · TopFeed</PageTitle>
 
@@ -17,6 +18,7 @@
         <div class="tf-row tf-mt-s">
             <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrEmpty(_current) || string.IsNullOrEmpty(_new))" OnClick="Change">Change password</FluentButton>
         </div>
+        <p class="tf-help">A password change ends all sessions of this account, including this one: sign in again with the new password.</p>
         <p class="tf-help">Forgotten password: start TopFeed once with the setting LocalAdmin__Reset=true. It removes this account and opens the first-start setup again.</p>
     </SectionCard>
 }
@@ -57,7 +59,8 @@ else
                 return;
             }
             _current = _new = _confirm = null;
-            await ToastSuccess("Password changed.");
+            // The old session is no longer valid: go to the sign-in page.
+            Nav.NavigateTo("/login?changed=1", forceLoad: true);
         }
         finally
         {

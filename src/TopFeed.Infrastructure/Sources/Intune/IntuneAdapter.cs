@@ -63,8 +63,21 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
         }
         catch (SourceApiException ex) when (ex.Status == HttpStatusCode.BadRequest)
         {
-            warnings.Add($"Graph rejected optional properties ({string.Join(", ", IntuneMapper.SelectOptional)}); fetched without them.");
-            page = await graph.GetAsync(DevicesUri(IntuneMapper.SelectCore), ct).ConfigureAwait(false);
+            // Test each optional property on its own and keep the ones Graph accepts: one unsupported property must not
+            // also drop the others (managementState carries the retire and wipe signals).
+            var accepted = new List<string>();
+            foreach (var property in IntuneMapper.SelectOptional)
+            {
+                try
+                {
+                    await graph.GetAsync(new Uri(GraphClient.BaseUri, $"deviceManagement/managedDevices?$select=id,{property}&$top=1"), ct).ConfigureAwait(false);
+                    accepted.Add(property);
+                }
+                catch (SourceApiException probe) when (probe.Status == HttpStatusCode.BadRequest) { }
+            }
+            var rejected = IntuneMapper.SelectOptional.Except(accepted).ToList();
+            if (rejected.Count > 0) warnings.Add($"Graph does not support {string.Join(", ", rejected)}; fetched without {(rejected.Count == 1 ? "it" : "them")}.");
+            page = await graph.GetAsync(DevicesUri(IntuneMapper.SelectCore.Concat(accepted)), ct).ConfigureAwait(false);
         }
 
         var all = new List<JsonElement>();

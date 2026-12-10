@@ -164,10 +164,10 @@ public sealed class AgentIdentityTests
         Assert.True((await svc.ApproveAsync(id, "admin", createAsset: false)).Ok);
 
         // Same machine: accepted, also with different casing.
-        Assert.True(await svc.VerifyIdentityAsync(id, Payload(agentId, own) with { SerialNumber = own.Serial!.ToLowerInvariant() }));
+        Assert.Equal(AgentIdentityCheck.Ok, await svc.VerifyIdentityAsync(id, Payload(agentId, own) with { SerialNumber = own.Serial!.ToLowerInvariant() }));
 
         // The approved agent claims the serial number of another asset.
-        Assert.False(await svc.VerifyIdentityAsync(id, Payload(agentId, other)));
+        Assert.Equal(AgentIdentityCheck.Changed, await svc.VerifyIdentityAsync(id, Payload(agentId, other)));
         var e = await p.QueryAsync(db => db.AgentEnrollments.SingleAsync(x => x.Id == id));
         Assert.Equal("pending", e.Status);
         Assert.Contains(own.Serial!, e.Warning);
@@ -178,8 +178,8 @@ public sealed class AgentIdentityTests
 
         // An administrator can approve the new identity; from then on that one is pinned.
         Assert.True((await svc.ApproveAsync(id, "admin", createAsset: false)).Ok);
-        Assert.True(await svc.VerifyIdentityAsync(id, Payload(agentId, other)));
-        Assert.False(await svc.VerifyIdentityAsync(id, Payload(agentId, own)));
+        Assert.Equal(AgentIdentityCheck.Ok, await svc.VerifyIdentityAsync(id, Payload(agentId, other)));
+        Assert.Equal(AgentIdentityCheck.Changed, await svc.VerifyIdentityAsync(id, Payload(agentId, own)));
     }
 
     [Fact]
@@ -192,8 +192,46 @@ public sealed class AgentIdentityTests
         await svc.EnrollAsync(new EnrollRequest(agentId, NewSecret(), own.Hostname, null, null, null, null, null, "1.0.0"), approvedVia: "enrollment key test", remoteIp: null);
         var id = await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.AgentId == agentId.ToString()).Select(e => e.Id).SingleAsync());
 
-        Assert.True(await svc.VerifyIdentityAsync(id, Payload(agentId, own)));
-        Assert.False(await svc.VerifyIdentityAsync(id, Payload(agentId, other)));
+        Assert.Equal(AgentIdentityCheck.Ok, await svc.VerifyIdentityAsync(id, Payload(agentId, own)));
+        Assert.Equal(AgentIdentityCheck.Changed, await svc.VerifyIdentityAsync(id, Payload(agentId, other)));
+    }
+
+    [Fact]
+    public async Task Missing_or_placeholder_identity_is_not_a_change_but_is_not_processed()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        var own = TwoClients()[0];
+        var agentId = Guid.NewGuid();
+        await svc.EnrollAsync(Request(agentId, NewSecret(), own), approvedVia: "enrollment key test", remoteIp: null);
+        var id = await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.AgentId == agentId.ToString()).Select(e => e.Id).SingleAsync());
+
+        // A run without root: no serial number, no UUID. Not processed, but the approval stays.
+        Assert.Equal(AgentIdentityCheck.Incomplete, await svc.VerifyIdentityAsync(id, Payload(agentId, own) with { SerialNumber = null, SmbiosUuid = null }));
+        Assert.Equal(AgentIdentityCheck.Incomplete, await svc.VerifyIdentityAsync(id, Payload(agentId, own) with { SerialNumber = "To be filled by O.E.M.", SmbiosUuid = "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF" }));
+        Assert.Equal("approved", await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.Id == id).Select(e => e.Status).SingleAsync()));
+        // One confirmed value is enough.
+        Assert.Equal(AgentIdentityCheck.Ok, await svc.VerifyIdentityAsync(id, Payload(agentId, own) with { SerialNumber = null }));
+        Assert.Equal(AgentIdentityCheck.Ok, await svc.VerifyIdentityAsync(id, Payload(agentId, own)));
+    }
+
+    [Fact]
+    public async Task Machines_with_placeholder_serial_and_uuid_are_not_the_same_machine()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        EnrollRequest Whitebox(Guid agent, string host) =>
+            new(agent, NewSecret(), host, "To be filled by O.E.M.", "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", "System manufacturer", "System Product Name", "Windows 11 Pro", "1.0.0");
+        var first = Guid.NewGuid();
+        await svc.EnrollAsync(Whitebox(first, "WS-0001"), approvedVia: "enrollment key test", remoteIp: null);
+
+        // A second whitebox PC with the same placeholders: no "wiped device" warning, and approving it leaves the first alone.
+        var second = Guid.NewGuid();
+        await svc.EnrollAsync(Whitebox(second, "WS-0002"), approvedVia: null, remoteIp: null);
+        var request = await p.QueryAsync(db => db.AgentEnrollments.SingleAsync(e => e.AgentId == second.ToString()));
+        Assert.Null(request.Warning);
+        Assert.True((await svc.ApproveAsync(request.Id, "admin", createAsset: false)).Ok);
+        Assert.Equal("approved", await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.AgentId == first.ToString()).Select(e => e.Status).SingleAsync()));
     }
 
     [Fact]

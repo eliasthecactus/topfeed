@@ -56,7 +56,6 @@ ARG PG_MAJOR=17
 ENV PG_MAJOR=${PG_MAJOR} \
     PATH=/usr/lib/postgresql/${PG_MAJOR}/bin:$PATH \
     TOPFEED_DATA=/data \
-    DataProtection__KeyDirectory=/data/keys \
     ConnectionStrings__TopFeed="Host=/var/run/topfeed;Database=topfeed;Username=app"
 
 # PostgreSQL from the PostgreSQL project's apt repository. No default cluster: the entrypoint creates it in /data.

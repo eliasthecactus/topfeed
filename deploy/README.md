@@ -137,6 +137,7 @@ All application settings are environment variables in `.env` (passed to the cont
 | `Scheduler__IntervalMinutes` | `15` | | Tick of the scheduler; each integration additionally has its own interval |
 | `Scheduler__StartDelaySeconds` | `10` | | Delay of the first run after start |
 | `Ingest__PerAgentPerHour` | `10` | | Rate limit per agent (header `X-Agent-Id`, otherwise client IP) |
+| `Ingest__PerAddressPerHour` | `1000` | | Rate limit per client address on the ingest paths (catches a sender that varies `X-Agent-Id`) |
 | `Seed__Demo` | `false` | | Seeds fake integrations in dry run when the integration table is empty |
 | `Serilog__MinimumLevel__Default` | `Information` | | Log level; overrides via `Serilog__MinimumLevel__Override__<Namespace>` |
 | `ASPNETCORE_HTTP_PORTS` | `8080` | | Listener port inside the container, only used when built-in HTTPS is off |
@@ -158,7 +159,7 @@ The change applies without a restart. Uploaded certificates are not renewed auto
 
 **Reverse proxy (optional).** Only needed for automatic public certificates or an existing proxy.
 
-*Caddy (included):* set `TOPFEED_HTTPS_PORT=8443` (Caddy needs 443), `TOPFEED_DOMAIN`, `ACME_EMAIL`, `ForwardedHeaders__Enabled=true` and `ForwardedHeaders__KnownNetworks__0=<TOPFEED_SUBNET>`, open 80 and 443, run `docker compose --profile proxy up -d`. Caddy obtains and renews the certificate itself and forwards to the app's plain HTTP port. For a name without public DNS use `tls internal` or your own certificate in `caddy/Caddyfile`. WebSockets (Blazor Server) work without extra configuration.
+*Caddy (included):* set `TOPFEED_HTTPS_PORT=8443` (Caddy needs 443), `TOPFEED_HTTPS_BIND=127.0.0.1` (otherwise the app's own HTTPS port stays reachable from outside and bypasses Caddy and its access rules), `TOPFEED_PUBLIC_HTTPS_PORT=443` (the port users see), `TOPFEED_DOMAIN`, `ACME_EMAIL`, `ForwardedHeaders__Enabled=true` and `ForwardedHeaders__KnownNetworks__0=<TOPFEED_SUBNET>`, open 80 and 443, run `docker compose --profile proxy up -d`. Caddy obtains and renews the certificate itself and forwards to the app's plain HTTP port. For a name without public DNS use `tls internal` or your own certificate in `caddy/Caddyfile`. WebSockets (Blazor Server) work without extra configuration.
 
 *Own proxy (nginx, Traefik, F5, ...):* forward to `127.0.0.1:${TOPFEED_HTTP_PORT}`, pass `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, allow WebSocket upgrades on `/_blazor`, allow request bodies of 10 MB (`/api/v1/ingest/device`).
 

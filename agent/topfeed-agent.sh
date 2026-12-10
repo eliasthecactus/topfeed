@@ -24,9 +24,10 @@
 #   --no-software       Do not collect installed software
 #   --insecure          Accept a server certificate the device does not trust (self-signed). Alias -k.
 #                       The connection is still encrypted, but the server is not verified. Remembered by --install.
+#   --no-insecure       Verify the certificate again, also when the script or the installation has --insecure set.
 #   --help
 # Environment variables TOPFEED_SERVER, TOPFEED_ENROLLMENT_KEY, TOPFEED_INTERVAL_HOURS, TOPFEED_DRY_RUN=1,
-# TOPFEED_NO_SOFTWARE=1 and TOPFEED_INSECURE=1
+# TOPFEED_NO_SOFTWARE=1 and TOPFEED_INSECURE=1 (or 0)
 # work as well (note: sudo drops the environment unless you use sudo -E).
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -64,7 +65,7 @@ if [ "$(id -u)" != "0" ] && [ -n "${HOME:-}" ]; then
 fi
 LAUNCHD_LABEL="ch.topfeed.agent"
 
-SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1; INSECURE=0
+SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1; INSECURE=""
 [ "${TOPFEED_NO_SOFTWARE:-0}" = 1 ] && WITH_SOFTWARE=0
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -693,6 +694,7 @@ while [ $# -gt 0 ]; do
         --interval=*) INTERVAL="${1#*=}"; shift ;;
         --no-software) WITH_SOFTWARE=0; shift ;;
         --insecure|-k) INSECURE=1; shift ;;
+        --no-insecure) INSECURE=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown option: $1 (see --help)" ;;
     esac
@@ -712,10 +714,12 @@ fi
 [ -z "$ENROLL_KEY" ] && ENROLL_KEY="${TOPFEED_ENROLLMENT_KEY:-${TOPFEED_API_KEY:-}}"
 [ -z "$ENROLL_KEY" ] && ENROLL_KEY="$INSTALLED_KEY"
 [ -z "$ENROLL_KEY" ] && ENROLL_KEY="$(placeholder "$CONFIGURED_ENROLLMENT_KEY")"
-[ "$INSECURE" = 1 ] || [ "${TOPFEED_INSECURE:-}" != 1 ] || INSECURE=1
-[ "$INSECURE" = 1 ] || [ "$(placeholder "$CONFIGURED_INSECURE")" != 1 ] || INSECURE=1
+# An explicit --insecure / --no-insecure wins, then the environment, then the value written into the script.
+[ -n "$INSECURE" ] || case "${TOPFEED_INSECURE:-}" in 1) INSECURE=1 ;; 0) INSECURE=0 ;; esac
+[ -n "$INSECURE" ] || [ "$(placeholder "$CONFIGURED_INSECURE")" != 1 ] || INSECURE=1
 # The installed setting only counts for scheduled runs; a new --install without --insecure switches it off again.
-[ "$INSECURE" = 1 ] || [ "$ACTION" = install ] || [ "$INSTALLED_INSECURE" != 1 ] || INSECURE=1
+[ -n "$INSECURE" ] || [ "$ACTION" = install ] || [ "$INSTALLED_INSECURE" != 1 ] || INSECURE=1
+[ -n "$INSECURE" ] || INSECURE=0
 CURL_TLS=""
 if [ "$INSECURE" = 1 ]; then
     CURL_TLS="-k"

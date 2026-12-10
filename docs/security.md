@@ -52,13 +52,15 @@ flowchart LR
 
 - The account does not exist after installation. It is created on the setup page, which only accepts a password during the first 5 minutes after the process starts (`LocalAdmin__SetupWindowMinutes`). After that a restart is needed. It can be created only once.
 - The password needs at least 12 characters. Only a salted hash is stored (ASP.NET Core Identity password hasher, PBKDF2).
-- After 5 failed sign-ins in a row, sign-in is locked for 5 minutes, whatever user name was tried. The counter lives in memory and starts again at a restart.
+- After 5 failed sign-ins in a row from one client address, sign-in from that address is locked for 5 minutes, whatever user name was tried. Other addresses are not affected, so a stranger cannot lock the administrator out. The counter lives in memory and starts again at a restart.
 - Sign-in and setup are also limited to 20 attempts per client address in 5 minutes.
-- The session cookie is `HttpOnly` and `SameSite=Lax` and lasts 12 hours, extended while in use. A password change does not end other open sessions.
+- The session cookie is `HttpOnly` and `SameSite=Lax` and lasts 12 hours, extended while in use. A local session ends when the password is changed (all sessions, including the one that changed it), when the account is reset with `LocalAdmin__Reset`, and when local sign-in is switched off. Open pages notice within a minute and go to the sign-in page; another instance of TopFeed notices within 30 seconds.
 - Creation, password changes, a lock and a reset are written to the audit log.
 - `LocalAdmin__Reset=true` removes the account at start. Whoever can change the container's configuration can therefore take over the administrator. That is the same level of access as reading the database and the key ring.
 - `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) creates the account at start without the browser setup, for unattended installations. It only applies while no administrator exists and never replaces a password that was changed later. The password is then readable by everyone who can read the container's configuration, so prefer the file form with a container secret, change the password after the first sign-in and remove the setting.
 - `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only.
+- Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once.
+- With Entra ID configured, the pages are not forced to the setup form while no local administrator exists: Entra ID users can sign in even if nobody chose a local password in time.
 
 !!! danger "The first minutes after a fresh start"
     Until the administrator exists, anyone who can reach the port during the setup time can choose the password and becomes the administrator. Start a fresh installation on a trusted network and complete the setup at once. If nobody does, the time limit closes the door until the next restart, so a forgotten installation cannot be claimed later. Note that every restart of an installation that still has no administrator opens the setup again.
@@ -91,7 +93,7 @@ flowchart LR
 | Reuse an approved agent's secret for another machine | The serial number or UUID differs, the payload is held and the agent returns to pending. |
 | Register a new agent that claims the serial of an existing machine | The request carries a warning. If an admin approves it, the old agent is revoked. The decision is in the audit log. |
 | Send huge or deeply nested payloads | Rejected: 10 MB body limit, JSON depth 16, limits on list sizes. |
-| Flood the ingest endpoint | Rate limit per agent ID. Note that the limit is keyed on the `X-Agent-Id` header before authentication, so it does not stop a sender that varies the header. Put a rate limit on the reverse proxy as well. |
+| Flood the ingest endpoint | Rate limit per agent ID (10 per hour) and per client address (1'000 per hour, `Ingest:PerAddressPerHour`). The per-agent limit is keyed on the `X-Agent-Id` header before authentication, so a sender that varies the header is only stopped by the per-address limit. Devices behind one NAT address share that limit; raise it if needed. |
 
 Inventory data is **claims made by a device**. TopFeed treats it accordingly: matching needs hard identifiers, hostname alone never creates a full link, and everything can be reviewed in dry run.
 
@@ -139,7 +141,7 @@ A container does not see the certificate store of its host. If an internal syste
 | --- | --- |
 | Used for | TOPdesk, vCenter, Microsoft Graph and the Entra ID token requests for it, CrowdStrike, Splashtop, LDAPS to Active Directory, SMTP |
 | Not used for | The PostgreSQL connection and the certificate named in `DataProtection__CertificateThumbprint`. These use the system store (`SSL_CERT_DIR`). |
-| How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. |
+| How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. That second check also requires the certificate to be meant for servers (extended key usage "server authentication", or none at all): a client or user certificate from the same PKI is refused. |
 | Still checked | The host name. An uploaded authority never makes a certificate for another name acceptable. There is no "trust everything" switch. |
 | Not checked | Revocation, for chains that end in an uploaded root. Internal revocation lists are often not reachable from a container. |
 | Accepted files | PEM, DER or `.p7b`, several certificates per file, at most 50 in total. Files with a private key and expired certificates are rejected. |

@@ -25,6 +25,8 @@ public sealed class Pipeline : IAsyncDisposable
     public ServiceProvider Services { get; }
     public FakeTopdeskClient Topdesk { get; } = new(TopFeed.Infrastructure.Fake.FakeFleet.Default);
     public RecordingEmailSender Email { get; } = new();
+    /// <summary>Set to make the orchestrator use another TOPdesk client (e.g. one that fails).</summary>
+    public ITopdeskClient? TopdeskOverride { get; set; }
 
     private Pipeline(string adminCs, string dbName, string cs)
     {
@@ -34,7 +36,7 @@ public sealed class Pipeline : IAsyncDisposable
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
         services.AddTopFeedInfrastructure(cs);
-        services.AddSingleton<ITopdeskClientFactory>(new FixedTopdeskFactory(Topdesk));
+        services.AddSingleton<ITopdeskClientFactory>(new FixedTopdeskFactory(this));
         services.AddSingleton<IEmailSender>(Email);
         Services = services.BuildServiceProvider();
     }
@@ -108,9 +110,9 @@ public sealed class Pipeline : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
-    private sealed class FixedTopdeskFactory(FakeTopdeskClient client) : ITopdeskClientFactory
+    private sealed class FixedTopdeskFactory(Pipeline pipeline) : ITopdeskClientFactory
     {
-        public ITopdeskClient Create(IntegrationConfig config) => client;
+        public ITopdeskClient Create(IntegrationConfig config) => pipeline.TopdeskOverride ?? pipeline.Topdesk;
     }
 }
 

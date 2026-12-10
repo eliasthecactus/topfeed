@@ -79,7 +79,23 @@ else
             o.LoginPath = "/login";
             o.ReturnUrlParameter = "returnUrl";
         }
+        // Local sessions end when the password changes, the account is reset, or local sign-in is switched off.
+        var previous = o.Events.OnValidatePrincipal;
+        o.Events.OnValidatePrincipal = async ctx =>
+        {
+            await previous(ctx);
+            if (ctx.Principal is not null) await AccountEndpoints.ValidateLocalSessionAsync(ctx);
+        };
     });
+    // Open Blazor circuits are checked again every minute with the same rule.
+    builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, LocalSessionRevalidator>();
+    if (entraConfigured)
+    {
+        // Entra ID metadata and keys over the same TLS check as all other outbound connections (uploaded CAs, e.g. a
+        // TLS-inspecting proxy). Configure runs before the handler builds its backchannel client.
+        builder.Services.AddOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
+            .Configure<TopFeed.Infrastructure.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false));
+    }
 }
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.Admin, p => p.RequireRole(Roles.Admin))
@@ -90,6 +106,14 @@ builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // The agent header is not authenticated at this point, so a sender that changes it gets a new window each time.
+    // A generous limit per client address on the same path catches that (devices behind one NAT share it).
+    var ingestPerAddress = builder.Configuration.GetValue("Ingest:PerAddressPerHour", 1000);
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+        ctx.Request.Path.StartsWithSegments("/api/v1/ingest")
+            ? RateLimitPartition.GetFixedWindowLimiter("ingest:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = ingestPerAddress, Window = TimeSpan.FromHours(1) })
+            : RateLimitPartition.GetNoLimiter("other"));
     o.AddPolicy(Endpoints.IngestRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:PerAgentPerHour", 10), Window = TimeSpan.FromHours(1) }));
@@ -174,7 +198,9 @@ app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/health"), b => b.UseHt
 app.UseSerilogRequestLogging();
 app.UseRequestDecompression();
 app.UseRateLimiter();
-if (firstStartSetup) app.UseFirstStartSetup();
+// With Entra ID configured the pages are not forced to the setup form: Entra admins can sign in even when nobody
+// set up the local administrator in time.
+if (firstStartSetup && !entraConfigured) app.UseFirstStartSetup();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
