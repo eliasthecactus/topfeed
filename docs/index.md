@@ -18,8 +18,8 @@ flowchart LR
         AD["Active Directory"]
         IN["Intune"]
         CS["CrowdStrike Falcon"]
-        SP["Splashtop"]
         VC["vCenter"]
+        MORE["& more"]
     end
 
     subgraph TopFeed
@@ -41,7 +41,7 @@ flowchart LR
     AD --> PULL
     IN --> PULL
     CS --> PULL
-    SP --> PULL
+    MORE --> PULL
     VC --> PULL
     ING --> REC
     PULL --> REC

@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
 
-TopFeed is a middleware between your device sources and TOPdesk asset management. It collects inventory from a push agent, Active Directory, Intune, CrowdStrike Falcon, Splashtop and VMware vCenter, works out which records belong to the same device, merges their values field by field, and keeps the TOPdesk assets up to date. Whatever it cannot decide safely, it hands to a human instead of guessing.
+TopFeed is a middleware between your device sources and TOPdesk asset management. It collects inventory from a push agent, Active Directory, Intune, CrowdStrike Falcon, VMware vCenter and [more connectors](#connectors), works out which records belong to the same device, merges their values field by field, and keeps the TOPdesk assets up to date. Whatever it cannot decide safely, it hands to a human instead of guessing.
 
 ![TopFeed dashboard with demo data](docs/assets/dashboard.png)
 
@@ -31,8 +31,8 @@ flowchart LR
         B[Active Directory]
         C[Intune]
         D[CrowdStrike Falcon]
-        E[Splashtop]
-        F[vCenter]
+        E[vCenter]
+        F[& more]
     end
     Sources --> M[Match records to devices]
     M --> G[Merge fields and software]
@@ -43,6 +43,20 @@ flowchart LR
 ```
 
 One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matches, merges, writes back, updates software and evaluates alerts. It runs every 15 minutes by default.
+
+## Connectors
+
+| Connector | Direction | What it adds |
+|---|---|---|
+| Push agent (Windows, Linux, macOS) | Push | Hardware, operating system, installed software, security state |
+| Microsoft Intune | Pull | Managed devices, primary user, compliance, installed apps |
+| CrowdStrike Falcon | Pull | Sensor inventory, hardware identifiers, installed applications |
+| VMware vCenter | Pull | Virtual machines and hosts, and which VM runs on which host |
+| Active Directory | Pull | Computer accounts, hostname, last logon, disabled state |
+| Splashtop | Pull | Online state and last-online time of remote support clients |
+| TOPdesk | Target | Hardware assets, software assets, optional incidents for alerts |
+
+More connectors will follow. Details for each one are in [Sources](https://eliasthecactus.github.io/topfeed/sources/).
 
 ## The push agent
 
