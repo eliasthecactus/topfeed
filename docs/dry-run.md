@@ -74,7 +74,7 @@ A sensible order:
 
 1. Run with global dry run on until matching is clean: no unexpected candidates, conflicts or unknown devices.
 2. Read the planned field updates. Sort out wrong mappings and wrong source priorities.
-3. Mark all kinds except "Update asset fields in TOPdesk" as "Keep in dry run when live".
+3. Mark all kinds except "Update asset fields in TOPdesk" as "Keep in dry run when live". Do this while the global dry run is still on: the switches can be set beforehand and apply from the first live run, so nothing goes live in between. The confirmation in the next step lists what stays in dry run.
 4. Switch the global dry run off. The UI asks for confirmation ("Go live").
 5. Watch the next runs on the Dry run and Sync runs pages, then release further kinds one by one.
 

@@ -34,10 +34,10 @@ else
             {
                 var kind = k;
                 <div class="tf-switch-row">
-                    <FluentSwitch Value="@(_global || _kinds.Contains(kind))" ValueChanged="v => SetKind(kind, v)" Disabled="@(!IsAdmin || Busy || _global)" Label="@Display.WriteKind(kind)" />
+                    <FluentSwitch Value="@_kinds.Contains(kind)" ValueChanged="v => SetKind(kind, v)" Disabled="@(!IsAdmin || Busy)" Label="@Display.WriteKind(kind)" />
                 </div>
             }
-            @if (_global) { <p class="tf-help tf-mt-s">All kinds are in dry run while dry run is on.</p> }
+            @if (_global) { <p class="tf-help tf-mt-s">Dry run is on, so nothing is written whatever is set here. Choose now what stays planned-only, then switch dry run off: the choice applies from the first live run.</p> }
         </SectionCard>
         <SectionCard Title="Integrations in dry run" Description="An integration in dry run only plans changes caused by its own data.">
             <Actions><FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Transparent">Change</FluentAnchorButton></Actions>
@@ -245,7 +245,10 @@ else
     private async Task SetGlobal(bool on)
     {
         if (!on && !await ConfirmAsync("Go live",
-                "Switch dry run off? From the next sync TopFeed writes to TOPdesk and sends notifications, except for the kinds and integrations still kept in dry run. The change is recorded in the audit log.",
+                "Switch dry run off? From the next sync TopFeed writes to TOPdesk and sends notifications, except for the integrations still in dry run. "
+                + (_kinds.Count == 0 ? "No kind of change is kept in dry run: all of them go live. "
+                    : $"Kept in dry run: {string.Join(", ", _kinds.Order().Select(k => Display.WriteKind(k)))}. Everything else goes live. ")
+                + "The change is recorded in the audit log.",
                 "Go live", destructive: true))
         {
             StateHasChanged();
