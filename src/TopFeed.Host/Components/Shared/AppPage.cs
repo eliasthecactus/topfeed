@@ -76,10 +76,10 @@ public abstract class AppPage : ComponentBase
 
     protected Task Report(bool ok, string message) => ok ? ToastSuccess(message) : ToastError(message);
 
-    protected Task ToastSuccess(string message) => Toasts.ShowSuccessToastAsync(message, lifetime: 5000);
-    protected Task ToastError(string message) => Toasts.ShowErrorToastAsync(message, lifetime: 10000);
-    protected Task ToastWarning(string message) => Toasts.ShowWarningToastAsync(message, lifetime: 8000);
-    protected Task ToastInfo(string message) => Toasts.ShowInfoToastAsync(message, lifetime: 4000);
+    protected Task ToastSuccess(string message) => Toasts.ShowSuccessToastAsync(message, lifetime: 5);
+    protected Task ToastError(string message) => Toasts.ShowErrorToastAsync(message, lifetime: 10);
+    protected Task ToastWarning(string message) => Toasts.ShowWarningToastAsync(message, lifetime: 8);
+    protected Task ToastInfo(string message) => Toasts.ShowInfoToastAsync(message, lifetime: 4);
 
     /// <summary>Shows a confirmation dialog. <paramref name="message"/> is plain text (HTML-encoded here).</summary>
     protected async Task<bool> ConfirmAsync(string title, string message, string confirm = "Confirm", bool destructive = false)

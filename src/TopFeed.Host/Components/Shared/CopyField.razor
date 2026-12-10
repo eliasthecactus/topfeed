@@ -20,11 +20,11 @@
         try
         {
             await JS.InvokeVoidAsync("topFeed.copy", Value);
-            await Toasts.ShowInfoToastAsync("Copied to the clipboard.", lifetime: 3000);
+            await Toasts.ShowInfoToastAsync("Copied to the clipboard.", lifetime: 3);
         }
         catch (JSException)
         {
-            await Toasts.ShowWarningToastAsync("Copy failed. Select the text and copy it manually.", lifetime: 6000);
+            await Toasts.ShowWarningToastAsync("Copy failed. Select the text and copy it manually.", lifetime: 6);
         }
     }
 }
