@@ -1,0 +1,35 @@
+# TopFeed all-in-one: the app and PostgreSQL in a single container, one volume.
+#   docker compose -f docker-compose.full.yml up -d
+# Then open https://<host>/ within 5 minutes and choose the administrator password.
+#
+# Good for small installations and for trying TopFeed. For anything you would run a database server for anyway,
+# use docker-compose.yml (separate PostgreSQL, scheduled backups).
+
+name: topfeed
+
+services:
+  topfeed:
+    # Pin a version for production, e.g. ghcr.io/eliasthecactus/topfeed-full:1.2.3
+    image: ${TOPFEED_IMAGE:-ghcr.io/eliasthecactus/topfeed-full:latest}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Zurich}
+      # The port browsers and agents use for HTTPS (target of the redirect from plain HTTP).
+      Tls__PublicPort: "${TOPFEED_HTTPS_PORT:-443}"
+      # Names for the self-signed certificate, comma-separated.
+      Tls__Hostnames: ${TOPFEED_HOSTNAMES:-}
+      # Address written into the agent install commands.
+      Agent__PublicUrl: ${TOPFEED_PUBLIC_URL:-}
+    volumes:
+      # Database, key ring and backups. Back it up as a whole, or run: docker compose exec topfeed topfeed-backup
+      - data:/data
+    ports:
+      - "${TOPFEED_HTTPS_PORT:-443}:8443"
+      - "127.0.0.1:${TOPFEED_HTTP_PORT:-8080}:8080"
+    # PostgreSQL needs more shared memory than Docker's default of 64 MB once the inventory grows.
+    shm_size: 256mb
+    # Give PostgreSQL time to finish its shutdown checkpoint.
+    stop_grace_period: 60s
+
+volumes:
+  data:

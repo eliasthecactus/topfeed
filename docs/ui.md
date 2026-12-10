@@ -2,16 +2,22 @@
 
 The admin UI is a Blazor Server application. You reach it at the server address, for example `https://topfeed.example.com`.
 
+## Signing in
+
+- **First start.** While no administrator exists, every address leads to the setup form at `/setup`. Choose the user name and the password there within 5 minutes after the start. See [Deployment](deployment.md#first-start-the-administrator).
+- **Sign-in** is at `/login` with the user name and password of the local administrator. If Entra ID is configured, the page also offers "Sign in with Microsoft".
+- After 5 failed attempts in a row, sign-in is locked for 5 minutes.
+
 ## Roles
 
 | Role | Can do |
 | --- | --- |
-| Viewer (`TopFeed.Viewer`) | See every page. All inputs are read-only and a notice says so. |
-| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, start runs. |
+| Viewer (`TopFeed.Viewer`) | See every page. All inputs are read-only and a notice says so. Only available to Entra ID users. |
+| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, start runs. The local administrator is always an admin. |
 
 ## Layout
 
-The header shows a **Dry run** pill while the global dry run is on, a light and dark theme toggle and the signed-in user. Settings pages have a save bar at the bottom: nothing is stored until you choose **Save**, and **Discard** drops your edits.
+The header shows a **Dry run** pill while the global dry run is on, a light and dark theme toggle and the signed-in user. Select the user name to open the **Account** page. Settings pages have a save bar at the bottom: nothing is stored until you choose **Save**, and **Discard** drops your edits.
 
 Navigation:
 
@@ -21,7 +27,7 @@ Navigation:
 | Inventory | Devices, Unknown devices |
 | Matching | Candidates & conflicts, Software catalog |
 | Operations | Agent approvals, Alerts, Dry run, Sync runs |
-| Settings | Integrations, TOPdesk mapping, Rules, Notifications, Agent deployment, API keys, Audit log |
+| Settings | Integrations, TOPdesk mapping, Rules, Notifications, Agent deployment, API keys, Certificates, Audit log |
 
 ## Dashboard
 
@@ -154,6 +160,33 @@ Path `/agent`. Step by step: choose whether devices need approval or use an enro
 ## API keys
 
 Path `/api-keys`. Create and revoke keys. A key has a name and a purpose: enrollment of push agents, or monitoring. The key is shown once after creation. The list shows only how the key starts, when it was created and when it was last used.
+
+## Certificates
+
+Path `/certificates`. Changes here apply at once, without a restart. Viewers see the certificate and the list of authorities, admins also the actions.
+
+**Server certificate.** The certificate the server presents for HTTPS: type (self-signed or uploaded), issued to and by, the names it is valid for, validity with days left, SHA-256 fingerprint, chain, and who installed it when. A notice warns while the certificate is self-signed, when an uploaded certificate has less than 30 days left, and when it has expired. If built-in HTTPS is switched off, the page says so instead.
+
+**Request a certificate.** Enter the host name, optional further names or IP addresses, organisation details and the key size (RSA 2048, 3072 or 4096 bit). TopFeed creates the private key and a signing request (CSR) that you copy or download and hand to your certificate authority. The request stays on the page until you upload the issued certificate or discard the request. Discarding also deletes its key.
+
+**Upload a certificate.** One of:
+
+- a `.pfx` or `.p12` file and its password
+- the certificate as PEM, `.cer`, `.crt` or `.p7b` (with the intermediate certificates if you have them) plus its private key as a PEM file, with the password if the key is encrypted
+- the certificate that was issued for the signing request above, without a key
+
+A confirmation is asked before the current certificate is replaced. Uploaded certificates are not renewed automatically.
+
+**Self-signed certificate.** Go back to a certificate TopFeed creates and renews itself, optionally for further names.
+
+**Trusted certificate authorities.** Add the root certificate of your company PKI (and intermediate certificates, if a server does not send them) so that TopFeed accepts internal systems when it connects to them. The list shows name, kind (root or intermediate), expiry, fingerprint and who added it. See [Security](security.md#trusted-certificate-authorities).
+
+## Account
+
+Path `/account`, reached through the user name in the header.
+
+- **Change password** for the local administrator: current password, new password twice, at least 12 characters. Users signed in through Entra ID change their password there.
+- **Sign out.**
 
 ## Audit log
 

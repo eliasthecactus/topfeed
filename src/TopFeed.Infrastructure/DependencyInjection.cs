@@ -1,5 +1,6 @@
 using TopFeed.Infrastructure.Notifications;
 using TopFeed.Infrastructure.Persistence;
+using TopFeed.Infrastructure.Security;
 using TopFeed.Infrastructure.Sources;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
@@ -17,11 +18,11 @@ public static class DependencyInjection
             .UseSnakeCaseNamingConvention());
 
         services.AddSingleton<SecretProtector>();
+        services.AddSingleton<TrustedCaStore>();
         services.AddSingleton<SettingsStore>();
         services.AddSingleton<IntegrationStore>();
         services.AddSingleton<NotificationRenderer>();
         services.AddSingleton<TopdeskIncidentNotifier>();
-        services.AddSingleton<IEmailSender, SmtpEmailSender>();
         services.AddSingleton<INotificationDispatcher, NotificationDispatcher>();
         services.AddSingleton<SyncOrchestrator>();
         services.AddSingleton<MatchResolutionService>();

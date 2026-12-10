@@ -1,0 +1,207 @@
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using TopFeed.Infrastructure.Persistence;
+using TopFeed.Infrastructure.Sync;
+
+namespace TopFeed.Host.Security;
+
+public sealed record LocalAdminState
+{
+    public string Username { get; init; } = "";
+    public string PasswordHash { get; init; } = "";
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset PasswordChangedAt { get; init; }
+}
+
+public enum SignInResult { Success, Failed, LockedOut }
+
+/// <summary>
+/// The built-in administrator account. It does not exist after installation: whoever opens the setup page within
+/// the setup window after the process started chooses the password. When the window has passed without that, the
+/// process must be restarted to get a new window.
+/// </summary>
+public sealed class LocalAdminService
+{
+    public const string SettingKey = "local_admin";
+    public const int MinPasswordLength = 12;
+    public const int MaxPasswordLength = 256;
+    private const int MaxFailures = 5;
+    private static readonly TimeSpan LockoutTime = TimeSpan.FromMinutes(5);
+
+    private readonly IDbContextFactory<TopFeedDbContext> _dbFactory;
+    private readonly ILogger<LocalAdminService> _log;
+    private readonly TimeProvider _time;
+    private readonly PasswordHasher<string> _hasher = new();
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<string, (int Count, DateTimeOffset Until)> _failures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string _dummyHash;
+    private volatile bool _exists;
+    private DateTimeOffset _existsCheckedAt = DateTimeOffset.MinValue;
+
+    public LocalAdminService(IDbContextFactory<TopFeedDbContext> dbFactory, IConfiguration config, ILogger<LocalAdminService> log, TimeProvider? time = null)
+    {
+        _dbFactory = dbFactory;
+        _log = log;
+        _time = time ?? TimeProvider.System;
+        Enabled = config.GetValue("LocalAdmin:Enabled", true);
+        SetupWindow = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("LocalAdmin:SetupWindowMinutes", 5), 1, 60));
+        StartedAt = _time.GetUtcNow();
+        _dummyHash = _hasher.HashPassword("", Guid.NewGuid().ToString());
+    }
+
+    /// <summary>False when sign-in is left to Entra ID only (<c>LocalAdmin:Enabled=false</c>).</summary>
+    public bool Enabled { get; }
+    public TimeSpan SetupWindow { get; }
+    public DateTimeOffset StartedAt { get; private set; }
+    public DateTimeOffset SetupDeadline => StartedAt + SetupWindow;
+    public bool SetupWindowOpen => _time.GetUtcNow() < SetupDeadline;
+
+    /// <summary>The window starts when the server accepts requests, not while migrations run.</summary>
+    public void StartSetupWindow() => StartedAt = _time.GetUtcNow();
+
+    /// <summary>True once the administrator exists. While it does not, the database is asked again every few seconds.</summary>
+    public async ValueTask<bool> ExistsAsync(CancellationToken ct = default)
+    {
+        if (_exists) return true;
+        var now = _time.GetUtcNow();
+        if (now - _existsCheckedAt < TimeSpan.FromSeconds(3)) return false;
+        _existsCheckedAt = now;
+        return _exists = await ReadAsync(ct) is not null;
+    }
+
+    public async Task<string?> UsernameAsync(CancellationToken ct = default) => (await ReadAsync(ct))?.Username;
+
+    /// <summary>Removes the account so the next start opens a new setup window (<c>LocalAdmin:Reset=true</c>).</summary>
+    public async Task ResetAsync(CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
+        if (entity is null) return;
+        db.Settings.Remove(entity);
+        db.ConfigAudit.Add(new ConfigAuditEntity { At = _time.GetUtcNow(), User = "system", Area = "local_admin", Key = "account", OldValue = null, NewValue = "removed at start (LocalAdmin:Reset)" });
+        await db.SaveChangesAsync(ct);
+        _exists = false;
+        _log.LogWarning("The local administrator was removed because LocalAdmin:Reset is set. Remove the setting after the new password is chosen.");
+    }
+
+    /// <summary>Creates the administrator. Only possible once and only while the setup window is open.</summary>
+    /// <returns>Null on success, otherwise the message for the user.</returns>
+    public async Task<string?> CreateAsync(string username, string password, string confirm, string? remoteAddress, CancellationToken ct = default)
+    {
+        username = username.Trim();
+        if (ValidateUsername(username) is { } nameError) return nameError;
+        if (ValidatePassword(password, confirm, username) is { } passwordError) return passwordError;
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (!SetupWindowOpen) return "The setup time has passed. Restart TopFeed to get a new one.";
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            if (await db.Settings.AnyAsync(s => s.Key == SettingKey, ct))
+            {
+                _exists = true;
+                return "The administrator already exists. Sign in instead.";
+            }
+            var now = _time.GetUtcNow();
+            var state = new LocalAdminState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, PasswordChangedAt = now };
+            db.Settings.Add(new SettingEntity { Key = SettingKey, ValueJson = Json.Write(state), UpdatedAt = now, UpdatedBy = username });
+            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = username, Area = "local_admin", Key = "account", OldValue = null, NewValue = $"created during first-start setup from {remoteAddress ?? "unknown address"}" });
+            await db.SaveChangesAsync(ct);
+            _exists = true;
+            _log.LogWarning("Local administrator {Username} created from {RemoteAddress}", username, remoteAddress);
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<(SignInResult Result, string? Username)> VerifyAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
+    {
+        username = username.Trim();
+        var now = _time.GetUtcNow();
+        // One counter for the single account, whatever name is tried: the lock cannot be bypassed by varying the name.
+        const string key = "admin";
+        if (_failures.TryGetValue(key, out var f) && f.Count >= MaxFailures)
+        {
+            if (f.Until > now) return (SignInResult.LockedOut, null);
+            _failures.TryRemove(key, out _);
+        }
+
+        var state = await ReadAsync(ct);
+        var nameMatches = state is not null && string.Equals(state.Username, username, StringComparison.OrdinalIgnoreCase);
+        // Always hash, so an unknown name takes as long as a wrong password.
+        var verified = password.Length <= MaxPasswordLength
+            ? _hasher.VerifyHashedPassword(username, nameMatches ? state!.PasswordHash : _dummyHash, password)
+            : PasswordVerificationResult.Failed;
+        if (nameMatches && verified != PasswordVerificationResult.Failed)
+        {
+            _failures.TryRemove(key, out _);
+            _log.LogInformation("Local administrator signed in from {RemoteAddress}", remoteAddress);
+            return (SignInResult.Success, state!.Username);
+        }
+
+        var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => (old.Count + 1, now + LockoutTime));
+        _log.LogWarning("Failed sign-in for the local administrator from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
+        if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts (last from {remoteAddress ?? "unknown address"})", ct);
+        return (entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed, null);
+    }
+
+    /// <returns>Null on success, otherwise the message for the user.</returns>
+    public async Task<string?> ChangePasswordAsync(string username, string current, string password, string confirm, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
+            var state = Json.TryRead<LocalAdminState>(entity?.ValueJson);
+            if (entity is null || state is null || !string.Equals(state.Username, username, StringComparison.OrdinalIgnoreCase))
+                return "Only the local administrator can change this password.";
+            if (current.Length > MaxPasswordLength || _hasher.VerifyHashedPassword(state.Username, state.PasswordHash, current) == PasswordVerificationResult.Failed)
+                return "The current password is not correct.";
+            if (ValidatePassword(password, confirm, state.Username) is { } error) return error;
+            if (password == current) return "The new password must differ from the current one.";
+            var now = _time.GetUtcNow();
+            entity.ValueJson = Json.Write(state with { PasswordHash = _hasher.HashPassword(state.Username, password), PasswordChangedAt = now });
+            entity.UpdatedAt = now;
+            entity.UpdatedBy = state.Username;
+            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = state.Username, Area = "local_admin", Key = "account", OldValue = null, NewValue = "password changed" });
+            await db.SaveChangesAsync(ct);
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public static string? ValidateUsername(string username) =>
+        username.Length is < 3 or > 64 ? "The user name needs 3 to 64 characters."
+        : !username.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '@') ? "The user name can contain letters, digits and . - _ @"
+        : null;
+
+    public static string? ValidatePassword(string password, string confirm, string username) =>
+        password.Length < MinPasswordLength ? $"The password needs at least {MinPasswordLength} characters."
+        : password.Length > MaxPasswordLength ? $"The password can have at most {MaxPasswordLength} characters."
+        : password != confirm ? "The two passwords are not the same."
+        : string.Equals(password, username, StringComparison.OrdinalIgnoreCase) ? "The password must not be the user name."
+        : password.Distinct().Count() < 5 ? "The password is too simple."
+        : null;
+
+    private async Task<LocalAdminState?> ReadAsync(CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var json = await db.Settings.AsNoTracking().Where(s => s.Key == SettingKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
+        return json is null ? null : Json.TryRead<LocalAdminState>(json);
+    }
+
+    private async Task AuditAsync(string user, string text, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        db.ConfigAudit.Add(new ConfigAuditEntity { At = _time.GetUtcNow(), User = user, Area = "local_admin", Key = "account", OldValue = null, NewValue = text });
+        await db.SaveChangesAsync(ct);
+    }
+}

@@ -20,6 +20,8 @@
   </ItemGroup>
 
   <PropertyGroup>
+    <!-- Ship _framework/blazor.web.js with the published app (.NET 10 serves it as a static web asset). -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
   </PropertyGroup>
 
   <ItemGroup>

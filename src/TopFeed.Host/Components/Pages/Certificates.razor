@@ -1,0 +1,266 @@
+@page "/certificates"
+@inherits AppPage
+@using TopFeed.Infrastructure.Security
+@inject ServerCertificateService Server
+@inject TrustedCaStore Cas
+@inject IJSRuntime JS
+<PageTitle>Certificates · TopFeed</PageTitle>
+
+<PageHeader Title="Certificates" Description="The HTTPS certificate TopFeed presents to browsers and agents, and the certificate authorities it trusts when it connects to other systems." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<SectionCard Title="Server certificate" Description="Used for HTTPS on this server. A change applies to new connections at once, without a restart.">
+    @if (!Server.Enabled)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Info">
+            Built-in HTTPS is off in this environment (setting Tls:Enabled), so TopFeed presents no certificate itself.
+        </FluentMessageBar>
+    }
+    else if (_info is null)
+    {
+        <LoadingSkeleton />
+    }
+    else
+    {
+        @if (_info.NotAfter < DateTimeOffset.UtcNow)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" Title="Expired" Class="tf-block">This certificate expired on @Fmt.Date(_info.NotAfter). Browsers and agents refuse it. Upload a new one or switch to a self-signed certificate.</FluentMessageBar>
+        }
+        else if (!_info.IsSelfSigned && _info.DaysLeft < 30)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Expires soon" Class="tf-block">This certificate expires in @_info.DaysLeft day(s). Uploaded certificates are not renewed automatically.</FluentMessageBar>
+        }
+        else if (_info.IsSelfSigned)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Self-signed" Class="tf-block">
+                Browsers show a warning and push agents refuse the connection until this certificate is trusted on the devices. Replace it with a certificate from your certificate authority: create a signing request below or upload an existing certificate.
+            </FluentMessageBar>
+        }
+        <dl class="tf-kv">
+            <dt>Type</dt>
+            <dd><StatusBadge Text="@(_info.IsSelfSigned ? "Self-signed" : "Uploaded")" Color="@(_info.IsSelfSigned ? BadgeColor.Warning : BadgeColor.Success)" /></dd>
+            <dt>Issued to</dt><dd>@_info.Subject</dd>
+            <dt>Issued by</dt><dd>@_info.Issuer</dd>
+            <dt>Valid for the names</dt><dd>@string.Join(", ", _info.Names)</dd>
+            <dt>Valid</dt>
+            <dd>@Fmt.Date(_info.NotBefore) to @Fmt.Date(_info.NotAfter) (@(_info.DaysLeft < 0 ? "expired" : $"{_info.DaysLeft} days left"))@(_info.IsSelfSigned ? ", renewed automatically 30 days before" : "")</dd>
+            <dt>SHA-256 fingerprint</dt><dd><code class="tf-fingerprint">@_info.Sha256</code></dd>
+            <dt>Chain</dt><dd>@(_info.ChainLength == 0 ? "No intermediate certificates" : $"{_info.ChainLength} intermediate certificate(s) sent along")</dd>
+            <dt>Installed</dt><dd>@Fmt.Time(_info.InstalledAt) by @(_info.InstalledBy ?? "unknown")</dd>
+        </dl>
+    }
+</SectionCard>
+
+@if (Server.Enabled && IsAdmin)
+{
+    <SectionCard Title="Request a certificate" Description="TopFeed creates the private key and a signing request (CSR). Your certificate authority signs the request; then you upload the issued certificate below. The private key never leaves TopFeed.">
+        @if (_csr is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" Title="A signing request is waiting" Class="tf-block">
+                Created @Fmt.Time(_csr.CreatedAt) by @_csr.CreatedBy for @string.Join(", ", _csr.Names). Have it signed, then upload the certificate under "Upload a certificate" without a key file.
+            </FluentMessageBar>
+            <pre class="tf-pem">@_csr.Pem</pre>
+            <div class="tf-row">
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" OnClick="CopyCsr">Copy</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="DownloadCsr">Download .csr</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="DiscardCsr">Discard request</FluentButton>
+            </div>
+        }
+        else
+        {
+            <div class="tf-form-grid">
+                <FluentTextInput Label="Host name (common name)" @bind-Value="_cn" Immediate="true" Placeholder="topfeed.example.ch" />
+                <FluentTextInput Label="More names or IP addresses" @bind-Value="_sans" Placeholder="topfeed, 10.0.0.5" />
+                <FluentTextInput Label="Organisation" @bind-Value="_org" />
+                <FluentTextInput Label="Department" @bind-Value="_ou" />
+                <FluentTextInput Label="City" @bind-Value="_city" />
+                <FluentTextInput Label="Canton or state" @bind-Value="_state" />
+                <FluentTextInput Label="Country code" @bind-Value="_country" Placeholder="CH" MaxLength="2" />
+                <FluentSelect TOption="Opt" TValue="string" Label="Key" Items="_keySizes" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_keySize" />
+            </div>
+            <p class="tf-help">Separate several names with commas. The host name is always included.</p>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.DocumentAdd())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_cn))" OnClick="CreateCsr">Create signing request</FluentButton>
+        }
+    </SectionCard>
+
+    <SectionCard Title="Upload a certificate" Description="Either a .pfx/.p12 file with its password, or the certificate (PEM, .cer, .crt, .p7b; with the intermediate certificates if you have them) plus its private key as PEM. For a certificate issued for the signing request above, no key is needed.">
+        <div class="tf-form-grid">
+            <div>
+                <label class="tf-file-label" for="tf-cert-file">Certificate file</label>
+                <InputFile id="tf-cert-file" OnChange="e => _certFile = e.File" accept=".pfx,.p12,.pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
+            </div>
+            <div>
+                <label class="tf-file-label" for="tf-key-file">Private key file (optional)</label>
+                <InputFile id="tf-key-file" OnChange="e => _keyFile = e.File" accept=".key,.pem,.txt" class="tf-file" />
+            </div>
+            <FluentTextInput Label="Password (if the file or key has one)" TextInputType="TextInputType.Password" @bind-Value="_password" AutoComplete="new-password" />
+        </div>
+        <div class="tf-row tf-mt-s">
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.ArrowUpload())" Disabled="@(Busy || _certFile is null)" OnClick="Install">Install certificate</FluentButton>
+        </div>
+    </SectionCard>
+
+    <SectionCard Title="Self-signed certificate" Description="Go back to a certificate TopFeed creates and renews by itself, or create a new one for other names.">
+        <div class="tf-row">
+            <FluentTextInput Label="Names or IP addresses (optional)" @bind-Value="_selfNames" Placeholder="topfeed.example.ch, 10.0.0.5" Width="420px" />
+            <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="Busy" OnClick="SelfSign">Create self-signed certificate</FluentButton>
+        </div>
+        <p class="tf-help">The server name, "localhost" and the address from "Agent deployment" are always included.</p>
+    </SectionCard>
+}
+
+<SectionCard Title="Trusted certificate authorities" Description="TopFeed trusts the public authorities built into its system. Add your own authority here when TOPdesk, vCenter, a domain controller, the mail server or a TLS-inspecting proxy uses a certificate from a company PKI. This is the way to do it in a container, which does not see the certificate store of its host.">
+    @if (IsAdmin)
+    {
+        <div class="tf-row">
+            <FluentTextInput Label="Name (optional)" @bind-Value="_caName" Placeholder="e.g. Company Root CA" Width="280px" />
+            <div>
+                <label class="tf-file-label" for="tf-ca-file">CA certificate (PEM, .cer, .crt, .p7b)</label>
+                <InputFile id="tf-ca-file" OnChange="e => _caFile = e.File" accept=".pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
+            </div>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || _caFile is null)" OnClick="AddCa">Add</FluentButton>
+        </div>
+        <p class="tf-help">Upload the root certificate. Add intermediate certificates too if a server does not send them. A file can contain several certificates. Host names are still checked: this never switches validation off.</p>
+    }
+    @if (_cas.Count > 0 && _cas.All(c => !c.IsRoot))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" Class="tf-block">Only intermediate certificates are stored. Add the root certificate that issued them, otherwise they have no effect.</FluentMessageBar>
+    }
+</SectionCard>
+
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid TGridItem="TrustedCa" Items="_cas.AsQueryable()" DisplayMode="DataGridDisplayMode.Table">
+            <ChildContent>
+                <TemplateColumn Title="Name" SortBy="_byName"><strong>@context.Name</strong><div class="tf-muted">@context.Subject</div></TemplateColumn>
+                <TemplateColumn Title="Kind" Width="130px" SortBy="_byKind">
+                    <StatusBadge Text="@(context.IsRoot ? "Root" : "Intermediate")" Color="@(context.IsRoot ? BadgeColor.Informative : BadgeColor.Subtle)" />
+                </TemplateColumn>
+                <TemplateColumn Title="Valid until" Width="150px" SortBy="_byExpiry">
+                    @if (context.NotAfter < DateTimeOffset.UtcNow) { <StatusBadge Text="@($"Expired {Fmt.Date(context.NotAfter)}")" Color="BadgeColor.Danger" /> } else { @Fmt.Date(context.NotAfter) }
+                </TemplateColumn>
+                <TemplateColumn Title="SHA-1 fingerprint" Width="200px"><code class="tf-fingerprint">@context.Thumbprint</code></TemplateColumn>
+                <TemplateColumn Title="Added" Width="170px" SortBy="_byAdded"><span title="@Fmt.Time(context.AddedAt)">@Fmt.Date(context.AddedAt)</span> by @context.AddedBy</TemplateColumn>
+                <TemplateColumn Title="" Width="110px">
+                    @if (IsAdmin)
+                    {
+                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="() => RemoveCa(context)">Remove</FluentButton>
+                    }
+                </TemplateColumn>
+            </ChildContent>
+            <EmptyContent>
+                <EmptyState Title="No own certificate authorities" Text="Only the public authorities of the system are trusted." />
+            </EmptyContent>
+        </FluentDataGrid>
+    </div>
+</div>
+
+@code {
+    private const long MaxUpload = 512 * 1024;
+    private static readonly GridSort<TrustedCa> _byName = GridSort<TrustedCa>.ByAscending(c => c.Name);
+    private static readonly GridSort<TrustedCa> _byKind = GridSort<TrustedCa>.ByDescending(c => c.IsRoot);
+    private static readonly GridSort<TrustedCa> _byExpiry = GridSort<TrustedCa>.ByAscending(c => c.NotAfter);
+    private static readonly GridSort<TrustedCa> _byAdded = GridSort<TrustedCa>.ByDescending(c => c.AddedAt);
+    private static readonly List<Opt> _keySizes = [new("2048", "RSA 2048 bit"), new("3072", "RSA 3072 bit"), new("4096", "RSA 4096 bit")];
+
+    private ServerCertificateInfo? _info;
+    private PendingCsr? _csr;
+    private List<TrustedCa> _cas = [];
+    private IBrowserFile? _certFile, _keyFile, _caFile;
+    private string? _password, _cn, _sans, _org, _ou, _city, _state, _country, _selfNames, _caName;
+    private string? _keySize = "2048";
+
+    protected override async Task LoadAsync()
+    {
+        _cas = [.. await Cas.ListAsync()];
+        if (!Server.Enabled) return;
+        _info = Server.Info;
+        _csr = IsAdmin ? await Server.PendingCsrAsync() : null;
+    }
+
+    private static List<string> Names(string? text) =>
+        [.. (text ?? "").Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    private static async Task<byte[]> ReadAsync(IBrowserFile file)
+    {
+        if (file.Size > MaxUpload) throw new InvalidOperationException($"\"{file.Name}\" is too large (at most 512 KB).");
+        await using var stream = file.OpenReadStream(MaxUpload);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer);
+        return buffer.ToArray();
+    }
+
+    private Task CreateCsr() => AdminAsync(async () =>
+    {
+        await Server.CreateCsrAsync(new CsrRequest(_cn ?? "", Names(_sans), _org, _ou, _city, _state, _country, int.Parse(_keySize ?? "2048")), UserName);
+        await LoadAsync();
+    }, "Signing request created. Copy or download it and have it signed.");
+
+    private async Task CopyCsr()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("topFeed.copy", _csr!.Pem);
+            await ToastInfo("Copied to the clipboard.");
+        }
+        catch (JSException)
+        {
+            await ToastWarning("Copy failed. Select the text and copy it manually.");
+        }
+    }
+
+    private async Task DownloadCsr() =>
+        await JS.InvokeVoidAsync("topFeed.download", $"{_csr!.Names.FirstOrDefault()?.Replace("*", "wildcard") ?? "topfeed"}.csr", _csr.Pem, "application/pkcs10");
+
+    private async Task DiscardCsr()
+    {
+        if (!await ConfirmAsync("Discard signing request", "Discard the request and its private key? A certificate issued for it can then no longer be installed.", "Discard", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Server.DiscardCsrAsync(UserName);
+            await LoadAsync();
+        }, "Signing request discarded.");
+    }
+
+    private async Task Install()
+    {
+        if (!await ConfirmAsync("Install certificate", "Replace the current server certificate? New connections use the new one at once. If it is wrong, browsers and agents can no longer connect until you fix it.", "Install")) return;
+        await AdminAsync(async () =>
+        {
+            var cert = await ReadAsync(_certFile!);
+            var key = _keyFile is null ? null : await ReadAsync(_keyFile);
+            await Server.InstallAsync(cert, key, _password, UserName);
+            _password = null;
+            await LoadAsync();
+        }, "Certificate installed. Reload the page to see it in the browser.");
+    }
+
+    private async Task SelfSign()
+    {
+        if (!await ConfirmAsync("Create self-signed certificate", "Replace the current server certificate with a new self-signed one? Devices that trusted the old one must trust the new one.", "Create", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Server.UseSelfSignedAsync(Names(_selfNames), UserName);
+            await LoadAsync();
+        }, "Self-signed certificate created.");
+    }
+
+    private Task AddCa() => AdminAsync(async () =>
+    {
+        var added = await Cas.AddAsync(_caName, await ReadAsync(_caFile!), UserName);
+        _caName = null;
+        await LoadAsync();
+        if (added.Count == 0) await ToastInfo("These certificates are already stored.");
+        else await ToastSuccess($"{added.Count} certificate(s) added. They are used for new connections.");
+    });
+
+    private async Task RemoveCa(TrustedCa ca)
+    {
+        if (!await ConfirmAsync("Remove certificate authority", $"Remove \"{ca.Name}\"? Connections to systems that use a certificate from it will fail.", "Remove", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Cas.RemoveAsync(ca.Id, UserName);
+            await LoadAsync();
+        }, "Removed.");
+    }
+}

@@ -15,9 +15,12 @@ This page says plainly what has been verified and what has not. Read it before y
 | TOPdesk client | Unit tests against assumed request and response shapes (`tests/TopFeed.Topdesk.Tests`) and the in-memory demo TOPdesk | A real TOPdesk instance |
 | Unix agent script | macOS with bash, Ubuntu and Rocky containers, systemd timer | macOS LaunchDaemon installation as root |
 | Windows agent script | PowerShell 7 on macOS and PSScriptAnalyzer (syntax and logic only) | Data collection and the scheduled task on real Windows |
-| Sign-in | Development mode with the local admin | Entra ID sign-in and app roles |
-| Admin UI | All pages were opened in Chrome (desktop and phone width, light and dark) with an automated layout check; the agent approval flow and table sorting were clicked through | Entra ID sign-in, the Viewer role, other browsers |
-| Docker Compose stack | Described in `deploy/README.md` | Long-running production operation |
+| Sign-in | Local administrator: first-start setup, the closed setup after the time limit and its reopening after a restart, sign-in, wrong password, lockout, password change and sign-out, in integration tests and clicked through in headless Chrome against a container | Entra ID sign-in and app roles. The sign-in code for Entra ID was changed when the local administrator was added and has not been run since. |
+| Built-in HTTPS and certificates | Self-signed certificate at start and its renewal (integration test); signing request signed by a test authority made with OpenSSL, `.pfx` upload, PEM certificate with RSA and with EC key, rejected uploads, switch back to self-signed, each checked with `openssl s_client` against a running container | A real certificate authority, real browsers trusting the result, agents connecting over it |
+| Trusted certificate authorities | Integration test with a local TLS server: refused before the upload, accepted after it, a wrong host name still refused, refused again after removal | Any real system. LDAPS, SMTP and the Entra ID token requests use the same check but were not exercised. |
+| Admin UI | All pages were opened in Chrome (desktop and phone width, light and dark) with an automated layout check; the agent approval flow and table sorting were clicked through; the Certificates page was clicked through in a container | Entra ID sign-in, the Viewer role, other browsers |
+| Container images | Both images were built and started with Docker on macOS (arm64): health check, setup page, restart with kept data, clean stop, `topfeed-backup` in the all-in-one image, the standard image against a separate PostgreSQL container | The `linux/amd64` build, the compose files end to end, restore from a backup, long-running production operation |
+| Release workflow | Read through only | It has not run on GitHub yet. No image has been published. |
 
 ## TOPdesk API assumptions
 
@@ -61,7 +64,20 @@ These points come from reading the code. They are not bugs in the documentation.
 | Digest | Only a daily digest exists. |
 | E-mails in dry run | Nothing is sent, but the baseline report and immediate notifications are planned again in every run, because the "sent" marker is only set after a real send. Expect repeated planned e-mails in the dry run list. |
 | Ingest rate limit | The limit is counted per value of the `X-Agent-Id` header before the credential is checked. It limits honest agents. It is not a defence against a sender that changes the header. |
-| Manual run by API | `POST /api/v1/admin/run` needs an admin session. Outside Development that means a browser sign-in with Entra ID. There is no API key for it. |
+| Manual run by API | `POST /api/v1/admin/run` needs an admin session. Outside Development that means a browser sign-in. There is no API key for it. |
+| Self-signed certificate and agents | The agent scripts validate the server certificate and have no option to skip that or to pin a certificate. Agents cannot report to a server that still uses the self-signed certificate. |
+| First-start setup | Whoever reaches the port during the setup time of a fresh installation can create the administrator. See [Security](security.md#the-local-administrator). |
+| Uploaded certificate expiry | An uploaded certificate is not renewed. The Certificates page and the log warn, but no alert or e-mail is sent. |
+| Sign-in lock | The counter for failed sign-ins is kept in memory and is reset by a restart. |
+| Scheduled runs on an empty installation | While no TOPdesk integration is enabled, scheduled runs are skipped without an error. A manual run still reports the missing integration. |
+| Trusted authorities and the database | Uploaded certificate authorities are not used for the PostgreSQL connection or for the key ring certificate. |
+
+## Fixed problems worth knowing
+
+| Problem | State |
+| --- | --- |
+| Admin UI did not work in a container | The published image did not contain `_framework/blazor.web.js`, so pages loaded without any interactivity. Local development runs were not affected, which is why it went unnoticed. Fixed in the project file; the release workflow now checks that the file is in the image. Images built from the repository before this fix have the problem. |
+| Error page | Unhandled errors were redirected to `/error`, which did not exist. It now returns a plain error answer. |
 
 ## Planned, not built
 

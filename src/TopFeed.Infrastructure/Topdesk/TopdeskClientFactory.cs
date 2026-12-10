@@ -1,6 +1,7 @@
 using System.Net;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Notifications;
+using TopFeed.Infrastructure.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
@@ -48,6 +49,7 @@ public static class TopdeskServiceCollectionExtensions
     public static IServiceCollection AddTopFeedTopdesk(this IServiceCollection services)
     {
         services.AddHttpClient(TopdeskClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(5))
+            .ConfigurePrimaryHttpMessageHandler(sp => sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler())
             .AddStandardResilienceHandler(o =>
             {
                 o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(30);
@@ -63,7 +65,10 @@ public static class TopdeskServiceCollectionExtensions
         services.AddSingleton<TopdeskThrottleRegistry>();
         services.AddSingleton<ITopdeskClientFactory, TopdeskClientFactory>();
         services.AddSingleton<NotificationRenderer>();
-        services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        services.AddSingleton<IEmailSender>(sp => new SmtpEmailSender(sp.GetService<ILogger<SmtpEmailSender>>(), null)
+        {
+            CertificateValidation = sp.GetService<TrustedCaStore>() is { } cas ? cas.Validate : null,
+        });
         services.AddSingleton<TopdeskIncidentNotifier>();
         return services;
     }

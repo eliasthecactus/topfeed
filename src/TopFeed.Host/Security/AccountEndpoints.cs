@@ -1,0 +1,214 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+
+namespace TopFeed.Host.Security;
+
+/// <summary>
+/// Sign-in, sign-out and first-start setup as plain HTML forms (they must work before any Blazor circuit exists and
+/// need a normal HTTP response to set the cookie).
+/// </summary>
+public static class AccountEndpoints
+{
+    public const string RateLimit = "account";
+    public const string LocalAuthenticationType = "TopFeed.Local";
+
+    /// <summary>Paths that stay reachable while no administrator exists.</summary>
+    private static readonly string[] OpenDuringSetup = ["/setup", "/health", "/api/v1/ingest", "/api/v1/agent", "/agent/", "/favicon.svg"];
+
+    /// <summary>Sends every page to the setup form until the administrator exists.</summary>
+    public static IApplicationBuilder UseFirstStartSetup(this IApplicationBuilder app) => app.Use(async (ctx, next) =>
+    {
+        var admin = ctx.RequestServices.GetRequiredService<LocalAdminService>();
+        if (!admin.Enabled || await admin.ExistsAsync(ctx.RequestAborted) || OpenDuringSetup.Any(p => ctx.Request.Path.StartsWithSegments(p.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
+        {
+            await next();
+            return;
+        }
+        if (HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method)) ctx.Response.Redirect("/setup");
+        else ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+    });
+
+    public static void MapAccountEndpoints(this WebApplication app, bool entraConfigured)
+    {
+        app.MapGet("/setup", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
+        {
+            if (!admin.Enabled) return Results.NotFound();
+            if (await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/login");
+            return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), null, "admin"), admin.SetupWindowOpen ? 200 : 410);
+        }).AllowAnonymous();
+
+        app.MapPost("/setup", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
+        {
+            if (!admin.Enabled) return Results.NotFound();
+            if (await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/login");
+            if (!await antiforgery.IsRequestValidAsync(ctx))
+                return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", "admin"), 400);
+            var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            var username = form["username"].ToString();
+            var error = await admin.CreateAsync(username, form["password"].ToString(), form["confirm"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            if (error is not null) return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), error, username), 400);
+            await SignInAsync(ctx, username.Trim());
+            return Results.Redirect("/");
+        }).AllowAnonymous().RequireRateLimiting(RateLimit);
+
+        app.MapGet("/login", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery, string? returnUrl) =>
+        {
+            if (!admin.Enabled) return entraConfigured ? Results.Redirect("/MicrosoftIdentity/Account/SignIn") : Results.NotFound();
+            if (!await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/setup");
+            if (ctx.User.Identity?.IsAuthenticated == true) return Results.Redirect(SafeReturnUrl(returnUrl));
+            return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), null, "", returnUrl, entraConfigured));
+        }).AllowAnonymous();
+
+        app.MapPost("/login", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
+        {
+            if (!admin.Enabled) return Results.NotFound();
+            var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            var username = form["username"].ToString();
+            var returnUrl = form["returnUrl"].ToString();
+            if (!await antiforgery.IsRequestValidAsync(ctx))
+                return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", username, returnUrl, entraConfigured), 400);
+            var (result, name) = await admin.VerifyAsync(username, form["password"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            if (result != SignInResult.Success)
+            {
+                var message = result == SignInResult.LockedOut ? "Too many failed attempts. Try again in a few minutes." : "User name or password is not correct.";
+                return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), message, username, returnUrl, entraConfigured), 401);
+            }
+            await SignInAsync(ctx, name!);
+            return Results.Redirect(SafeReturnUrl(returnUrl));
+        }).AllowAnonymous().RequireRateLimiting(RateLimit);
+
+        // No antiforgery token: the cookie is SameSite=Lax, and the worst case of a forged request is a sign-out.
+        app.MapPost("/logout", async (HttpContext ctx) =>
+        {
+            await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.Redirect("/login");
+        }).AllowAnonymous();
+    }
+
+    private static Task SignInAsync(HttpContext ctx, string username)
+    {
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, username),
+            new Claim(ClaimTypes.Role, Roles.Admin),
+            new Claim(ClaimTypes.AuthenticationMethod, LocalAuthenticationType),
+        ], CookieAuthenticationDefaults.AuthenticationScheme);
+        return ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+    }
+
+    /// <summary>Only local paths: no open redirect.</summary>
+    private static string SafeReturnUrl(string? url) =>
+        !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || (url[1] != '/' && url[1] != '\\')) && !url.Contains('\r') && !url.Contains('\n') ? url : "/";
+
+    private static IResult Html(string html, int status = 200) => Results.Content(html, "text/html; charset=utf-8", Encoding.UTF8, status);
+
+    private static string E(string? value) => WebUtility.HtmlEncode(value ?? "");
+
+    private static string SetupPage(LocalAdminService admin, AntiforgeryTokenSet tokens, string? error, string username)
+    {
+        if (!admin.SetupWindowOpen)
+        {
+            return Page("Setup time has passed", $"""
+                <h1>Setup time has passed</h1>
+                <p>The administrator password must be chosen within {admin.SetupWindow.TotalMinutes:0} minutes after TopFeed starts. This protects a fresh installation from being taken over later by someone else.</p>
+                <p><strong>Restart TopFeed</strong> (for example <code>docker restart topfeed</code>) and open this page again.</p>
+                """);
+        }
+        var seconds = Math.Max(0, (int)(admin.SetupDeadline - DateTimeOffset.UtcNow).TotalSeconds);
+        return Page("Set up TopFeed", $$"""
+            <h1>Set up TopFeed</h1>
+            <p>Choose the password of the local administrator. This is only possible now, right after the first start.</p>
+            <p class="timer" id="timer" data-seconds="{{seconds}}">Time left: <strong id="left"></strong></p>
+            {{Error(error)}}
+            <form method="post" action="/setup" autocomplete="off">
+                <input type="hidden" name="{{E(tokens.FormFieldName)}}" value="{{E(tokens.RequestToken)}}" />
+                <label for="username">User name</label>
+                <input id="username" name="username" value="{{E(username)}}" required minlength="3" maxlength="64" autocomplete="username" />
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" required minlength="{{LocalAdminService.MinPasswordLength}}" maxlength="{{LocalAdminService.MaxPasswordLength}}" autocomplete="new-password" autofocus />
+                <p class="hint">At least {{LocalAdminService.MinPasswordLength}} characters. A long passphrase is best.</p>
+                <label for="confirm">Repeat password</label>
+                <input id="confirm" name="confirm" type="password" required minlength="{{LocalAdminService.MinPasswordLength}}" maxlength="{{LocalAdminService.MaxPasswordLength}}" autocomplete="new-password" />
+                <button type="submit">Create administrator</button>
+            </form>
+            <script>
+                (function () {
+                    var el = document.getElementById("timer"), out = document.getElementById("left");
+                    var end = Date.now() + parseInt(el.dataset.seconds, 10) * 1000;
+                    function tick() {
+                        var s = Math.max(0, Math.round((end - Date.now()) / 1000));
+                        out.textContent = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+                        if (s <= 0) { location.reload(); return; }
+                        setTimeout(tick, 500);
+                    }
+                    tick();
+                })();
+            </script>
+            """);
+    }
+
+    private static string LoginPage(AntiforgeryTokenSet tokens, string? error, string username, string? returnUrl, bool entraConfigured) => Page("Sign in", $$"""
+        <h1>Sign in to TopFeed</h1>
+        {{Error(error)}}
+        <form method="post" action="/login">
+            <input type="hidden" name="{{E(tokens.FormFieldName)}}" value="{{E(tokens.RequestToken)}}" />
+            <input type="hidden" name="returnUrl" value="{{E(SafeReturnUrl(returnUrl))}}" />
+            <label for="username">User name</label>
+            <input id="username" name="username" value="{{E(username)}}" required maxlength="64" autocomplete="username" {{(username.Length == 0 ? "autofocus" : "")}} />
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" required maxlength="{{LocalAdminService.MaxPasswordLength}}" autocomplete="current-password" {{(username.Length == 0 ? "" : "autofocus")}} />
+            <button type="submit">Sign in</button>
+        </form>
+        {{(entraConfigured ? """<p class="alt"><a href="/MicrosoftIdentity/Account/SignIn">Sign in with Microsoft</a></p>""" : "")}}
+        """);
+
+    private static string Error(string? error) => error is null ? "" : $"""<p class="error" role="alert">{E(error)}</p>""";
+
+    private static string Page(string title, string body) => $$"""
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <meta name="robots" content="noindex" />
+            <title>{{E(title)}} · TopFeed</title>
+            <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+            <style>
+                :root { --bg: #f5f5f5; --card: #ffffff; --text: #242424; --muted: #616161; --border: #d1d1d1; --brand: #0f6cbd; --brand-hover: #115ea3; --error-bg: #fde7e9; --error-text: #8a1c24; --code: #f0f0f0; }
+                @media (prefers-color-scheme: dark) {
+                    :root { --bg: #141414; --card: #1f1f1f; --text: #ffffff; --muted: #adadad; --border: #424242; --brand: #479ef5; --brand-hover: #62abf5; --error-bg: #3f1b1f; --error-text: #f6b6bb; --code: #2b2b2b; }
+                    button { color: #0a0a0a !important; }
+                }
+                * { box-sizing: border-box; }
+                body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+                main { width: 100%; max-width: 400px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 28px; }
+                .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 20px; color: var(--muted); }
+                h1 { font-size: 22px; line-height: 1.25; margin: 0 0 12px; font-weight: 600; }
+                p { margin: 0 0 12px; color: var(--muted); }
+                p strong { color: var(--text); }
+                label { display: block; margin: 14px 0 4px; font-weight: 600; }
+                input:not([type=hidden]) { width: 100%; padding: 8px 10px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 4px; }
+                input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+                button { width: 100%; margin-top: 20px; padding: 9px 12px; font: inherit; font-weight: 600; color: #ffffff; background: var(--brand); border: 0; border-radius: 4px; cursor: pointer; }
+                button:hover { background: var(--brand-hover); }
+                .hint { font-size: 12px; margin: 4px 0 0; }
+                .timer { font-variant-numeric: tabular-nums; }
+                .error { background: var(--error-bg); color: var(--error-text); border-radius: 4px; padding: 8px 10px; }
+                .alt { margin: 16px 0 0; text-align: center; }
+                a { color: var(--brand); }
+                code { background: var(--code); padding: 1px 5px; border-radius: 3px; font-size: 13px; overflow-wrap: anywhere; }
+            </style>
+        </head>
+        <body>
+            <main>
+                <div class="brand"><img src="/favicon.svg" alt="" width="22" height="22" /><span>TopFeed</span></div>
+                {{body}}
+            </main>
+        </body>
+        </html>
+        """;
+}

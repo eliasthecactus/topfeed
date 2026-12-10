@@ -676,3 +676,36 @@ fluent-drawer-body:has(.tf-nav) { padding: 0; }
 fluent-drawer-body:has(.tf-nav) > div { height: 100%; display: flex; flex-direction: column; }
 fluent-drawer-body .tf-nav { flex: 1 1 auto; width: 100%; }
 fluent-drawer:has(.tf-nav) { --drawer-width: min(300px, 85vw); }
+
+/* ---------- Certificates and account ---------- */
+.tf-fingerprint { font-size: 12px; overflow-wrap: anywhere; word-break: break-all; }
+.tf-pem {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.35;
+    background: var(--colorNeutralBackground3);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusMedium, 4px);
+    padding: 10px 12px;
+    margin: 8px 0 12px;
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre;
+}
+.tf-file-label { display: block; font-size: 14px; margin-bottom: 4px; }
+.tf-file { display: block; max-width: 100%; font: inherit; font-size: 13px; color: inherit; }
+.tf-form-stack { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.tf-plain-button {
+    font: inherit;
+    padding: 5px 12px;
+    min-height: 32px;
+    border: 1px solid var(--colorNeutralStroke1);
+    border-radius: var(--borderRadiusMedium, 4px);
+    background: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    font-weight: 600;
+    cursor: pointer;
+}
+.tf-plain-button:hover { background: var(--colorNeutralBackground1Hover); }
+a.tf-user { color: inherit; }
+a.tf-user:hover { text-decoration: underline !important; }

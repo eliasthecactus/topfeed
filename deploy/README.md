@@ -1,13 +1,24 @@
 # Deploying TopFeed
 
-TopFeed runs as a single container (ASP.NET Core, .NET 10) next to a PostgreSQL 17 database. This directory holds a Docker Compose stack with:
+The full guide is on the documentation site: <https://eliasthecactus.github.io/topfeed/deployment/>. This file is the reference for the files in this directory.
+
+There are two images, both for `linux/amd64` and `linux/arm64`, both non-root (UID 1654), both serving HTTPS on 8443 and plain HTTP on 8080:
+
+| Image | Contains | Compose file |
+|---|---|---|
+| `ghcr.io/eliasthecactus/topfeed` | The application; bring your own PostgreSQL | `docker-compose.yml` |
+| `ghcr.io/eliasthecactus/topfeed-full` | The application and PostgreSQL 17 in one container, one volume `/data` | `docker-compose.full.yml` |
+
+They are published by `.github/workflows/release.yml` when a version tag is pushed (tags `1.2.3`, `1.2`, `1`, `latest`). Until a release exists, build them from the repository root: `docker build -t topfeed:local .` and `docker build -t topfeed-full:local --target full .`, then set `TOPFEED_IMAGE`.
+
+`docker-compose.yml` holds:
 
 | Service | Image | Purpose |
 |---|---|---|
 | `db` | `postgres:17` | Database, named volume `db-data`, not published to the host |
-| `topfeed` | built from `../Dockerfile` | Admin UI, ingest API, scheduler; listens on 8080 (HTTP), Data Protection keys in volume `dp-keys` |
+| `topfeed` | `ghcr.io/eliasthecactus/topfeed` | Admin UI, ingest API, scheduler; HTTPS on host port 443, plain HTTP on `127.0.0.1:8080`, Data Protection keys in volume `dp-keys` |
 | `backup` | `postgres:17` | Daily `pg_dump` plus a copy of the key ring, retention 14 days (`backup/backup.sh`) |
-| `caddy` (profile `proxy`) | `caddy:2` | Optional TLS reverse proxy with automatic certificates |
+| `caddy` (profile `proxy`) | `caddy:2` | Optional reverse proxy with automatic public certificates |
 
 The spec (sections 12 to 14) defines the security and rollout requirements this setup follows: single instance, non-root container, admin UI internal only, dry run until the pilot is complete.
 
@@ -15,37 +26,57 @@ The spec (sections 12 to 14) defines the security and rollout requirements this 
 
 - Linux host (VM) with Docker Engine 24+ and the Compose plugin v2.24+ (`docker compose version`).
 - 2 vCPU, 4 GB RAM, 20 GB disk for the database and 14 days of backups (5'000 devices).
-- A DNS name for the service, e.g. `topfeed.example.ch`, and a TLS certificate: either Caddy (automatic, ACME) or your existing reverse proxy.
+- A DNS name for the service, e.g. `topfeed.example.ch`, and a TLS certificate from a certificate authority the devices trust. The application starts with a self-signed certificate; you replace it in the admin UI (section 4).
 - Egress from the host to TOPdesk, `login.microsoftonline.com` and Graph, the Falcon region host, Splashtop, the domain controllers on 636 (LDAPS), vCenter and the SMTP relay (spec 12.4).
-- An Entra ID app registration for sign-in (section 5).
-- Network path from the managed devices to the ingest endpoint (VPN or published through the reverse proxy, spec 15.2 question 5).
+- Network path from the managed devices to the ingest endpoint (VPN or published, spec 15.2 question 5).
+- Optional: an Entra ID app registration as a second way to sign in (section 5).
 
 ## 2. First start
 
+Compose stack with separate PostgreSQL:
+
 ```sh
-git clone <repo> topfeed && cd topfeed/deploy
+git clone https://github.com/eliasthecactus/topfeed.git && cd topfeed/deploy
 cp .env.example .env
 chmod 600 .env
-# Edit .env: POSTGRES_PASSWORD (openssl rand -hex 32), AzureAd__*, Agent__PublicUrl, TOPFEED_DOMAIN ...
-docker compose build
+# Edit .env: POSTGRES_PASSWORD (openssl rand -hex 32) is the only mandatory value.
+# Recommended: TOPFEED_IMAGE with a fixed version, Tls__Hostnames, Agent__PublicUrl.
 docker compose up -d                    # app + db + backup
-docker compose --profile proxy up -d    # additionally Caddy with TLS on 80/443
 docker compose ps                       # topfeed and db must become "healthy"
 curl -fsS http://127.0.0.1:8080/health/ready
 ```
 
+All-in-one container:
+
+```sh
+docker compose -f docker-compose.full.yml up -d
+```
+
 What happens on start:
 
-1. `db` starts; the app waits until `pg_isready` succeeds.
+1. `db` starts; the app waits until `pg_isready` succeeds. In the all-in-one image the entrypoint (`full/entrypoint.sh`) creates the database cluster in `/data/postgres` on the first start and runs PostgreSQL on a unix socket inside the container.
 2. The app applies all pending EF Core migrations (`DatabaseInitializer`, `Database.MigrateAsync()`) before it accepts requests. There is no separate migration step. `/health/ready` answers 503 while migrations are pending or the database is unreachable.
-3. The scheduler starts its first run after `Scheduler__StartDelaySeconds`. Integrations are created and configured in the admin UI, all in dry run.
-4. In Production the app refuses to start without `AzureAd__ClientId` (log: `AzureAd:ClientId must be configured outside the Development environment`, exit code 134, Docker restarts it in a loop). This is intended: there is no anonymous admin outside Development.
+3. The app creates a self-signed HTTPS certificate if none is stored.
+4. **No administrator exists yet.** Open `https://<host>/` within 5 minutes (`LocalAdmin__SetupWindowMinutes`) and choose the user name and password (at least 12 characters). The log shows the deadline. After it, the setup page refuses and the container must be restarted (`docker compose restart topfeed`) to open it again. Anyone who reaches the port in that time can claim the administrator, so do this on a trusted network right after the start.
+5. The scheduler starts after `Scheduler__StartDelaySeconds`. While no TOPdesk integration is enabled, scheduled runs are skipped. Integrations are created and configured in the admin UI, all in dry run.
 
-Then sign in at `https://<domain>/` with an account that has the `TopFeed.Admin` role, create integrations, API keys (ingest and monitoring) and leave dry run on.
+Then install a real certificate (section 4), create integrations and API keys, and leave dry run on.
 
-### Trying it without Entra ID
+Forgotten administrator password: start once with `LocalAdmin__Reset=true`, choose a new password in the setup form, remove the setting again.
 
-For a local smoke test only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=true` in `.env` and leave `AzureAd__ClientId` empty. Everyone is then signed in as local admin and fake integrations are seeded. Never expose such an instance.
+### Demo data without sign-in
+
+For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=true` in `.env`. Everyone is then an admin without a password, fake integrations are seeded, and built-in HTTPS is off (use `http://127.0.0.1:8080`). Never expose such an instance.
+
+### The all-in-one image
+
+- Volume `/data`: `/data/postgres`, `/data/keys`, `/data/backups`. A bind-mounted directory must be owned by UID 1654.
+- PostgreSQL is not reachable from the network. There is no database password: only the container's own user can connect through the socket.
+- If the application or PostgreSQL ends, the container exits and the restart policy acts.
+- `shm_size: 256mb` and `stop_grace_period: 60s` are set in `docker-compose.full.yml`; with `docker run` use `--shm-size 256m --stop-timeout 60`.
+- Backup: `docker compose -f docker-compose.full.yml exec topfeed topfeed-backup` writes a dump and the key ring to `/data/backups` and removes files older than `BACKUP_RETENTION_DAYS` (14). It is not scheduled: call it from cron on the host and copy the files away.
+- Restore: `pg_restore --host=/var/run/topfeed --clean --if-exists --no-owner --dbname=topfeed <dump>` inside the container while the application is not writing, and the key ring archive into `/data/keys`. This procedure has not been tested.
+- A later image with a newer PostgreSQL major version refuses to start on the old data directory. Take a backup with the previous image and restore into a fresh volume.
 
 ## 3. Configuration reference
 
@@ -55,9 +86,11 @@ All application settings are environment variables in `.env` (passed to the cont
 
 | Variable | Default | Needed | Meaning |
 |---|---|---|---|
-| `TOPFEED_IMAGE` | `topfeed:local` | always | Image tag built by `docker compose build` (set a version tag for upgrades and rollback) |
-| `TOPFEED_BIND` | `127.0.0.1` | | Host interface for the app port; keep it on localhost when a proxy runs on the host |
-| `TOPFEED_HTTP_PORT` | `8080` | | Host port for the app (plain HTTP) |
+| `TOPFEED_IMAGE` | `ghcr.io/eliasthecactus/topfeed:latest` | | Image; set a fixed version for upgrades and rollback |
+| `TOPFEED_HTTPS_PORT` | `443` | | Host port for HTTPS; also passed to the app as `Tls__PublicPort`. Move it off 443 when the Caddy profile is used |
+| `TOPFEED_HTTPS_BIND` | `0.0.0.0` | | Host interface for the HTTPS port |
+| `TOPFEED_BIND` | `127.0.0.1` | | Host interface for the plain HTTP port; keep it on localhost |
+| `TOPFEED_HTTP_PORT` | `8080` | | Host port for plain HTTP (health checks, a proxy on the host) |
 | `TOPFEED_SUBNET` | `172.30.50.0/24` | | Subnet of the Compose network; must match `ForwardedHeaders__KnownNetworks__0` when Caddy is used |
 | `TZ` | `Europe/Zurich` | | Time zone of db and backup (backup schedule) |
 | `POSTGRES_DB` / `POSTGRES_USER` | `topfeed` | | Database and role, created on first start of an empty volume |
@@ -74,17 +107,24 @@ All application settings are environment variables in `.env` (passed to the cont
 | Key (env variable) | Default | When needed | Meaning |
 |---|---|---|---|
 | `ConnectionStrings__TopFeed` | set by Compose from `POSTGRES_*` | always | Npgsql connection string. Compose builds it; set it yourself only without Compose |
-| `ASPNETCORE_ENVIRONMENT` | `Production` | always | `Development` enables the local admin without sign-in (never in production) |
+| `ASPNETCORE_ENVIRONMENT` | `Production` | always | `Development` makes every visitor an admin without sign-in and switches built-in HTTPS off (never in production) |
+| `LocalAdmin__Enabled` | `true` | | Local administrator and first-start setup. `false` = Entra ID only (then `AzureAd__ClientId` is required) |
+| `LocalAdmin__SetupWindowMinutes` | `5` | | Minutes after start in which the administrator can be created (1 to 60) |
+| `LocalAdmin__Reset` | `false` | forgotten password | `true` removes the local administrator at start; remove the setting afterwards |
+| `Tls__Enabled` | `true` outside Development | | Built-in HTTPS. `false` = plain HTTP only, behind your own TLS proxy |
+| `Tls__HttpsPort` / `Tls__HttpPort` | `8443` / `8080` | | Listener ports inside the container |
+| `Tls__PublicPort` | set by Compose from `TOPFEED_HTTPS_PORT` | | HTTPS port clients use; target of the redirect from plain HTTP |
+| `Tls__Hostnames` | empty | recommended | Names for the self-signed certificate, comma-separated |
 | `AzureAd__Instance` | `https://login.microsoftonline.com/` | | Entra authority host |
-| `AzureAd__TenantId` | empty | production | Directory (tenant) ID |
-| `AzureAd__ClientId` | empty | production | Application (client) ID. If empty, the app only starts in Development |
+| `AzureAd__TenantId` | empty | with Entra ID | Directory (tenant) ID |
+| `AzureAd__ClientId` | empty | with Entra ID | Application (client) ID. Setting it adds Entra ID sign-in |
 | `AzureAd__CallbackPath` | `/signin-oidc` | | Redirect path, must match the redirect URI in Entra |
 | `AzureAd__SignedOutCallbackPath` | `/signout-callback-oidc` | | Post-logout redirect path |
-| `AzureAd__ClientCredentials__0__SourceType` | none | production | `ClientSecret`, or `StoreWithThumbprint` / `Path` for a certificate |
+| `AzureAd__ClientCredentials__0__SourceType` | none | with Entra ID | `ClientSecret`, or `StoreWithThumbprint` / `Path` for a certificate |
 | `AzureAd__ClientCredentials__0__ClientSecret` | none | with `ClientSecret` | Client secret used to redeem the authorization code |
 | `DataProtection__KeyDirectory` | `/keys` in the image | | Key ring directory (volume `dp-keys`) |
 | `DataProtection__CertificateThumbprint` | empty | recommended | Encrypts the key ring with this certificate (section 7) |
-| `ForwardedHeaders__Enabled` | `false` (code), `true` in `.env.example` | behind a proxy | Honour `X-Forwarded-For/-Proto/-Host` |
+| `ForwardedHeaders__Enabled` | `false` | behind a proxy | Honour `X-Forwarded-For/-Proto/-Host` |
 | `ForwardedHeaders__KnownNetworks__N` | none | behind a proxy | CIDR ranges of trusted proxies (e.g. the Compose subnet) |
 | `ForwardedHeaders__KnownProxies__N` | none | alternative | Single trusted proxy IPs |
 | `Agent__PublicUrl` | request URL | production | Base URL written into the agent scripts, e.g. `https://topfeed.example.ch` |
@@ -94,23 +134,36 @@ All application settings are environment variables in `.env` (passed to the cont
 | `Ingest__PerAgentPerHour` | `10` | | Rate limit per agent (header `X-Agent-Id`, otherwise client IP) |
 | `Seed__Demo` | `false` | | Seeds fake integrations in dry run when the integration table is empty |
 | `Serilog__MinimumLevel__Default` | `Information` | | Log level; overrides via `Serilog__MinimumLevel__Override__<Namespace>` |
-| `ASPNETCORE_HTTP_PORTS` | `8080` | | Listener port inside the container |
+| `ASPNETCORE_HTTP_PORTS` | `8080` | | Listener port inside the container, only used when built-in HTTPS is off |
 
-Everything else (integrations, credentials of the sources, TOPdesk mapping, dry run, alert channels, recipients) is configured in the admin UI and stored in the database; secrets there are encrypted with Data Protection.
+Everything else (integrations, credentials of the sources, TOPdesk mapping, dry run, alert channels, recipients, the HTTPS certificate, trusted certificate authorities, the administrator password) is configured in the admin UI and stored in the database; secrets there are encrypted with Data Protection.
 
-## 4. TLS and reverse proxy
+## 4. TLS, certificates and reverse proxy
 
-The container speaks plain HTTP on 8080. TLS terminates at a reverse proxy.
+The container serves HTTPS itself on 8443 (host port `TOPFEED_HTTPS_PORT`, default 443). Plain HTTP on 8080 redirects to HTTPS, except `/health/*`.
 
-**Caddy (included):** set `TOPFEED_DOMAIN` and `ACME_EMAIL`, open 80 and 443, run `docker compose --profile proxy up -d`. Caddy obtains and renews the certificate itself. For a name without public DNS use `tls internal` or your own certificate in `caddy/Caddyfile`. WebSockets (Blazor Server) work without extra configuration.
+**Certificate.** At the first start the app creates a self-signed certificate (RSA 2048, 397 days) and renews it 30 days before expiry. Browsers warn about it and **push agents refuse it**: the agent scripts cannot skip the check or pin a certificate. Replace it on the admin UI page **Certificates** before the agent rollout:
 
-**Own proxy (nginx, Traefik, F5, ...):** forward to `127.0.0.1:${TOPFEED_HTTP_PORT}`, pass `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, allow WebSocket upgrades on `/_blazor`, allow request bodies of 10 MB (`/api/v1/ingest/device`).
+- "Request a certificate" creates the key and a CSR; have it signed and upload the result, or
+- "Upload a certificate": `.pfx`/`.p12` with password, or PEM/DER/`.p7b` certificate plus PEM key.
 
-**Forwarded headers:** set `ForwardedHeaders__Enabled=true` and trust only the proxy (`KnownNetworks` or `KnownProxies`). Without this, the app sees `http` as scheme, so the OpenID Connect redirect URI becomes `http://.../signin-oidc` and Entra rejects the sign-in (AADSTS50011), and the rate limit uses the proxy IP for all agents. A proxy on the Docker host reaches the container from the bridge gateway, so trust `TOPFEED_SUBNET` in both cases.
+The change applies without a restart. Uploaded certificates are not renewed automatically. Certificate and key are stored in the database, encrypted with the key ring (section 7).
+
+**Company certificate authorities.** If TOPdesk, vCenter, the domain controllers, the SMTP relay or a TLS-inspecting proxy use certificates from an internal PKI, upload the root certificate on the same page under "Trusted certificate authorities". Host names are still checked. This does not apply to the database connection and to `DataProtection__CertificateThumbprint`; those use the system store (`SSL_CERT_DIR`, see the commented lines in `docker-compose.yml`).
+
+**Reverse proxy (optional).** Only needed for automatic public certificates or an existing proxy.
+
+*Caddy (included):* set `TOPFEED_HTTPS_PORT=8443` (Caddy needs 443), `TOPFEED_DOMAIN`, `ACME_EMAIL`, `ForwardedHeaders__Enabled=true` and `ForwardedHeaders__KnownNetworks__0=<TOPFEED_SUBNET>`, open 80 and 443, run `docker compose --profile proxy up -d`. Caddy obtains and renews the certificate itself and forwards to the app's plain HTTP port. For a name without public DNS use `tls internal` or your own certificate in `caddy/Caddyfile`. WebSockets (Blazor Server) work without extra configuration.
+
+*Own proxy (nginx, Traefik, F5, ...):* forward to `127.0.0.1:${TOPFEED_HTTP_PORT}`, pass `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, allow WebSocket upgrades on `/_blazor`, allow request bodies of 10 MB (`/api/v1/ingest/device`).
+
+*Forwarded headers:* set `ForwardedHeaders__Enabled=true` and trust only the proxy (`KnownNetworks` or `KnownProxies`). Without this, the app sees `http` as scheme and redirects to HTTPS, the OpenID Connect redirect URI becomes `http://.../signin-oidc` and Entra rejects the sign-in (AADSTS50011), and the rate limit uses the proxy IP for all agents. A proxy on the Docker host reaches the container from the bridge gateway, so trust `TOPFEED_SUBNET` in both cases.
 
 **Internal admin UI (spec 12.4):** if the ingest endpoint must be reachable from the internet, publish only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*` there and keep the rest internal. `caddy/Caddyfile` contains a commented example.
 
-## 5. Entra ID app registration
+## 5. Entra ID app registration (optional)
+
+Entra ID is a second way to sign in next to the local administrator; the sign-in page then shows "Sign in with Microsoft". With `LocalAdmin__Enabled=false` it is the only way. **This path has not been tested against a real tenant**, and the sign-in code changed when the local administrator was added. Test it with an admin and a viewer account before you rely on it.
 
 1. Entra admin center, **App registrations**, **New registration**. Name `TopFeed`, supported account types: *this organizational directory only*.
 2. Redirect URI: platform **Web**, `https://topfeed.example.ch/signin-oidc`. Under **Authentication** add the front-channel logout URL `https://topfeed.example.ch/signout-oidc`. Implicit grant (access and ID tokens) stays off: the app uses the authorization code flow.
@@ -151,9 +204,9 @@ No API permissions beyond the default `User.Read` (delegated) are needed for sig
 
 ## 7. Data Protection keys
 
-Integration secrets (TOPdesk password, Graph certificate, Falcon secret, ...) are encrypted in the database with ASP.NET Core Data Protection. The key ring lives in the volume `dp-keys` (`/keys` in the container).
+Integration secrets (TOPdesk password, Graph certificate, Falcon secret, ...) and the private key of the HTTPS certificate are encrypted in the database with ASP.NET Core Data Protection. The key ring lives in the volume `dp-keys` (`/keys` in the container; `/data/keys` in the all-in-one image).
 
-- **Losing the key ring means losing all stored secrets**: the database restores fine, but every integration secret must be entered again. The backup job therefore archives `/keys` next to each dump.
+- **Losing the key ring means losing all stored secrets**: the database restores fine, but every integration secret must be entered again and the HTTPS certificate must be installed again (the app starts with a new self-signed one). The backup job therefore archives `/keys` next to each dump.
 - Without a certificate the key XML files are stored unencrypted. Anyone with access to the volume or the backup directory can decrypt the secrets in the database. In production, protect the keys with a certificate:
   1. Issue a certificate for key encryption from your internal PKI (RSA 3072+, key usage *Key Encipherment*, private key exportable) and export it as PFX **without** password. **A self-signed certificate does not work**: `ProtectKeysWithCertificate(thumbprint)` only finds certificates whose chain validates (`validOnly: true`), and the app then refuses to start with `A certificate with the thumbprint '...' could not be found`.
   2. On Linux the `CurrentUser\My` store of .NET is a directory of `<THUMBPRINT>.pfx` files. Put the file at `deploy/certs/x509stores-my/<THUMBPRINT>.pfx` (upper-case SHA-1 thumbprint: `openssl x509 -in cert.pem -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :`). Directory mode 700, file mode 600, both owned by UID 1654 (`app` in the image).
@@ -211,24 +264,24 @@ docker compose start topfeed
 Migrations run automatically when the new version starts. EF Core migrations are forward-only in this setup, so **the rollback path is: previous image + database restore from the backup taken right before the upgrade**.
 
 ```sh
-cd topfeed && git fetch && git checkout <release tag>
 cd deploy
 docker compose run --rm backup once                      # 1. fresh backup (note the file name)
-docker tag topfeed:local topfeed:previous          # 2. keep the running image
-docker compose build topfeed                          # 3. new image
-docker compose up -d topfeed                          # 4. start; migrations are applied
-docker compose logs -f topfeed                        #    watch "Applying migration ..." and errors
+# 2. in .env: TOPFEED_IMAGE=ghcr.io/eliasthecactus/topfeed:<new version> (note the old one)
+docker compose pull topfeed                              # 3. new image
+docker compose up -d topfeed                             # 4. start; migrations are applied
+docker compose logs -f topfeed                           #    watch "Applying migration ..." and errors
 curl -fsS http://127.0.0.1:8080/health/ready             # 5. must be {"status":"Healthy"}
 ```
 
-Better: set `TOPFEED_IMAGE=topfeed:<version>` per release instead of re-using `local`.
+Always run a fixed version in `TOPFEED_IMAGE`, not `latest`, so the previous version is known.
 
 **Rollback:**
 
 ```sh
 docker compose stop topfeed
 docker compose run --rm --entrypoint bash backup /scripts/restore.sh topfeed-<pre-upgrade timestamp>.dump
-TOPFEED_IMAGE=topfeed:previous docker compose up -d topfeed   # or set it in .env
+# in .env: TOPFEED_IMAGE back to the previous version
+docker compose up -d topfeed
 ```
 
 Data that arrived between the upgrade and the rollback (agent payloads, runs) is lost; agents resend on their next schedule and pull sources are full snapshots (spec 12.5), so a later run catches up. An older image never starts against a newer schema without the restore: it would see unknown migrations and may fail.
@@ -251,13 +304,16 @@ Example for the monitoring system (create the key on the API keys page, scope `m
 curl -fsS -H "X-API-Key: tf_xxxxxxxx_..." https://topfeed.example.ch/api/v1/health
 ```
 
-Alert on: `/health/ready` not 200 for 5 minutes; `/api/v1/health` status not `Healthy` for 1 hour; `ingestBacklog` growing; no new file in `BACKUP_DIR` for 26 hours; TOPdesk application password and Entra client secret expiry. Logs go to stdout (Serilog), read them with `docker compose logs topfeed` or ship them with the Docker logging driver of your choice.
+Alert on: `/health/ready` not 200 for 5 minutes; `/api/v1/health` status not `Healthy` for 1 hour; `ingestBacklog` growing; no new file in `BACKUP_DIR` for 26 hours; TOPdesk application password, the HTTPS certificate if it was uploaded (it is not renewed automatically) and, if used, the Entra client secret expiry. Logs go to stdout (Serilog), read them with `docker compose logs topfeed` or ship them with the Docker logging driver of your choice.
 
 ## 11. Production checklist
 
 - [ ] `.env` filled, `chmod 600`, not in git; `POSTGRES_PASSWORD` random; `ASPNETCORE_ENVIRONMENT=Production`; `Seed__Demo=false`.
-- [ ] Entra app registration with both app roles, groups assigned, *Assignment required* on, Conditional Access; sign-in tested with an admin and a viewer account (viewer cannot change settings).
-- [ ] TLS in place; `ForwardedHeaders__Enabled=true` with only the proxy trusted; sign-in redirect uses `https`.
+- [ ] Local administrator created right after the first start, with a long password stored in the vault.
+- [ ] HTTPS certificate from a certificate authority the devices trust installed on the Certificates page; its expiry is in your calendar or monitoring.
+- [ ] Company certificate authority uploaded if internal systems need it; every integration's "Test connection" succeeds.
+- [ ] If Entra ID is used: app registration with both app roles, groups assigned, *Assignment required* on, Conditional Access; sign-in tested with an admin and a viewer account (viewer cannot change settings).
+- [ ] If a reverse proxy is used: `ForwardedHeaders__Enabled=true` with only the proxy trusted; sign-in redirect uses `https`.
 - [ ] Admin UI reachable only internally; only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*` published if agents come from outside.
 - [ ] `Agent__PublicUrl` set and `/agent/windows` shows that URL in the script.
 - [ ] Data Protection key ring protected by certificate; PFX stored in the vault.

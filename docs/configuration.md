@@ -17,9 +17,11 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TOPFEED_IMAGE` | `topfeed:local` | Image tag of the application |
-| `TOPFEED_BIND` | `127.0.0.1` | Host address the application port is bound to |
-| `TOPFEED_HTTP_PORT` | `8080` | Host port of the application |
+| `TOPFEED_IMAGE` | `ghcr.io/eliasthecactus/topfeed:latest` | Image of the application. Pin a version in production. |
+| `TOPFEED_HTTPS_PORT` | `443` | Host port for HTTPS. Also passed to the application as `Tls__PublicPort`. |
+| `TOPFEED_HTTPS_BIND` | `0.0.0.0` | Host address the HTTPS port is bound to |
+| `TOPFEED_BIND` | `127.0.0.1` | Host address the plain HTTP port is bound to |
+| `TOPFEED_HTTP_PORT` | `8080` | Host port for plain HTTP (health checks, a reverse proxy on the host) |
 | `TOPFEED_SUBNET` | `172.30.50.0/24` | Docker network of the stack |
 | `TZ` | `Europe/Zurich` | Time zone of the containers |
 | `POSTGRES_DB` | `topfeed` | Database name |
@@ -32,23 +34,34 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `ACME_EMAIL` | empty | Contact address for the certificate authority (bundled Caddy) |
 | `PROXY_HTTP_PORT`, `PROXY_HTTPS_PORT` | `80`, `443` | Host ports of the bundled Caddy proxy |
 
+`docker-compose.full.yml` (all-in-one image) uses `TOPFEED_IMAGE` (default `ghcr.io/eliasthecactus/topfeed-full:latest`), `TOPFEED_HTTPS_PORT`, `TOPFEED_HTTP_PORT`, `TZ`, `TOPFEED_HOSTNAMES` (passed as `Tls__Hostnames`) and `TOPFEED_PUBLIC_URL` (passed as `Agent__PublicUrl`).
+
 ### Application variables
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ConnectionStrings__TopFeed` | Set by the compose file | PostgreSQL connection string |
-| `ASPNETCORE_ENVIRONMENT` | `Production` in the image | `Development` enables the local admin and demo behaviour. Never use it on a reachable server. |
-| `ASPNETCORE_HTTP_PORTS` | `8080` | Port the application listens on |
-| `AzureAd__Instance` | `https://login.microsoftonline.com/` | Entra ID authority |
+| `ConnectionStrings__TopFeed` | Set by the compose file, and by the all-in-one image (unix socket inside the container) | PostgreSQL connection string |
+| `ASPNETCORE_ENVIRONMENT` | `Production` in the image | `Development` signs every visitor in as admin without a password and switches built-in HTTPS off. Never use it on a reachable server. |
+| `LocalAdmin__Enabled` | `true` | The local administrator and the first-start setup. `false` means Entra ID only and then needs `AzureAd__ClientId`. |
+| `LocalAdmin__SetupWindowMinutes` | `5` | Minutes after start in which the administrator password can be chosen. 1 to 60. |
+| `LocalAdmin__Reset` | `false` | `true` removes the local administrator at start, so the setup opens again. For a forgotten password. Remove it afterwards. |
+| `DevAuth__Enabled` | `true` | Development only: `false` switches the automatic admin sign-in off, so the local administrator is used as in Production. |
+| `Tls__Enabled` | `true` outside Development, `false` in Development | Built-in HTTPS. With `false` the application listens on plain HTTP only. |
+| `Tls__HttpsPort` | `8443` | HTTPS port the application listens on |
+| `Tls__HttpPort` | `8080` | Plain HTTP port the application listens on (redirects to HTTPS, except `/health/*`) |
+| `Tls__PublicPort` | not set | The HTTPS port clients use from outside, for example `443`. Target of the redirect from plain HTTP. Without it the redirect goes to the listening port. |
+| `Tls__Hostnames` | empty | Names and IP addresses for the self-signed certificate, separated by commas. The host of `Agent__PublicUrl`, the machine name, `localhost`, `127.0.0.1` and `::1` are always included. |
+| `ASPNETCORE_HTTP_PORTS` | `8080` in the image | Only used when built-in HTTPS is off: the plain HTTP port |
+| `AzureAd__Instance` | `https://login.microsoftonline.com/` | Entra ID authority. All `AzureAd__` settings are optional: Entra ID is a second way to sign in. |
 | `AzureAd__TenantId` | empty | Tenant ID |
-| `AzureAd__ClientId` | empty | Application (client) ID. Required outside Development. |
+| `AzureAd__ClientId` | empty | Application (client) ID. Setting it switches Entra ID sign-in on. |
 | `AzureAd__CallbackPath` | `/signin-oidc` | Redirect path |
 | `AzureAd__SignedOutCallbackPath` | `/signout-callback-oidc` | Sign-out redirect path |
-| `AzureAd__ClientCredentials__0__SourceType` | `ClientSecret` in `.env.example` | `ClientSecret`, `StoreWithThumbprint` or `Path` |
+| `AzureAd__ClientCredentials__0__SourceType` | not set (`ClientSecret` in the commented example of `.env.example`) | `ClientSecret`, `StoreWithThumbprint` or `Path` |
 | `AzureAd__ClientCredentials__0__ClientSecret` | empty | Client secret of the app registration |
-| `DataProtection__KeyDirectory` | `/keys` in the image, `<content root>/.keys` otherwise | Folder of the key ring |
+| `DataProtection__KeyDirectory` | `/keys` in the standard image, `/data/keys` in the all-in-one image, `<content root>/.keys` otherwise | Folder of the key ring |
 | `DataProtection__CertificateThumbprint` | empty | Certificate that encrypts the key ring at rest |
-| `ForwardedHeaders__Enabled` | `false` in code, `true` in `.env.example` | Trust `X-Forwarded-*` headers from the proxy |
+| `ForwardedHeaders__Enabled` | `false` | Trust `X-Forwarded-*` headers from a reverse proxy. Only needed with a proxy in front. |
 | `ForwardedHeaders__KnownNetworks__N` | none | Trusted proxy networks (CIDR) |
 | `ForwardedHeaders__KnownProxies__N` | none | Trusted proxy addresses |
 | `Agent__PublicUrl` | empty | Address written into the agent scripts. Without it the address of the request is used. |
@@ -280,3 +293,18 @@ Edited on the **Dry run** page and, per integration, on the Integrations page.
 | Global dry run | On |
 | Kinds kept in dry run when live | None |
 | Integration dry run | On for every new integration |
+
+## Certificates
+
+Edited on the **Certificates** page, stored in the database, effective at once without a restart.
+
+| Setting | Meaning |
+| --- | --- |
+| Server certificate | The HTTPS certificate: self-signed (renewed automatically), uploaded, or issued for a signing request created on the page. The private key is stored encrypted. |
+| Trusted certificate authorities | Up to 50 CA certificates that are trusted for outbound connections in addition to the system's public authorities. |
+
+See [Deployment](deployment.md#certificates) and [Security](security.md#trusted-certificate-authorities).
+
+## Local administrator
+
+The user name and a hash of the password are stored in the database. The password is chosen at the first start and changed on the **Account** page. See [Deployment](deployment.md#first-start-the-administrator).

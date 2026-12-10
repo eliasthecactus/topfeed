@@ -274,4 +274,4 @@ Response:
 If another run is active, `status` is `skipped` and `summary` is "another run is in progress" or "another TopFeed instance is running a sync".
 
 !!! note
-    This endpoint requires the admin role. In the Development environment every request is the local admin, so the `curl` commands above work as shown. In Production the caller needs a signed-in browser session with the role `TopFeed.Admin`. There is no API key for this endpoint. Use "Run sync now" on the dashboard instead.
+    This endpoint requires the admin role. In the Development environment every request is the local admin, so the `curl` commands above work as shown. In Production the caller needs a signed-in browser session as the local administrator or with the role `TopFeed.Admin`. There is no API key for this endpoint. Use "Run sync now" on the dashboard instead.

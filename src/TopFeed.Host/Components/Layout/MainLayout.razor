@@ -22,7 +22,7 @@
                           IconStart="@ThemeIcon" />
             <AuthorizeView>
                 <Authorized>
-                    <span class="tf-user" title="Signed in">@context.User.Identity?.Name</span>
+                    <a href="account" class="tf-user" title="Account and sign out">@context.User.Identity?.Name</a>
                 </Authorized>
             </AuthorizeView>
         </FluentStack>

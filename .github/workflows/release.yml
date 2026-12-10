@@ -1,0 +1,204 @@
+name: Release
+
+# Publishes the container images to the GitHub Container Registry and creates the GitHub release.
+#
+#   git tag v1.2.3 && git push origin v1.2.3
+#
+# Images (linux/amd64 and linux/arm64):
+#   ghcr.io/<owner>/topfeed        the app; bring your own PostgreSQL
+#   ghcr.io/<owner>/topfeed-full   the app and PostgreSQL in one container
+# Tags of both: 1.2.3, 1.2, 1 and latest. A pre-release tag (v1.2.3-rc.1) only gets its exact version.
+# Version 0.x gets no major tag ("0" would promise nothing).
+#
+# "Run workflow" in the Actions tab builds and tests both images without publishing anything.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  PUBLISH: ${{ github.event_name == 'push' }}
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: topfeed
+          POSTGRES_PASSWORD: topfeed-ci
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U topfeed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TOPFEED_TEST_PG: Host=localhost;Port=5432;Database=postgres;Username=topfeed;Password=topfeed-ci
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Test
+        run: dotnet test TopFeed.slnx --configuration Release
+
+  images:
+    name: Image ${{ matrix.image }}
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: topfeed
+            target: runtime
+          - image: topfeed-full
+            target: full
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=0.0.0-dev.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The all-in-one image installs PostgreSQL with apt for both architectures; arm64 runs emulated.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Image name
+        id: name
+        run: echo "value=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.value }}
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+            type=sha,enable=${{ github.event_name != 'push' }}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.image }}
+            org.opencontainers.image.description=TopFeed feeds TOPdesk asset management with merged device and software inventory
+            org.opencontainers.image.licenses=MIT
+
+      # Smoke test: the image for this runner's architecture must start, answer the health check and show the setup page.
+      - name: Build for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          load: true
+          tags: smoke:${{ matrix.image }}
+          build-args: VERSION=${{ steps.version.outputs.value }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.target }}" = "full" ]; then
+            docker run -d --name smoke -p 8080:8080 -p 8443:8443 smoke:${{ matrix.image }}
+          else
+            docker network create smoke
+            docker run -d --name smoke-db --network smoke -e POSTGRES_USER=topfeed -e POSTGRES_PASSWORD=smoke -e POSTGRES_DB=topfeed postgres:17
+            for i in $(seq 1 30); do docker exec smoke-db pg_isready -U topfeed -q && break; sleep 2; done
+            docker run -d --name smoke --network smoke -p 8080:8080 -p 8443:8443 \
+              -e "ConnectionStrings__TopFeed=Host=smoke-db;Database=topfeed;Username=topfeed;Password=smoke" smoke:${{ matrix.image }}
+          fi
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:8080/health/ready > /dev/null 2>&1 && break
+            if [ "$i" = 60 ]; then docker logs smoke; exit 1; fi
+            sleep 2
+          done
+          curl -fsSk https://localhost:8443/setup | grep -q "Set up TopFeed"
+          docker exec smoke test -s /app/wwwroot/_framework/blazor.web.js
+          test "$(docker exec smoke id -u)" != "0"
+          docker logs smoke 2>&1 | tail -n 20
+
+      - name: Sign in to the registry
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build for all platforms${{ env.PUBLISH == 'true' && ' and publish' || '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.version.outputs.value }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  release:
+    name: GitHub release
+    if: github.event_name == 'push'
+    needs: images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          version="${GITHUB_REF_NAME#v}"
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          {
+            echo "## Container images"
+            echo
+            echo '```sh'
+            echo "docker pull ghcr.io/${owner}/topfeed:${version}        # the app, bring your own PostgreSQL"
+            echo "docker pull ghcr.io/${owner}/topfeed-full:${version}   # the app and PostgreSQL in one container"
+            echo '```'
+            echo
+            echo "See the [deployment guide](https://${owner}.github.io/topfeed/deployment/)."
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "TopFeed ${version}" --notes-file notes.md --generate-notes $prerelease

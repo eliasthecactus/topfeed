@@ -77,7 +77,7 @@ In one sentence per building block:
 - .NET 10, ASP.NET Core
 - Blazor Server admin UI with Fluent UI Blazor
 - EF Core with PostgreSQL 17
-- Shipped as a Docker Compose stack (application, database, backup, optional Caddy reverse proxy)
+- Shipped as two container images: the application alone, or the application and PostgreSQL in one container. Built-in HTTPS, a local administrator and optional Entra ID sign-in.
 
 ## How to read these docs
 

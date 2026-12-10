@@ -12,7 +12,8 @@
 tests/
 reviews/
 docs/
-deploy/
+deploy/*
+!deploy/full/
 *.md
 Dockerfile
 .dockerignore

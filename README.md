@@ -60,7 +60,33 @@ curl -fsSL https://topfeed.example.com/agent/unix | sudo bash -s -- --install
 
 An approval covers one machine. If an approved agent later reports a different serial number or hardware UUID, it goes back to approval.
 
-## Try it locally
+## Run it
+
+There are two container images. Both serve HTTPS themselves and run as a non-root user.
+
+| Image | Contains |
+|---|---|
+| `ghcr.io/eliasthecactus/topfeed-full` | TopFeed and PostgreSQL in one container, one volume |
+| `ghcr.io/eliasthecactus/topfeed` | TopFeed only, for your own PostgreSQL or the compose stack in `deploy/` |
+
+The images are published with each release (tags `1.2.3`, `1.2`, `1`, `latest`). Until the first release exists, build them from this repository: `docker build -t topfeed-full:local --target full .`
+
+```sh
+docker run -d --name topfeed --restart unless-stopped \
+  -p 443:8443 -e Tls__PublicPort=443 \
+  -e Tls__Hostnames=topfeed.example.com \
+  -v topfeed-data:/data --shm-size 256m \
+  ghcr.io/eliasthecactus/topfeed-full:latest
+```
+
+1. Open `https://<server>/` **within 5 minutes** and choose the administrator password. After 5 minutes the setup closes and the container must be restarted. This keeps a forgotten installation from being claimed later. Start it on a network you trust.
+2. The server starts with a self-signed certificate that it renews itself. Under **Settings > Certificates** you create a signing request or upload your own certificate. Push agents only accept a certificate their device trusts, so do this before you roll them out.
+3. If TOPdesk or other internal systems use certificates from a company certificate authority, upload that authority on the same page.
+4. Add the TOPdesk integration and the sources. Everything starts in dry run.
+
+Entra ID sign-in can be added as a second way in. See [Deployment](https://eliasthecactus.github.io/topfeed/deployment/).
+
+## Try it locally from source
 
 You need the .NET 10 SDK and Docker. Everything runs with generated demo devices and in dry run.
 
@@ -71,7 +97,7 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 \
   dotnet run --project src/TopFeed.Host --no-launch-profile
 ```
 
-Open <http://localhost:5080>. In Development the host applies the database migrations, creates one demo integration per source and signs you in as a local administrator. The first sync starts after 10 seconds.
+Open <http://localhost:5080>. In Development the host applies the database migrations, creates one demo integration per source and signs you in as an administrator without a password. The first sync starts after 10 seconds.
 
 ## Documentation
 
@@ -83,7 +109,7 @@ The full reference is at **<https://eliasthecactus.github.io/topfeed/>**:
 | How records are matched to devices | [Matching](https://eliasthecactus.github.io/topfeed/matching/) |
 | Which source wins for which field | [Merging](https://eliasthecactus.github.io/topfeed/merging/) |
 | Agent install, registration and approval | [Push agent](https://eliasthecactus.github.io/topfeed/agent/), [Enrolment](https://eliasthecactus.github.io/topfeed/agent-enrolment/) |
-| Docker Compose, reverse proxy, sign-in, backups | [Deployment](https://eliasthecactus.github.io/topfeed/deployment/) |
+| Images, first start, certificates, sign-in, backups | [Deployment](https://eliasthecactus.github.io/topfeed/deployment/) |
 | Endpoints | [API reference](https://eliasthecactus.github.io/topfeed/api/) |
 | Worked scenarios, for example a wiped device | [FAQ](https://eliasthecactus.github.io/topfeed/faq/) |
 
@@ -97,7 +123,7 @@ The design documents are in the repository: [spec.md](spec.md) and [plan.md](pla
 | `src/TopFeed.Infrastructure` | EF Core and PostgreSQL, source adapters, TOPdesk client, notifications, the sync pipeline |
 | `src/TopFeed.Host` | ASP.NET Core host: admin UI (Blazor Server with Fluent UI), ingest API, health, scheduler |
 | `agent/` | The push agent scripts |
-| `deploy/` | Docker Compose stack with PostgreSQL, backups and an optional Caddy proxy |
+| `deploy/` | Compose files (separate PostgreSQL with backups, or all-in-one), the all-in-one entrypoint, an optional Caddy proxy |
 | `docs/` | Source of the documentation site |
 | `tests/` | xUnit tests for the domain logic, the adapters, the TOPdesk client and the whole pipeline |
 

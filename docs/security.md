@@ -3,7 +3,7 @@
 This page describes the security model as it is implemented: who can do what, how secrets are stored, and which paths need to be reachable from where.
 
 !!! warning
-    The Entra ID sign-in has not been exercised against a real tenant. Verify role assignment and sign-out in your environment before you rely on them. See [Status and known limitations](status.md).
+    The optional Entra ID sign-in has not been exercised against a real tenant. Verify role assignment and sign-out in your environment before you rely on them. See [Status and known limitations](status.md).
 
 ## Trust boundaries
 
@@ -16,14 +16,14 @@ flowchart LR
         AD["Admins and viewers"]
         MON["Monitoring"]
     end
-    PX["Reverse proxy (TLS)"]
+    PX["HTTPS: the application itself,<br/>or a reverse proxy in front"]
     subgraph Stack["TopFeed stack"]
         APP["Application"]
         DB[("PostgreSQL")]
         KEY[("Key ring")]
     end
     AG -->|"/api/v1/ingest/*, /api/v1/agent/enroll, /agent/*"| PX
-    AD -->|"Admin UI, Entra ID sign-in"| PX
+    AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
     PX --> APP
     APP --> DB
@@ -34,21 +34,36 @@ flowchart LR
 
 | Caller | Mechanism | Scope |
 | --- | --- | --- |
-| Admins and viewers | Entra ID sign-in (OpenID Connect) with app roles | Admin UI and `POST /api/v1/admin/run` |
+| Local administrator | User name and password, session cookie | Admin UI and `POST /api/v1/admin/run`, admin role |
+| Admins and viewers from Entra ID (optional) | OpenID Connect with app roles | Admin UI and `POST /api/v1/admin/run` |
 | Push agent, reporting | `X-Agent-Id` and `X-Agent-Secret`, one credential per device | `POST /api/v1/ingest/device` |
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
 | Monitoring | API key with purpose `monitoring` | Details of `GET /api/v1/health` |
-| Anyone | None | `/health/live`, `/health/ready`, the state field of `/api/v1/health`, the agent script downloads |
+| Anyone | None | `/health/live`, `/health/ready`, the state field of `/api/v1/health`, the agent script downloads, the sign-in page, and the setup page while no administrator exists |
 
 ### Admin UI
 
 - Roles: `TopFeed.Viewer` can read, `TopFeed.Admin` can change. An admin is also a viewer.
 - Every page requires at least the viewer role.
 - Every change action checks the admin role in server-side code (Blazor Server runs page logic on the server). The read-only state of inputs is not the only protection.
-- Outside the Development environment the application does not start without an Entra ID client ID.
+- The local administrator always has the admin role. The viewer role only exists for Entra ID users.
+
+### The local administrator
+
+- The account does not exist after installation. It is created on the setup page, which only accepts a password during the first 5 minutes after the process starts (`LocalAdmin__SetupWindowMinutes`). After that a restart is needed. It can be created only once.
+- The password needs at least 12 characters. Only a salted hash is stored (ASP.NET Core Identity password hasher, PBKDF2).
+- After 5 failed sign-ins in a row, sign-in is locked for 5 minutes, whatever user name was tried. The counter lives in memory and starts again at a restart.
+- Sign-in and setup are also limited to 20 attempts per client address in 5 minutes.
+- The session cookie is `HttpOnly` and `SameSite=Lax` and lasts 12 hours, extended while in use. A password change does not end other open sessions.
+- Creation, password changes, a lock and a reset are written to the audit log.
+- `LocalAdmin__Reset=true` removes the account at start. Whoever can change the container's configuration can therefore take over the administrator. That is the same level of access as reading the database and the key ring.
+- `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only.
+
+!!! danger "The first minutes after a fresh start"
+    Until the administrator exists, anyone who can reach the port during the setup time can choose the password and becomes the administrator. Start a fresh installation on a trusted network and complete the setup at once. If nobody does, the time limit closes the door until the next restart, so a forgotten installation cannot be claimed later. Note that every restart of an installation that still has no administrator opens the setup again.
 
 !!! danger "Development mode has no sign-in"
-    With `ASPNETCORE_ENVIRONMENT=Development` and no Entra ID configuration, every request is treated as a local admin. This mode exists for local work and demos. Never use it on a server that others can reach.
+    With `ASPNETCORE_ENVIRONMENT=Development` and no Entra ID configuration, every request is treated as an admin. This mode exists for local work and demos. Never use it on a server that others can reach.
 
 ### Push agents
 
@@ -84,24 +99,56 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 | Secret | Storage |
 | --- | --- |
 | Integration passwords, tokens, client secrets, the SMTP password | Encrypted with ASP.NET Data Protection in the database. Write-only in the UI. Masked in the audit log. |
-| Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume). Optionally encrypted with a certificate (`DataProtection:CertificateThumbprint`). |
+| Private key of the HTTPS certificate, and the key of a pending signing request | Encrypted with ASP.NET Data Protection in the database. Never shown and never written to the audit log. |
+| Password of the local administrator | Salted hash only |
+| Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificateThumbprint`). |
 | Agent secrets | SHA-256 hash only |
 | API keys | SHA-256 hash and a visible prefix |
-| Database password, Entra ID client secret | The `.env` file on the host. Keep it at mode 600. |
+| Database password, Entra ID client secret (if used) | The `.env` file on the host. Keep it at mode 600. The all-in-one image has no database password: its PostgreSQL only accepts the container's own user on a unix socket. |
 
 Consequences:
 
-- A database dump alone does not reveal integration passwords. A dump **plus** the key ring does. Protect the backup folder, which contains both.
-- If the key ring is lost, stored integration secrets cannot be decrypted. Enter them again.
+- A database dump alone does not reveal integration passwords or the HTTPS private key. A dump **plus** the key ring does. Protect the backup folder, which contains both.
+- If the key ring is lost, stored integration secrets cannot be decrypted. Enter them again. The HTTPS certificate cannot be read either: the application then creates a new self-signed one at start.
 
 ## Network exposure
 
-- The application speaks plain HTTP on port 8080, bound to `127.0.0.1` by default. TLS ends at the reverse proxy.
+- The application serves HTTPS itself on port 8443 (published as 443 by the compose files) with the certificate from the Certificates page. Plain HTTP on port 8080 is bound to `127.0.0.1` by the compose files. It redirects to HTTPS, except `/health/*`.
+- A reverse proxy in front is optional.
 - If forwarded headers are enabled, only the proxies and networks you list are trusted for `X-Forwarded-*`. Without that, rate limits and the recorded source address would see the proxy's address or a forged one.
 - If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*`. Keep the admin UI on the internal network. See [Deployment](deployment.md#publish-only-what-agents-need).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.
 
 Outbound connections go to TOPdesk, Microsoft Graph, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.
+
+## Server certificate
+
+- At the first start the application creates a self-signed certificate (RSA 2048, valid 397 days) and replaces it 30 days before it expires. It checks at start and every 12 hours.
+- **A self-signed certificate is not trusted by browsers or by the push agents.** The agent scripts have no option to skip the check or to pin a certificate. Install a certificate from an authority your devices trust before you roll out agents.
+- An admin can create a signing request on the Certificates page. The private key is created in the application and stays there. Or upload an existing certificate with its key.
+- An upload is checked: the key must belong to the certificate, the certificate must be within its validity and usable for server authentication. The names in the certificate are not compared with the address you use.
+- Uploaded certificates are not renewed automatically.
+- Every change is in the audit log with subject, fingerprint and expiry.
+
+## Trusted certificate authorities
+
+A container does not see the certificate store of its host. If an internal system uses a certificate from your company PKI, upload the authority on the Certificates page.
+
+| | |
+| --- | --- |
+| Used for | TOPdesk, vCenter, Microsoft Graph and the Entra ID token requests for it, CrowdStrike, Splashtop, LDAPS to Active Directory, SMTP |
+| Not used for | The PostgreSQL connection and the certificate named in `DataProtection__CertificateThumbprint`. These use the system store (`SSL_CERT_DIR`). |
+| How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. |
+| Still checked | The host name. An uploaded authority never makes a certificate for another name acceptable. There is no "trust everything" switch. |
+| Not checked | Revocation, for chains that end in an uploaded root. Internal revocation lists are often not reachable from a container. |
+| Accepted files | PEM, DER or `.p7b`, several certificates per file, at most 50 in total. Files with a private key and expired certificates are rejected. |
+| Takes effect | For new connections at once. |
+
+Upload the root certificate. An intermediate certificate alone has no effect: it only helps to build the chain when a server does not send it.
+
+An uploaded authority can vouch for **any** host name TopFeed connects to, including public ones. Upload only authorities you control. Adding and removing is in the audit log.
+
+This was tested against a local TLS test server in the integration tests, not against real systems.
 
 ## Least privilege for integrations
 

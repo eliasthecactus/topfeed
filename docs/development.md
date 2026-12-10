@@ -60,7 +60,8 @@ In the Development environment the application:
 
 - applies the database migrations
 - creates the demo integrations, all with demo data and dry run switched on
-- signs you in as a local admin
+- signs you in as an admin without a password (set `DevAuth__Enabled=false` to get the first-start setup and the sign-in page as in Production)
+- listens on plain HTTP only (built-in HTTPS is off unless you set `Tls__Enabled=true`)
 - starts the scheduler, with the first run after 10 seconds
 
 Start a run by hand:
@@ -92,12 +93,42 @@ DOTNET_ROLL_FORWARD=Major dotnet ef migrations add <Name> -p src/TopFeed.Infrast
 
 ## Container image
 
-The `Dockerfile` in the repository root builds the image in two stages (SDK, then ASP.NET runtime). The agent scripts from `agent/` are part of the image, because the application serves them. Build it through the compose file:
+The `Dockerfile` in the repository root has two targets. The build stage runs on the build machine's architecture and cross-compiles. The agent scripts from `agent/` are part of the images, because the application serves them.
 
 ```sh
-cd deploy
-docker compose build
+docker build -t topfeed:local .                        # standard image: the application only
+docker build -t topfeed-full:local --target full .     # all-in-one image: application and PostgreSQL 17
 ```
+
+Or build the standard image through the compose file with `docker compose build` in `deploy/`.
+
+The all-in-one image starts through `deploy/full/entrypoint.sh`, which creates the database cluster in `/data/postgres` on first start, runs PostgreSQL on a unix socket and then the application, and stops both when one of them ends.
+
+## Releases
+
+`.github/workflows/release.yml` publishes the images. Push a version tag:
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The workflow then:
+
+1. runs all tests against a PostgreSQL service container
+2. builds both images, starts each one, and checks the health endpoint, the setup page and the non-root user
+3. builds for `linux/amd64` and `linux/arm64` and pushes to the GitHub Container Registry as `ghcr.io/<owner>/topfeed` and `ghcr.io/<owner>/topfeed-full`
+4. creates the GitHub release with generated notes
+
+| Git tag | Image tags |
+| --- | --- |
+| `v1.2.3` | `1.2.3`, `1.2`, `1`, `latest` |
+| `v0.4.1` | `0.4.1`, `0.4`, `latest` (no major tag for `0.x`) |
+| `v1.3.0-rc.1` | `1.3.0-rc.1` only, marked as pre-release |
+
+"Run workflow" in the Actions tab runs the tests and builds both images without publishing anything. Use it to check a change to the `Dockerfile` or the workflow.
+
+No release has been published yet, so this workflow has not run. After the first release, check the visibility of the two packages on GitHub: a new package can start as private, and others can only pull it without signing in once it is public.
 
 ## Adding a source
 

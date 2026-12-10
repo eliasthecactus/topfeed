@@ -166,6 +166,26 @@ No. Each agent authenticates with its own ID and secret. An enrollment key is op
 
 "Run sync now" on the dashboard, or "Sync now" on one integration. In Development also with `curl -X POST http://localhost:5080/api/v1/admin/run`.
 
+### I forgot the administrator password
+
+Start TopFeed once with `LocalAdmin__Reset=true`. The local administrator is removed and the setup form opens again for 5 minutes. Choose the new password, then remove the setting and restart. If you leave it in place, every start removes the account again. Nothing else is lost.
+
+### The setup page says the time has passed
+
+The administrator password can only be chosen in the first 5 minutes after TopFeed starts. Restart the container (`docker restart topfeed`) and open the page again. This is deliberate: an installation nobody set up cannot be claimed later.
+
+### The browser warns about the certificate
+
+A fresh installation uses a self-signed certificate. That is expected. On the **Certificates** page, create a signing request and have it signed by your certificate authority, or upload an existing certificate. See [Deployment](deployment.md#certificates). Push agents refuse a self-signed certificate, so do this before the rollout.
+
+### A connection test fails with a certificate error
+
+The system TopFeed connects to (TOPdesk, vCenter, a domain controller, the mail server) probably uses a certificate from your company certificate authority, or a proxy inspects TLS. A container does not know that authority. Upload its root certificate on the **Certificates** page under "Trusted certificate authorities" and test again. If the error is about the name, the address in the integration does not match the names in that system's certificate. An uploaded authority does not change that.
+
+### Do I need a reverse proxy?
+
+No. The application serves HTTPS itself. A reverse proxy is optional, see [Deployment](deployment.md#reverse-proxy-optional).
+
 ### Why do the same planned changes appear again in every run?
 
 In dry run nothing is written, so the difference to TOPdesk remains and is planned again whenever the device is merged. The same holds for planned e-mails. See [Dry run](dry-run.md#what-dry-run-changes-inside-topfeed).

@@ -1,17 +1,85 @@
 # Deployment
 
-TopFeed ships as a Docker Compose stack in the `deploy/` folder of the repository.
+TopFeed runs as a container. There are two images, and the `deploy/` folder of the repository has a compose file for each.
 
 !!! warning "Not yet operated in production"
-    The stack and the procedures on this page come from `deploy/README.md` and the compose file. They have not been proven in long-running production use, and the Entra ID sign-in has not been exercised. See [Status and known limitations](status.md).
+    The images and the procedures on this page were tested locally with Docker on one machine. They have not been proven in long-running production use. See [Status and known limitations](status.md).
 
-## The stack
+## Which image
+
+| Image | Contains | Use it when |
+| --- | --- | --- |
+| `ghcr.io/eliasthecactus/topfeed-full` | The application and PostgreSQL 17 in one container, one volume `/data` | You want one container and no separate database: small installations, trying it out |
+| `ghcr.io/eliasthecactus/topfeed` | The application only | You run PostgreSQL yourself or use the compose stack with its scheduled backups |
+
+Both images:
+
+- run as a non-root user (UID 1654)
+- serve HTTPS on port 8443 and plain HTTP on port 8080
+- apply database migrations at start
+- exist for `linux/amd64` and `linux/arm64`
+
+**Tags.** A release `v1.2.3` publishes both images with the tags `1.2.3`, `1.2`, `1` and `latest`. Versions `0.x` get no major tag. A pre-release such as `v1.2.3-rc.1` only gets its exact version. Pin a full version in production so that upgrades are deliberate.
+
+!!! note "Images are published with a release"
+    The images are built and published by the release workflow when a version tag is pushed (see [Development](development.md#releases)). If no release exists yet, build them yourself: `docker build -t topfeed-full:local --target full .` and `docker build -t topfeed:local .` in the repository root.
+
+## Requirements
+
+- Docker Engine 24 or later. For the compose files, Docker Compose v2.24 or later.
+- 2 vCPU, 4 GB RAM, 20 GB disk as a starting point
+- Outbound HTTPS to TOPdesk and to the sources you use, LDAPS to your domain controllers, SMTP to your mail server
+- A DNS name for the server. A TLS certificate from a certificate authority your devices trust, before you roll out agents (see [Certificates](#certificates)).
+
+## Quick start: one container
+
+```bash
+docker run -d --name topfeed --restart unless-stopped \
+  -p 443:8443 -p 127.0.0.1:8080:8080 \
+  -e Tls__PublicPort=443 \
+  -e Tls__Hostnames=topfeed.example.com \
+  -e Agent__PublicUrl=https://topfeed.example.com \
+  -v topfeed-data:/data \
+  --shm-size 256m --stop-timeout 60 \
+  ghcr.io/eliasthecactus/topfeed-full:latest
+```
+
+Then open `https://topfeed.example.com/` **within 5 minutes** and choose the administrator password (see [First start](#first-start-the-administrator)).
+
+The same with compose:
+
+```bash
+cd deploy
+docker compose -f docker-compose.full.yml up -d
+```
+
+`docker-compose.full.yml` reads these optional variables from the environment or a `.env` file: `TOPFEED_IMAGE`, `TOPFEED_HTTPS_PORT` (443), `TOPFEED_HTTP_PORT` (8080), `TOPFEED_HOSTNAMES`, `TOPFEED_PUBLIC_URL`, `TZ`.
+
+What the all-in-one container does:
+
+- Everything that must survive is in `/data`: `/data/postgres` (database), `/data/keys` (key ring), `/data/backups`.
+- PostgreSQL listens only on a unix socket inside the container. It is not reachable from the network.
+- If either the application or PostgreSQL ends, the container exits, so the restart policy can act.
+- A bind-mounted host folder for `/data` must belong to UID 1654: `chown -R 1654:1654 <folder>`.
+- Give PostgreSQL more shared memory than Docker's default of 64 MB (`--shm-size 256m`) and time to shut down cleanly (`--stop-timeout 60`).
+
+Backup in the all-in-one container:
+
+```bash
+docker exec topfeed topfeed-backup
+```
+
+This writes `topfeed-<timestamp>.dump` and `dp-keys-<timestamp>.tar.gz` to `/data/backups` and deletes files older than `BACKUP_RETENTION_DAYS` (14). Nothing schedules it for you: call it from cron on the host, and copy the files to another system.
+
+!!! warning "PostgreSQL major versions"
+    The data folder belongs to PostgreSQL 17. If a later image moves to a newer major version, it refuses to start on the old folder and tells you so. Then start the previous image, run `topfeed-backup`, and restore the dump into a fresh volume.
+
+## Compose stack with separate PostgreSQL
 
 ```mermaid
 flowchart LR
-    U["Admins (browser)"] --> P
-    AG["Push agents"] --> P
-    P["Reverse proxy<br/>TLS (Caddy or your own)"] -->|"HTTP 8080"| APP["topfeed<br/>application"]
+    U["Admins (browser)"] -->|"HTTPS 443"| APP
+    AG["Push agents"] -->|"HTTPS 443"| APP["topfeed<br/>application"]
     APP --> DB[("db<br/>PostgreSQL 17")]
     APP --- K[("dp-keys volume<br/>key ring")]
     B["backup<br/>daily pg_dump"] --> DB
@@ -22,73 +90,90 @@ flowchart LR
 
 | Service | Image | Purpose | Data |
 | --- | --- | --- | --- |
-| `db` | `postgres:17` | Database | Volume `db-data` |
-| `topfeed` | Built from the repository `Dockerfile` (default tag `topfeed:local`) | Application, plain HTTP on port 8080 | Volume `dp-keys` mounted at `/keys` |
+| `db` | `postgres:17` | Database, not published to the host | Volume `db-data` |
+| `topfeed` | `ghcr.io/eliasthecactus/topfeed` | Application: HTTPS on host port 443, plain HTTP on `127.0.0.1:8080` | Volume `dp-keys` mounted at `/keys` |
 | `backup` | `postgres:17` | Daily database dump and key ring archive | Host folder `BACKUP_DIR` |
-| `caddy` | `caddy:2` | Optional TLS reverse proxy (compose profile `proxy`) | Volumes `caddy-data`, `caddy-config` |
-
-The application container runs as a non-root user, applies database migrations at start and listens on plain HTTP. TLS is the job of the reverse proxy.
-
-## Requirements
-
-- Docker Engine 24 or later with Docker Compose v2.24 or later
-- 2 vCPU, 4 GB RAM, 20 GB disk as a starting point
-- Outbound HTTPS to TOPdesk and to the sources you use, LDAPS to your domain controllers, SMTP to your mail server
-- A DNS name and a TLS certificate for the server
-- An Entra ID tenant for sign-in
-
-## First start
+| `caddy` | `caddy:2` | Optional reverse proxy (compose profile `proxy`) | Volumes `caddy-data`, `caddy-config` |
 
 ```bash
-git clone <repo> topfeed && cd topfeed/deploy
+git clone https://github.com/eliasthecactus/topfeed.git && cd topfeed/deploy
 cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env`. At least:
+Edit `.env`:
 
 | Variable | Value |
 | --- | --- |
-| `POSTGRES_PASSWORD` | A long random value, for example from `openssl rand -hex 32`. No `;`. Write a literal `$` as `$$`. |
-| `AzureAd__TenantId`, `AzureAd__ClientId`, `AzureAd__ClientCredentials__0__ClientSecret` | From your app registration, see below. |
-| `TOPFEED_DOMAIN` | The DNS name, for example `topfeed.example.com`. |
+| `POSTGRES_PASSWORD` | Required. A long random value, for example from `openssl rand -hex 32`. No `;`. Write a literal `$` as `$$`. |
+| `TOPFEED_IMAGE` | Pin a version, for example `ghcr.io/eliasthecactus/topfeed:1.2.3`. |
+| `Tls__Hostnames` | The DNS name, for the self-signed certificate. |
 | `Agent__PublicUrl` | The address the agents use, for example `https://topfeed.example.com`. |
 
-Then build and start:
+Only `POSTGRES_PASSWORD` is mandatory. Then start:
 
 ```bash
-docker compose build
 docker compose up -d
-```
-
-With the bundled Caddy proxy:
-
-```bash
-docker compose --profile proxy up -d
-```
-
-Check:
-
-```bash
 docker compose ps
 curl -fsS http://127.0.0.1:8080/health/ready
 ```
 
-!!! note "Entra ID is mandatory outside Development"
-    In the Production environment the application refuses to start without `AzureAd__ClientId`. The log shows `AzureAd:ClientId must be configured outside the Development environment`.
+To build the image from the source instead of pulling it, run `docker compose build` first.
 
-### Smoke test without Entra ID
+## First start: the administrator
 
-To look at the application with demo data before the app registration exists, set these in `.env` and start the stack:
+A fresh installation has no user. The first person who opens the address chooses the password of the local administrator.
 
-```ini
-ASPNETCORE_ENVIRONMENT=Development
-Seed__Demo=true
-```
+1. Start the container.
+2. Open `https://<server>/` within **5 minutes**. Every page leads to the setup form, which shows the time left.
+3. Choose a user name (default `admin`) and a password of at least 12 characters. You are signed in right away.
 
-In Development every visitor is signed in as a local admin. **Never expose such an instance to a network you do not control**, and switch back to `Production` and `Seed__Demo=false` afterwards.
+If the 5 minutes pass without that, the setup page says so and no longer accepts a password. Restart the container (`docker restart topfeed`) to get a new 5 minutes. The log shows the deadline at start.
 
-## Entra ID sign-in
+!!! danger "Start it on a network you trust"
+    During the setup time, anyone who can reach the port can claim the administrator. Start a fresh installation on a trusted network and do the setup at once. The time limit exists so that a forgotten, never set up installation cannot be taken over later.
+
+| Task | How |
+| --- | --- |
+| Change the password | Select your user name in the header, then "Change password". |
+| Sign out | Same page. |
+| Forgotten password | Start once with `LocalAdmin__Reset=true`. The account is removed and the setup form opens again. Remove the setting afterwards, or every start removes the account. |
+| Other setup time | `LocalAdmin__SetupWindowMinutes` (1 to 60, default 5). |
+
+After 5 failed sign-ins in a row, sign-in is locked for 5 minutes.
+
+## Certificates
+
+The application serves HTTPS itself. At the first start it creates a **self-signed certificate** and renews it by itself 30 days before it expires.
+
+!!! warning "Replace the self-signed certificate before you roll out agents"
+    Browsers show a warning for a self-signed certificate, and the push agents refuse the connection. The agent scripts have no option to skip the check or to pin a certificate. Install a certificate from a certificate authority your devices trust.
+
+Everything is done on the **Certificates** page of the admin UI (Settings), without a restart:
+
+| Way | Steps |
+| --- | --- |
+| Signing request | "Request a certificate" creates the private key and a CSR. Have the CSR signed by your certificate authority, then upload the issued certificate under "Upload a certificate" without a key. The private key never leaves TopFeed. |
+| Existing certificate | "Upload a certificate": a `.pfx` or `.p12` file with its password, or the certificate as PEM, DER or `.p7b` (with the intermediate certificates if you have them) plus its private key as PEM. |
+| Back to self-signed | "Self-signed certificate", optionally with other names. |
+
+Good to know:
+
+- An uploaded certificate is **not** renewed automatically. The page warns below 30 days and reports an expired certificate.
+- The names in the self-signed certificate come from `Tls__Hostnames`, the host of `Agent__PublicUrl`, the machine name and `localhost`. In a container the machine name is the random container ID, so set `Tls__Hostnames`.
+- The certificate and its private key are stored in the database, encrypted with the key ring. Keep and back up the key ring volume.
+- Plain HTTP on port 8080 redirects to HTTPS, except `/health/*`. The redirect goes to the port in `Tls__PublicPort`. The compose files set it from `TOPFEED_HTTPS_PORT`.
+
+### Certificate authorities for outbound connections
+
+If TOPdesk, vCenter, a domain controller, the mail server or a TLS-inspecting proxy uses a certificate from a company certificate authority, the container does not know that authority: it does not see the certificate store of its host. Upload the root certificate under **Certificates > Trusted certificate authorities**. See [Security](security.md#trusted-certificate-authorities) for what this does and does not cover.
+
+## Entra ID sign-in (optional)
+
+Entra ID can be added as a second way to sign in. The sign-in page then shows "Sign in with Microsoft" below the local form.
+
+!!! warning "Not tested"
+    The Entra ID path has not been exercised against a real tenant. Verify sign-in, role assignment and sign-out in your environment.
 
 1. Create an **app registration** in Entra ID (single tenant).
 2. Add the redirect URI `https://<domain>/signin-oidc` (platform Web).
@@ -96,6 +181,7 @@ In Development every visitor is signed in as a local admin. **Never expose such 
 4. Create a client secret, or upload a certificate.
 5. Under **App roles**, create two roles for users and groups with the values `TopFeed.Admin` and `TopFeed.Viewer`.
 6. In the **enterprise application**, set "Assignment required" to yes and assign users or groups to the roles.
+7. Set `AzureAd__TenantId`, `AzureAd__ClientId` and the client credential in `.env` (the lines are commented out in `.env.example`) and restart.
 
 | Role | Rights |
 | --- | --- |
@@ -104,11 +190,37 @@ In Development every visitor is signed in as a local admin. **Never expose such 
 
 Nested groups are not resolved for app role assignments. Assign the group that contains the users directly.
 
-## Reverse proxy
+To use Entra ID only, set `LocalAdmin__Enabled=false`. There is then no local administrator and no first-start setup, and the application does not start without `AzureAd__ClientId`.
 
-The application port is bound to `127.0.0.1` by default. Put a TLS-terminating proxy in front of it.
+### Looking at demo data
 
-**Bundled Caddy.** With the `proxy` profile, Caddy obtains a certificate for `TOPFEED_DOMAIN` automatically. Ports 80 and 443 must be reachable for the certificate challenge. For an internal name without public DNS, use `tls internal` in `deploy/caddy/Caddyfile` or your own certificate.
+To look at the application with demo data, set these and start:
+
+```ini
+ASPNETCORE_ENVIRONMENT=Development
+Seed__Demo=true
+```
+
+In Development every visitor is signed in as an admin without a password, and built-in HTTPS is off: the application listens on plain HTTP only, so open `http://127.0.0.1:8080` on the host. **Never expose such an instance to a network you do not control**, and switch back to `Production` and `Seed__Demo=false` afterwards.
+
+## Reverse proxy (optional)
+
+You do not need a reverse proxy: the application terminates TLS itself. Use one if you want public certificates obtained automatically, or if you already have a proxy in front of everything.
+
+**Bundled Caddy.** With the `proxy` profile, Caddy obtains a certificate for `TOPFEED_DOMAIN` automatically and forwards to the application's plain HTTP port. Ports 80 and 443 must be reachable for the certificate challenge. Because the application itself also publishes HTTPS on 443 by default, move it away first:
+
+```ini
+TOPFEED_HTTPS_PORT=8443
+TOPFEED_DOMAIN=topfeed.example.com
+ForwardedHeaders__Enabled=true
+ForwardedHeaders__KnownNetworks__0=172.30.50.0/24
+```
+
+```bash
+docker compose --profile proxy up -d
+```
+
+For an internal name without public DNS, use `tls internal` in `deploy/caddy/Caddyfile` or your own certificate.
 
 **Your own proxy.** It must:
 
@@ -117,7 +229,9 @@ The application port is bound to `127.0.0.1` by default. Put a TLS-terminating p
 - allow WebSockets on `/_blazor`
 - allow request bodies of 10 MB
 
-Tell the application which proxies to trust: `ForwardedHeaders__Enabled=true` and the proxy address in `ForwardedHeaders__KnownNetworks__0` or `ForwardedHeaders__KnownProxies__0`. With the bundled Caddy the network is the stack's own subnet (`TOPFEED_SUBNET`, `172.30.50.0/24`). Keep both values in sync.
+Tell the application which proxies to trust: `ForwardedHeaders__Enabled=true` and the proxy address in `ForwardedHeaders__KnownNetworks__0` or `ForwardedHeaders__KnownProxies__0`. With the bundled Caddy the network is the stack's own subnet (`TOPFEED_SUBNET`, `172.30.50.0/24`). Keep both values in sync. Without trusted forwarded headers the application sees plain HTTP and redirects to HTTPS.
+
+If the proxy is the only way in and you want no HTTPS in the container at all, set `Tls__Enabled=false`. The application then listens on plain HTTP only (port 8080 in the image).
 
 ### Publish only what agents need
 
@@ -131,7 +245,7 @@ The bundled `Caddyfile` contains a commented example that does exactly this.
 
 ## Encrypting the key ring
 
-Passwords and tokens of integrations are stored encrypted in the database. The keys for that live in the key ring on the `dp-keys` volume. By default the key ring itself is stored unencrypted on that volume.
+Passwords and tokens of integrations and the private key of the HTTPS certificate are stored encrypted in the database. The keys for that live in the key ring: the `dp-keys` volume of the compose stack, `/data/keys` in the all-in-one image. By default the key ring itself is stored unencrypted there.
 
 To encrypt it at rest, provide a certificate and set `DataProtection__CertificateThumbprint`:
 
@@ -140,9 +254,13 @@ To encrypt it at rest, provide a certificate and set `DataProtection__Certificat
 3. Make the files readable for UID 1654 (the application user in the container).
 4. Uncomment the certificate volumes and `SSL_CERT_DIR` in `docker-compose.yml`.
 
-A self-signed certificate does not work. The certificate must chain to a CA in `deploy/certs/ca/`.
+A self-signed certificate does not work. The certificate must chain to a CA in `deploy/certs/ca/`. The certificate authorities uploaded in the admin UI are not used for this check.
+
+These steps are for the compose stack with the separate database.
 
 ## Backup
+
+This section is for the compose stack. For the all-in-one container see [Quick start](#quick-start-one-container).
 
 The `backup` service writes two files every day at `BACKUP_TIME` (02:30 by default, container time zone) into `BACKUP_DIR` (`./backups` by default):
 
@@ -154,7 +272,7 @@ The `backup` service writes two files every day at `BACKUP_TIME` (02:30 by defau
 Files older than `BACKUP_RETENTION_DAYS` (14) are deleted.
 
 !!! danger "Back up both files together"
-    Without the key ring, the encrypted secrets in a database dump cannot be decrypted. You would have to enter every integration password again. Copy `BACKUP_DIR` to another system, and protect it: whoever has both files has your integration credentials.
+    Without the key ring, the encrypted secrets in a database dump cannot be decrypted. You would have to enter every integration password again and install the HTTPS certificate again. Copy `BACKUP_DIR` to another system, and protect it: whoever has both files has your integration credentials.
 
 Run a backup now:
 
@@ -191,19 +309,22 @@ docker run --rm -v topfeed_dp-keys:/keys -v "$PWD/backups:/restore:ro" postgres:
 
 ## Upgrade
 
+Compose stack: take a backup, set the new version in `.env`, pull and restart.
+
 ```bash
-git fetch && git checkout <release tag>
 docker compose run --rm backup once
-docker tag topfeed:local topfeed:previous
-docker compose build topfeed
+# .env: TOPFEED_IMAGE=ghcr.io/eliasthecactus/topfeed:<new version>
+docker compose pull topfeed
 docker compose up -d topfeed
 docker compose logs -f topfeed
 curl -fsS http://127.0.0.1:8080/health/ready
 ```
 
-Database migrations are applied when the new container starts.
+All-in-one container: run `docker exec topfeed topfeed-backup`, copy the two files out of `/data/backups`, then remove the container and start it again with the new image tag and the same volume.
 
-**Rollback.** Migrations are not reversed automatically. To go back, start the previous image (`TOPFEED_IMAGE=topfeed:previous`) **and** restore the database backup you took before the upgrade.
+Database migrations are applied when the new container starts. The local administrator, the certificate and all settings are in the database and stay.
+
+**Rollback.** Migrations are not reversed automatically. To go back, start the previous image version **and** restore the database backup you took before the upgrade.
 
 !!! warning "One application container only"
     Never run two application containers against the same database, also not for a moment during an upgrade.
@@ -220,9 +341,10 @@ Logs go to the container's standard output (`docker compose logs topfeed`). Set 
 
 ## After the first start
 
-1. Sign in. The dashboard shows the "Dry run" pill.
-2. **Integrations**: add TOPdesk first, then the sources. Use "Test connection".
-3. **TOPdesk mapping**: choose the templates and map the fields.
-4. **Notifications**: mail server and recipient groups.
-5. Run a sync and review [Candidates and conflicts](matching.md#candidates-and-conflicts), Unknown devices and the planned changes.
-6. Follow [Going live](dry-run.md#going-live).
+1. Choose the administrator password (see [First start](#first-start-the-administrator)). The dashboard shows the "Dry run" pill.
+2. **Certificates**: install a certificate your devices trust, and add your company certificate authority if your internal systems use one.
+3. **Integrations**: add TOPdesk first, then the sources. Use "Test connection".
+4. **TOPdesk mapping**: choose the templates and map the fields.
+5. **Notifications**: mail server and recipient groups.
+6. Run a sync and review [Candidates and conflicts](matching.md#candidates-and-conflicts), Unknown devices and the planned changes.
+7. Follow [Going live](dry-run.md#going-live).

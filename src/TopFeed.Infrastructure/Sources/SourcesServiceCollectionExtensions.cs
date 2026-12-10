@@ -1,5 +1,6 @@
 using System.Net;
 using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Security;
 using TopFeed.Infrastructure.Sources.ActiveDirectory;
 using TopFeed.Infrastructure.Sources.Common;
 using TopFeed.Infrastructure.Sources.CrowdStrike;
@@ -23,7 +24,7 @@ public static class SourcesServiceCollectionExtensions
         // vCenter: no cookie container (SOAP session cookie is handled per call, never shared between instances) and
         // no retry/circuit breaking on 503, which guest/identity returns for every VM without VMware Tools.
         services.AddHttpClient(SourceHttpClients.VCenter)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false })
+            .ConfigurePrimaryHttpMessageHandler(sp => sp.GetService<TrustedCaStore>()?.CreateHandler(useCookies: false) ?? new SocketsHttpHandler { UseCookies = false })
             .AddStandardResilienceHandler(o => ConfigureVCenter(o));
         services.AddHttpClient(SourceHttpClients.VCenterInsecure)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -35,9 +36,9 @@ public static class SourcesServiceCollectionExtensions
             .AddStandardResilienceHandler(o => ConfigureVCenter(o));
 
         // Graph: report ZIP downloads can be large, so attempts get more time than the default 10 s.
-        services.AddHttpClient(SourceHttpClients.Graph).AddStandardResilienceHandler(o => ConfigureLong(o));
-        services.AddHttpClient(SourceHttpClients.CrowdStrike).AddStandardResilienceHandler(o => ConfigureLong(o));
-        services.AddHttpClient(SourceHttpClients.Splashtop).AddStandardResilienceHandler();
+        services.AddHttpClient(SourceHttpClients.Graph).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
+        services.AddHttpClient(SourceHttpClients.CrowdStrike).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
+        services.AddHttpClient(SourceHttpClients.Splashtop).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler();
 
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
@@ -49,6 +50,12 @@ public static class SourcesServiceCollectionExtensions
         services.TryAddSingleton<ISourceAdapterFactory, SourceAdapterFactory>();
         return services;
     }
+
+    /// <summary>
+    /// Outbound HTTPS that also accepts the CA certificates uploaded in the admin UI. The store is registered by
+    /// AddTopFeedInfrastructure; without it (sources used on their own) only the system store counts.
+    /// </summary>
+    private static HttpMessageHandler TrustedHandler(IServiceProvider sp) => sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler();
 
     private static void ConfigureLong(HttpStandardResilienceOptions o)
     {

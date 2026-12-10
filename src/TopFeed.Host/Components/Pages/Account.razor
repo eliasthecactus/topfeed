@@ -1,0 +1,67 @@
+@page "/account"
+@inherits AppPage
+@inject LocalAdminService Admin
+@attribute [Authorize]
+<PageTitle>Account · TopFeed</PageTitle>
+
+<PageHeader Title="Account" Description="@($"Signed in as {UserName}.")" />
+
+@if (_isLocal)
+{
+    <SectionCard Title="Change password" Description="@($"The password of the local administrator. At least {LocalAdminService.MinPasswordLength} characters.")">
+        <div class="tf-form-stack">
+            <FluentTextInput Label="Current password" TextInputType="TextInputType.Password" @bind-Value="_current" AutoComplete="current-password" Width="320px" />
+            <FluentTextInput Label="New password" TextInputType="TextInputType.Password" @bind-Value="_new" AutoComplete="new-password" Width="320px" />
+            <FluentTextInput Label="Repeat new password" TextInputType="TextInputType.Password" @bind-Value="_confirm" AutoComplete="new-password" Width="320px" />
+        </div>
+        <div class="tf-row tf-mt-s">
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrEmpty(_current) || string.IsNullOrEmpty(_new))" OnClick="Change">Change password</FluentButton>
+        </div>
+        <p class="tf-help">Forgotten password: start TopFeed once with the setting LocalAdmin__Reset=true. It removes this account and opens the first-start setup again.</p>
+    </SectionCard>
+}
+else
+{
+    <SectionCard Title="Password">
+        <p class="tf-help">You are signed in through your organisation. Change your password there.</p>
+    </SectionCard>
+}
+
+<SectionCard Title="Sign out">
+    <form method="post" action="/logout">
+        <button type="submit" class="tf-plain-button">Sign out</button>
+    </form>
+</SectionCard>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? State { get; set; }
+    private bool _isLocal;
+    private string? _current, _new, _confirm;
+
+    protected override async Task LoadAsync()
+    {
+        if (State is null) return;
+        var user = (await State).User;
+        _isLocal = user.HasClaim(System.Security.Claims.ClaimTypes.AuthenticationMethod, AccountEndpoints.LocalAuthenticationType);
+    }
+
+    private async Task Change()
+    {
+        Busy = true;
+        try
+        {
+            var error = await Admin.ChangePasswordAsync(UserName, _current ?? "", _new ?? "", _confirm ?? "");
+            if (error is not null)
+            {
+                await ToastError(error);
+                return;
+            }
+            _current = _new = _confirm = null;
+            await ToastSuccess("Password changed.");
+        }
+        finally
+        {
+            Busy = false;
+        }
+    }
+}

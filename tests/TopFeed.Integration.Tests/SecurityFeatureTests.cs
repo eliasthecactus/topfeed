@@ -1,0 +1,372 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using TopFeed.Host.Security;
+using TopFeed.Infrastructure.Security;
+using TopFeed.Infrastructure.Sync;
+
+namespace TopFeed.Integration.Tests;
+
+/// <summary>A small certificate authority for tests.</summary>
+internal sealed class TestCa : IDisposable
+{
+    private readonly RSA _key = RSA.Create(2048);
+    public X509Certificate2 Certificate { get; }
+
+    public TestCa(string name = "Test Root CA")
+    {
+        var req = new CertificateRequest($"CN={name}", _key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        Certificate = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+    }
+
+    public byte[] Pem => Encoding.ASCII.GetBytes(Certificate.ExportCertificatePem());
+
+    /// <summary>Issues a server certificate (with its key) for the given DNS names.</summary>
+    public X509Certificate2 IssueServer(params string[] dnsNames)
+    {
+        using var key = RSA.Create(2048);
+        var req = new CertificateRequest($"CN={dnsNames[0]}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        foreach (var n in dnsNames) san.AddDnsName(n);
+        req.CertificateExtensions.Add(san.Build());
+        using var issued = Sign(req);
+        using var withKey = issued.CopyWithPrivateKey(key);
+        // Round trip through PKCS#12 so the key is usable for SslStream on every platform.
+        return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.Exportable);
+    }
+
+    /// <summary>Signs a PEM signing request, keeping its subject and extensions.</summary>
+    public byte[] SignCsr(string csrPem)
+    {
+        var req = CertificateRequest.LoadSigningRequestPem(csrPem, HashAlgorithmName.SHA256, CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
+        using var issued = Sign(req);
+        return Encoding.ASCII.GetBytes(issued.ExportCertificatePem());
+    }
+
+    private X509Certificate2 Sign(CertificateRequest req) =>
+        req.Create(Certificate.SubjectName, X509SignatureGenerator.CreateForRSA(_key, RSASignaturePadding.Pkcs1),
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(90), RandomNumberGenerator.GetBytes(12));
+
+    public void Dispose()
+    {
+        Certificate.Dispose();
+        _key.Dispose();
+    }
+}
+
+/// <summary>Loopback HTTPS endpoint that answers every request with 200.</summary>
+internal sealed class TlsTestServer : IAsyncDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource _stop = new();
+    private readonly X509Certificate2 _certificate;
+    private readonly Task _loop;
+    public int Port { get; }
+
+    public TlsTestServer(X509Certificate2 certificate)
+    {
+        _certificate = certificate;
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _loop = Task.Run(AcceptAsync);
+    }
+
+    private async Task AcceptAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
+            catch (Exception) { return; }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var c = client;
+                    await using var ssl = new SslStream(c.GetStream());
+                    await ssl.AuthenticateAsServerAsync(_certificate);
+                    var buffer = new byte[4096];
+                    _ = await ssl.ReadAsync(buffer);
+                    await ssl.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray());
+                }
+                catch (Exception)
+                {
+                    // The client refused the certificate: expected in the negative tests.
+                }
+            });
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        _listener.Stop();
+        await _loop;
+        _certificate.Dispose();
+    }
+}
+
+internal sealed class ManualTime(DateTimeOffset start) : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = start;
+    public override DateTimeOffset GetUtcNow() => Now;
+}
+
+internal sealed class TestEnvironment : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = Environments.Production;
+    public string ApplicationName { get; set; } = "TopFeed.Tests";
+    public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+    public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+}
+
+[Collection("pipeline")]
+public sealed class TrustedCaTests
+{
+    [Fact]
+    public async Task Uploaded_ca_makes_outbound_tls_trusted_and_host_names_are_still_checked()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        using var ca = new TestCa();
+        await using var server = new TlsTestServer(ca.IssueServer("localhost"));
+        var store = p.Services.GetRequiredService<TrustedCaStore>();
+        HttpClient Client() => new(store.CreateHandler()) { Timeout = TimeSpan.FromSeconds(10) };
+
+        // Unknown authority: refused.
+        using (var http = Client())
+            await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync($"https://localhost:{server.Port}/"));
+
+        var added = await store.AddAsync("Company PKI", ca.Pem, "tester");
+        Assert.Single(added);
+        Assert.True(added[0].IsRoot);
+        Assert.Empty(await store.AddAsync("again", ca.Pem, "tester"));
+
+        using (var http = Client())
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"https://localhost:{server.Port}/")).StatusCode);
+
+        // The certificate is for "localhost": another name must still fail although the authority is trusted.
+        using (var http = Client())
+            await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync($"https://127.0.0.1:{server.Port}/"));
+
+        await store.RemoveAsync(added[0].Id, "tester");
+        using (var http = Client())
+            await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync($"https://localhost:{server.Port}/"));
+
+        var audit = await p.QueryAsync(db => db.ConfigAudit.Where(a => a.Area == "trusted_ca").OrderBy(a => a.Id).Select(a => a.NewValue).ToListAsync());
+        Assert.Equal(2, audit.Count);
+        Assert.StartsWith("added:", audit[0]);
+        Assert.Equal("(removed)", audit[1]);
+    }
+
+    [Fact]
+    public async Task Private_keys_and_non_certificates_are_rejected()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var store = p.Services.GetRequiredService<TrustedCaStore>();
+        using var key = RSA.Create(2048);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AddAsync(null, Encoding.ASCII.GetBytes(key.ExportPkcs8PrivateKeyPem()), "tester"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AddAsync(null, "not a certificate"u8.ToArray(), "tester"));
+        Assert.Empty(await store.ListAsync());
+    }
+}
+
+[Collection("pipeline")]
+public sealed class LocalAdminTests
+{
+    private const string Password = "correct horse battery staple";
+
+    private static LocalAdminService Service(Pipeline p, ManualTime time) =>
+        new(p.DbFactory, new ConfigurationBuilder().Build(), NullLogger<LocalAdminService>.Instance, time);
+
+    [Fact]
+    public async Task Admin_can_only_be_created_once_and_only_inside_the_setup_window()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var admin = Service(p, time);
+        Assert.False(await admin.ExistsAsync());
+        Assert.Equal(TimeSpan.FromMinutes(5), admin.SetupWindow);
+
+        Assert.NotNull(await admin.CreateAsync("admin", "short", "short", null));
+        Assert.NotNull(await admin.CreateAsync("admin", Password, Password + "x", null));
+
+        // Window passed: refused, also with a valid password.
+        time.Now += TimeSpan.FromMinutes(5).Add(TimeSpan.FromSeconds(1));
+        Assert.False(admin.SetupWindowOpen);
+        Assert.Contains("Restart", await admin.CreateAsync("admin", Password, Password, null));
+        Assert.False(await p.QueryAsync(db => db.Settings.AnyAsync(s => s.Key == LocalAdminService.SettingKey)));
+
+        // A restart opens a new window.
+        var restarted = Service(p, time);
+        Assert.True(restarted.SetupWindowOpen);
+        Assert.Null(await restarted.CreateAsync("admin", Password, Password, "10.0.0.9"));
+        Assert.True(await restarted.ExistsAsync());
+        Assert.Contains("already exists", await restarted.CreateAsync("other", Password, Password, null));
+
+        // The password is stored as a hash only.
+        var json = await p.QueryAsync(db => db.Settings.Where(s => s.Key == LocalAdminService.SettingKey).Select(s => s.ValueJson).SingleAsync());
+        Assert.DoesNotContain(Password, json);
+    }
+
+    [Fact]
+    public async Task Sign_in_locks_after_repeated_failures_and_password_can_be_changed()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var admin = Service(p, time);
+        Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
+
+        Assert.Equal(SignInResult.Success, (await admin.VerifyAsync("Admin", Password, null)).Result);
+        Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("admin", "wrong password 1", null)).Result);
+        Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("nobody", Password, null)).Result);
+        for (var i = 0; i < 2; i++) Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("admin", "wrong password 2", null)).Result);
+        Assert.Equal(SignInResult.LockedOut, (await admin.VerifyAsync("admin", "wrong password 3", null)).Result);
+        // Locked: even the right password is refused until the lock ends.
+        Assert.Equal(SignInResult.LockedOut, (await admin.VerifyAsync("admin", Password, null)).Result);
+        time.Now += TimeSpan.FromMinutes(6);
+        Assert.Equal(SignInResult.Success, (await admin.VerifyAsync("admin", Password, null)).Result);
+
+        const string next = "another long passphrase 42";
+        Assert.NotNull(await admin.ChangePasswordAsync("admin", "not the current one", next, next));
+        Assert.Null(await admin.ChangePasswordAsync("admin", Password, next, next));
+        Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("admin", Password, null)).Result);
+        Assert.Equal(SignInResult.Success, (await admin.VerifyAsync("admin", next, null)).Result);
+
+        await admin.ResetAsync();
+        Assert.False(await p.QueryAsync(db => db.Settings.AnyAsync(s => s.Key == LocalAdminService.SettingKey)));
+    }
+}
+
+[Collection("pipeline")]
+public sealed class ServerCertificateTests
+{
+    private static ServerCertificateService Service(Pipeline p, params (string Key, string Value)[] settings) =>
+        new(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(),
+            new ConfigurationBuilder().AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value)).Build(),
+            new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
+
+    [Fact]
+    public async Task Self_signed_certificate_is_created_kept_and_renewed_before_it_expires()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var service = Service(p, ("Tls:Hostnames", "topfeed.example.ch, 10.1.2.3"));
+        Assert.True(service.Enabled);
+        await service.EnsureAsync();
+        var first = service.Info!;
+        Assert.True(first.IsSelfSigned);
+        Assert.Contains("topfeed.example.ch", first.Names);
+        Assert.Contains("10.1.2.3", first.Names);
+        Assert.Contains("localhost", first.Names);
+        Assert.InRange(first.DaysLeft, 390, 397);
+
+        // A restart keeps it.
+        var again = Service(p);
+        await again.EnsureAsync();
+        Assert.Equal(first.Sha256, again.Info!.Sha256);
+
+        // Stored key material is encrypted.
+        var json = await p.QueryAsync(db => db.Settings.Where(s => s.Key == ServerCertificateService.SettingKey).Select(s => s.ValueJson).SingleAsync());
+        Assert.DoesNotContain("PRIVATE KEY", json);
+
+        // 20 days before expiry: replaced by a fresh one.
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=old", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var old = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-377), DateTimeOffset.UtcNow.AddDays(20));
+        var protector = p.Services.GetRequiredService<SecretProtector>();
+        await p.QueryAsync(async db =>
+        {
+            var s = await db.Settings.SingleAsync(x => x.Key == ServerCertificateService.SettingKey);
+            s.ValueJson = Json.Write(new ServerCertificateState { PfxProtected = protector.Protect(Convert.ToBase64String(old.Export(X509ContentType.Pkcs12))), Hostnames = ["kept.example.ch"] });
+            return await db.SaveChangesAsync();
+        });
+        var renewing = Service(p);
+        await renewing.EnsureAsync();
+        Assert.True(renewing.Info!.DaysLeft > 390);
+        Assert.Contains("kept.example.ch", renewing.Info.Names);
+    }
+
+    [Fact]
+    public async Task Signing_request_round_trip_installs_the_issued_certificate()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        using var ca = new TestCa();
+        var service = Service(p);
+        await service.EnsureAsync();
+
+        var csr = await service.CreateCsrAsync(new CsrRequest("topfeed.example.ch", ["topfeed", "10.0.0.5"], "Example AG", null, "Bern", null, "ch"), "tester");
+        Assert.StartsWith("-----BEGIN CERTIFICATE REQUEST-----", csr);
+        Assert.NotNull(await service.PendingCsrAsync());
+
+        // A certificate for another key does not fit the request.
+        using var other = ca.IssueServer("other.example.ch");
+        var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallAsync(Encoding.ASCII.GetBytes(other.ExportCertificatePem()), null, null, "tester"));
+        Assert.Contains("signing request", mismatch.Message);
+        Assert.True(service.Info!.IsSelfSigned);
+
+        // Issued certificate plus the CA in one file, no key: the key of the request is used.
+        var issued = ca.SignCsr(csr).Concat(ca.Pem).ToArray();
+        await service.InstallAsync(issued, null, null, "tester");
+        var info = service.Info!;
+        Assert.False(info.IsSelfSigned);
+        Assert.Contains("CN=topfeed.example.ch", info.Subject);
+        Assert.Contains("CN=Test Root CA", info.Issuer);
+        Assert.Contains("10.0.0.5", info.Names);
+        Assert.Null(await service.PendingCsrAsync());
+
+        // It is really presented, with a usable private key.
+        using var leaf = service.Context.TargetCertificate;
+        Assert.True(leaf.HasPrivateKey);
+
+        // Uploaded certificates are not replaced automatically, and survive a restart.
+        var restarted = Service(p);
+        await restarted.EnsureAsync();
+        Assert.Equal(info.Sha256, restarted.Info!.Sha256);
+
+        await restarted.UseSelfSignedAsync(["back.example.ch"], "tester");
+        Assert.True(restarted.Info!.IsSelfSigned);
+        Assert.Contains("back.example.ch", restarted.Info.Names);
+    }
+
+    [Fact]
+    public async Task Pkcs12_and_pem_with_key_uploads_are_checked()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        using var ca = new TestCa();
+        var service = Service(p);
+        await service.EnsureAsync();
+
+        using var server = ca.IssueServer("pfx.example.ch");
+        var pfx = server.Export(X509ContentType.Pkcs12, "secret");
+        var wrong = await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallAsync(pfx, null, "nope", "tester"));
+        Assert.Contains("password", wrong.Message);
+        await service.InstallAsync(pfx, null, "secret", "tester");
+        Assert.Contains("CN=pfx.example.ch", service.Info!.Subject);
+
+        // PEM certificate with a separate key file; a key that does not belong to it is refused.
+        using var second = ca.IssueServer("pem.example.ch");
+        var certPem = Encoding.ASCII.GetBytes(second.ExportCertificatePem());
+        using var foreign = RSA.Create(2048);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallAsync(certPem, Encoding.ASCII.GetBytes(foreign.ExportPkcs8PrivateKeyPem()), null, "tester"));
+        using var key = second.GetRSAPrivateKey()!;
+        await service.InstallAsync(certPem, Encoding.ASCII.GetBytes(key.ExportPkcs8PrivateKeyPem()), null, "tester");
+        Assert.Contains("CN=pem.example.ch", service.Info!.Subject);
+
+        // Without any key and without a pending request there is nothing to pair the certificate with.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.InstallAsync(certPem, null, null, "tester"));
+
+        var audit = await p.QueryAsync(db => db.ConfigAudit.Where(a => a.Area == "server_certificate").Select(a => a.NewValue!).ToListAsync());
+        Assert.DoesNotContain(audit, a => a.Contains("PRIVATE KEY"));
+        Assert.Equal(3, audit.Count);
+    }
+}

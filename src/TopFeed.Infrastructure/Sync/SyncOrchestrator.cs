@@ -76,6 +76,10 @@ public sealed class SyncOrchestrator(
         var dry = dryCfg.ToSettings(configs.Where(c => c.DryRun).Select(c => c.Id));
         var matchSettings = rules.ToMatchSettings();
 
+        // Fresh installation: nothing to do yet, and no failed run every interval. A manual run still reports the error.
+        if (trigger == "scheduled" && !configs.Any(c => c.Type == IntegrationType.Topdesk && c.Enabled))
+            return new RunResult(Guid.Empty, "skipped", dry.Global, "no enabled TOPdesk integration is configured yet");
+
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = trigger, IntegrationId = onlyIntegrationId, StartedAt = now, DryRun = dry.Global };
         db.SyncRuns.Add(run);

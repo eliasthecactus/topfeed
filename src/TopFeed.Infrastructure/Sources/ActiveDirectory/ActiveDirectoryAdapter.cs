@@ -1,5 +1,6 @@
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Security;
 using TopFeed.Infrastructure.Sources.Common;
 using Microsoft.Extensions.Logging;
 using Novell.Directory.Ldap;
@@ -7,7 +8,7 @@ using Novell.Directory.Ldap;
 namespace TopFeed.Infrastructure.Sources.ActiveDirectory;
 
 /// <summary>Active Directory computers via LDAPS simple bind and paged search (full read each run, no USN delta).</summary>
-public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logger) : ISourceAdapter
+public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logger, TrustedCaStore? trustedCas = null) : ISourceAdapter
 {
     public const string DefaultFilter = "(objectCategory=computer)";
     public const int PageSize = 1000;
@@ -49,10 +50,13 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         }
     }
 
-    private static async Task<LdapConnection> ConnectAsync(IntegrationConfig config, CancellationToken ct)
+    private async Task<LdapConnection> ConnectAsync(IntegrationConfig config, CancellationToken ct)
     {
-        // TLS certificate chain is validated by the platform default (no trust-all callback).
-        var conn = new LdapConnection(new LdapConnectionOptions().UseSsl());
+        // The chain is validated by the platform; CA certificates uploaded in the admin UI are accepted in addition.
+        // There is no trust-all option.
+        var options = new LdapConnectionOptions().UseSsl();
+        if (trustedCas is not null) options.ConfigureRemoteCertificateValidationCallback(trustedCas.Validate);
+        var conn = new LdapConnection(options);
         try
         {
             await conn.ConnectAsync(config.RequiredSetting("server"), config.Int("port", 636), ct).ConfigureAwait(false);

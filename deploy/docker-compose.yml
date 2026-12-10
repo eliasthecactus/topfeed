@@ -1,9 +1,10 @@
-# TopFeed production stack. Run from this directory:
-#   cp .env.example .env   # then fill in the values
-#   docker compose up -d --build
-# Optional TLS reverse proxy (Caddy, automatic certificates):
-#   docker compose --profile proxy up -d
-# See README.md in this directory for the full procedure.
+# TopFeed production stack: the app, PostgreSQL and a daily backup. Run from this directory:
+#   cp .env.example .env   # then set POSTGRES_PASSWORD
+#   docker compose up -d
+# Then open https://<host>/ within 5 minutes and choose the administrator password.
+# The app serves HTTPS itself (self-signed until you install a certificate under Settings > Certificates).
+# Optional reverse proxy with automatic public certificates (Caddy): see README.md, profile "proxy".
+# Everything in one container instead: docker-compose.full.yml.
 
 name: topfeed
 
@@ -27,23 +28,27 @@ services:
     # No published port: only the app and the backup job reach the database.
 
   topfeed:
-    image: ${TOPFEED_IMAGE:-topfeed:local}
+    image: ${TOPFEED_IMAGE:-ghcr.io/eliasthecactus/topfeed:latest}
+    # To build from source instead of pulling: docker compose build
     build:
       context: ..
       dockerfile: Dockerfile
+      target: runtime
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
-    # App settings (AzureAd__*, ForwardedHeaders__*, Agent__PublicUrl, Scheduler__*, Serilog__*, ...) come from .env.
+    # App settings (Tls__*, Agent__PublicUrl, AzureAd__*, ForwardedHeaders__*, Scheduler__*, ...) come from .env.
     env_file:
       - path: .env
         required: true
     environment:
       ConnectionStrings__TopFeed: "Host=db;Port=5432;Database=${POSTGRES_DB:-topfeed};Username=${POSTGRES_USER:-topfeed};Password=${POSTGRES_PASSWORD}"
       DataProtection__KeyDirectory: /keys
-      ASPNETCORE_HTTP_PORTS: "8080"
-      # With DataProtection__CertificateThumbprint: trust the PKI root that issued the certificate (see README 7).
+      # The port browsers and agents use for HTTPS (target of the redirect from plain HTTP).
+      Tls__PublicPort: "${TOPFEED_HTTPS_PORT:-443}"
+      # Company CAs for outbound connections are uploaded in the admin UI (Settings > Certificates).
+      # Only the database connection and DataProtection__CertificateThumbprint need the system store instead:
       # SSL_CERT_DIR: /etc/ssl/certs:/etc/topfeed/ca
     volumes:
       - dp-keys:/keys
@@ -53,7 +58,9 @@ services:
       # - ./certs/x509stores-my:/home/app/.dotnet/corefx/cryptography/x509stores/my:ro
       # - ./certs/ca:/etc/topfeed/ca:ro
     ports:
-      # Bound to localhost by default; put a reverse proxy with TLS in front (profile "proxy" or your own).
+      # HTTPS for browsers and agents.
+      - "${TOPFEED_HTTPS_BIND:-0.0.0.0}:${TOPFEED_HTTPS_PORT:-443}:8443"
+      # Plain HTTP (health checks, a reverse proxy on this host). Bound to localhost by default.
       - "${TOPFEED_BIND:-127.0.0.1}:${TOPFEED_HTTP_PORT:-8080}:8080"
 
   backup:

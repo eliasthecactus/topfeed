@@ -25,6 +25,9 @@ public sealed class SmtpEmailSender : IEmailSender
         _clientFactory = clientFactory ?? (() => new SmtpClient());
     }
 
+    /// <summary>Optional TLS validation (system store plus the CA certificates uploaded in the admin UI).</summary>
+    public System.Net.Security.RemoteCertificateValidationCallback? CertificateValidation { get; init; }
+
     public async Task SendAsync(NotificationMessage message, SmtpSettings smtp, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(smtp.Host)) throw new InvalidOperationException("SMTP host is not configured.");
@@ -32,6 +35,7 @@ public sealed class SmtpEmailSender : IEmailSender
         foreach (var r in skipped) _logger.LogWarning("Skipping invalid notification recipient address ({Length} characters)", r.Length);
 
         using var client = _clientFactory();
+        if (CertificateValidation is not null) client.ServerCertificateValidationCallback = CertificateValidation;
         var security = smtp.StartTls ? SecureSocketOptions.StartTls : smtp.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.None;
         if (security == SecureSocketOptions.None)
             _logger.LogWarning("SMTP connection to {Host}:{Port} is not encrypted", smtp.Host, smtp.Port);
