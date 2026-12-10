@@ -71,6 +71,73 @@ There are two container images. Both serve HTTPS themselves and run as a non-roo
 
 The images are published with each release (tags `1.2.3`, `1.2`, `1`, `latest`). Until the first release exists, build them from this repository: `docker build -t topfeed-full:local --target full .`
 
+### Docker Compose, everything in one container
+
+Save as `docker-compose.yml` and run `docker compose up -d`:
+
+```yaml
+services:
+  topfeed:
+    image: ghcr.io/eliasthecactus/topfeed-full:latest
+    restart: unless-stopped
+    ports:
+      - "443:8443"
+    environment:
+      Tls__PublicPort: "443"
+      Tls__Hostnames: topfeed.example.com          # names for the self-signed certificate
+      Agent__PublicUrl: https://topfeed.example.com # address the agents use
+    volumes:
+      - data:/data            # database, key ring, backups
+    shm_size: 256mb
+    stop_grace_period: 60s
+
+volumes:
+  data:
+```
+
+### Docker Compose, with a separate PostgreSQL
+
+```yaml
+services:
+  topfeed:
+    image: ghcr.io/eliasthecactus/topfeed:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "443:8443"
+    environment:
+      ConnectionStrings__TopFeed: "Host=db;Database=topfeed;Username=topfeed;Password=change-me"
+      Tls__PublicPort: "443"
+      Tls__Hostnames: topfeed.example.com
+      Agent__PublicUrl: https://topfeed.example.com
+    volumes:
+      - keys:/keys            # key ring: needed to read the stored secrets, back it up
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: topfeed
+      POSTGRES_USER: topfeed
+      POSTGRES_PASSWORD: change-me   # same value as in the connection string above
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U topfeed -d topfeed"]
+      interval: 10s
+      retries: 10
+
+volumes:
+  keys:
+  db:
+```
+
+The stack in [`deploy/`](deploy/) is the same with daily backups and an optional reverse proxy.
+
+### Plain docker run
+
 ```sh
 docker run -d --name topfeed --restart unless-stopped \
   -p 443:8443 -e Tls__PublicPort=443 \
@@ -78,6 +145,8 @@ docker run -d --name topfeed --restart unless-stopped \
   -v topfeed-data:/data --shm-size 256m \
   ghcr.io/eliasthecactus/topfeed-full:latest
 ```
+
+### After the start
 
 1. Open `https://<server>/` **within 5 minutes** and choose the administrator password. After 5 minutes the setup closes and the container must be restarted. This keeps a forgotten installation from being claimed later. Start it on a network you trust.
 2. The server starts with a self-signed certificate that it renews itself. Under **Settings > Certificates** you create a signing request or upload your own certificate. Push agents only accept a certificate their device trusts, so do this before you roll them out.
