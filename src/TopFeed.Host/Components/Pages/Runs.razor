@@ -1,0 +1,145 @@
+@page "/runs"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SyncOrchestrator Orchestrator
+<PageTitle>Sync runs · TopFeed</PageTitle>
+
+<PageHeader Title="Sync runs" Description="Every scheduled and manual sync: how long it took, how many records the sources returned and what changed.">
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Play())" Loading="@(Busy || Orchestrator.IsRunning)"
+                          Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="RunNow">Run sync now</FluentButton>
+        }
+    </Actions>
+</PageHeader>
+
+<CommandBar>
+    <FluentSelect TOption="Opt" TValue="string" Label="Result" Items="_statusOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="170px" />
+    <FluentSelect TOption="Opt" TValue="string" Label="Integration" Items="_integrationOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@(_integration ?? "")" ValueChanged="v => Filter(() => _integration = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
+</CommandBar>
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_grid" TGridItem="RunRow" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                        OnRowClick="r => { if (r.Item is { } x) Open(x); }" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="Started" SortBy="@(GridSorting.Server<RunRow>())" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending" Width="170px"><span title="@Fmt.Ago(context.Run.StartedAt)">@Fmt.Time(context.Run.StartedAt)</span></TemplateColumn>
+                <TemplateColumn Title="What" SortBy="@(GridSorting.Server<RunRow>())">@Display.Job(context.Run.Job)@(context.Run.IntegrationId is null ? "" : $" · {context.Run.IntegrationId}")</TemplateColumn>
+                <TemplateColumn Title="Result" SortBy="@(GridSorting.Server<RunRow>())" Width="130px">
+                    <StatusBadge Status="@context.Run.Status" Text="@Display.RunStatus(context.Run.Status)" />
+                    @if (context.Run.DryRun) { <div class="tf-muted tf-small">Dry run</div> }
+                </TemplateColumn>
+                <TemplateColumn Title="Duration" SortBy="@(GridSorting.Server<RunRow>())" Width="110px">@Fmt.Duration(context.Run.StartedAt, context.Run.FinishedAt)</TemplateColumn>
+                <TemplateColumn Title="Records" SortBy="@(GridSorting.Server<RunRow>())" Width="160px">@Fmt.Number(context.Run.RecordsReturned) <span class="tf-muted tf-small">(@Fmt.Number(context.Run.RecordsChanged) changed)</span></TemplateColumn>
+                <TemplateColumn Title="TOPdesk changes" Width="150px">
+                    @if (context.Actions > 0) { <a href="@($"dry-run?run={context.Run.Id}")" @onclick:stopPropagation="true">@Fmt.Number(context.Actions)</a> } else { <span class="tf-muted">None</span> }
+                </TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="No runs" Text="No sync has run yet, or nothing matches the filters." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Newest first. Select a run for its log.</span><FluentPaginator State="_pagination" /></div>
+</div>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : $"{Display.Job(_sel.Run.Job)} run")" Subtitle="@(_sel is null ? null : Fmt.Time(_sel.Run.StartedAt))" Width="720px">
+    <ChildContent>
+        @if (_sel is { } s)
+        {
+            <dl class="tf-props tf-block">
+                <div><dt>Result</dt><dd><StatusBadge Status="@s.Run.Status" Text="@Display.RunStatus(s.Run.Status)" /></dd></div>
+                <div><dt>Duration</dt><dd>@Fmt.Duration(s.Run.StartedAt, s.Run.FinishedAt)</dd></div>
+                <div><dt>Integration</dt><dd>@(s.Run.IntegrationId ?? "All")</dd></div>
+                <div><dt>Dry run</dt><dd>@(s.Run.DryRun ? "Yes" : "No")</dd></div>
+                <div><dt>Records returned</dt><dd>@Fmt.Number(s.Run.RecordsReturned)</dd></div>
+                <div><dt>Records changed</dt><dd>@Fmt.Number(s.Run.RecordsChanged)</dd></div>
+                <div><dt>Records missing</dt><dd>@Fmt.Number(s.Run.RecordsMissing)</dd></div>
+                <div><dt>TOPdesk changes</dt><dd>@Fmt.Number(s.Actions)</dd></div>
+            </dl>
+            @if (!string.IsNullOrEmpty(s.Run.Error))
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" Title="Error" Class="tf-block">@s.Run.Error</FluentMessageBar>
+            }
+            @if (!string.IsNullOrEmpty(s.Run.Summary))
+            {
+                <h3>Log</h3>
+                <pre class="tf-pre">@s.Run.Summary</pre>
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (_sel is { Actions: > 0 })
+        {
+            <FluentAnchorButton Href="@($"dry-run?run={_sel.Run.Id}")">Show changes</FluentAnchorButton>
+        }
+        <FluentSpacer />
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    private sealed record RunRow(SyncRunEntity Run, int Actions);
+
+    private static readonly List<Opt> _statusOptions = [new("", "All"), .. new[] { "ok", "partial", "failed", "running" }.Select(s => new Opt(s, Display.RunStatus(s)))];
+    private List<Opt> _integrationOptions = [new("", "All")];
+    private FluentDataGrid<RunRow>? _grid;
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<RunRow> _provider = default!;
+    private string? _status, _integration;
+    private RunRow? _sel;
+    private bool _panelOpen;
+
+    protected override void OnInitialized() => _provider = LoadPage;
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var ids = await db.SyncRuns.AsNoTracking().Where(r => r.IntegrationId != null).Select(r => r.IntegrationId!).Distinct().OrderBy(i => i).ToListAsync();
+        _integrationOptions = [new("", "All"), .. ids.Select(i => new Opt(i, i))];
+    }
+
+    private async Task Filter(Action set)
+    {
+        set();
+        await _pagination.SetCurrentPageIndexAsync(0);
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+    }
+
+    private async Task Refresh()
+    {
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+        await ToastInfo("List updated.");
+    }
+
+    private void Open(RunRow r)
+    {
+        _sel = r;
+        _panelOpen = true;
+    }
+
+    private async ValueTask<GridItemsProviderResult<RunRow>> LoadPage(GridItemsProviderRequest<RunRow> req)
+    {
+        var ct = req.CancellationToken;
+        await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var q = db.SyncRuns.AsNoTracking();
+        if (_status is not null) q = q.Where(r => r.Status == _status);
+        if (_integration is not null) q = q.Where(r => r.IntegrationId == _integration);
+        var total = await q.CountAsync(ct);
+        var runs = await (q.ApplySort(req, ("Started", r => r.StartedAt), ("What", r => r.Job), ("Result", r => r.Status),
+                ("Duration", r => r.FinishedAt - r.StartedAt), ("Records", r => r.RecordsReturned)) ?? q.OrderByDescending(r => r.StartedAt)).Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(ct);
+        var ids = runs.Select(r => (Guid?)r.Id).ToList();
+        var counts = await db.PlannedActions.Where(p => ids.Contains(p.RunId)).GroupBy(p => p.RunId).Select(g => new { g.Key, N = g.Count() }).ToListAsync(ct);
+        return GridItemsProviderResult.From(runs.Select(r => new RunRow(r, counts.FirstOrDefault(c => c.Key == r.Id)?.N ?? 0)).ToList(), total);
+    }
+
+    private Task RunNow() => AdminAsync(async () =>
+    {
+        await ToastInfo("Sync started. This can take a minute.");
+        var r = await Orchestrator.RunAsync("manual (UI)");
+        await Report(r.Status is "ok" or "partial", $"Sync {Display.RunStatus(r.Status).ToLowerInvariant()}: {r.Summary.Split('\n').LastOrDefault()}");
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+    });
+}

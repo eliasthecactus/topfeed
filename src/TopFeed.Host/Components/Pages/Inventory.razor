@@ -1,0 +1,165 @@
+@page "/inventory"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject NavigationManager Nav
+<PageTitle>Devices · TopFeed</PageTitle>
+
+<PageHeader Title="Devices" Description="All assets in TOPdesk with the sources that report them. Select a device to see its merged values and history.">
+    <Actions>
+        <FluentAnchorButton Href="unknown-devices" IconStart="@(new Icons.Regular.Size20.QuestionCircle())">Unknown devices</FluentAnchorButton>
+    </Actions>
+</PageHeader>
+
+<CommandBar>
+    <ChildContent>
+        <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Name, asset ID, hostname or serial">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+        @Select("Template", _templateOptions, _template, v => _template = v)
+        @Select("Class", _classOptions, _class, v => _class = v)
+        @Select("Activity", _activityOptions, _activity, v => _activity = v)
+        @Select("Reported by", _sourceOptions, _source, v => _source = v)
+        @Select("Not reported by", _sourceOptions, _missingSource, v => _missingSource = v)
+        @Select("Coverage", _coverageOptions, _coverage, v => _coverage = v)
+        @if (_template == nameof(TemplateKind.Server))
+        {
+            @Select("Server type", _serverTypeOptions, _serverType, v => _serverType = v)
+            @Select("Server role", _serverRoleOptions, _serverRole, v => _serverRole = v)
+        }
+    </ChildContent>
+    <End>
+        @if (HasFilters)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Dismiss())" OnClick="ClearFilters">Clear filters</FluentButton>
+        }
+    </End>
+</CommandBar>
+
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_grid" TGridItem="DeviceRow" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true" Style="min-width:1120px"
+                        DisplayMode="DataGridDisplayMode.Table" OnRowClick="OpenRow" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="Name" SortBy="_byName" IsDefaultSortColumn="true" Width="170px">
+                    <a href="@($"inventory/{context.Id}")" @onclick:stopPropagation="true"><strong>@context.Name</strong></a>
+                    @if (context.Ignore) { <StatusBadge Text="Excluded from sync" Color="BadgeColor.Subtle" /> }
+                </TemplateColumn>
+                <TemplateColumn Title="Asset ID" SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px"><span class="tf-ellipsis" title="@context.AssetId">@context.AssetId</span></TemplateColumn>
+                <TemplateColumn Title="Type" SortBy="@(GridSorting.Server<DeviceRow>())" Width="190px">
+                    @Display.Template(context.Template)
+                    <div class="tf-muted tf-small">@Kind(context)</div>
+                </TemplateColumn>
+                <TemplateColumn Title="TOPdesk status" SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px">@(context.Archived ? "Archived" : context.Status ?? "-")</TemplateColumn>
+                <TemplateColumn Title="Activity" SortBy="@(GridSorting.Server<DeviceRow>())" Width="110px"><StatusBadge Status="@context.Activity" Text="@Display.Activity(context.Activity)" /></TemplateColumn>
+                <TemplateColumn Title="Last seen" SortBy="_bySeen" Width="120px"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
+                <TemplateColumn Title="Reported by">
+                    <div class="tf-badges">
+                        @if (context.Sources.Count == 0) { <span class="tf-muted">Only in TOPdesk</span> }
+                        @foreach (var s in context.Sources)
+                        {
+                            <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Title="@(s.Weak ? "Weak link: needs review" : null)">
+                                @Display.Source(s.Source)@(s.Weak ? " (weak)" : "")
+                            </StatusBadge>
+                        }
+                    </div>
+                </TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="No devices found" Text="No device matches the filters. Try a broader search or clear the filters." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="10" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Click a device for details.</span><FluentPaginator State="_pagination" /></div>
+</div>
+
+@code {
+    private sealed record SourceBadge(string Source, bool Weak);
+    private sealed record DeviceRow(Guid Id, string Name, string AssetId, string Template, string Class, string ServerType, string ServerRole,
+        string? Status, bool Archived, bool Ignore, string Activity, DateTimeOffset? LastSeen, List<SourceBadge> Sources);
+
+    private FluentDataGrid<DeviceRow>? _grid;
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<DeviceRow> _provider = default!;
+    private readonly GridSort<DeviceRow> _byName = GridSort<DeviceRow>.ByAscending(d => d.Name);
+    private readonly GridSort<DeviceRow> _bySeen = GridSort<DeviceRow>.ByDescending(d => d.LastSeen);
+    private string? _search, _template, _serverType, _serverRole, _class, _activity, _source, _missingSource, _coverage;
+
+    private static readonly List<Opt> _templateOptions = [new("", "All"), .. Enum.GetValues<TemplateKind>().Where(t => t != TemplateKind.Software).Select(t => new Opt(t.ToString(), Display.Template(t)))];
+    private static readonly List<Opt> _classOptions = [new("", "All"), .. Enum.GetNames<DeviceClass>().Select(c => new Opt(c, Display.DeviceClass(c)))];
+    private static readonly List<Opt> _serverTypeOptions = [new("", "All"), .. Enum.GetNames<ServerType>().Select(c => new Opt(c, Display.ServerType(c)))];
+    private static readonly List<Opt> _serverRoleOptions = [new("", "All"), .. Enum.GetNames<ServerRole>().Select(c => new Opt(c, Display.ServerRole(c)))];
+    private static readonly List<Opt> _activityOptions = [new("", "All"), new("active", "Active"), new("inactive", "Inactive"), new("orphan", "No source")];
+    private static readonly List<Opt> _sourceOptions = [new("", "Any"), .. Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s)))];
+    private static readonly List<Opt> _coverageOptions = [new("", "All"), new("linked", "With sources"), new("unlinked", "Only in TOPdesk")];
+
+    private bool HasFilters => new[] { _search, _template, _serverType, _serverRole, _class, _activity, _source, _missingSource, _coverage }.Any(s => !string.IsNullOrEmpty(s));
+
+    protected override void OnInitialized() => _provider = LoadPage;
+
+    private void OpenRow(FluentDataGridRow<DeviceRow> r)
+    {
+        if (r.Item is { } i) Nav.NavigateTo($"inventory/{i.Id}");
+    }
+
+    private RenderFragment Select(string label, List<Opt> options, string? value, Action<string?> set) =>
+        @<FluentSelect TOption="Opt" TValue="string" Label="@label" Items="options" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                       Value="@(value ?? "")" ValueChanged="v => Filter(() => set(string.IsNullOrEmpty(v) ? null : v))" Width="140px" />;
+
+    private static string Kind(DeviceRow d) => d.Template == nameof(TemplateKind.Server)
+        ? $"{Display.ServerType(d.ServerType)} · {Display.ServerRole(d.ServerRole)}"
+        : Display.DeviceClass(d.Class);
+
+    private async Task Filter(Action set)
+    {
+        set();
+        await _pagination.SetCurrentPageIndexAsync(0);
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+    }
+
+    private Task ClearFilters() => Filter(() => _search = _template = _serverType = _serverRole = _class = _activity = _source = _missingSource = _coverage = null);
+
+    private async ValueTask<GridItemsProviderResult<DeviceRow>> LoadPage(GridItemsProviderRequest<DeviceRow> req)
+    {
+        var ct = req.CancellationToken;
+        await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var q = db.Devices.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            var s = _search.Trim();
+            var like = $"%{s}%";
+            var upper = s.ToUpperInvariant();
+            q = q.Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s
+                             || db.SourceRecords.Any(r => r.DeviceId == d.Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper)));
+        }
+        if (_template is not null) q = q.Where(d => d.TemplateKind == _template);
+        if (_template == nameof(TemplateKind.Server) && _serverType is not null) q = q.Where(d => d.ServerType == _serverType);
+        if (_template == nameof(TemplateKind.Server) && _serverRole is not null) q = q.Where(d => d.ServerRole == _serverRole);
+        if (_class is not null) q = q.Where(d => d.DeviceClass == _class);
+        if (_activity is not null) q = q.Where(d => d.ActivityState == _activity);
+        if (_source is not null) q = q.Where(d => db.SourceRecords.Any(r => r.DeviceId == d.Id && r.Source == _source && !r.IsDeleted));
+        if (_missingSource is not null) q = q.Where(d => !db.SourceRecords.Any(r => r.DeviceId == d.Id && r.Source == _missingSource && !r.IsDeleted));
+        if (_coverage == "linked") q = q.Where(d => db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted));
+        if (_coverage == "unlinked") q = q.Where(d => !db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted));
+
+        var total = await q.CountAsync(ct);
+        var sort = req.SortColumns.FirstOrDefault();
+        var asc = sort?.Ascending ?? true;
+        q = sort?.Column.Title switch
+        {
+            "Last seen" => asc ? q.OrderBy(d => d.LastSeenAt) : q.OrderByDescending(d => d.LastSeenAt),
+            "Asset ID" => asc ? q.OrderBy(d => d.TopdeskAssetId) : q.OrderByDescending(d => d.TopdeskAssetId),
+            "Type" => asc ? q.OrderBy(d => d.TemplateKind).ThenBy(d => d.DeviceClass) : q.OrderByDescending(d => d.TemplateKind).ThenByDescending(d => d.DeviceClass),
+            "TOPdesk status" => asc ? q.OrderBy(d => d.TopdeskArchived).ThenBy(d => d.TopdeskStatus) : q.OrderByDescending(d => d.TopdeskArchived).ThenByDescending(d => d.TopdeskStatus),
+            "Activity" => asc ? q.OrderBy(d => d.ActivityState) : q.OrderByDescending(d => d.ActivityState),
+            _ => asc ? q.OrderBy(d => d.TopdeskName) : q.OrderByDescending(d => d.TopdeskName),
+        };
+        var page = await q.Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(ct);
+        var ids = page.Select(d => (Guid?)d.Id).ToList();
+        var sources = await db.SourceRecords.AsNoTracking().Where(r => ids.Contains(r.DeviceId) && !r.IsDeleted)
+            .Select(r => new { r.DeviceId, r.Source, r.IsWeakLink }).Distinct().ToListAsync(ct);
+        var rows = page.Select(d => new DeviceRow(d.Id, d.TopdeskName, d.TopdeskAssetId, d.TemplateKind, d.DeviceClass, d.ServerType, d.ServerRole,
+            d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.ActivityState, d.LastSeenAt,
+            sources.Where(s => s.DeviceId == d.Id).GroupBy(s => s.Source).Select(g => new SourceBadge(g.Key, g.All(x => x.IsWeakLink)))
+                .OrderBy(b => Display.Source(b.Source)).ToList())).ToList();
+        return GridItemsProviderResult.From(rows, total);
+    }
+}

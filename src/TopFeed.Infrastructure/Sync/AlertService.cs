@@ -1,0 +1,191 @@
+using TopFeed.Core.Alerts;
+using TopFeed.Core.Classification;
+using TopFeed.Core.Model;
+using TopFeed.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace TopFeed.Infrastructure.Sync;
+
+public sealed record AlertStats(int Open, int New, int Resolved, IReadOnlyList<AlertType> SuppressedByCircuitBreaker);
+
+/// <summary>
+/// Evaluates alert conditions and stores them (spec 9, 10). Sending is done by the notification step.
+/// Informational changes never produce alerts.
+/// </summary>
+public static class AlertService
+{
+    public static async Task<AlertStats> EvaluateAsync(TopFeedDbContext db, RulesConfig rules, NotificationConfig notifications, DateTimeOffset now, CancellationToken ct)
+    {
+        var candidates = new List<AlertCandidate>();
+        var inactivity = rules.ToInactivity();
+
+        // Device rules (inactivity, TOPdesk only, ghost)
+        var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
+            .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, r.NormalizedJson }).ToListAsync(ct);
+        var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var d in devices)
+        {
+            var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
+            var signals = recs.Where(r => r.IsDisabled || r.IsHidden)
+                .Select(r =>
+                {
+                    var rec = Json.Read<SourceRecord>(r.NormalizedJson);
+                    return (Enum.Parse<SourceKind>(r.Source), rec.Disabled ?? new DisableSignal(r.IsHidden ? "hidden" : "disabled", null));
+                }).ToList();
+            var expectedAdJoined = recs.Any(r => r.Source == nameof(SourceKind.PushAgent) && Json.Read<SourceRecord>(r.NormalizedJson).Field(FieldKeys.Domain) is not null)
+                                   || recs.Any(r => r.Source == nameof(SourceKind.Intune) && Json.Read<SourceRecord>(r.NormalizedJson).Field("join_type") is { } jt && jt.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
+                                   || !recs.Any(r => r.Source == nameof(SourceKind.Intune));
+            var merged = Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson) ?? new();
+            string? Reported(SourceKind source, string key) => recs.Where(r => r.Source == source.ToString())
+                .OrderByDescending(r => r.LastSeenAt).Select(r => Json.Read<SourceRecord>(r.NormalizedJson).Field(key)).FirstOrDefault(v => v is not null);
+            var activity = new DeviceActivity
+            {
+                DeviceId = d.Id,
+                Name = d.TopdeskName,
+                Template = Enum.TryParse<TemplateKind>(d.TemplateKind, out var tk) ? tk : TemplateKind.Computer,
+                ServerType = Enum.TryParse<ServerType>(d.ServerType, out var st) ? st : ServerType.Unknown,
+                IsMobile = d.DeviceClass == nameof(DeviceClass.Mobile),
+                IgnoreDynamicSync = d.IgnoreDynamicSync,
+                SuppressAlertsUntil = d.SuppressAlertsUntil,
+                TopdeskStatus = d.TopdeskArchived ? "archived" : d.TopdeskStatus,
+                LastStrongSeen = d.LastStrongSeenAt,
+                DisableSignals = signals,
+                ExpectedAdJoined = expectedAdJoined,
+                LastSeenBySource = recs.Where(r => r.LastSeenAt is not null)
+                    .GroupBy(r => Enum.Parse<SourceKind>(r.Source))
+                    .ToDictionary(g => g.Key, g => g.Max(r => r.LastSeenAt!.Value)),
+                IsWindows = merged.GetValueOrDefault(FieldKeys.OsFamily)?.Value?.Contains("windows", StringComparison.OrdinalIgnoreCase) == true,
+                KnownSince = d.CreatedAt,
+            };
+            candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity));
+
+            // Security posture (spec 5.3): agent-reported encryption vs. Intune. Same exclusions as the device rules.
+            var alertsSuppressed = d.IgnoreDynamicSync || d.SuppressAlertsUntil is { } until && DateOnly.FromDateTime(now.UtcDateTime) <= until;
+            if (!alertsSuppressed
+                && AlertRules.EvaluatePosture(d.Id, d.TopdeskName, Reported(SourceKind.PushAgent, FieldKeys.BitLocker), Reported(SourceKind.Intune, FieldKeys.IsEncrypted)) is { } posture)
+                candidates.Add(posture);
+
+            // Manual change conflicts (spec 7.2): fields a human changed in TOPdesk that TopFeed would overwrite.
+            if (!alertsSuppressed)
+                foreach (var c in Json.TryRead<List<Core.Reconciliation.ManualChangeConflict>>(d.ManualConflictsJson) ?? [])
+                    candidates.Add(new AlertCandidate(AlertType.ManualChangeConflict, $"manual:{d.Id}:{c.FieldKey}",
+                        $"{d.TopdeskName}: {c.FieldKey} was changed in TOPdesk",
+                        $"TOPdesk has '{c.TopdeskValue ?? "(empty)"}', TopFeed last wrote '{c.LastPushed ?? "(empty)"}' and would now write '{c.Desired}'. "
+                        + "The field is skipped. Clear it in TOPdesk or set the field to 'TopFeed owns' to let TopFeed write it again.", d.Id));
+        }
+
+        // Unknown devices (clusters) with grace period: seen ≥ N days, active within 7 days
+        var clusters = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync(ct);
+        foreach (var c in clusters.Where(c => now - c.FirstSeenAt >= TimeSpan.FromDays(rules.UnknownDeviceGraceDays) && now - c.LastSeenAt <= TimeSpan.FromDays(7)))
+        {
+            candidates.Add(new AlertCandidate(AlertType.UnknownDevice, $"unknown:{c.ClusterKey}",
+                $"Unknown device {c.Hostname ?? c.Serial ?? c.ClusterKey}",
+                $"Not found in TOPdesk. Sources: {c.Sources}. Serial: {c.Serial ?? "-"}. Suggested template: {c.SuggestedTemplate}. Details: {c.DetailsJson}"));
+        }
+
+        // Matching conflicts, hostname candidates, hardware changes
+        var open = await db.MatchCandidates.AsNoTracking().Where(m => m.Status == "open").ToListAsync(ct);
+        var recIds = open.Select(o => o.SourceRecordEntityId).ToList();
+        var recInfo = await db.SourceRecords.AsNoTracking().Where(r => recIds.Contains(r.Id))
+            .Select(r => new { r.Id, r.Source, r.RecordId, r.Hostname, r.Serial, r.LastSeenAt, r.DeviceId }).ToDictionaryAsync(r => r.Id, ct);
+        foreach (var m in open)
+        {
+            if (!recInfo.TryGetValue(m.SourceRecordEntityId, out var r)) continue;
+            var label = r.Hostname ?? r.Serial ?? r.RecordId;
+            if (m.Outcome == "Conflict")
+                candidates.Add(new AlertCandidate(AlertType.MatchConflict, $"conflict:{r.Source}:{r.RecordId}", $"Matching conflict: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
+            else if (r.LastSeenAt is { } seen && now - seen <= TimeSpan.FromDays(14))
+                candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.Source}:{r.RecordId}", $"Hostname not corroborated: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
+        }
+        var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.DeviceId != null && !r.IsDeleted)
+            .Select(r => new { r.Source, r.RecordId, r.Serial, r.DeviceId }).ToListAsync(ct);
+        foreach (var h in hw)
+            candidates.Add(new AlertCandidate(AlertType.HardwareChange, $"hardware:{h.Source}:{h.RecordId}:{h.Serial}", $"Hardware change detected ({h.Source})",
+                $"Record {h.RecordId} kept its identity but reports serial {h.Serial ?? "-"}. Update the serial in TOPdesk if correct.", h.DeviceId));
+
+        // Sync failures
+        var integrations = await db.Integrations.AsNoTracking().Where(i => i.Enabled).ToListAsync(ct);
+        foreach (var i in integrations.Where(i => i.ConsecutiveFailures >= 3))
+            candidates.Add(new AlertCandidate(AlertType.SyncFailure, $"sync:{i.Id}", $"Integration {i.Name} failing", $"{i.ConsecutiveFailures} failed runs in a row. Last error: {i.LastError}"));
+
+        // Agents waiting for approval: one alert per batch of new requests (a new request starts a new alert, so the
+        // admins are told again; the previous one resolves). Never part of the baseline.
+        var pendingAgents = await db.AgentEnrollments.AsNoTracking().Where(e => e.Status == "pending")
+            .OrderByDescending(e => e.RequestedAt).Select(e => new { e.Hostname, e.Serial, e.RemoteIp, e.RequestedAt, e.PreviewJson, e.Warning }).ToListAsync(ct);
+        if (pendingAgents.Count > 0)
+        {
+            var lines = pendingAgents.Take(50).Select(e =>
+            {
+                var preview = Json.TryRead<AgentPreview>(e.PreviewJson);
+                return $"- {e.Hostname ?? "?"} (serial {e.Serial ?? "-"}, from {e.RemoteIp ?? "-"}): {preview?.Text ?? "no inventory received yet"}"
+                       + (e.Warning is null ? "" : $" WARNING: {e.Warning}");
+            });
+            candidates.Add(new AlertCandidate(AlertType.AgentApprovalPending, $"agent_pending:{pendingAgents[0].RequestedAt:yyyyMMddHHmmss}",
+                pendingAgents.Count == 1 ? $"Device waiting for approval: {pendingAgents[0].Hostname}" : $"{pendingAgents.Count} devices waiting for approval",
+                "Approve or reject them in TopFeed under Agent approvals.\n" + string.Join("\n", lines)
+                + (pendingAgents.Count > 50 ? $"\n... and {pendingAgents.Count - 50} more" : "")));
+        }
+
+        // Only enabled types
+        candidates = candidates.Where(c => notifications.Types.TryGetValue(c.Type, out var t) ? t.Enabled : true)
+            .GroupBy(c => c.DedupKey).Select(g => g.First()).ToList();
+
+        // Upsert
+        var existing = await db.Alerts.ToDictionaryAsync(a => a.DedupKey, ct);
+        var typesSeenBefore = existing.Values.Select(a => a.Type).ToHashSet();
+        var newByType = new Dictionary<AlertType, List<AlertEntity>>();
+        var current = new HashSet<string>();
+        foreach (var c in candidates)
+        {
+            current.Add(c.DedupKey);
+            if (existing.TryGetValue(c.DedupKey, out var a))
+            {
+                a.LastRaisedAt = now;
+                a.Title = c.Title;
+                a.Details = c.Details;
+                if (a.Status == "resolved") { a.Status = "open"; a.OccurrenceCount++; a.ResolvedAt = null; a.LastSentAt = null; }
+                if (a.Status == "suppressed" && a.SuppressedUntil is { } until && until < now) a.Status = "open";
+                continue;
+            }
+            a = new AlertEntity
+            {
+                Id = Guid.CreateVersion7(), Type = c.Type.ToString(), DedupKey = c.DedupKey, Title = c.Title, Details = c.Details, DeviceId = c.DeviceId,
+                FirstRaisedAt = now, LastRaisedAt = now,
+                // First evaluation of a type: goes into the baseline report, no individual mails (spec 9.2).
+                Baseline = c.Type != AlertType.AgentApprovalPending && !typesSeenBefore.Contains(c.Type.ToString()),
+            };
+            db.Alerts.Add(a);
+            existing[c.DedupKey] = a;
+            (newByType.TryGetValue(c.Type, out var l) ? l : newByType[c.Type] = []).Add(a);
+        }
+
+        // Circuit breaker (baseline items are exempt: they are reported once as a list)
+        var suppressed = new List<AlertType>();
+        foreach (var (type, list) in newByType)
+        {
+            var nonBaseline = list.Where(a => !a.Baseline).ToList();
+            if (!AlertRules.ExceedsCircuitBreaker(nonBaseline.Count, devices.Count)) continue;
+            foreach (var a in nonBaseline) { a.Status = "suppressed"; a.SuppressedUntil = now.AddDays(1); }
+            suppressed.Add(type);
+            var key = $"anomaly:{type}:{now:yyyyMMdd}";
+            if (!existing.ContainsKey(key))
+                db.Alerts.Add(new AlertEntity
+                {
+                    Id = Guid.CreateVersion7(), Type = nameof(AlertType.Anomaly), DedupKey = key, Title = $"Anomaly: {nonBaseline.Count} new '{type}' alerts in one run",
+                    Details = "Sending was suppressed. This usually indicates a source or mapping problem, not real events.", FirstRaisedAt = now, LastRaisedAt = now,
+                });
+        }
+
+        // Resolve alerts whose condition is gone
+        var resolved = 0;
+        foreach (var a in existing.Values.Where(a => a.Status is "open" or "acknowledged" && !current.Contains(a.DedupKey) && a.Type != nameof(AlertType.Anomaly)))
+        {
+            a.Status = "resolved";
+            a.ResolvedAt = now;
+            resolved++;
+        }
+        await db.SaveChangesAsync(ct);
+        return new AlertStats(existing.Values.Count(a => a.Status == "open"), newByType.Values.Sum(l => l.Count), resolved, suppressed);
+    }
+}

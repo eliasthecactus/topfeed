@@ -1,0 +1,10 @@
+@if (!IsAdmin)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Info" Class="tf-block">
+        You can look at everything here, but changes need the Admin role.
+    </FluentMessageBar>
+}
+
+@code {
+    [Parameter] public bool IsAdmin { get; set; }
+}

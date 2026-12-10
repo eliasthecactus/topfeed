@@ -1,0 +1,52 @@
+@* Sticky bar on settings pages: shows unsaved changes and offers save / discard. Also guards navigation away. *@
+@inject IDialogService Dialogs
+
+<NavigationLock ConfirmExternalNavigation="@IsDirty" OnBeforeInternalNavigation="OnBeforeNavigation" />
+
+@if (IsAdmin)
+{
+    <div class="tf-savebar @(IsDirty ? "tf-savebar-dirty" : "")" role="region" aria-label="Save changes">
+        <div class="tf-savebar-text">
+            @if (IsDirty)
+            {
+                <FluentIcon Value="@(new Icons.Filled.Size20.Circle())" Color="Color.Warning" Width="10px" />
+                <span>You have unsaved changes.</span>
+            }
+            else
+            {
+                <FluentIcon Value="@(new Icons.Regular.Size20.CheckmarkCircle())" Color="Color.Success" />
+                <span>All changes saved. They apply from the next sync run.</span>
+            }
+        </div>
+        <div class="tf-savebar-actions">
+            <FluentButton Disabled="@(!IsDirty || Busy)" OnClick="OnDiscard">Discard</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(!IsDirty || Busy || !CanSave)" Loading="@Busy" OnClick="OnSave">Save</FluentButton>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public bool IsDirty { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    /// <summary>False while the form has validation errors.</summary>
+    [Parameter] public bool CanSave { get; set; } = true;
+    [Parameter] public EventCallback OnSave { get; set; }
+    [Parameter] public EventCallback OnDiscard { get; set; }
+
+    private async Task OnBeforeNavigation(LocationChangingContext context)
+    {
+        if (!IsDirty) return;
+        var result = await Dialogs.ShowMessageBoxAsync(new MessageBoxOptions
+        {
+            Title = "Leave without saving?",
+            Message = "You have unsaved changes on this page. They are lost if you leave now.",
+            PrimaryButton = "Leave page",
+            SecondaryButton = "Stay",
+            PrimaryShortCut = null,
+            Icon = new Icons.Filled.Size20.Warning(),
+            IconColor = Color.Warning,
+        });
+        if (result.Cancelled) context.PreventNavigation();
+    }
+}

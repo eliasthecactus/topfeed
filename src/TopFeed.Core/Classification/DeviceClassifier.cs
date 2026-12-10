@@ -1,0 +1,68 @@
+using TopFeed.Core.Merging;
+using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
+
+namespace TopFeed.Core.Classification;
+
+/// <summary>TOPdesk template kinds (spec 16.1). Actual template IDs are mapped in the admin UI.</summary>
+public enum TemplateKind { Computer, Server, Phone, Tablet, Software }
+
+public sealed record Classification(TemplateKind Template, ServerType ServerType, ServerRole ServerRole, string Reason);
+
+public static class DeviceClassifier
+{
+    /// <summary>Classifies from a single record (used for unknown-device template suggestions).</summary>
+    public static Classification Classify(SourceRecord r) => Classify(
+        r.Source,
+        r.Field(FieldKeys.OsName),
+        r.Field(FieldKeys.ChassisType),
+        r.Field(FieldKeys.DeviceType),
+        ManufacturerNormalizer.Normalize(r.Ids.Manufacturer ?? r.Field(FieldKeys.Manufacturer)),
+        r.Field(FieldKeys.IsVirtual),
+        r.Field(FieldKeys.ServerRole),
+        isVCenterVm: r.Source == SourceKind.VCenter && r.ParentRecordId is not null,
+        isVCenterHost: r.Source == SourceKind.VCenter && r.ParentRecordId is null);
+
+    /// <summary>Classifies a merged device.</summary>
+    public static Classification Classify(MergedDevice d) => Classify(
+        d.Fields.TryGetValue(FieldKeys.ServerRole, out var role) ? role.Source : SourceKind.PushAgent,
+        d.Get(FieldKeys.OsName),
+        d.Get(FieldKeys.ChassisType),
+        d.Get(FieldKeys.DeviceType),
+        ManufacturerNormalizer.Normalize(d.Get(FieldKeys.Manufacturer)),
+        d.Get(FieldKeys.IsVirtual),
+        d.Get(FieldKeys.ServerRole),
+        isVCenterVm: d.Get(FieldKeys.HypervisorHost) is not null,
+        isVCenterHost: string.Equals(d.Get(FieldKeys.ServerRole), "hypervisor", StringComparison.OrdinalIgnoreCase));
+
+    private static Classification Classify(
+        SourceKind source, string? osName, string? chassis, string? deviceType, string? manufacturer,
+        string? isVirtual, string? serverRole, bool isVCenterVm, bool isVCenterHost)
+    {
+        var dt = deviceType?.ToLowerInvariant();
+        var fam = OsNormalizer.Family(osName);
+        if (dt is "phone" or "smartphone" || fam == OsFamily.Android && dt is not "tablet") return new(TemplateKind.Phone, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
+        if (dt is "tablet" or "ipad" || osName?.Contains("iPadOS", StringComparison.OrdinalIgnoreCase) == true) return new(TemplateKind.Tablet, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
+        if (fam == OsFamily.Ios) return new(TemplateKind.Phone, ServerType.Unknown, ServerRole.Unknown, "iOS");
+
+        var virt = isVCenterVm
+                   || string.Equals(isVirtual, "true", StringComparison.OrdinalIgnoreCase)
+                   || ManufacturerNormalizer.IsHypervisorVendor(manufacturer)
+                   || (manufacturer == "MICROSOFT" && chassis?.Contains("virtual", StringComparison.OrdinalIgnoreCase) == true);
+        var hypervisor = isVCenterHost || fam == OsFamily.Esxi
+                         || string.Equals(serverRole, "hypervisor", StringComparison.OrdinalIgnoreCase);
+
+        var isServer = hypervisor || isVCenterVm || OsNormalizer.IsServerOs(osName)
+                       || chassis?.Contains("server", StringComparison.OrdinalIgnoreCase) == true
+                       || chassis?.Contains("rack", StringComparison.OrdinalIgnoreCase) == true
+                       || (virt && fam == OsFamily.Linux);
+
+        if (isServer)
+        {
+            return new(TemplateKind.Server, virt ? ServerType.Virtual : ServerType.BareMetal,
+                hypervisor ? ServerRole.Hypervisor : ServerRole.Os,
+                hypervisor ? "hypervisor" : isVCenterVm ? "vCenter VM" : "server OS / chassis");
+        }
+        return new(TemplateKind.Computer, ServerType.Unknown, ServerRole.Unknown, "client OS");
+    }
+}

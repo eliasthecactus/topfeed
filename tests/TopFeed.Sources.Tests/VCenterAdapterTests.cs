@@ -1,0 +1,171 @@
+using System.Net;
+using System.Xml.Linq;
+using TopFeed.Core.Model;
+using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Sources.VCenter;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace TopFeed.Sources.Tests;
+
+public class VCenterAdapterTests
+{
+    private static IntegrationConfig Config(params (string K, string V)[] extra) => new()
+    {
+        Id = "vc1", Type = IntegrationType.VCenter, Name = "vCenter 1",
+        Settings = new Dictionary<string, string> { ["baseUrl"] = "https://vc.example.ch", ["username"] = "svc@vsphere.local" }
+            .Concat(extra.Select(e => KeyValuePair.Create(e.K, e.V))).ToDictionary(),
+        Secrets = new Dictionary<string, string> { ["password"] = "s3cret!" },
+    };
+
+    private const string VmInfo = """
+        {
+          "name": "srv-app01", "power_state": "POWERED_ON", "guest_OS": "WINDOWS_9_SERVER_64",
+          "cpu": { "count": 4, "cores_per_socket": 2 }, "memory": { "size_MiB": 16384 },
+          "identity": { "name": "srv-app01", "bios_uuid": "421A2B3C-4D5E-6F70-8192-A3B4C5D6E7F8", "instance_uuid": "50123456-789a-bcde-f012-3456789abcde" },
+          "nics": { "4000": { "mac_address": "00:50:56:aa:bb:cc", "mac_type": "ASSIGNED" } }
+        }
+        """;
+
+    private static FakeHandler Handler() => new FakeHandler()
+        .Json("POST", "/api/session", "\"session-123\"")
+        .Status("DELETE", "/api/session", HttpStatusCode.NoContent)
+        .Json("GET", "/api/vcenter/cluster", """[{ "cluster": "domain-c8", "name": "cl-prod" }]""")
+        .Json("GET", "/api/vcenter/host", """[{ "host": "host-10", "name": "esx-01.corp.example.ch", "connection_state": "CONNECTED", "power_state": "POWERED_ON" }]""")
+        .Json("GET", "/api/vcenter/host?clusters=domain-c8", """[{ "host": "host-10", "name": "esx-01.corp.example.ch" }]""")
+        .Json("GET", "/api/vcenter/vm?hosts=host-10", """
+            [ { "vm": "vm-1", "name": "srv-app01", "power_state": "POWERED_ON" },
+              { "vm": "vm-2", "name": "lx-off", "power_state": "POWERED_OFF" },
+              { "vm": "vm-3", "name": "vCLS-1234", "power_state": "POWERED_ON" },
+              { "vm": "vm-4", "name": "tpl-win", "power_state": "POWERED_OFF" },
+              { "vm": "vm-5", "name": "no-tools", "power_state": "POWERED_ON" } ]
+            """)
+        .Json("GET", "/api/vcenter/vm/vm-1", VmInfo)
+        .Json("GET", "/api/vcenter/vm/vm-1/guest/identity", """
+            { "name": "WINDOWS_9_SERVER_64", "family": "WINDOWS", "host_name": "srv-app01.corp.example.ch", "ip_address": "10.10.1.10",
+              "full_name": { "id": "x", "default_message": "Microsoft Windows Server 2022 (64-bit)", "args": [] } }
+            """)
+        .Json("GET", "/api/vcenter/vm/vm-2", """
+            { "name": "lx-off", "power_state": "POWERED_OFF", "guest_OS": "UBUNTU_64", "cpu": { "count": 2 }, "memory": { "size_MiB": 4096 },
+              "identity": { "bios_uuid": "11111111-2222-3333-4444-555555555555", "instance_uuid": "66666666-7777-8888-9999-aaaaaaaaaaaa" }, "nics": {} }
+            """)
+        .Json("GET", "/api/vcenter/vm/vm-4", """
+            { "name": "tpl-win", "power_state": "POWERED_OFF", "template": true,
+              "identity": { "bios_uuid": "21111111-2222-3333-4444-555555555555", "instance_uuid": "76666666-7777-8888-9999-aaaaaaaaaaaa" } }
+            """)
+        .Json("GET", "/api/vcenter/vm/vm-5", """
+            { "name": "no-tools", "power_state": "POWERED_ON", "guest_OS": "OTHER_LINUX_64", "cpu": { "count": 1 }, "memory": { "size_MiB": 1024 },
+              "identity": { "bios_uuid": "31111111-2222-3333-4444-555555555555", "instance_uuid": "86666666-7777-8888-9999-aaaaaaaaaaaa" } }
+            """)
+        .Status("GET", "/api/vcenter/vm/vm-5/guest/identity", HttpStatusCode.ServiceUnavailable);
+
+    [Fact]
+    public async Task Fetch_maps_hosts_and_vms()
+    {
+        var handler = Handler();
+        var adapter = new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance);
+
+        var result = await adapter.FetchAsync(Config(), CancellationToken.None);
+
+        Assert.True(result.IsComplete);
+        Assert.Empty(result.Warnings);
+        var host = Assert.Single(result.Records, r => r.ParentRecordId is null);
+        Assert.Equal("host-10", host.RecordId);
+        Assert.Equal("hypervisor", host.Field(FieldKeys.ServerRole));
+        Assert.Equal("VMware ESXi", host.Field(FieldKeys.OsName));
+        Assert.Equal("cl-prod", host.Field(FieldKeys.Cluster));
+
+        var vms = result.Records.Where(r => r.ParentRecordId is not null).ToList();
+        Assert.Equal(3, vms.Count); // vCLS excluded by default regex, template skipped
+
+        var vm = vms.Single(v => v.RecordId == "50123456-789a-bcde-f012-3456789abcde");
+        Assert.Equal(SourceKind.VCenter, vm.Source);
+        Assert.Equal("vc1", vm.IntegrationId);
+        Assert.Equal("host-10", vm.ParentRecordId);
+        Assert.Equal("421a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8", vm.Ids.SmbiosUuid);
+        Assert.Equal(vm.RecordId, vm.Ids.VCenterVmInstanceUuid);
+        Assert.Equal("srv-app01.corp.example.ch", vm.Ids.Hostname);
+        Assert.Equal("VMware-42 1a 2b 3c 4d 5e 6f 70-81 92 a3 b4 c5 d6 e7 f8", vm.Ids.Serial);
+        Assert.Equal("Microsoft Windows Server 2022 (64-bit)", vm.Field(FieldKeys.OsName));
+        Assert.Equal("16384", vm.Field(FieldKeys.RamMb));
+        Assert.Equal("4", vm.Field(FieldKeys.CpuCores));
+        Assert.Equal("true", vm.Field(FieldKeys.IsVirtual));
+        Assert.Equal("virtual", vm.Field(FieldKeys.ServerType));
+        Assert.Equal("powered_on", vm.Field(FieldKeys.PowerState));
+        Assert.Equal("esx-01.corp.example.ch", vm.Field(FieldKeys.HypervisorHost));
+        Assert.Equal("cl-prod", vm.Field(FieldKeys.Cluster));
+        Assert.NotNull(vm.LastSeen);
+        var nic = Assert.Single(vm.Adapters);
+        Assert.Equal(AdapterType.Virtual, nic.Type);
+        Assert.True(MacRejectReasonNone(nic));
+
+        var off = vms.Single(v => v.Field("vm_name") == "lx-off");
+        Assert.Null(off.LastSeen);
+        Assert.Equal("powered_off", off.Field(FieldKeys.PowerState));
+        Assert.Equal("UBUNTU_64", off.Field(FieldKeys.OsName));
+
+        var noTools = vms.Single(v => v.Field("vm_name") == "no-tools");
+        Assert.Null(noTools.Ids.Hostname);
+        Assert.NotNull(noTools.LastSeen);
+
+        // Session header used on every API call, session closed at the end.
+        Assert.All(handler.Requests.Where(r => r.Method == HttpMethod.Get), r => Assert.Equal("session-123", r.Headers.GetValues("vmware-api-session-id").Single()));
+        Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Delete);
+    }
+
+    private static bool MacRejectReasonNone(NetworkAdapter a) =>
+        Core.Normalization.MacAddressNormalizer.CheckRecordSide(a, SourceKind.VCenter) == Core.Normalization.MacRejectReason.None;
+
+    [Fact]
+    public async Task Failed_vm_detail_marks_result_incomplete()
+    {
+        var handler = Handler().Status("GET", "/api/vcenter/vm/vm-2", HttpStatusCode.InternalServerError);
+        var adapter = new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance);
+
+        var result = await adapter.FetchAsync(Config(), CancellationToken.None);
+
+        Assert.False(result.IsComplete);
+        Assert.Contains(result.Warnings, w => w.Contains("vm-2"));
+    }
+
+    [Fact]
+    public async Task Login_failure_does_not_leak_password()
+    {
+        var handler = new FakeHandler().Status("POST", "/api/session", HttpStatusCode.Unauthorized);
+        var adapter = new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance);
+
+        var test = await adapter.TestAsync(Config(), CancellationToken.None);
+
+        Assert.False(test.Ok);
+        Assert.Contains("401", test.Message);
+        Assert.DoesNotContain("s3cret", test.Message);
+    }
+
+    [Fact]
+    public async Task Custom_exclude_regex_is_applied()
+    {
+        var adapter = new VCenterAdapter(new FakeHttpClientFactory(Handler()), NullLogger<VCenterAdapter>.Instance);
+        var result = await adapter.FetchAsync(Config(("excludeVmNameRegex", "^lx-")), CancellationToken.None);
+        Assert.DoesNotContain(result.Records, r => r.Field("vm_name") == "lx-off");
+        Assert.Equal(3, result.Records.Count); // host + srv-app01 + no-tools; vCLS detail answers 404 (= gone)
+    }
+
+    [Fact]
+    public void Soap_systemInfo_is_parsed()
+    {
+        var xml = XDocument.Parse("""
+            <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>
+            <RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects>
+              <obj type="HostSystem">host-10</obj>
+              <propSet><name>hardware.systemInfo</name><val xsi:type="HostSystemInfo" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+                <vendor>HPE</vendor><model>ProLiant DL380 Gen11</model><uuid>30393137-3536-5a43-3332-303130313032</uuid><serialNumber>CZ20101012</serialNumber>
+              </val></propSet>
+            </objects></returnval></RetrievePropertiesExResponse></soapenv:Body></soapenv:Envelope>
+            """);
+        var into = new Dictionary<string, HostHardware>();
+        VCenterSoapHardware.Parse(xml, into);
+        var hw = into["host-10"];
+        Assert.Equal("HPE", hw.Vendor);
+        Assert.Equal("CZ20101012", hw.Serial);
+        Assert.Equal("ProLiant DL380 Gen11", hw.Model);
+    }
+}

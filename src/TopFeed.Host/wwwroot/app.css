@@ -1,0 +1,678 @@
+/* TopFeed admin UI. Built on Fluent UI Blazor v5 design tokens, so light and dark themes follow automatically. */
+
+html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--fontFamilyBase, "Segoe UI", system-ui, sans-serif);
+    font-size: var(--fontSizeBase300, 14px);
+    color: var(--colorNeutralForeground1);
+    background-color: var(--colorNeutralBackground2, #f5f5f5);
+}
+
+* { box-sizing: border-box; }
+
+/* !important: the Fluent components add their own link style at runtime, which otherwise wins and underlines every link. */
+a { color: var(--colorBrandForeground1); text-decoration: none !important; text-underline-offset: 2px; font-weight: inherit; }
+a:not([class]):hover, a.tf-health-name:hover { text-decoration: underline !important; }
+a:focus-visible { outline: 2px solid var(--colorBrandForeground1); outline-offset: 2px; border-radius: 2px; }
+/* Links inside running text stay underlined so they are recognisable without colour. */
+p a, .tf-help a, .tf-banner a, .tf-grid-footer a { text-decoration: underline !important; }
+td a strong, .tf-health-name a, a.tf-health-name { font-weight: 600; }
+td a { font-variant-numeric: tabular-nums; }
+
+/* ---------- Status pills ---------- */
+
+.tf-pill {
+    --pill: var(--colorBrandForeground1);
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 22px; padding: 0 9px 0 8px; border-radius: 11px;
+    font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; vertical-align: middle;
+    color: var(--pill);
+    background: color-mix(in srgb, var(--pill) 11%, transparent);
+}
+.tf-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.tf-pill-success { --pill: #0e700e; }
+.tf-pill-warning { --pill: #8a5a00; }
+.tf-pill-danger { --pill: #b10e1c; }
+.tf-pill-subtle { --pill: var(--colorNeutralForeground3); }
+.tf-pill-outline { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill) 35%, transparent); }
+body[data-theme="dark"] .tf-pill { background: color-mix(in srgb, var(--pill) 18%, transparent); }
+body[data-theme="dark"] .tf-pill-success { --pill: #6ccb6c; }
+body[data-theme="dark"] .tf-pill-warning { --pill: #f2c661; }
+body[data-theme="dark"] .tf-pill-danger { --pill: #f1707b; }
+
+code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consolas, monospace); }
+
+/* ---------- Shell ---------- */
+
+.tf-layout { --layout-header-height: 48px; }
+
+.tf-header {
+    background: var(--colorBrandBackground, #0f6cbd);
+    color: var(--colorNeutralForegroundOnBrand, #fff);
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(0, 0, 0, .15);
+}
+
+.tf-header fluent-button, .tf-header .tf-header-button { color: var(--colorNeutralForegroundOnBrand, #fff); }
+.tf-header .tf-header-button:hover { background: rgba(255, 255, 255, .12); }
+
+.tf-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: inherit;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: .2px;
+}
+
+.tf-brand img { border-radius: 5px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+
+.tf-header-pill {
+    color: #3b2300;
+    background: #fde7b0;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.tf-user {
+    font-size: 13px;
+    opacity: .92;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-nav-area {
+    background: var(--colorNeutralBackground1);
+    border-right: 1px solid var(--colorNeutralStroke2);
+}
+
+.tf-nav { padding: 8px 4px 24px 4px; }
+/* The nav has its own background; let it fill the whole sidebar instead of ending after the last item. */
+.tf-nav-area { display: flex; flex-direction: column; }
+.tf-nav-area > .tf-nav { flex: 1 1 auto; }
+
+.tf-content { background: var(--colorNeutralBackground2); min-width: 0; }
+
+.tf-page {
+    padding: 20px 28px 96px 28px;
+    max-width: 1480px;
+    margin: 0 auto;
+}
+
+@media (max-width: 768px) {
+    .tf-page { padding: 14px 12px 96px 12px; }
+    .tf-user { display: none; }
+}
+
+/* ---------- Page header and command bar ---------- */
+
+.tf-page-header { margin-bottom: 16px; }
+
+.tf-breadcrumb { font-size: 13px; color: var(--colorNeutralForeground3); margin-bottom: 6px; }
+.tf-breadcrumb a { text-decoration: none; }
+
+.tf-page-header-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.tf-page-header h1 {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 600;
+    margin: 0;
+}
+
+.tf-page-description {
+    margin: 4px 0 0 0;
+    color: var(--colorNeutralForeground3);
+    max-width: 820px;
+}
+
+.tf-page-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.tf-commandbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 12px;
+    padding: 10px 12px;
+    background: var(--colorNeutralBackground1);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusLarge, 8px) var(--borderRadiusLarge, 8px) 0 0;
+    border-bottom: none;
+}
+
+.tf-commandbar + .tf-grid-card { border-top-left-radius: 0; border-top-right-radius: 0; }
+.tf-commandbar-spacer { flex: 1 1 auto; }
+
+/* ---------- Cards and sections ---------- */
+
+.tf-section, .tf-grid-card {
+    background: var(--colorNeutralBackground1);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusLarge, 8px);
+    box-shadow: var(--shadow2);
+}
+
+.tf-section { padding: 16px 20px 20px 20px; margin-bottom: 16px; }
+
+.tf-section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.tf-section h2, .tf-panel h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 2px 0;
+}
+
+.tf-panel h3 { margin-top: 18px; }
+
+.tf-help { color: var(--colorNeutralForeground3); font-size: 13px; margin: 2px 0 0 0; line-height: 18px; }
+
+.tf-grid-card { overflow: hidden; }
+.tf-grid-scroll { overflow-x: auto; }
+.tf-grid-card fluent-data-grid, .tf-grid-card table { width: 100%; }
+
+.tf-grid-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 12px;
+    border-top: 1px solid var(--colorNeutralStroke2);
+    color: var(--colorNeutralForeground3);
+    font-size: 13px;
+}
+
+.tf-block { margin-bottom: 16px; }
+.tf-mt-s { margin-top: 8px; }
+.tf-mt { margin-top: 16px; }
+.tf-muted { color: var(--colorNeutralForeground3); }
+.tf-small { font-size: 12px; }
+.tf-nowrap { white-space: nowrap; }
+.tf-wrap { overflow-wrap: anywhere; }
+.tf-danger { color: var(--colorStatusDangerForeground1, #b10e1c); }
+.tf-warning-text { color: var(--colorStatusWarningForeground1, #8a3707); }
+.tf-success-text { color: var(--colorStatusSuccessForeground1, #0e700e); }
+.tf-row-link { cursor: pointer; }
+
+.tf-cols-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 16px;
+    align-items: start;
+}
+
+.tf-cols-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    align-items: start;
+}
+
+@media (max-width: 520px) {
+    .tf-cols-2, .tf-cols-3 { grid-template-columns: 1fr; }
+}
+
+/* ---------- KPI cards ---------- */
+
+.tf-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.tf-kpi {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    padding: 14px 16px;
+    background: var(--colorNeutralBackground1);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusLarge, 8px);
+    box-shadow: var(--shadow2);
+    color: inherit;
+    text-decoration: none;
+    min-height: 88px;
+}
+
+.tf-kpi-link:hover { box-shadow: var(--shadow8); border-color: var(--colorNeutralStroke1); }
+.tf-kpi-link:focus-visible { outline: 2px solid var(--colorBrandForeground1); outline-offset: 2px; }
+
+.tf-kpi-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: var(--colorBrandBackground2, #ebf3fc);
+    color: var(--colorBrandForeground1);
+    flex: 0 0 auto;
+}
+
+.tf-kpi-icon svg { fill: currentColor; }
+.tf-kpi-label { color: var(--colorNeutralForeground3); font-size: 13px; }
+.tf-kpi-value { font-size: 28px; line-height: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tf-kpi-hint { font-size: 12px; color: var(--colorNeutralForeground3); }
+.tf-kpi-warning .tf-kpi-icon { background: #fff4ce; color: #8a5a00; }
+.tf-kpi-danger .tf-kpi-icon { background: #fde7e9; color: #b10e1c; }
+.tf-kpi-success .tf-kpi-icon { background: #dff6dd; color: #0e700e; }
+
+/* ---------- Banners ---------- */
+
+.tf-banner {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    border-radius: var(--borderRadiusLarge, 8px);
+    background: #fff4ce;
+    color: #3b2300;
+    border: 1px solid #f2d68a;
+}
+
+.tf-banner-live { background: #dff6dd; color: #0b3d0b; border-color: #9fd89f; }
+.tf-banner strong { font-size: 15px; }
+.tf-banner-text { flex: 1 1 320px; }
+
+/* ---------- Settings rows ---------- */
+
+.tf-setting {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.2fr);
+    gap: 8px 24px;
+    align-items: center;
+    padding: 12px 0;
+    border-top: 1px solid var(--colorNeutralStroke3, var(--colorNeutralStroke2));
+}
+
+.tf-setting:first-of-type { border-top: none; }
+.tf-setting-label label, .tf-setting-label .tf-label { font-weight: 600; }
+.tf-setting-control { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tf-unit { color: var(--colorNeutralForeground3); min-width: 36px; }
+.tf-default { color: var(--colorNeutralForeground3); font-size: 12px; }
+
+@media (max-width: 720px) {
+    .tf-setting { grid-template-columns: 1fr; }
+}
+
+.tf-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px 20px;
+    align-items: start;
+}
+
+.tf-field-help { color: var(--colorNeutralForeground3); font-size: 12px; margin-top: 2px; }
+
+/* ---------- Source order chips ---------- */
+
+.tf-order { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.tf-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 2px 2px 4px;
+    border-radius: 999px;
+    border: 1px solid var(--colorNeutralStroke1);
+    background: var(--colorNeutralBackground1);
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.tf-chip-rank {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--colorBrandBackground, #0f6cbd);
+    color: var(--colorNeutralForegroundOnBrand, #fff);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.tf-chip-text { padding: 0 4px; }
+
+.tf-chip-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--colorNeutralForeground2);
+    cursor: pointer;
+    padding: 0;
+}
+
+.tf-chip-btn svg { fill: currentColor; width: 14px; height: 14px; }
+.tf-chip-btn:hover:not(:disabled) { background: var(--colorSubtleBackgroundHover); }
+.tf-chip-btn:disabled { opacity: .3; cursor: default; }
+.tf-chip-btn:focus-visible { outline: 2px solid var(--colorBrandForeground1); }
+
+.tf-inherited { opacity: .7; }
+
+/* ---------- Priority table ---------- */
+
+.tf-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.tf-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--colorNeutralForeground2);
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--colorNeutralStroke1);
+    white-space: nowrap;
+}
+
+.tf-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--colorNeutralStroke3, var(--colorNeutralStroke2));
+    vertical-align: middle;
+}
+
+.tf-table tr:last-child td { border-bottom: none; }
+.tf-table tbody tr:hover { background: var(--colorSubtleBackgroundHover); }
+.tf-table-compact td, .tf-table-compact th { padding: 5px 8px; }
+
+/* ---------- List editors ---------- */
+
+.tf-list-editor { display: flex; flex-direction: column; gap: 6px; }
+.tf-list-row { display: flex; gap: 6px; align-items: flex-start; }
+.tf-list-row fluent-text-input, .tf-list-row .fluent-text-input { flex: 1 1 auto; }
+.tf-list-add { margin-top: 4px; }
+.tf-list-empty { color: var(--colorNeutralForeground3); font-style: italic; padding: 4px 0; }
+
+.tf-pair-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 36px;
+    gap: 6px;
+    align-items: start;
+}
+
+.tf-pair-head { font-weight: 600; font-size: 13px; color: var(--colorNeutralForeground2); }
+
+/* ---------- Save bar ---------- */
+
+.tf-savebar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 20px -8px 0 -8px;
+    padding: 10px 16px;
+    background: var(--colorNeutralBackground1);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusLarge, 8px);
+    box-shadow: var(--shadow8);
+}
+
+.tf-savebar-dirty { border-color: #f2c661; }
+.tf-savebar-text { display: flex; gap: 8px; align-items: center; }
+.tf-savebar-actions { display: flex; gap: 8px; }
+
+/* ---------- Empty state, skeleton ---------- */
+
+.tf-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    padding: 36px 16px;
+    color: var(--colorNeutralForeground2);
+}
+
+.tf-empty-title { font-weight: 600; font-size: 16px; color: var(--colorNeutralForeground1); }
+.tf-empty-text { max-width: 520px; }
+.tf-skeleton { padding: 12px; }
+
+/* ---------- Side panel ---------- */
+
+.tf-panel { --dialog-width: 640px; }
+.tf-panel-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 16px 24px; box-sizing: border-box; }
+@media (max-width: 600px) { .tf-panel-shell { padding: 12px 16px; } }
+
+.tf-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 4px 0 12px 0;
+    border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+
+.tf-panel-title h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 28px; overflow-wrap: anywhere; }
+.tf-panel-subtitle { color: var(--colorNeutralForeground3); font-size: 13px; margin-top: 2px; }
+.tf-panel-body { flex: 1 1 auto; overflow-y: auto; padding: 12px 4px 16px 0; min-height: 0; }
+
+.tf-panel-foot {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    padding-top: 12px;
+    border-top: 1px solid var(--colorNeutralStroke2);
+}
+
+/* ---------- Property list ---------- */
+
+.tf-props {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px 24px;
+}
+
+.tf-props dt { color: var(--colorNeutralForeground3); font-size: 12px; margin: 0; }
+.tf-props dd { margin: 2px 0 0 0; overflow-wrap: anywhere; }
+.tf-props div { min-width: 0; }
+
+.tf-kv { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 6px 14px; font-size: 13px; }
+.tf-kv dt { color: var(--colorNeutralForeground3); margin: 0; }
+.tf-kv dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ---------- Diff ---------- */
+
+.tf-before { color: var(--colorStatusDangerForeground1, #b10e1c); text-decoration: line-through; text-decoration-color: rgba(177, 14, 28, .35); overflow-wrap: anywhere; }
+.tf-after { color: var(--colorStatusSuccessForeground1, #0e700e); overflow-wrap: anywhere; }
+.tf-pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--fontFamilyMonospace, Consolas, monospace);
+    font-size: 12px;
+    background: var(--colorNeutralBackground3);
+    border-radius: var(--borderRadiusMedium, 4px);
+    padding: 10px 12px;
+    margin: 6px 0;
+}
+
+/* ---------- Copy field, code ---------- */
+
+.tf-copy { margin: 8px 0 12px 0; }
+.tf-copy-label { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.tf-copy-row { display: flex; gap: 6px; align-items: stretch; }
+
+.tf-code {
+    flex: 1 1 auto;
+    display: block;
+    padding: 8px 10px;
+    background: var(--colorNeutralBackground3);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusMedium, 4px);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    min-width: 0;
+}
+
+/* ---------- Steps (agent page) ---------- */
+
+.tf-steps { counter-reset: step; list-style: none; padding: 0; margin: 0; }
+.tf-steps > li { position: relative; padding: 0 0 18px 44px; }
+
+.tf-steps > li::before {
+    counter-increment: step;
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    background: var(--colorBrandBackground, #0f6cbd);
+    color: var(--colorNeutralForegroundOnBrand, #fff);
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.tf-steps h3 { margin: 3px 0 6px 0; font-size: 15px; }
+
+/* ---------- Health list ---------- */
+
+.tf-health { list-style: none; margin: 0; padding: 0; }
+
+.tf-health li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--colorNeutralStroke3, var(--colorNeutralStroke2));
+}
+
+.tf-health li:first-child { border-top: none; }
+.tf-health-name { font-weight: 600; }
+.tf-health-meta { color: var(--colorNeutralForeground3); font-size: 12px; grid-column: 1 / -1; }
+
+/* ---------- Data grid tweaks ---------- */
+
+.tf-grid-card .fluent-data-grid { border: none; }
+.tf-grid-card td, .tf-grid-card th { vertical-align: middle; }
+.tf-cell-sub { display: block; color: var(--colorNeutralForeground3); font-size: 12px; overflow-wrap: anywhere; }
+.tf-badges { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+
+/* ---------- Dark theme adjustments for fixed accent colors ---------- */
+
+body[data-theme="dark"] .tf-banner { background: #3d2e00; color: #fde7b0; border-color: #6b5200; }
+body[data-theme="dark"] .tf-banner-live { background: #0d3a0d; color: #c5f2c2; border-color: #1f6b1f; }
+body[data-theme="dark"] .tf-kpi-warning .tf-kpi-icon { background: #3d2e00; color: #f9d77a; }
+body[data-theme="dark"] .tf-kpi-danger .tf-kpi-icon { background: #42080d; color: #f1a7ad; }
+body[data-theme="dark"] .tf-kpi-success .tf-kpi-icon { background: #0d3a0d; color: #9fd89f; }
+body[data-theme="dark"] .tf-header { border-bottom-color: rgba(255, 255, 255, .08); }
+
+/* ---------- Blazor error UI ---------- */
+
+#blazor-error-ui {
+    background: #fde7e9;
+    color: #42080d;
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: 0.75rem; top: 0.5rem; }
+
+/* ---- additions ---- */
+.tf-page-header h1:focus, h1:focus-visible:not(:hover) { outline: none; }
+.tf-tabs { margin-bottom: 8px; }
+.tf-tabs > [role="tabpanel"], .tf-tab-panel { padding-top: 12px; }
+.tf-priority-table td { vertical-align: middle; }
+.tf-ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Fluent's grid forces one line per cell and cuts the rest off. Our tables wrap instead, so nothing is hidden. */
+.tf-grid-card .fluent-data-grid td {
+    white-space: normal !important;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    text-overflow: clip !important;
+    height: auto;
+    padding-block: 6px;
+    line-height: 20px;
+}
+.tf-grid-card .fluent-data-grid th { white-space: nowrap; }
+/* On narrow screens the table keeps a readable width and scrolls sideways inside its card. */
+.tf-grid-scroll > .fluent-data-grid, .tf-grid-scroll table.fluent-data-grid { min-width: 900px; }
+.tf-grid-card td .tf-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tf-grid-card td .tf-pill + .tf-pill { margin-left: 4px; }
+.tf-grid-card td fluent-field, .tf-grid-card td fluent-field[class] { margin-block: 0; max-width: 100%; }
+.tf-health-badges { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tf-summary + .tf-commandbar { margin-top: 0; }
+.tf-h3, .tf-section h3 { font-size: 15px; font-weight: 600; margin: 16px 0 8px 0; }
+.tf-section h3:first-child { margin-top: 0; }
+.tf-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.tf-link-gap { margin-right: 12px; }
+.tf-choice-list { list-style: none; padding: 0; margin: 0 0 8px 0; }
+.tf-choice-list li { display: flex; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--colorNeutralStroke3); }
+.tf-candidate { border: 1px solid var(--colorNeutralStroke2); border-radius: var(--borderRadiusMedium, 4px); padding: 10px 12px; margin-bottom: 10px; }
+.tf-candidate-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.tf-row-off td > strong, .tf-row-off .tf-help { opacity: .6; }
+.tf-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--fontFamilyMonospace, monospace); font-size: 12px; background: var(--colorNeutralBackground3); padding: 10px 12px; border-radius: var(--borderRadiusMedium, 4px); margin: 0; }
+.tf-mb { margin-bottom: 8px; }
+.tf-h2 { font-size: 18px; font-weight: 600; margin: 8px 0 10px 0; }
+.tf-switch-row { padding: 4px 0; }
+.tf-plain-list { list-style: none; margin: 0; padding: 0; }
+.tf-plain-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--colorNeutralStroke3); }
+.tf-plain-list li:last-child { border-bottom: none; }
+.tf-summary { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 4px 0 14px 0; font-size: 13px; }
+.tf-summary-item { color: var(--colorNeutralForeground2); }
+.tf-summary-item { display: inline-flex; gap: 6px; align-items: center; }
+.tf-stack { display: flex; flex-direction: column; gap: 12px; }
+.tf-subrow td { background: var(--colorNeutralBackground2); }
+.tf-mapping-table td { vertical-align: top; }
+
+/* Field alignment. Fluent fields carry 12px block margin and a 2px row gap before an empty message row, so in a row
+   with a button the controls ended up 12 to 14px above the button. Fields that sit next to a button (or in a toolbar row)
+   lose the margin; the label keeps its 2px distance without the trailing gap. Dropdowns are 34px high by default,
+   text inputs and buttons 32px. */
+fluent-field { row-gap: 0; }
+fluent-field > label { margin-bottom: 2px; }
+fluent-field > [slot="message"] { margin-top: 2px; }
+/* Fluent sets the margin through a class (.my-3-o), so these selectors need class-level specificity. */
+:is(.tf-row, .tf-commandbar, .tf-setting-control, .tf-list-row, .tf-page-actions) > fluent-field[class],
+:has(> fluent-field):has(> fluent-button, > fluent-anchor-button) > fluent-field[class] { margin-block: 0; }
+fluent-dropdown { height: 32px; }
+
+/* Narrow screens: the hamburger opens the navigation in a drawer. Its wrapper had no height, so the nav background
+   ended after the last item; let the nav fill the drawer edge to edge. */
+fluent-drawer-body:has(.tf-nav) { padding: 0; }
+fluent-drawer-body:has(.tf-nav) > div { height: 100%; display: flex; flex-direction: column; }
+fluent-drawer-body .tf-nav { flex: 1 1 auto; width: 100%; }
+fluent-drawer:has(.tf-nav) { --drawer-width: min(300px, 85vw); }

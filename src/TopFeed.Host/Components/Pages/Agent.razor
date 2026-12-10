@@ -1,0 +1,213 @@
+@page "/agent"
+@inherits AppPage
+@using TopFeed.Host.Agent
+@using TopFeed.Host.Security
+@inject AgentScripts Scripts
+@inject ApiKeyService Keys
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+<PageTitle>Agent deployment · TopFeed</PageTitle>
+
+<PageHeader Title="Agent deployment" Description="Install the push agent on Windows, Linux and macOS devices. It reports hardware, software and security settings straight from the device." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (_pendingCount > 0)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="@($"{_pendingCount} device{(_pendingCount == 1 ? "" : "s")} waiting for approval")" Class="tf-block">
+        <a href="agent-approvals">Review them under Agent approvals</a>
+    </FluentMessageBar>
+}
+
+<SectionCard Title="How the push agent works">
+    <ol class="tf-steps">
+        <li><strong>Collects</strong> hardware, operating system, security settings, network adapters and installed software on the device itself. It is the most accurate source TopFeed has.</li>
+        <li><strong>Registers</strong> the device with TopFeed on its first run. With an enrollment key the device is accepted at once; without one it waits on the <a href="agent-approvals">Agent approvals</a> page until an admin approves it.</li>
+        <li><strong>Reports</strong> every few hours (every 4 hours by default) through a scheduled task (Windows) or a systemd timer / launchd job (Linux, macOS).</li>
+    </ol>
+</SectionCard>
+
+<SectionCard Title="1. Enrollment key (optional)" Description="Use a key for mass rollouts (Intune, GPO, Ansible). Anyone with the key can register devices, so treat it like a password. Keys are stored only as a hash and cannot be shown again after creation.">
+    <div class="tf-choice">
+        <FluentSelect TOption="Opt" TValue="string" Label="Devices are accepted" Items="_keyModes" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@_keyMode" ValueChanged="SetKeyMode" Width="min(360px, 100%)" />
+    </div>
+    @if (_keyMode == "new")
+    {
+        @if (!IsAdmin)
+        {
+            <p class="tf-help">Only admins can create keys.</p>
+        }
+        else if (_key is null)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentTextInput Label="Key name" @bind-Value="_newKeyName" Immediate="true" Width="min(280px, 100%)" Placeholder="e.g. Intune rollout 2026" />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Key())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_newKeyName))" OnClick="CreateKey">Create key</FluentButton>
+            </div>
+        }
+    }
+    else if (_keyMode == "existing")
+    {
+        @if (_key is null)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentTextInput Label="Enrollment key" @bind-Value="_pastedKey" Immediate="true" Width="min(420px, 100%)" Placeholder="tf_..." TextInputType="TextInputType.Password"
+                                 Message="@_pasteError" MessageState="@(_pasteError is null ? null : MessageState.Error)" autocomplete="off" />
+                <FluentButton Disabled="@(Busy || string.IsNullOrWhiteSpace(_pastedKey))" OnClick="UseExistingKey">Use this key</FluentButton>
+            </div>
+            <p class="tf-help">Paste a key you saved when it was created. Manage and revoke keys under <a href="api-keys">API keys</a>.</p>
+        }
+    }
+    @if (_key is not null)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Success" Title="@($"Using key \"{_keyName}\"")" Class="tf-mt-s">
+            @if (_keyIsNew) { <span>Copy the key now and keep it in a safe place. It is not shown again after you leave this page.</span> }
+            else { <span>The key is valid. The commands and downloads below include it.</span> }
+        </FluentMessageBar>
+        @if (_keyIsNew) { <CopyField Label="Enrollment key" Value="@_key" /> }
+        <FluentButton Appearance="ButtonAppearance.Transparent" Class="tf-mt-s" OnClick="ForgetKey">Use no key</FluentButton>
+    }
+</SectionCard>
+
+<SectionCard Title="2. Server address" Description="The address devices use to reach TopFeed. Set Agent:PublicUrl in the configuration if devices reach the server under a different name than your browser.">
+    <CopyField Value="@_serverUrl" />
+</SectionCard>
+
+<SectionCard Title="3. Install on the device">
+    <FluentTabs Size="TabsSize.Small">
+        <FluentTab Header="Windows">
+            <p class="tf-help">Run in PowerShell as administrator. Requires Windows PowerShell 5.1 or PowerShell 7.</p>
+            <CopyField Label="Install with one command" Value="@_oneLiners.Windows" />
+            <h3>Or download the script</h3>
+            <p class="tf-help">The server address @(_key is null ? "is" : "and the enrollment key are") already written into the script. Use this for Intune or GPO deployment.</p>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => Download(AgentPlatform.Windows)">Download @AgentScripts.FileName(AgentPlatform.Windows)</FluentButton>
+            <h3>Run the downloaded script</h3>
+            <CopyField Label="Install (registers a scheduled task running as SYSTEM)" Value="@WinCommand("-Install")" />
+            <CopyField Label="Test: collect and print the data, send nothing" Value="@WinCommand("-DryRun")" />
+            <CopyField Label="Remove the agent" Value=".\topfeed-agent.ps1 -Uninstall" />
+        </FluentTab>
+        <FluentTab Header="Linux and macOS">
+            <p class="tf-help">Run as root (sudo). Requires bash and curl.</p>
+            <CopyField Label="Install with one command" Value="@_oneLiners.Unix" />
+            <h3>Or download the script</h3>
+            <p class="tf-help">The server address @(_key is null ? "is" : "and the enrollment key are") already written into the script.</p>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => Download(AgentPlatform.Unix)">Download @AgentScripts.FileName(AgentPlatform.Unix)</FluentButton>
+            <h3>Run the downloaded script</h3>
+            <CopyField Label="Install (systemd timer on Linux, launchd job on macOS)" Value="@UnixCommand("--install")" />
+            <CopyField Label="Test: collect and print the data, send nothing" Value="@UnixCommand("--dry-run")" />
+            <CopyField Label="Remove the agent" Value="sudo bash topfeed-agent.sh --uninstall" />
+        </FluentTab>
+    </FluentTabs>
+</SectionCard>
+
+@code {
+    private static readonly List<Opt> _keyModes =
+    [
+        new("none", "One by one: an admin approves each device"),
+        new("new", "Automatically: create a new enrollment key"),
+        new("existing", "Automatically: use an existing enrollment key"),
+    ];
+
+    private string _serverUrl = "";
+    private (string Windows, string Unix) _oneLiners;
+    private string _keyMode = "none";
+    private string? _key, _keyName, _newKeyName, _pastedKey, _pasteError;
+    private bool _keyIsNew;
+
+    private int _pendingCount;
+
+    protected override async Task LoadAsync()
+    {
+        var configured = Scripts.PublicUrl(null);
+        _serverUrl = string.IsNullOrWhiteSpace(configured) ? Nav.BaseUri.TrimEnd('/') : configured;
+        UpdateCommands();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _pendingCount = await db.AgentEnrollments.CountAsync(x => x.Status == "pending");
+    }
+
+    private void UpdateCommands()
+    {
+        try
+        {
+            _oneLiners = Scripts.OneLiners(_serverUrl, _key);
+        }
+        catch (ArgumentException)
+        {
+            _oneLiners = ("", "");
+        }
+    }
+
+    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_key is null ? "" : $" -EnrollmentKey {_key}")} {action}";
+    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_key is null ? "" : $" --enrollment-key {_key}")} {action}";
+
+    private void SetKeyMode(string? mode)
+    {
+        _keyMode = mode ?? "none";
+        ForgetKeyOnly();
+    }
+
+    private void ForgetKeyOnly()
+    {
+        _key = null;
+        _keyName = null;
+        _keyIsNew = false;
+        _pastedKey = null;
+        _pasteError = null;
+        UpdateCommands();
+    }
+
+    private void ForgetKey()
+    {
+        ForgetKeyOnly();
+        _keyMode = "none";
+    }
+
+    private Task CreateKey() => AdminAsync(async () =>
+    {
+        var name = _newKeyName!.Trim();
+        var key = await Keys.CreateAsync(name, "ingest");
+        await Create<AdminActionsService>().AuditAsync("api_key", name, null, $"created (scope ingest, prefix {key.Split('_')[1]}) on the agent deployment page", UserName);
+        _key = key;
+        _keyName = name;
+        _keyIsNew = true;
+        _newKeyName = null;
+        UpdateCommands();
+    }, "Enrollment key created. Copy it now.");
+
+    private async Task UseExistingKey()
+    {
+        var key = _pastedKey?.Trim();
+        if (string.IsNullOrEmpty(key)) return;
+        var name = await Keys.FindAsync(key, "ingest");
+        if (name is null)
+        {
+            _pasteError = "This is not an active enrollment key.";
+            return;
+        }
+        _pasteError = null;
+        _key = key;
+        _keyName = name;
+        _keyIsNew = false;
+        UpdateCommands();
+    }
+
+    private async Task Download(AgentPlatform platform)
+    {
+        try
+        {
+            var text = Scripts.Render(platform, _serverUrl, _key);
+            if (_key is not null)
+            {
+                // A script with an embedded key is a credential: record who downloaded it.
+                await Create<AdminActionsService>().AuditAsync("agent", AgentScripts.FileName(platform), null,
+                    $"downloaded with enrollment key \"{_keyName}\" (prefix {_key.Split('_')[1]})", UserName);
+            }
+            await JS.InvokeVoidAsync("topFeed.download", AgentScripts.FileName(platform), text, "text/plain;charset=utf-8");
+            await ToastSuccess($"{AgentScripts.FileName(platform)} downloaded.");
+        }
+        catch (Exception ex)
+        {
+            await ToastError("Download failed: " + ex.Message);
+        }
+    }
+}

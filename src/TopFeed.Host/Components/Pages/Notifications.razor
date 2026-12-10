@@ -1,0 +1,239 @@
+@page "/notifications"
+@inherits AppPage
+@using System.Net.Mail
+@inject SettingsStore Settings
+<PageTitle>Notifications · TopFeed</PageTitle>
+
+<PageHeader Title="Notifications" Description="Who is told about which alert, and how: by e-mail, as a TOPdesk incident or both. While dry run is on, nothing is sent." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (_v is null)
+{
+    <SectionCard><LoadingSkeleton Rows="10" /></SectionCard>
+    return;
+}
+
+<FluentTabs Class="tf-tabs">
+    <FluentTab Header="Alert types" IconStart="@(new Icons.Regular.Size20.AlertBadge())">
+        <SectionCard Description="&quot;Daily digest&quot; collects alerts of a type into one message per day instead of one message per alert.">
+            <div class="tf-grid-scroll">
+                <table class="tf-table">
+                    <thead><tr><th>Alert</th><th style="width:90px">On</th><th style="width:250px">Send as</th><th style="width:210px">Recipients</th><th style="width:110px">Daily digest</th></tr></thead>
+                    <tbody>
+                        @foreach (var t in _v.Types)
+                        {
+                            var row = t;
+                            <tr class="@(row.Enabled ? null : "tf-row-off")">
+                                <td><strong>@Display.AlertType(row.Type)</strong><div class="tf-help">@Display.AlertTypeHelp(row.Type)</div></td>
+                                <td><FluentSwitch @bind-Value="row.Enabled" @bind-Value:after="Changed" Disabled="!IsAdmin" AriaLabel="@($"{Display.AlertType(row.Type)} on")" /></td>
+                                <td>
+                                    <FluentSelect TOption="AlertChannel" TValue="AlertChannel" Items="Enum.GetValues<AlertChannel>()" OptionText="c => Display.Channel(c)"
+                                                  @bind-Value="row.Channel" @bind-Value:after="Changed" Disabled="@(!IsAdmin || !row.Enabled)" Width="230px" AriaLabel="@($"{Display.AlertType(row.Type)}: send as")" />
+                                </td>
+                                <td>
+                                    <FluentSelect TOption="string" TValue="string" Items="GroupNames(row.RecipientGroup)" OptionText="g => Display.RecipientGroup(g)"
+                                                  @bind-Value="row.RecipientGroup" @bind-Value:after="Changed" Disabled="@(!IsAdmin || !row.Enabled || row.Channel is AlertChannel.Off or AlertChannel.TopdeskIncident)"
+                                                  Width="190px" AriaLabel="@($"{Display.AlertType(row.Type)}: recipients")" />
+                                    @if (row.Enabled && _v.Groups.FirstOrDefault(g => g.Name == row.RecipientGroup) is { Addresses.Count: 0 } && row.Channel is AlertChannel.Email or AlertChannel.Both)
+                                    {
+                                        <div class="tf-warning-text tf-small">This group has no addresses.</div>
+                                    }
+                                </td>
+                                <td><FluentSwitch @bind-Value="row.Digest" @bind-Value:after="Changed" Disabled="@(!IsAdmin || !row.Enabled)" AriaLabel="@($"{Display.AlertType(row.Type)}: daily digest")" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </SectionCard>
+    </FluentTab>
+
+    <FluentTab Header="Recipient groups" IconStart="@(new Icons.Regular.Size20.Mail())">
+        <div class="tf-cols-2">
+            @foreach (var g in _v.Groups)
+            {
+                var group = g;
+                var used = _v.Types.Count(t => t.RecipientGroup == group.Name);
+                <SectionCard Title="@Display.RecipientGroup(group.Name)" Description="@(used == 0 ? "Not used by any alert type." : $"Receives {used} alert type{(used == 1 ? "" : "s")}.")">
+                    <Actions>
+                        @if (IsAdmin)
+                        {
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove group" Disabled="@(used > 0)"
+                                          OnClick="() => RemoveGroup(group)">Remove</FluentButton>
+                        }
+                    </Actions>
+                    <ChildContent>
+                        <StringListEditor Items="group.Addresses" ReadOnly="!IsAdmin" ItemLabel="e-mail address" Placeholder="name@example.ch" Validate="ValidateEmail" OnChange="Changed"
+                                          EmptyText="No addresses yet." />
+                    </ChildContent>
+                </SectionCard>
+            }
+        </div>
+        @if (IsAdmin)
+        {
+            <SectionCard Title="New group">
+                <div class="tf-row">
+                    <FluentTextInput Label="Group name" @bind-Value="_newGroup" Immediate="true" Width="260px" Placeholder="e.g. Network team"
+                                     Message="@NewGroupError" MessageState="@(NewGroupError is null ? null : MessageState.Error)" />
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(string.IsNullOrWhiteSpace(_newGroup) || NewGroupError is not null)" OnClick="AddGroup">Add group</FluentButton>
+                </div>
+            </SectionCard>
+        }
+    </FluentTab>
+
+    <FluentTab Header="E-mail and incidents" IconStart="@(new Icons.Regular.Size20.Settings())">
+        <SectionCard Title="Mail server" Description="TopFeed sends e-mail through this SMTP server.">
+            <div class="tf-form-grid">
+                <FluentTextInput Label="Server" @bind-Value="_v.Smtp.Host" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="smtp.example.ch" />
+                <FluentNumberInput TValue="int" Label="Port" @bind-Value="_v.Smtp.Port" @bind-Value:after="Changed" Min="1" Max="65535" ReadOnly="!IsAdmin" Immediate="true" Width="140px" />
+                <FluentTextInput Label="Sender address" @bind-Value="_v.Smtp.From" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="topfeed@example.ch"
+                                 Message="@(string.IsNullOrWhiteSpace(_v.Smtp.From) || MailAddress.TryCreate(_v.Smtp.From, out _) ? null : "Not a valid e-mail address.")"
+                                 MessageState="@(string.IsNullOrWhiteSpace(_v.Smtp.From) || MailAddress.TryCreate(_v.Smtp.From, out _) ? null : MessageState.Error)" />
+                <div>
+                    <FluentSwitch Label="Encrypt with STARTTLS" @bind-Value="_v.Smtp.StartTls" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                    <div class="tf-field-help">Recommended. Turn off only for a server inside your network that does not support it.</div>
+                </div>
+            </div>
+            <h3>Sign-in</h3>
+            <div class="tf-form-grid">
+                <FluentTextInput Label="User name" @bind-Value="_v.Smtp.Username" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="Leave empty if not needed" />
+                <div>
+                    <FluentTextInput Label="Password" TextInputType="TextInputType.Password" @bind-Value="_v.NewPassword" @bind-Value:after="Changed" ReadOnly="@(!IsAdmin || _v.ClearPassword)" Immediate="true"
+                                     Placeholder="@(_passwordSet ? "Saved. Type to replace it" : "Not set")" autocomplete="new-password" />
+                    <div class="tf-field-help">The password is stored encrypted and never shown again.</div>
+                    @if (_passwordSet && IsAdmin)
+                    {
+                        <FluentCheckbox Label="Remove the saved password" @bind-Value="_v.ClearPassword" @bind-Value:after="Changed" />
+                    }
+                </div>
+            </div>
+        </SectionCard>
+
+        <SectionCard Title="Daily digest">
+            <NumberSetting Label="Send digest at" Help="Local time of day when the daily digest is sent." Unit="o'clock" Min="0" Max="23" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Smtp.DigestHour" @bind-Value:after="Changed" Default="new NotificationConfig().DigestHourLocal" />
+        </SectionCard>
+
+        <SectionCard Title="TOPdesk incidents" Description="Used for alert types sent as TOPdesk incident.">
+            <div class="tf-form-grid">
+                <FluentTextInput Label="Category" @bind-Value="_v.Smtp.IncidentCategory" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. Hardware" />
+                <FluentTextInput Label="Operator group" @bind-Value="_v.Smtp.IncidentOperatorGroup" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. IT Support" />
+            </div>
+        </SectionCard>
+
+        @if (IsAdmin)
+        {
+            <SectionCard Title="Test e-mail" Description="Sends a test message with the saved settings. It is sent even while dry run is on. Save your changes first.">
+                <div class="tf-row">
+                    <FluentTextInput Label="Recipient" @bind-Value="_testRecipient" Immediate="true" Width="280px" Placeholder="you@example.ch" />
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Mail())" Disabled="@(Busy || IsDirty || !MailAddress.TryCreate(_testRecipient ?? "", out _))" OnClick="SendTest">Send test e-mail</FluentButton>
+                </div>
+            </SectionCard>
+        }
+    </FluentTab>
+</FluentTabs>
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
+
+@code {
+    private sealed class TypeRow { public AlertType Type { get; set; } public bool Enabled { get; set; } public AlertChannel Channel { get; set; } public string RecipientGroup { get; set; } = ""; public bool Digest { get; set; } }
+    private sealed class GroupRow { public string Name { get; set; } = ""; public List<string> Addresses { get; set; } = []; }
+    private sealed class SmtpVm
+    {
+        public string Host { get; set; } = ""; public int Port { get; set; } public bool StartTls { get; set; } public string? Username { get; set; } public string From { get; set; } = "";
+        public int DigestHour { get; set; } public string? IncidentCategory { get; set; } public string? IncidentOperatorGroup { get; set; }
+    }
+    private sealed class Vm
+    {
+        public List<TypeRow> Types { get; set; } = [];
+        public List<GroupRow> Groups { get; set; } = [];
+        public SmtpVm Smtp { get; set; } = new();
+        public string? NewPassword { get; set; }
+        public bool ClearPassword { get; set; }
+    }
+
+    private Vm? _v;
+    private string _snapshot = "";
+    private bool _passwordSet;
+    private string? _newGroup, _testRecipient;
+
+    private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
+    private bool CanSave => _v is not null
+        && _v.Groups.SelectMany(g => g.Addresses).All(a => ValidateEmail(a) is null)
+        && (string.IsNullOrWhiteSpace(_v.Smtp.From) || MailAddress.TryCreate(_v.Smtp.From, out _));
+
+    private string? NewGroupError => string.IsNullOrWhiteSpace(_newGroup) ? null
+        : _v!.Groups.Any(g => g.Name == GroupKey(_newGroup) || Display.RecipientGroup(g.Name).Equals(_newGroup.Trim(), StringComparison.OrdinalIgnoreCase)) ? "A group with this name exists." : null;
+
+    protected override async Task LoadAsync()
+    {
+        var cfg = await Settings.NotificationsAsync();
+        _v = new Vm
+        {
+            Types = Enum.GetValues<AlertType>().Select(t =>
+            {
+                var c = cfg.Types.GetValueOrDefault(t) ?? new AlertTypeConfig();
+                return new TypeRow { Type = t, Enabled = c.Enabled, Channel = c.Channel, RecipientGroup = c.RecipientGroup, Digest = c.Digest };
+            }).ToList(),
+            Groups = cfg.RecipientGroups.Select(kv => new GroupRow { Name = kv.Key, Addresses = kv.Value.ToList() }).ToList(),
+            Smtp = new SmtpVm
+            {
+                Host = cfg.SmtpHost, Port = cfg.SmtpPort, StartTls = cfg.SmtpStartTls, Username = cfg.SmtpUsername, From = cfg.SmtpFrom,
+                DigestHour = cfg.DigestHourLocal, IncidentCategory = cfg.IncidentCategory, IncidentOperatorGroup = cfg.IncidentOperatorGroup,
+            },
+        };
+        _passwordSet = !string.IsNullOrEmpty(cfg.SmtpPasswordProtected);
+        _snapshot = Json.Write(_v);
+    }
+
+    private void Changed() => StateHasChanged();
+
+    private IEnumerable<string> GroupNames(string current) => _v!.Groups.Select(g => g.Name).Union([current]).Where(n => !string.IsNullOrEmpty(n));
+
+    private static string GroupKey(string name) => name.Trim().ToLowerInvariant().Replace(' ', '_');
+
+    private static string? ValidateEmail(string a) => MailAddress.TryCreate(a, out var m) && m.Address == a.Trim() ? null : "Not a valid e-mail address.";
+
+    private void AddGroup()
+    {
+        if (string.IsNullOrWhiteSpace(_newGroup) || NewGroupError is not null) return;
+        _v!.Groups.Add(new GroupRow { Name = GroupKey(_newGroup) });
+        _newGroup = null;
+    }
+
+    private async Task RemoveGroup(GroupRow g)
+    {
+        if (g.Addresses.Count > 0 && !await ConfirmAsync("Remove group", $"Remove the group {Display.RecipientGroup(g.Name)} with {g.Addresses.Count} addresses? The change takes effect when you save.", "Remove", destructive: true)) return;
+        _v!.Groups.Remove(g);
+    }
+
+    private async Task Discard()
+    {
+        await LoadAsync();
+        await ToastInfo("Changes discarded.");
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        var v = _v!;
+        var s = v.Smtp;
+        var current = await Settings.NotificationsAsync();
+        var updated = current with
+        {
+            Types = v.Types.ToDictionary(t => t.Type, t => new AlertTypeConfig { Enabled = t.Enabled, Channel = t.Channel, RecipientGroup = t.RecipientGroup, Digest = t.Digest }),
+            RecipientGroups = v.Groups.ToDictionary(g => g.Name, g => g.Addresses.Select(a => a.Trim()).ToList()),
+            SmtpHost = s.Host.Trim(), SmtpPort = s.Port, SmtpStartTls = s.StartTls, SmtpUsername = string.IsNullOrWhiteSpace(s.Username) ? null : s.Username.Trim(),
+            SmtpFrom = s.From.Trim(), DigestHourLocal = Math.Clamp(s.DigestHour, 0, 23),
+            IncidentCategory = string.IsNullOrWhiteSpace(s.IncidentCategory) ? null : s.IncidentCategory.Trim(),
+            IncidentOperatorGroup = string.IsNullOrWhiteSpace(s.IncidentOperatorGroup) ? null : s.IncidentOperatorGroup.Trim(),
+        };
+        await Create<AdminActionsService>().SaveNotificationsAsync(updated, string.IsNullOrEmpty(v.NewPassword) ? null : v.NewPassword, v.ClearPassword, UserName);
+        await LoadAsync();
+    }, "Notification settings saved.");
+
+    private Task SendTest() => AdminAsync(async () =>
+    {
+        var (ok, msg) = await Create<AdminActionsService>().SendTestMailAsync(_testRecipient!.Trim(), UserName);
+        await Report(ok, msg);
+    });
+}

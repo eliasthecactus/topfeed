@@ -1,0 +1,645 @@
+<#
+.SYNOPSIS
+    TopFeed push agent for Windows. Collects hardware, OS, security, identity, network and software inventory
+    and sends it to the TopFeed server.
+
+.DESCRIPTION
+    Works with Windows PowerShell 5.1 and PowerShell 7. Run as administrator (or SYSTEM) for full data:
+    BitLocker, TPM and the software of all user profiles need elevated rights.
+
+    On its first run the agent registers with the server using a secret it generates itself. Without an enrollment key
+    the device then waits until an administrator approves it in TopFeed (Agent approvals); its inventory is kept
+    until then. With an enrollment key (for mass rollout) it is approved at once. Afterwards the agent always
+    authenticates with its own secret; the enrollment key is not stored.
+
+    Ways to run it:
+
+      1. One-liner from the server (the server fills in its own URL):
+           irm https://topfeed.example.ch/agent/windows | iex
+         Installs the agent as a scheduled task when run elevated, otherwise sends one report.
+         Options as environment variables: TOPFEED_ENROLLMENT_KEY, TOPFEED_SERVER, TOPFEED_INTERVAL_HOURS,
+         TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_ACTION=install|run|uninstall.
+
+      2. One-liner with parameters:
+           & ([scriptblock]::Create((irm https://topfeed.example.ch/agent/windows))) -Install -EnrollmentKey tf_xxx
+
+      3. Downloaded script with parameters:
+           .\topfeed-agent.ps1 -Server https://topfeed.example.ch -Install
+
+      4. Downloaded script with the server (and optionally an enrollment key) written into the configuration block
+         below (the admin UI offers such a download), then simply:  .\topfeed-agent.ps1 -Install
+
+.PARAMETER Server        Base URL of the TopFeed server, e.g. https://topfeed.example.ch
+.PARAMETER EnrollmentKey Optional enrollment key (tf_...): the device is approved without waiting for an admin. Alias -ApiKey.
+.PARAMETER Install       Install to %ProgramData%\TopFeed and register a scheduled task running as SYSTEM.
+.PARAMETER Uninstall     Remove the scheduled task and the installation folder.
+.PARAMETER DryRun        Collect and print the payload, send nothing.
+.PARAMETER IntervalHours Report interval for the scheduled task (default 4).
+.PARAMETER NoSoftware    Do not collect installed software.
+#>
+[CmdletBinding()]
+param(
+    [string]$Server,
+    [Alias('ApiKey')][string]$EnrollmentKey,
+    [switch]$Install,
+    [switch]$Uninstall,
+    [switch]$DryRun,
+    [int]$IntervalHours = 0,
+    [switch]$NoSoftware
+)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Configuration. Write your server here to run the script without parameters. The enrollment key is optional:
+# without it the device waits for approval by an administrator. (The admin UI download fills these in for you.)
+$ConfiguredServer = '__TOPFEED_SERVER__'
+$ConfiguredEnrollmentKey = '__TOPFEED_ENROLLMENT_KEY__'
+# ---------------------------------------------------------------------------------------------------------------------
+
+$ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
+if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
+$AgentVersion = '1.0.0'
+$SchemaVersion = '1.0'
+$InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
+$ConfigPath = Join-Path $InstallDir 'config.json'
+$LogPath = Join-Path $InstallDir 'agent.log'
+$TaskName = 'TopFeed Agent'
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Write-AgentLog {
+    param([string]$Message, [string]$Level = 'INFO')
+    $line = '{0} [{1}] {2}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    if ($Level -eq 'ERROR') { Write-Warning $Message } else { Write-Host $line }
+    try {
+        if (Test-Path $InstallDir) {
+            if ((Test-Path $LogPath) -and (Get-Item $LogPath).Length -gt 1MB) { Move-Item $LogPath "$LogPath.1" -Force }
+            Add-Content -Path $LogPath -Value $line -Encoding UTF8
+        }
+    } catch { }
+}
+
+function Test-Admin {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+function Get-Placeholder([string]$Value) {
+    # Unfilled configuration values still start with two underscores.
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value.StartsWith('__')) { return $null }
+    return $Value.Trim()
+}
+
+function Invoke-Safely([scriptblock]$Block) {
+    try { return & $Block } catch { Write-Verbose "skipped: $($_.Exception.Message)"; return $null }
+}
+
+function Get-Cim([string]$Class, [string]$Namespace = 'root/cimv2') {
+    Invoke-Safely { Get-CimInstance -ClassName $Class -Namespace $Namespace -ErrorAction Stop }
+}
+
+function Get-DpapiScope {
+    if (Test-Admin) { return [Security.Cryptography.DataProtectionScope]::LocalMachine }
+    return [Security.Cryptography.DataProtectionScope]::CurrentUser
+}
+
+function Protect-Secret([string]$Plain) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Plain)
+    try {
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+        return 'dpapi:' + [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($bytes, $null, (Get-DpapiScope)))
+    } catch {
+        if ($IsWindows -or $env:OS -eq 'Windows_NT') { throw }
+        return 'plain:' + [Convert]::ToBase64String($bytes)   # only off Windows (testing with PowerShell 7)
+    }
+}
+
+function Unprotect-Secret([string]$Protected) {
+    if ($Protected.StartsWith('plain:')) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Protected.Substring(6))) }
+    Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+    $data = [Convert]::FromBase64String($Protected -replace '^dpapi:', '')
+    return [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($data, $null, (Get-DpapiScope)))
+}
+
+function Get-InstalledConfig {
+    if (-not (Test-Path $ConfigPath)) { return $null }
+    Invoke-Safely { Get-Content $ConfigPath -Raw | ConvertFrom-Json }
+}
+
+# Agent ID and secret: %ProgramData%\TopFeed (SYSTEM/Administrators only) when elevated, the user profile otherwise.
+function Get-StateDir {
+    if (Test-Admin) {
+        if (-not (Test-Path $InstallDir)) {
+            New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+            Invoke-Safely { & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null } | Out-Null
+        }
+        return $InstallDir
+    }
+    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path ([IO.Path]::GetTempPath()) $env:USER }
+    $dir = Join-Path $base 'TopFeed'
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    return $dir
+}
+
+function Get-AgentId {
+    $path = Join-Path (Get-StateDir) 'agent-id'
+    if (Test-Path $path) {
+        $id = (Get-Content $path -Raw).Trim()
+        if ($id -match '^[0-9a-fA-F-]{36}$') { return $id }
+    }
+    $id = [guid]::NewGuid().ToString()
+    Set-Content -Path $path -Value $id -Encoding ASCII
+    return $id
+}
+
+function Read-AgentSecret {
+    $path = Join-Path (Get-StateDir) 'agent-secret'
+    if (-not (Test-Path $path)) { return $null }
+    return Invoke-Safely { Unprotect-Secret ((Get-Content $path -Raw).Trim()) }
+}
+
+function Save-AgentSecret([string]$Secret) {
+    Set-Content -Path (Join-Path (Get-StateDir) 'agent-secret') -Value (Protect-Secret $Secret) -Encoding ASCII
+}
+
+function Clear-AgentSecret {
+    $path = Join-Path (Get-StateDir) 'agent-secret'
+    if (Test-Path $path) { Remove-Item $path -Force }
+}
+
+function Get-RandomSecret {
+    $bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function ConvertTo-Hex([byte[]]$Bytes) {
+    if (-not $Bytes) { return $null }
+    return (($Bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Collection
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Get-ChassisName([int[]]$Types) {
+    foreach ($t in $Types) {
+        switch ($t) {
+            { $_ -in 8, 9, 10, 14, 31, 32 } { return 'notebook' }
+            30 { return 'tablet' }
+            { $_ -in 17, 23, 28 } { return 'server' }
+            { $_ -in 3, 4, 5, 6, 7, 13, 15, 16, 24, 35, 36 } { return 'desktop' }
+        }
+    }
+    return $null
+}
+
+function Get-OsInfo {
+    $os = Get-Cim Win32_OperatingSystem
+    if (-not $os) { return $null }
+    $ubr = Invoke-Safely { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name UBR).UBR }
+    $build = if ($ubr) { "$($os.BuildNumber).$ubr" } else { [string]$os.BuildNumber }
+    return [ordered]@{ family = 'windows'; name = [string]$os.Caption; version = [string]$os.Version; build = $build }
+}
+
+function Get-HardwareInfo {
+    $cpu = Get-Cim Win32_Processor | Select-Object -First 1
+    $cs = Get-Cim Win32_ComputerSystem
+    $disks = @()
+    $physical = Invoke-Safely { Get-PhysicalDisk -ErrorAction Stop }
+    if ($physical) {
+        foreach ($d in $physical) {
+            if ([string]$d.BusType -in 'USB', 'SD', 'MMC', 'File Backed Virtual') { continue }
+            $type = switch ([string]$d.MediaType) { 'SSD' { if ([string]$d.BusType -eq 'NVMe') { 'nvme' } else { 'ssd' } } 'HDD' { 'hdd' } default { $null } }
+            $disks += [ordered]@{ model = ([string]$d.FriendlyName).Trim(); size_gb = [int64][math]::Round($d.Size / 1GB); type = $type }
+        }
+    } else {
+        foreach ($d in @(Get-Cim Win32_DiskDrive)) {
+            if ($d.InterfaceType -eq 'USB') { continue }
+            $disks += [ordered]@{ model = ([string]$d.Model).Trim(); size_gb = [int64][math]::Round($d.Size / 1GB); type = $null }
+        }
+    }
+    return [ordered]@{
+        cpu    = if ($cpu) { ([string]$cpu.Name).Trim() } else { $null }
+        ram_mb = if ($cs) { [int64][math]::Round($cs.TotalPhysicalMemory / 1MB) } else { $null }
+        disks  = @($disks | Select-Object -First 16)
+    }
+}
+
+function Get-SecurityInfo {
+    $bitlocker = Invoke-Safely {
+        $v = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop
+        [ordered]@{
+            os_volume  = if ($v.ProtectionStatus -eq 'On') { 'on' } else { 'off' }
+            method     = [string]$v.EncryptionMethod
+            protectors = @($v.KeyProtector | ForEach-Object { ([string]$_.KeyProtectorType).ToLowerInvariant() })
+        }
+    }
+    $secureBoot = Invoke-Safely { if (Confirm-SecureBootUEFI -ErrorAction Stop) { 'enabled' } else { 'disabled' } }
+    if (-not $secureBoot) { $secureBoot = 'unsupported' }
+    $tpm = Invoke-Safely {
+        $t = Get-Tpm -ErrorAction Stop
+        $version = Invoke-Safely { ((Get-CimInstance -Namespace root/cimv2/Security/MicrosoftTpm -ClassName Win32_Tpm -ErrorAction Stop).SpecVersion -split ',')[0].Trim() }
+        [ordered]@{ present = [bool]$t.TpmPresent; version = $version; enabled = [bool]$t.TpmEnabled; activated = [bool]$t.TpmActivated }
+    }
+    return [ordered]@{ bitlocker = $bitlocker; secure_boot = $secureBoot; tpm = $tpm; bios_password = $null }
+}
+
+function Get-IdentityInfo([object]$Cs) {
+    $entra = Invoke-Safely {
+        $line = (& dsregcmd.exe /status) | Where-Object { $_ -match '^\s*DeviceId\s*:' } | Select-Object -First 1
+        if ($line) { ($line -split ':', 2)[1].Trim() } else { $null }
+    }
+    $intune = Invoke-Safely {
+        Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Enrollments' -ErrorAction Stop |
+            ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+            Where-Object { $_.ProviderID -eq 'MS DM Server' -and $_.EntDMID } |
+            Select-Object -First 1 -ExpandProperty EntDMID
+    }
+    $falcon = Invoke-Safely {
+        $p = 'HKLM:\SYSTEM\CrowdStrike\{9b03c1d9-3138-44ed-9fae-d9f4c034b88d}\{16e0423f-7058-48c9-a204-725362b67639}\Default'
+        ConvertTo-Hex ((Get-ItemProperty $p -Name AG -ErrorAction Stop).AG)
+    }
+    # Unverified: Splashtop stores its device UUID here on current Streamer versions.
+    $splashtop = Invoke-Safely {
+        foreach ($p in 'HKLM:\SOFTWARE\WOW6432Node\Splashtop Inc.\Splashtop Remote Server', 'HKLM:\SOFTWARE\Splashtop Inc.\Splashtop Remote Server') {
+            $props = Get-ItemProperty $p -ErrorAction SilentlyContinue
+            if ($props -and $props.SUUID) { return [string]$props.SUUID }
+        }
+        $null
+    }
+    $adGuid = $null
+    if ($Cs -and $Cs.PartOfDomain) {
+        $adGuid = Invoke-Safely {
+            $searcher = [adsisearcher]"(&(objectCategory=computer)(sAMAccountName=$($env:COMPUTERNAME)`$))"
+            $searcher.ClientTimeout = [TimeSpan]::FromSeconds(10)
+            $searcher.ServerTimeLimit = [TimeSpan]::FromSeconds(10)
+            [void]$searcher.PropertiesToLoad.Add('objectguid')
+            $r = $searcher.FindOne()
+            if ($r) { ([guid][byte[]]$r.Properties['objectguid'][0]).ToString() } else { $null }
+        }
+    }
+    $user = if ($Cs -and $Cs.UserName) { [string]$Cs.UserName } else {
+        Invoke-Safely { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI' -Name LastLoggedOnUser).LastLoggedOnUser }
+    }
+    return [ordered]@{
+        entra_device_id  = $entra
+        ad_object_guid   = $adGuid
+        intune_device_id = $intune
+        falcon_aid       = $falcon
+        splashtop_id     = $splashtop
+        domain           = if ($Cs -and $Cs.PartOfDomain) { [string]$Cs.Domain } else { $null }
+        last_user_upn    = $user
+    }
+}
+
+function Get-NetworkInfo {
+    $result = @()
+    $adapters = Invoke-Safely { Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.MacAddress } }
+    if ($adapters) {
+        foreach ($a in $adapters) {
+            $desc = [string]$a.InterfaceDescription
+            $pnp = [string]$a.PnPDeviceID
+            $bus = if ($pnp -like 'PCI\*') { 'pci' } elseif ($pnp -like 'USB\*') { 'usb' } elseif ($desc -match 'Thunderbolt') { 'thunderbolt' } elseif ($a.Virtual -or $pnp -like 'ROOT\*' -or $pnp -like 'SWD\*') { 'virtual' } else { $null }
+            $type = if ($desc -match 'Bluetooth') { 'bluetooth' }
+                    elseif ($desc -match 'VPN|WAN Miniport|TAP-|Wintun|WireGuard|Fortinet|Cisco AnyConnect|GlobalProtect|Zscaler') { 'vpn' }
+                    elseif ($desc -match 'Hyper-V|VMware|VirtualBox|Virtual|Loopback|Docker|WSL') { 'virtual' }
+                    elseif ($a.NdisPhysicalMedium -eq 9 -or $desc -match 'Wi-?Fi|Wireless|802\.11|WLAN') { 'wifi' }
+                    elseif ($a.NdisPhysicalMedium -eq 8 -or $desc -match 'Mobile Broadband|LTE|5G|WWAN') { 'cellular' }
+                    elseif ($bus -eq 'usb' -and $desc -match 'Dock|USB.*(Ethernet|LAN)|Realtek USB') { 'usb_dock' }
+                    else { 'ethernet' }
+            $ips = @(Invoke-Safely { Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction Stop | Where-Object { $_.IPAddress -notlike 'fe80*' -and $_.IPAddress -ne '127.0.0.1' } | ForEach-Object { $_.IPAddress } })
+            $result += [ordered]@{
+                mac         = ([string]$a.MacAddress).Replace('-', ':').ToUpperInvariant()
+                type        = $type
+                bus         = $bus
+                physical    = [bool]($a.HardwareInterface -and -not $a.Virtual)
+                description = $desc
+                ips         = @($ips | Where-Object { $_ } | Select-Object -First 16)
+            }
+        }
+    } else {
+        foreach ($a in @(Get-Cim Win32_NetworkAdapter | Where-Object { $_.MACAddress })) {
+            $result += [ordered]@{
+                mac = ([string]$a.MACAddress).ToUpperInvariant(); type = $null; bus = $null
+                physical = [bool]$a.PhysicalAdapter; description = [string]$a.Name; ips = @()
+            }
+        }
+    }
+    return @($result | Select-Object -First 32)
+}
+
+function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch) {
+    $items = @()
+    $key = Invoke-Safely { Get-ChildItem $Root -ErrorAction Stop }
+    foreach ($k in @($key)) {
+        if (-not $k) { continue }
+        $p = Invoke-Safely { Get-ItemProperty $k.PSPath -ErrorAction Stop }
+        if (-not $p -or -not $p.DisplayName) { continue }
+        if ($p.SystemComponent -eq 1 -or $p.ParentKeyName -or $p.ReleaseType -match 'Update|Hotfix') { continue }
+        $upgrade = $null
+        if ($k.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$' -and $p.WindowsInstaller -eq 1) { $upgrade = $k.PSChildName }
+        $items += [ordered]@{
+            name = ([string]$p.DisplayName).Trim()
+            version = if ($p.DisplayVersion) { ([string]$p.DisplayVersion).Trim() } else { $null }
+            publisher = if ($p.Publisher) { ([string]$p.Publisher).Trim() } else { $null }
+            scope = $Scope
+            upgrade_code = $upgrade
+            package_family_name = $null
+            architecture = $Arch
+        }
+    }
+    return $items
+}
+
+function Get-SoftwareInfo {
+    $complete = $true
+    $allProfiles = $true
+    $software = @()
+    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x64'
+    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x86'
+
+    # Per-user installs: loaded hives (logged-on users). Profiles that are not loaded are not read (no hive loading).
+    $profiles = @(Invoke-Safely { Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { -not $_.Special -and ($_.SID -like 'S-1-5-21-*' -or $_.SID -like 'S-1-12-1-*') } })
+    if (-not (Test-Path 'Registry::HKEY_USERS')) { $allProfiles = $false }
+    foreach ($prof in $profiles) {
+        $hive = "Registry::HKEY_USERS\$($prof.SID)"
+        if (Test-Path $hive) {
+            $software += Get-UninstallEntry "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall" 'user' $null
+        } else {
+            $allProfiles = $false
+        }
+    }
+
+    # Store apps installed for any user (not frameworks, not system apps).
+    if (Test-Admin) {
+        $appx = Invoke-Safely { Get-AppxPackage -AllUsers -ErrorAction Stop | Where-Object { -not $_.IsFramework -and $_.SignatureKind -eq 'Store' -and -not $_.NonRemovable } }
+        foreach ($a in @($appx)) {
+            if (-not $a) { continue }
+            $software += [ordered]@{
+                name = [string]$a.Name; version = [string]$a.Version; publisher = $null; scope = 'machine'
+                upgrade_code = $null; package_family_name = [string]$a.PackageFamilyName; architecture = ([string]$a.Architecture).ToLowerInvariant()
+            }
+        }
+    } else {
+        $allProfiles = $false
+    }
+
+    # One entry per name + version + scope.
+    $seen = @{}
+    $unique = @()
+    foreach ($s in $software) {
+        $k = '{0}|{1}|{2}' -f $s.name, $s.version, $s.scope
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $unique += $s
+    }
+    if ($unique.Count -gt 5000) { $unique = $unique[0..4999]; $complete = $false }
+    return @{ items = $unique; complete = $complete; all_profiles = $allProfiles }
+}
+
+function Get-Inventory([bool]$WithSoftware) {
+    $cs = Get-Cim Win32_ComputerSystem
+    $csp = Get-Cim Win32_ComputerSystemProduct
+    $bios = Get-Cim Win32_BIOS
+    $enclosure = Get-Cim Win32_SystemEnclosure | Select-Object -First 1
+
+    $manufacturer = if ($cs) { ([string]$cs.Manufacturer).Trim() } else { $null }
+    $model = if ($cs) { ([string]$cs.Model).Trim() } else { $null }
+    # Lenovo reports the machine type in Model and the readable name in Win32_ComputerSystemProduct.Version.
+    if ($manufacturer -match 'LENOVO' -and $csp -and $csp.Version) { $model = ([string]$csp.Version).Trim() }
+
+    $isVirtual = [bool]($model -match 'Virtual|VMware|KVM|QEMU|HVM domU' -or $manufacturer -match 'VMware|QEMU|Xen|innotek|Parallels' -or ($manufacturer -match 'Microsoft' -and $model -match 'Virtual'))
+    $chassis = if ($enclosure) { Get-ChassisName @($enclosure.ChassisTypes) } else { $null }
+    if ($isVirtual) { $chassis = 'virtual' }
+
+    $vdi = $null
+    if (Test-Path 'HKLM:\SOFTWARE\Citrix\VirtualDesktopAgent') { $vdi = 'citrix' }
+    elseif (Test-Path 'HKLM:\SOFTWARE\VMware, Inc.\VMware VDM\Agent') { $vdi = 'horizon' }
+    elseif (Invoke-Safely { Get-Service -Name RdAgent -ErrorAction Stop }) { $vdi = 'avd' }
+
+    $hostname = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [Environment]::MachineName }
+    if ($cs -and $cs.PartOfDomain -and $cs.Domain) { $hostname = "$($env:COMPUTERNAME).$($cs.Domain)".ToLowerInvariant() }
+
+    $payload = [ordered]@{
+        schema_version = $SchemaVersion
+        agent_id       = Get-AgentId
+        agent_version  = $AgentVersion
+        collected_at   = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        hostname       = $hostname
+        serial_number  = if ($bios) { ([string]$bios.SerialNumber).Trim() } else { $null }
+        smbios_uuid    = if ($csp) { [string]$csp.UUID } else { $null }
+        manufacturer   = $manufacturer
+        model          = $model
+        chassis_type   = $chassis
+        is_virtual     = $isVirtual
+        vdi            = $vdi
+        os             = Get-OsInfo
+        hardware       = Get-HardwareInfo
+        security       = Get-SecurityInfo
+        identity       = Get-IdentityInfo $cs
+        network_adapters = @(Get-NetworkInfo)
+        software_inventory_complete = $false
+        all_user_profiles_enumerated = $false
+        software       = $null
+    }
+    if ($WithSoftware) {
+        $sw = Get-SoftwareInfo
+        $payload.software = @($sw.items)
+        $payload.software_inventory_complete = [bool]$sw.complete
+        $payload.all_user_profiles_enumerated = [bool]$sw.all_profiles
+    }
+    return $payload
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Sending
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Invoke-AgentRequest([string]$Uri, [string]$Json, [hashtable]$Headers) {
+    # Returns @{ Code = <int, 0 on network error>; Status = <server status string>; Message = ... } with retries for
+    # network errors, 429 and 5xx.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $body = [Text.Encoding]::UTF8.GetBytes($Json)
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        $code = 0; $text = $null; $err = $null
+        try {
+            $r = Invoke-WebRequest -Uri $Uri -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $Headers -UseBasicParsing -TimeoutSec 60
+            $code = [int]$r.StatusCode; $text = [string]$r.Content
+        } catch {
+            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            $text = $_.ErrorDetails.Message
+            $err = $_.Exception.Message
+        }
+        if ($code -ge 200 -and $code -lt 500 -and $code -ne 429) {
+            $parsed = Invoke-Safely { $text | ConvertFrom-Json }
+            $status = if ($parsed -and $parsed.status) { [string]$parsed.status } else { $null }
+            $message = if ($parsed -and $parsed.message) { [string]$parsed.message } elseif ($parsed -and $parsed.detail) { [string]$parsed.detail } else { $text }
+            return @{ Code = $code; Status = $status; Message = $message; Bytes = $body.Length }
+        }
+        $wait = [math]::Min(300, [math]::Pow(2, $attempt) * 15) + (Get-Random -Maximum 30)
+        $reason = if ($code) { "HTTP $code" } else { $err }
+        Write-AgentLog "Request to $Uri failed ($reason); attempt $attempt of 4" 'WARN'
+        if ($attempt -lt 4) { Start-Sleep -Seconds $wait }
+    }
+    return @{ Code = 0; Status = $null; Message = 'server not reachable'; Bytes = $body.Length }
+}
+
+function Invoke-Enrollment([string]$BaseUrl, [string]$Key, [object]$Payload, [string]$Secret) {
+    $request = [ordered]@{
+        agent_id = $Payload.agent_id; secret = $Secret; hostname = $Payload.hostname; serial_number = $Payload.serial_number
+        smbios_uuid = $Payload.smbios_uuid; manufacturer = $Payload.manufacturer; model = $Payload.model
+        os_name = if ($Payload.os) { $Payload.os.name } else { $null }; agent_version = $AgentVersion
+    }
+    $headers = @{}
+    if ($Key) { $headers['X-Enrollment-Key'] = $Key }
+    return Invoke-AgentRequest "$($BaseUrl.TrimEnd('/'))/api/v1/agent/enroll" ($request | ConvertTo-Json -Compress) $headers
+}
+
+# Enrols if needed and sends the inventory. Returns $true when the server accepted it (also while waiting for approval).
+function Send-Inventory([string]$BaseUrl, [string]$Key, [object]$Payload) {
+    $json = $Payload | ConvertTo-Json -Depth 8 -Compress
+    for ($round = 1; $round -le 2; $round++) {
+        $secret = Read-AgentSecret
+        if (-not $secret) {
+            $secret = Get-RandomSecret
+            $e = Invoke-Enrollment $BaseUrl $Key $Payload $secret
+            if ($e.Code -ne 200) { Write-AgentLog "Registration failed (HTTP $($e.Code)): $($e.Message)" 'ERROR'; return $false }
+            Save-AgentSecret $secret
+            Clear-EnrollmentKey
+            if ($e.Status -eq 'approved') { Write-AgentLog 'Registered and approved.' }
+            else { Write-AgentLog 'Registered. An administrator has to approve this device in TopFeed (Agent approvals).' }
+        }
+        $headers = @{ 'X-Agent-Id' = $Payload.agent_id; 'X-Agent-Secret' = $secret }
+        $r = Invoke-AgentRequest "$($BaseUrl.TrimEnd('/'))/api/v1/ingest/device" $json $headers
+        switch ($r.Code) {
+            202 {
+                if ($r.Status -eq 'pending_approval') { Write-AgentLog "Inventory delivered ($([math]::Round($r.Bytes / 1KB)) KB). Waiting for approval by an administrator." }
+                else { Write-AgentLog "Sent inventory ($([math]::Round($r.Bytes / 1KB)) KB): accepted." }
+                return $true
+            }
+            401 {
+                # Unknown or revoked credential: register again (a revoked device needs a new approval).
+                Write-AgentLog "Credential not accepted ($($r.Status)); registering again." 'WARN'
+                Clear-AgentSecret
+                $Key = $null
+                continue
+            }
+            403 { Write-AgentLog 'This device was rejected by an administrator. No inventory is accepted.' 'ERROR'; return $false }
+            0 { Write-AgentLog 'Server not reachable; the next scheduled run tries again.' 'ERROR'; return $false }
+            default { Write-AgentLog "Server rejected the inventory (HTTP $($r.Code)): $($r.Message)" 'ERROR'; return $false }
+        }
+    }
+    return $false
+}
+
+# The enrollment key is only needed until the first successful registration.
+function Clear-EnrollmentKey {
+    if (-not (Test-Path $ConfigPath)) { return }
+    $cfg = Invoke-Safely { Get-Content $ConfigPath -Raw | ConvertFrom-Json }
+    if ($cfg -and $cfg.PSObject.Properties['enrollment_key']) {
+        $cfg.PSObject.Properties.Remove('enrollment_key')
+        $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Install / uninstall
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours) {
+    if (-not (Test-Admin)) { throw 'Installing needs an elevated PowerShell (Run as administrator).' }
+    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    # Only SYSTEM and Administrators may read the folder (it holds the agent secret).
+    & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+
+    $target = Join-Path $InstallDir 'topfeed-agent.ps1'
+    if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
+        if ((Resolve-Path $PSCommandPath).Path -ne $target) { Copy-Item $PSCommandPath $target -Force }
+    } else {
+        # Started via irm | iex: fetch the script from the server.
+        Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/agent/windows" -UseBasicParsing -OutFile $target
+    }
+
+    $cfg = [ordered]@{
+        server         = $BaseUrl.TrimEnd('/')
+        interval_hours = $Hours
+        installed_at   = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    # Kept only until the first registration succeeds (removed by Clear-EnrollmentKey).
+    if ($Key -and -not (Read-AgentSecret)) { $cfg.enrollment_key = Protect-Secret $Key }
+    $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
+    [void](Get-AgentId)
+
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$target`""
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) -RepetitionInterval (New-TimeSpan -Hours $Hours) -RandomDelay (New-TimeSpan -Minutes 30)
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    $boot.Delay = 'PT10M'
+    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($repeat, $boot) -Principal $principal -Settings $settings -Description 'Sends device inventory to TopFeed.' -Force | Out-Null
+    Write-AgentLog "Installed to $InstallDir; scheduled task '$TaskName' runs every $Hours h as SYSTEM."
+}
+
+function Uninstall-Agent {
+    if (-not (Test-Admin)) { throw 'Uninstalling needs an elevated PowerShell (Run as administrator).' }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false }
+    if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
+    Write-Host 'TopFeed agent removed.'
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Parameters win over environment variables, then the installed config, then the configuration block above.
+$installed = Get-InstalledConfig
+if (-not $Server) { $Server = $env:TOPFEED_SERVER }
+if (-not $Server -and $installed) { $Server = $installed.server }
+if (-not $Server) { $Server = Get-Placeholder $ConfiguredServer }
+if (-not $EnrollmentKey) { $EnrollmentKey = $env:TOPFEED_ENROLLMENT_KEY }
+if (-not $EnrollmentKey) { $EnrollmentKey = $env:TOPFEED_API_KEY }
+if (-not $EnrollmentKey -and $installed -and $installed.enrollment_key) { $EnrollmentKey = Invoke-Safely { Unprotect-Secret $installed.enrollment_key } }
+if (-not $EnrollmentKey) { $EnrollmentKey = Get-Placeholder $ConfiguredEnrollmentKey }
+if ($IntervalHours -eq 0 -and $env:TOPFEED_INTERVAL_HOURS) { $IntervalHours = [int]$env:TOPFEED_INTERVAL_HOURS }
+if ($IntervalHours -eq 0 -and $installed -and $installed.interval_hours) { $IntervalHours = [int]$installed.interval_hours }
+if ($IntervalHours -eq 0) { $IntervalHours = 4 }
+if ($IntervalHours -lt 1 -or $IntervalHours -gt 24) { throw 'IntervalHours must be between 1 and 24.' }
+if ($env:TOPFEED_DRY_RUN -eq '1') { $DryRun = [switch]$true }
+if ($env:TOPFEED_NO_SOFTWARE -eq '1') { $NoSoftware = [switch]$true }
+
+# Started via "irm | iex" without parameters: install when elevated, otherwise report once.
+$action = 'run'
+if ($Uninstall) { $action = 'uninstall' } elseif ($Install) { $action = 'install' }
+elseif ($env:TOPFEED_ACTION) { $action = $env:TOPFEED_ACTION.ToLowerInvariant() }
+elseif (-not $PSCommandPath -and -not $installed -and -not $DryRun -and (Test-Admin)) { $action = 'install' }
+
+try {
+    switch ($action) {
+        'uninstall' { Uninstall-Agent; return }
+        'install' {
+            if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
+            Install-Agent $Server $EnrollmentKey $IntervalHours
+        }
+    }
+
+    $payload = Get-Inventory (-not $NoSoftware)
+    if ($DryRun) {
+        $payload | ConvertTo-Json -Depth 8
+        Write-Host "Dry run: nothing was sent. Software entries: $(@($payload.software).Count), adapters: $(@($payload.network_adapters).Count)."
+        return
+    }
+    if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
+    if ($Server -notmatch '^https://' -and $Server -notmatch '^http://(localhost|127\.0\.0\.1)(:|/|$)') {
+        Write-AgentLog 'The server URL does not use HTTPS; the agent secret is sent unencrypted.' 'WARN'
+    }
+    if (-not (Send-Inventory $Server $EnrollmentKey $payload) -and $PSCommandPath) { exit 1 }
+} catch {
+    Write-AgentLog $_.Exception.Message 'ERROR'
+    if ($PSCommandPath) { exit 1 }
+}

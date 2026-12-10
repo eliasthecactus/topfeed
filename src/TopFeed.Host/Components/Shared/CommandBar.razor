@@ -1,0 +1,14 @@
+@* Horizontal bar with actions and filters above a list. *@
+<div class="tf-commandbar" role="toolbar">
+    @ChildContent
+    @if (End is not null)
+    {
+        <span class="tf-commandbar-spacer"></span>
+        @End
+    }
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? End { get; set; }
+}

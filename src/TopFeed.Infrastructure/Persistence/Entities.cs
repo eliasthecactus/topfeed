@@ -1,0 +1,343 @@
+namespace TopFeed.Infrastructure.Persistence;
+
+// JSON columns are stored as jsonb and mapped to strings; (de)serialization happens in the services.
+
+public sealed class IntegrationEntity
+{
+    public string Id { get; set; } = "";
+    public string Type { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public bool DryRun { get; set; } = true;
+    public bool UseFake { get; set; }
+    public int IntervalMinutes { get; set; } = 60;
+    public string SettingsJson { get; set; } = "{}";
+    /// <summary>Data Protection protected JSON dictionary. Never sent to the browser.</summary>
+    public string? SecretsProtected { get; set; }
+    public DateTimeOffset? LastRunAt { get; set; }
+    public DateTimeOffset? LastSuccessAt { get; set; }
+    public string? LastError { get; set; }
+    public int? LastRecordCount { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class SettingEntity
+{
+    public string Key { get; set; } = "";
+    public string ValueJson { get; set; } = "{}";
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+public sealed class DeviceEntity
+{
+    public Guid Id { get; set; }
+    public string TopdeskAssetId { get; set; } = "";
+    public string TopdeskName { get; set; } = "";
+    public string? TopdeskTemplateId { get; set; }
+    public string TemplateKind { get; set; } = "Computer";
+    public string? TopdeskStatus { get; set; }
+    public bool TopdeskArchived { get; set; }
+    public bool IgnoreDynamicSync { get; set; }
+    public DateOnly? SuppressAlertsUntil { get; set; }
+    public string TopdeskFieldsJson { get; set; } = "{}";
+    public DateTimeOffset? TopdeskReadAt { get; set; }
+
+    public string ServerType { get; set; } = "Unknown";
+    public string ServerRole { get; set; } = "Unknown";
+    public string DeviceClass { get; set; } = "Unknown";
+    public string ActivityState { get; set; } = "active";
+    public DateTimeOffset? LastSeenAt { get; set; }
+    public DateTimeOffset? LastStrongSeenAt { get; set; }
+
+    /// <summary>Merged device state: { field: { value, source, recordId, sourceUpdatedAt, reason } }.</summary>
+    public string MergedJson { get; set; } = "{}";
+    public DateTimeOffset? MergedAt { get; set; }
+    public bool Dirty { get; set; } = true;
+    public string? DirtyReason { get; set; }
+    /// <summary>Fields skipped in the last merge because a human changed them in TOPdesk (spec 7.2), JSON list; null when none.</summary>
+    public string? ManualConflictsJson { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class SourceRecordEntity
+{
+    public Guid Id { get; set; }
+    public string IntegrationId { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string RecordId { get; set; } = "";
+    public Guid? DeviceId { get; set; }
+    public Guid? ClusterId { get; set; }
+    public string? MatchOutcome { get; set; }
+    public string? MatchMethod { get; set; }
+    public int? MatchConfidence { get; set; }
+    public string? MatchReason { get; set; }
+    public string? MatchEvidenceJson { get; set; }
+    public bool IsWeakLink { get; set; }
+    public DateTimeOffset? BoundAt { get; set; }
+    public string? BoundBy { get; set; }
+    /// <summary>Set by a manual link or unlink: identity hash at that time. Automatic matching leaves the record alone while it is unchanged.</summary>
+    public string? ManualIdentityHash { get; set; }
+    public DateTimeOffset? LastValidatedAt { get; set; }
+    /// <summary>Set when the record changed and must run through matching again.</summary>
+    public bool NeedsMatch { get; set; } = true;
+    public bool NeedsRevalidation { get; set; }
+    public bool HardwareChanged { get; set; }
+
+    public string? Hostname { get; set; }
+    public string? Serial { get; set; }
+    public string? Manufacturer { get; set; }
+    public string? SmbiosUuid { get; set; }
+    /// <summary>The normalized <c>SourceRecord</c> as JSON.</summary>
+    public string NormalizedJson { get; set; } = "{}";
+    public string ContentHash { get; set; } = "";
+    public string IdentityHistoryJson { get; set; } = "[]";
+
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public DateTimeOffset? LastSeenAt { get; set; }
+    public DateTimeOffset LastReceivedAt { get; set; }
+    public bool IsDisabled { get; set; }
+    public bool IsHidden { get; set; }
+    public bool IsDeleted { get; set; }
+    public int MissingRuns { get; set; }
+    public Guid? SupersededBy { get; set; }
+    public bool IdentityUnstable { get; set; }
+    public string Ownership { get; set; } = "Unknown";
+}
+
+public sealed class MacEntryEntity
+{
+    public string Mac { get; set; } = "";
+    public Guid DeviceId { get; set; }
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+    public bool ClearedShared { get; set; }
+}
+
+public sealed class DeviceFieldHistoryEntity
+{
+    public long Id { get; set; }
+    public Guid DeviceId { get; set; }
+    public string FieldKey { get; set; } = "";
+    public string? OldValue { get; set; }
+    public string? NewValue { get; set; }
+    public string? Source { get; set; }
+    public string? Reason { get; set; }
+    public DateTimeOffset At { get; set; }
+}
+
+public sealed class TopdeskPushedStateEntity
+{
+    public string TopdeskAssetId { get; set; } = "";
+    public string FieldId { get; set; } = "";
+    public string? Value { get; set; }
+    public DateTimeOffset PushedAt { get; set; }
+}
+
+public sealed class SoftwareProductEntity
+{
+    public Guid Id { get; set; }
+    public string ProductKey { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string? Publisher { get; set; }
+    public bool Excluded { get; set; }
+    public string Granularity { get; set; } = "Full";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class SoftwareVersionEntity
+{
+    public Guid Id { get; set; }
+    public Guid ProductId { get; set; }
+    public string Version { get; set; } = "";
+    public string? TopdeskAssetId { get; set; }
+    public string? GridHash { get; set; }
+    public int InstallCount { get; set; }
+    public DateTimeOffset? EmptySince { get; set; }
+    public string Status { get; set; } = "active";
+    /// <summary>Sources that reported this version (push-only titles need 2 devices before creation).</summary>
+    public string SourcesCsv { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class DeviceSoftwareEntity
+{
+    public Guid DeviceId { get; set; }
+    public Guid VersionId { get; set; }
+    public string Source { get; set; } = "";
+    public DateTimeOffset? LastSeenAt { get; set; }
+    /// <summary>Hysteresis (spec 11.4): first time the install was missing from a report, and how many reports in a row.</summary>
+    public DateTimeOffset? MissingSince { get; set; }
+    public int MissingCount { get; set; }
+}
+
+public sealed class DeviceRelationEntity
+{
+    public Guid ChildDeviceId { get; set; }
+    public Guid? ParentDeviceId { get; set; }
+    public string? ParentHostRecordId { get; set; }
+    public string? Cluster { get; set; }
+    public DateTimeOffset PlacementSince { get; set; }
+    public string? LinkedParentTopdeskId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class UnknownClusterEntity
+{
+    public Guid Id { get; set; }
+    public string ClusterKey { get; set; } = "";
+    public string? Hostname { get; set; }
+    public string? Serial { get; set; }
+    public string? SuggestedTemplate { get; set; }
+    public string Sources { get; set; } = "";
+    public string DetailsJson { get; set; } = "{}";
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+    public bool Resolved { get; set; }
+}
+
+public sealed class MatchCandidateEntity
+{
+    public Guid Id { get; set; }
+    public Guid SourceRecordEntityId { get; set; }
+    public string Outcome { get; set; } = "";
+    public string? Reason { get; set; }
+    public string CandidatesJson { get; set; } = "[]";
+    public string Status { get; set; } = "open";
+    /// <summary>Identity hash of the record when the candidate was last updated; a dismissed candidate stays dismissed while it is unchanged.</summary>
+    public string? IdentityHash { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public string? ResolvedBy { get; set; }
+}
+
+public sealed class AlertEntity
+{
+    public Guid Id { get; set; }
+    public string Type { get; set; } = "";
+    public string DedupKey { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Details { get; set; } = "";
+    public Guid? DeviceId { get; set; }
+    /// <summary>open, acknowledged, suppressed, resolved.</summary>
+    public string Status { get; set; } = "open";
+    public int OccurrenceCount { get; set; } = 1;
+    public DateTimeOffset FirstRaisedAt { get; set; }
+    public DateTimeOffset LastRaisedAt { get; set; }
+    public DateTimeOffset? LastSentAt { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public DateTimeOffset? SuppressedUntil { get; set; }
+    public string? TopdeskIncidentId { get; set; }
+    /// <summary>True for items of the first run after enabling a type: reported in the baseline report, not sent individually.</summary>
+    public bool Baseline { get; set; }
+}
+
+public sealed class SyncRunEntity
+{
+    public Guid Id { get; set; }
+    public string Job { get; set; } = "";
+    public string? IntegrationId { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+    public string Status { get; set; } = "running";
+    public bool DryRun { get; set; }
+    public int RecordsReturned { get; set; }
+    public int RecordsChanged { get; set; }
+    public int RecordsMissing { get; set; }
+    public string? Summary { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class PlannedActionEntity
+{
+    public long Id { get; set; }
+    public Guid? RunId { get; set; }
+    public string Kind { get; set; } = "";
+    public string Target { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string? Before { get; set; }
+    public string? After { get; set; }
+    public string? Reason { get; set; }
+    public Guid? DeviceId { get; set; }
+    /// <summary>Planned (dry run), Executed, Failed.</summary>
+    public string Status { get; set; } = "Planned";
+    public string? Error { get; set; }
+    public string? CausingIntegrations { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class IngestQueueEntity
+{
+    public Guid Id { get; set; }
+    public string AgentId { get; set; } = "";
+    public DateTimeOffset CollectedAt { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; }
+    public string PayloadJson { get; set; } = "{}";
+    public string Status { get; set; } = "pending";
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
+}
+
+public sealed class ConfigAuditEntity
+{
+    public long Id { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string User { get; set; } = "";
+    public string Area { get; set; } = "";
+    public string Key { get; set; } = "";
+    public string? OldValue { get; set; }
+    public string? NewValue { get; set; }
+}
+
+public sealed class ApiKeyEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string KeyHash { get; set; } = "";
+    public string Prefix { get; set; } = "";
+    public string Scope { get; set; } = "ingest";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? LastUsedAt { get; set; }
+    public bool Revoked { get; set; }
+}
+
+/// <summary>
+/// Push agent credential (spec 8.1, per-device enrolment). The agent generates its own secret; only the SHA-256 hash is stored.
+/// Status: pending (waits for an admin), approved, rejected, revoked.
+/// </summary>
+public sealed class AgentEnrollmentEntity
+{
+    public Guid Id { get; set; }
+    public string AgentId { get; set; } = "";
+    public string SecretHash { get; set; } = "";
+    public string Status { get; set; } = "pending";
+    public string? Hostname { get; set; }
+    public string? Serial { get; set; }
+    public string? SmbiosUuid { get; set; }
+    public string? Manufacturer { get; set; }
+    public string? Model { get; set; }
+    public string? OsName { get; set; }
+    public string? AgentVersion { get; set; }
+    public string? RemoteIp { get; set; }
+    public DateTimeOffset RequestedAt { get; set; }
+    public DateTimeOffset? LastContactAt { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+    public string? DecisionNote { get; set; }
+    /// <summary>"manual" or "enrollment key &lt;name&gt;".</summary>
+    public string? ApprovedVia { get; set; }
+    /// <summary>Warning shown to the admin, e.g. the agent ID is already enrolled with another secret.</summary>
+    public string? Warning { get; set; }
+    /// <summary>Latest inventory received while pending; queued for processing on approval.</summary>
+    public string? PendingPayloadJson { get; set; }
+    /// <summary>Where the inventory would be written: { kind, deviceId, deviceName, method, text }.</summary>
+    public string? PreviewJson { get; set; }
+    /// <summary>Approved with "create the TOPdesk asset": the sync run creates it once the device shows up as unknown.</summary>
+    public bool CreateAssetOnApproval { get; set; }
+    public bool AssetCreated { get; set; }
+    /// <summary>Last time the creation was only planned (dry run); planned again at most once a day.</summary>
+    public DateTimeOffset? AssetPlannedAt { get; set; }
+}

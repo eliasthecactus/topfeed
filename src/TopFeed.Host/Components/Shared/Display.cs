@@ -1,0 +1,413 @@
+using TopFeed.Core.Alerts;
+using TopFeed.Core.Classification;
+using TopFeed.Core.DryRun;
+using TopFeed.Core.Matching;
+using TopFeed.Core.Merging;
+using TopFeed.Core.Model;
+using TopFeed.Core.Reconciliation;
+using TopFeed.Core.Relations;
+using TopFeed.Core.Software;
+using TopFeed.Infrastructure.Integrations;
+
+namespace TopFeed.Host.Components.Shared;
+
+/// <summary>
+/// Plain-language names and help texts for enum values and identifiers shown in the admin UI.
+/// The UI never shows raw enum names or internal keys; everything goes through these helpers.
+/// </summary>
+public static class Display
+{
+    // ---------- Sources and integrations ----------
+
+    public static string Source(SourceKind s) => s switch
+    {
+        SourceKind.PushAgent => "Push agent",
+        SourceKind.ActiveDirectory => "Active Directory",
+        SourceKind.Intune => "Intune",
+        SourceKind.CrowdStrike => "CrowdStrike Falcon",
+        SourceKind.Splashtop => "Splashtop",
+        SourceKind.VCenter => "vCenter",
+        SourceKind.Topdesk => "TOPdesk",
+        _ => s.ToString(),
+    };
+
+    /// <summary>Source name from a stored string (enum name); unknown values are returned unchanged.</summary>
+    public static string Source(string? s) =>
+        string.IsNullOrEmpty(s) ? "-" : Enum.TryParse<SourceKind>(s, true, out var k) ? Source(k) : s;
+
+    /// <summary>Comma-separated stored source list ("PushAgent, Intune") to display names.</summary>
+    public static string Sources(string? list) =>
+        string.IsNullOrWhiteSpace(list) ? "-" : string.Join(", ", list.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Source));
+
+    public static string SourceHelp(SourceKind s) => s switch
+    {
+        SourceKind.PushAgent => "Script on the device itself. Most accurate hardware and software data.",
+        SourceKind.ActiveDirectory => "Computer accounts in the on-premises directory. Reliable names, little hardware data.",
+        SourceKind.Intune => "Managed devices in Microsoft Intune. Good hardware, user and compliance data.",
+        SourceKind.CrowdStrike => "Endpoint protection sensor. Good activity and OS data.",
+        SourceKind.Splashtop => "Remote access agent. Only used to detect devices that are still active.",
+        SourceKind.VCenter => "VMware vCenter. Authoritative for virtual machines and hypervisor hosts.",
+        SourceKind.Topdesk => "The asset register itself.",
+        _ => "",
+    };
+
+    /// <summary>Sources that deliver device data (TOPdesk is the target, not a source for mastering).</summary>
+    public static IReadOnlyList<SourceKind> DataSources { get; } =
+        [SourceKind.PushAgent, SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop, SourceKind.VCenter];
+
+    public static string Integration(IntegrationType t) => t switch
+    {
+        IntegrationType.PushAgent => "Push agent",
+        IntegrationType.ActiveDirectory => "Active Directory",
+        IntegrationType.Intune => "Intune",
+        IntegrationType.CrowdStrike => "CrowdStrike Falcon",
+        IntegrationType.Splashtop => "Splashtop",
+        IntegrationType.VCenter => "vCenter",
+        IntegrationType.Topdesk => "TOPdesk",
+        IntegrationType.Smtp => "E-mail (SMTP)",
+        _ => t.ToString(),
+    };
+
+    public static string Integration(string? t) =>
+        string.IsNullOrEmpty(t) ? "-" : Enum.TryParse<IntegrationType>(t, true, out var k) ? Integration(k) : t;
+
+    public static string IntegrationHelp(IntegrationType t) => t switch
+    {
+        IntegrationType.PushAgent => "Devices report themselves with the push agent script. Each agent registers with its own secret; an admin approves new devices.",
+        IntegrationType.ActiveDirectory => "Reads computer accounts over LDAP.",
+        IntegrationType.Intune => "Reads managed devices from Microsoft Graph.",
+        IntegrationType.CrowdStrike => "Reads hosts from the CrowdStrike Falcon API.",
+        IntegrationType.Splashtop => "Reads computers from the Splashtop API (activity only).",
+        IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
+        IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
+        IntegrationType.Smtp => "Mail server for notifications. Configure it under Notifications.",
+        _ => "",
+    };
+
+    // ---------- Fields ----------
+
+    private static readonly Dictionary<string, string> FieldNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [FieldKeys.Hostname] = "Hostname",
+        [FieldKeys.Manufacturer] = "Manufacturer",
+        [FieldKeys.Model] = "Model",
+        [FieldKeys.Serial] = "Serial number",
+        [FieldKeys.ChassisType] = "Form factor",
+        [FieldKeys.OsFamily] = "OS family",
+        [FieldKeys.OsName] = "Operating system",
+        [FieldKeys.OsVersion] = "OS version",
+        [FieldKeys.OsBuild] = "OS build",
+        [FieldKeys.Cpu] = "Processor",
+        [FieldKeys.CpuCores] = "CPU cores",
+        [FieldKeys.RamMb] = "Memory (MB)",
+        [FieldKeys.DiskTotalGb] = "Disk size (GB)",
+        [FieldKeys.Domain] = "Domain",
+        [FieldKeys.OuPath] = "Directory OU",
+        [FieldKeys.PrimaryUser] = "Primary user",
+        [FieldKeys.LastLoggedOnUser] = "Last logged-on user",
+        [FieldKeys.IpAddress] = "IP address",
+        [FieldKeys.BitLocker] = "BitLocker",
+        [FieldKeys.SecureBoot] = "Secure Boot",
+        [FieldKeys.Tpm] = "TPM",
+        [FieldKeys.BiosPassword] = "BIOS password",
+        [FieldKeys.ComplianceState] = "Compliance state",
+        [FieldKeys.IsEncrypted] = "Disk encrypted",
+        [FieldKeys.IsVirtual] = "Virtual machine",
+        [FieldKeys.ServerType] = "Server type",
+        [FieldKeys.ServerRole] = "Server role",
+        [FieldKeys.PowerState] = "Power state",
+        [FieldKeys.Cluster] = "Cluster",
+        [FieldKeys.HypervisorHost] = "Hypervisor host",
+        [FieldKeys.DeviceType] = "Device type",
+    };
+
+    /// <summary>All well-known field keys, sorted by display name.</summary>
+    public static IReadOnlyList<string> AllFieldKeys { get; } = typeof(FieldKeys)
+        .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+        .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!)
+        .OrderBy(k => Field(k), StringComparer.OrdinalIgnoreCase).ToList();
+
+    public static string Field(string? key)
+    {
+        if (string.IsNullOrEmpty(key)) return "-";
+        if (FieldNames.TryGetValue(key, out var n)) return n;
+        var s = key.Replace('_', ' ');
+        return char.ToUpperInvariant(s[0]) + s[1..];
+    }
+
+    // ---------- Mastering ----------
+
+    public static string Mode(MasteringMode m) => m switch
+    {
+        MasteringMode.Priority => "Priority order",
+        MasteringMode.Freshest => "Freshest value wins",
+        _ => m.ToString(),
+    };
+
+    public static string ModeHelp(MasteringMode m) => m switch
+    {
+        MasteringMode.Priority => "The first source in the list that has a current value wins. Use for stable facts like model or serial number.",
+        MasteringMode.Freshest => "The most recently reported value wins, whatever the source. Use for values that change often, like IP address.",
+        _ => "",
+    };
+
+    // ---------- Templates, classes, ownership ----------
+
+    public static string Template(TemplateKind t) => t switch
+    {
+        TemplateKind.Computer => "Computer",
+        TemplateKind.Server => "Server",
+        TemplateKind.Phone => "Phone",
+        TemplateKind.Tablet => "Tablet",
+        TemplateKind.Software => "Software",
+        _ => t.ToString(),
+    };
+
+    public static string Template(string? t) =>
+        string.IsNullOrEmpty(t) ? "-" : Enum.TryParse<TemplateKind>(t, true, out var k) ? Template(k) : t;
+
+    public static string DeviceClass(string? c) => c switch
+    {
+        nameof(Core.Model.DeviceClass.Physical) => "Physical",
+        nameof(Core.Model.DeviceClass.Virtual) => "Virtual machine",
+        nameof(Core.Model.DeviceClass.Server) => "Server",
+        nameof(Core.Model.DeviceClass.VdiPersistent) => "Persistent VDI",
+        nameof(Core.Model.DeviceClass.VdiNonPersistent) => "Non-persistent VDI",
+        nameof(Core.Model.DeviceClass.Mobile) => "Mobile",
+        null or "" or nameof(Core.Model.DeviceClass.Unknown) => "Unknown",
+        _ => c,
+    };
+
+    public static string ServerType(string? t) => t switch
+    {
+        nameof(Core.Model.ServerType.Virtual) => "Virtual",
+        nameof(Core.Model.ServerType.BareMetal) => "Bare metal",
+        null or "" or nameof(Core.Model.ServerType.Unknown) => "Unknown",
+        _ => t,
+    };
+
+    public static string ServerRole(string? r) => r switch
+    {
+        nameof(Core.Model.ServerRole.Os) => "Operating system",
+        nameof(Core.Model.ServerRole.Hypervisor) => "Hypervisor",
+        null or "" or nameof(Core.Model.ServerRole.Unknown) => "Unknown",
+        _ => r,
+    };
+
+    public static string Activity(string? a) => a switch
+    {
+        "active" => "Active",
+        "inactive" => "Inactive",
+        "orphan" => "No source",
+        null or "" => "-",
+        _ => Sentence(a),
+    };
+
+    public static string Ownership(FieldOwnership o) => o switch
+    {
+        FieldOwnership.RespectManual => "Respect manual edits",
+        FieldOwnership.TopFeedOwns => "TopFeed always wins",
+        _ => o.ToString(),
+    };
+
+    public static string OwnershipHelp(FieldOwnership o) => o switch
+    {
+        FieldOwnership.RespectManual => "If someone changed the field in TOPdesk since the last sync, TopFeed leaves it alone and reports a conflict.",
+        FieldOwnership.TopFeedOwns => "TopFeed overwrites the field on every sync, even after manual edits in TOPdesk.",
+        _ => "",
+    };
+
+    public static string Granularity(VersionGranularity g) => g switch
+    {
+        VersionGranularity.Full => "Every version (1.2.3.4)",
+        VersionGranularity.MajorMinor => "Major and minor (1.2)",
+        VersionGranularity.Major => "Major only (1)",
+        _ => g.ToString(),
+    };
+
+    public static string RelationTarget(RelationTarget t) => t switch
+    {
+        Core.Relations.RelationTarget.Host => "Hypervisor host",
+        Core.Relations.RelationTarget.Cluster => "Cluster",
+        _ => t.ToString(),
+    };
+
+    // ---------- Matching ----------
+
+    public static string Outcome(string? o) => o switch
+    {
+        nameof(MatchOutcome.Linked) => "Linked",
+        nameof(MatchOutcome.WeakLinked) => "Linked by name only",
+        nameof(MatchOutcome.Conflict) => "Conflict",
+        nameof(MatchOutcome.Candidate) => "Possible match",
+        nameof(MatchOutcome.Unmatched) => "No match",
+        nameof(MatchOutcome.OutOfScope) => "Out of scope",
+        null or "" => "-",
+        _ => o,
+    };
+
+    public static string Method(string? m) => m switch
+    {
+        nameof(MatchMethod.Existing) => "Existing link",
+        nameof(MatchMethod.IdentityAnchor) => "Device ID",
+        nameof(MatchMethod.Serial) => "Serial number",
+        nameof(MatchMethod.Mac) => "MAC address",
+        nameof(MatchMethod.HostnameScored) => "Hostname with evidence",
+        nameof(MatchMethod.HostnameWeak) => "Hostname only",
+        nameof(MatchMethod.Manual) => "Linked manually",
+        null or "" or nameof(MatchMethod.None) => "-",
+        _ => m,
+    };
+
+    // ---------- Alerts and notifications ----------
+
+    public static string AlertType(AlertType t) => t switch
+    {
+        Core.Alerts.AlertType.UnknownDevice => "Unknown device",
+        Core.Alerts.AlertType.MatchConflict => "Matching conflict",
+        Core.Alerts.AlertType.HardwareChange => "Hardware changed",
+        Core.Alerts.AlertType.HostnameUncorroborated => "Hostname match without evidence",
+        Core.Alerts.AlertType.DeviceInactive => "Inactive device",
+        Core.Alerts.AlertType.TopdeskOnly => "Only in TOPdesk",
+        Core.Alerts.AlertType.GhostDevice => "Retired device still active",
+        Core.Alerts.AlertType.AgentGap => "Missing security agent",
+        Core.Alerts.AlertType.SecurityPostureMismatch => "Security settings differ",
+        Core.Alerts.AlertType.SyncFailure => "Sync failure",
+        Core.Alerts.AlertType.Anomaly => "Too many alerts at once",
+        Core.Alerts.AlertType.ManualChangeConflict => "Manual edit in TOPdesk",
+        Core.Alerts.AlertType.AgentApprovalPending => "Push agent waiting for approval",
+        _ => t.ToString(),
+    };
+
+    public static string AlertType(string? t) =>
+        string.IsNullOrEmpty(t) ? "-" : Enum.TryParse<AlertType>(t, true, out var k) ? AlertType(k) : t;
+
+    public static string AlertTypeHelp(AlertType t) => t switch
+    {
+        Core.Alerts.AlertType.UnknownDevice => "A device reports to a source but has no asset in TOPdesk.",
+        Core.Alerts.AlertType.MatchConflict => "Records point to different devices (same serial or MAC on two assets, unstable identity).",
+        Core.Alerts.AlertType.HardwareChange => "A device's serial number or mainboard changed.",
+        Core.Alerts.AlertType.HostnameUncorroborated => "A record matches an asset by hostname only, and nothing else confirms it.",
+        Core.Alerts.AlertType.DeviceInactive => "An asset marked as in use has not been seen for longer than its inactivity threshold.",
+        Core.Alerts.AlertType.TopdeskOnly => "An asset is in use in TOPdesk but no source has reported it for a long time.",
+        Core.Alerts.AlertType.GhostDevice => "An asset is retired or disabled, but the device is still active somewhere.",
+        Core.Alerts.AlertType.AgentGap => "A Windows device is active but has no CrowdStrike sensor or push agent.",
+        Core.Alerts.AlertType.SecurityPostureMismatch => "Sources disagree about encryption, Secure Boot or TPM.",
+        Core.Alerts.AlertType.SyncFailure => "An integration failed several times in a row or returned far fewer records.",
+        Core.Alerts.AlertType.Anomaly => "One run produced unusually many alerts of one type, so they were held back.",
+        Core.Alerts.AlertType.ManualChangeConflict => "Someone edited a field in TOPdesk that TopFeed also maintains.",
+        Core.Alerts.AlertType.AgentApprovalPending => "A push agent registered without an enrollment key and waits for an admin to approve it.",
+        _ => "",
+    };
+
+    public static string Channel(AlertChannel c) => c switch
+    {
+        AlertChannel.Email => "E-mail",
+        AlertChannel.TopdeskIncident => "TOPdesk incident",
+        AlertChannel.Both => "E-mail and TOPdesk incident",
+        AlertChannel.Off => "Not sent",
+        _ => c.ToString(),
+    };
+
+    public static string AlertStatus(string? s) => s switch
+    {
+        "open" => "Open",
+        "acknowledged" => "Acknowledged",
+        "suppressed" => "Suppressed",
+        "resolved" => "Resolved",
+        null or "" => "-",
+        _ => Sentence(s),
+    };
+
+    public static string RecipientGroup(string? g) => g switch
+    {
+        "support" => "Support",
+        "asset_manager" => "Asset managers",
+        "security" => "Security",
+        "admins" => "Administrators",
+        null or "" => "-",
+        _ => Sentence(g.Replace('_', ' ')),
+    };
+
+    // ---------- Dry run and runs ----------
+
+    public static string WriteKind(WriteKind k) => k switch
+    {
+        Core.DryRun.WriteKind.TopdeskFieldUpdate => "Update asset fields in TOPdesk",
+        Core.DryRun.WriteKind.TopdeskAssetCreate => "Create hardware assets (manual)",
+        Core.DryRun.WriteKind.TopdeskSoftwareAssetCreate => "Create software assets",
+        Core.DryRun.WriteKind.TopdeskSoftwareAssetStatus => "Change software asset status",
+        Core.DryRun.WriteKind.TopdeskSoftwareGrid => "Update software device lists",
+        Core.DryRun.WriteKind.TopdeskRelation => "Link virtual machines to hosts",
+        Core.DryRun.WriteKind.TopdeskIncident => "Create TOPdesk incidents",
+        Core.DryRun.WriteKind.Email => "Send e-mails",
+        _ => k.ToString(),
+    };
+
+    public static string WriteKind(string? k) =>
+        string.IsNullOrEmpty(k) ? "-" : Enum.TryParse<WriteKind>(k, true, out var w) ? WriteKind(w) : k;
+
+    public static string ActionStatus(string? s) => s switch
+    {
+        "Planned" => "Planned (dry run)",
+        "Executed" => "Done",
+        "Failed" => "Failed",
+        null or "" => "-",
+        _ => s,
+    };
+
+    public static string RunStatus(string? s) => s switch
+    {
+        "ok" => "Succeeded",
+        "partial" => "Partly failed",
+        "failed" => "Failed",
+        "running" => "Running",
+        null or "" => "-",
+        _ => Sentence(s),
+    };
+
+    public static string Job(string? job) => job switch
+    {
+        null or "" => "-",
+        "manual (UI)" => "Started manually",
+        "manual (API)" => "Started by API",
+        "scheduled" or "schedule" => "Scheduled",
+        _ => Sentence(job),
+    };
+
+    public static string AuditArea(string? a) => a switch
+    {
+        "settings" => "Settings",
+        "integration" => "Integrations",
+        "api_key" => "API keys",
+        "alert" => "Alerts",
+        "binding" => "Device links",
+        "notifications" => "Notifications",
+        "smtp_test" => "Test e-mail",
+        "software" => "Software",
+        "agent" => "Agent deployment",
+        "dry_run" => "Dry run",
+        null or "" => "-",
+        _ => Sentence(a.Replace('_', ' ')),
+    };
+
+    public static string SettingKey(string? k) => k switch
+    {
+        "dry_run" => "Dry run",
+        "rules" => "Rules",
+        "topdesk_mapping" => "TOPdesk mapping",
+        "notifications" => "Notifications",
+        _ => k ?? "-",
+    };
+
+    public static string Health(string h) => h switch
+    {
+        "Healthy" => "Healthy",
+        "Degraded" => "Needs attention",
+        "Unhealthy" => "Failing",
+        "Disabled" => "Disabled",
+        _ => h,
+    };
+
+    private static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+}

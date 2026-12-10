@@ -1,0 +1,192 @@
+@page "/alerts"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+<PageTitle>Alerts · TopFeed</PageTitle>
+
+<PageHeader Title="Alerts" Description="Problems TopFeed found in the inventory. Acknowledge what you are working on, resolve what is fixed, and mute alerts you want to ignore for a while.">
+    <Actions>
+        <FluentAnchorButton Href="notifications" IconStart="@(new Icons.Regular.Size20.Mail())">Notification settings</FluentAnchorButton>
+    </Actions>
+</PageHeader>
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<CommandBar>
+    <ChildContent>
+        <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Title or details">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+        <FluentSelect TOption="Opt" TValue="string" Label="Type" Items="_typeOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_type ?? "")" ValueChanged="v => Filter(() => _type = string.IsNullOrEmpty(v) ? null : v)" Width="240px" />
+        <FluentSelect TOption="Opt" TValue="string" Label="Status" Items="_statusOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="170px" />
+    </ChildContent>
+    <End>
+        @if (_onlyId is not null)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Dismiss())" OnClick="ShowAll">Show all alerts</FluentButton>
+        }
+    </End>
+</CommandBar>
+
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_grid" TGridItem="AlertEntity" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                        OnRowClick="r => { if (r.Item is { } a) Open(a); }" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="Alert" SortBy="@(GridSorting.Server<AlertEntity>())">
+                    <strong class="tf-wrap">@context.Title</strong>
+                    <div class="tf-muted tf-small">@Display.AlertType(context.Type)@(context.Baseline ? " · initial report" : "")</div>
+                </TemplateColumn>
+                <TemplateColumn Title="Status" SortBy="@(GridSorting.Server<AlertEntity>())" Width="150px">
+                    <StatusBadge Status="@context.Status" Text="@Display.AlertStatus(context.Status)" />
+                    @if (context.SuppressedUntil is { } u && context.Status == "suppressed") { <div class="tf-muted tf-small">until @Fmt.Date(u)</div> }
+                </TemplateColumn>
+                <TemplateColumn Title="Last raised" SortBy="@(GridSorting.Server<AlertEntity>())" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending" Width="140px"><span title="@Fmt.Time(context.LastRaisedAt)">@Fmt.Ago(context.LastRaisedAt)</span></TemplateColumn>
+                <TemplateColumn Title="Times" SortBy="@(GridSorting.Server<AlertEntity>())" Width="80px">@context.OccurrenceCount</TemplateColumn>
+                <TemplateColumn Title="Notified" SortBy="@(GridSorting.Server<AlertEntity>())" Width="140px">@(context.LastSentAt is null ? "Not yet" : Fmt.Ago(context.LastSentAt))</TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="No alerts" Text="Nothing matches the filters. That is usually good news." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Resolved and acknowledged alerts reopen when the problem is detected again. Muted alerts reopen when the mute ends.</span><FluentPaginator State="_pagination" /></div>
+</div>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_sel?.Title)" Subtitle="@(_sel is null ? null : Display.AlertType(_sel.Type))" Width="680px">
+    <ChildContent>
+        @if (_sel is { } a)
+        {
+            <div class="tf-badges tf-block">
+                <StatusBadge Status="@a.Status" Text="@Display.AlertStatus(a.Status)" />
+                @if (a.Baseline) { <StatusBadge Text="Initial report" Color="BadgeColor.Informative" /> }
+            </div>
+            @if (Enum.TryParse<AlertType>(a.Type, out var type) && Display.AlertTypeHelp(type) is { Length: > 0 } help)
+            {
+                <p class="tf-help">@help</p>
+            }
+            <dl class="tf-props">
+                <div><dt>First raised</dt><dd>@Fmt.Time(a.FirstRaisedAt)</dd></div>
+                <div><dt>Last raised</dt><dd>@Fmt.Time(a.LastRaisedAt)</dd></div>
+                <div><dt>Times raised</dt><dd>@a.OccurrenceCount</dd></div>
+                <div><dt>Last notification</dt><dd>@(a.LastSentAt is null ? "Not sent yet" : Fmt.Time(a.LastSentAt))</dd></div>
+                @if (a.SuppressedUntil is { } u) { <div><dt>Muted until</dt><dd>@Fmt.Date(u)</dd></div> }
+                @if (a.ResolvedAt is { } r) { <div><dt>Resolved</dt><dd>@Fmt.Time(r)</dd></div> }
+                @if (a.TopdeskIncidentId is not null) { <div><dt>TOPdesk incident</dt><dd>@a.TopdeskIncidentId</dd></div> }
+                @if (a.DeviceId is { } d) { <div><dt>Device</dt><dd><a href="@($"inventory/{d}")">Open device</a></dd></div> }
+            </dl>
+            <h3>Details</h3>
+            <pre class="tf-pre">@a.Details</pre>
+
+            @if (IsAdmin && a.Status != "suppressed")
+            {
+                <h3>Mute</h3>
+                <div class="tf-row">
+                    <FluentNumberInput TValue="int" Label="Mute for" @bind-Value="_suppressDays" Min="1" Max="3650" Width="120px" />
+                    <span class="tf-unit tf-mb">days</span>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="@(() => SetStatus(a, "suppressed"))">Mute</FluentButton>
+                </div>
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && _sel is { } a)
+        {
+            @if (a.Status != "open") { <FluentButton Disabled="Busy" OnClick="@(() => SetStatus(a, "open"))">Reopen</FluentButton> }
+            @if (a.Status == "open") { <FluentButton Disabled="Busy" OnClick="@(() => SetStatus(a, "acknowledged"))">Acknowledge</FluentButton> }
+            <FluentSpacer />
+            @if (a.Status != "resolved") { <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Checkmark())" Disabled="Busy" OnClick="@(() => SetStatus(a, "resolved"))">Resolve</FluentButton> }
+            else { <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton> }
+        }
+        else
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    [SupplyParameterFromQuery(Name = "id")] public Guid? IdParam { get; set; }
+
+    private static readonly List<Opt> _typeOptions = [new("", "All types"), .. Enum.GetValues<AlertType>().Select(t => new Opt(t.ToString(), Display.AlertType(t))).OrderBy(o => o.Text).Skip(0)];
+    private static readonly List<Opt> _statusOptions = [new("", "All"), .. new[] { "open", "acknowledged", "suppressed", "resolved" }.Select(s => new Opt(s, Display.AlertStatus(s)))];
+
+    private FluentDataGrid<AlertEntity>? _grid;
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<AlertEntity> _provider = default!;
+    private string? _search, _type, _status = "open";
+    private Guid? _onlyId;
+    private int _suppressDays = 30;
+    private AlertEntity? _sel;
+    private bool _panelOpen;
+
+    protected override void OnInitialized()
+    {
+        _provider = LoadPage;
+        if (IdParam is { } id)
+        {
+            _onlyId = id;
+            _status = null;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _onlyId is { } id)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            if (await db.Alerts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id) is { } a)
+            {
+                Open(a);
+                StateHasChanged();
+            }
+        }
+    }
+
+    private void Open(AlertEntity a)
+    {
+        _sel = a;
+        _panelOpen = true;
+    }
+
+    private async Task Filter(Action set)
+    {
+        set();
+        _onlyId = null;
+        await _pagination.SetCurrentPageIndexAsync(0);
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+    }
+
+    private Task ShowAll() => Filter(() => _status = "open");
+
+    private async ValueTask<GridItemsProviderResult<AlertEntity>> LoadPage(GridItemsProviderRequest<AlertEntity> req)
+    {
+        var ct = req.CancellationToken;
+        await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var q = db.Alerts.AsNoTracking();
+        if (_onlyId is { } id) q = q.Where(a => a.Id == id);
+        if (!string.IsNullOrWhiteSpace(_search)) { var like = $"%{_search.Trim()}%"; q = q.Where(a => EF.Functions.ILike(a.Title, like) || EF.Functions.ILike(a.Details, like)); }
+        if (_type is not null) q = q.Where(a => a.Type == _type);
+        if (_status is not null) q = q.Where(a => a.Status == _status);
+        var total = await q.CountAsync(ct);
+        var items = await (q.ApplySort(req, ("Alert", a => a.Title), ("Status", a => a.Status), ("Last raised", a => a.LastRaisedAt),
+                ("Times", a => a.OccurrenceCount), ("Notified", a => a.LastSentAt)) ?? q.OrderByDescending(a => a.LastRaisedAt)).Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(ct);
+        return GridItemsProviderResult.From(items, total);
+    }
+
+    private async Task SetStatus(AlertEntity a, string status)
+    {
+        if (status == "suppressed" && !await ConfirmAsync("Mute alert", $"Mute this alert for {_suppressDays} days? It reopens automatically afterwards if the problem still exists.", "Mute")) return;
+        await AdminAsync(async () =>
+        {
+            await Create<AdminActionsService>().SetAlertStatusAsync(a.Id, status, _suppressDays, UserName);
+            _panelOpen = false;
+            if (_grid is not null) await _grid.RefreshDataAsync(true);
+        }, status switch
+        {
+            "resolved" => "Alert resolved.",
+            "acknowledged" => "Alert acknowledged.",
+            "suppressed" => $"Alert muted for {_suppressDays} days.",
+            _ => "Alert reopened.",
+        });
+    }
+}

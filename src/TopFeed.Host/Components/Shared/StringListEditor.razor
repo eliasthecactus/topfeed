@@ -1,0 +1,81 @@
+@* Editable list of single values with inline validation. *@
+<div class="tf-list-editor">
+    @if (Items.Count == 0)
+    {
+        <div class="tf-list-empty">@EmptyText</div>
+    }
+    @for (var i = 0; i < Items.Count; i++)
+    {
+        var index = i;
+        var error = Validate?.Invoke(Items[index]) ?? (Items.Count(x => string.Equals(x, Items[index], StringComparison.OrdinalIgnoreCase)) > 1 ? "Listed twice." : null);
+        <div class="tf-list-row">
+            <FluentTextInput Value="@Items[index]" ValueChanged="v => Set(index, v)" Immediate="true" ImmediateDelay="250" ReadOnly="@ReadOnly"
+                             Width="100%" AriaLabel="@($"{ItemLabel} {index + 1}")" Class="@(Monospace ? "tf-mono" : null)"
+                             Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
+            @if (!ReadOnly)
+            {
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())"
+                              Title="Remove" aria-label="@($"Remove {Items[index]}")" OnClick="() => Remove(index)" />
+            }
+        </div>
+    }
+    @if (!ReadOnly)
+    {
+        <div class="tf-list-row tf-list-add">
+            <FluentTextInput @bind-Value="_new" Immediate="true" ImmediateDelay="100" Placeholder="@Placeholder" Width="100%" AriaLabel="@($"New {ItemLabel}")"
+                             Class="@(Monospace ? "tf-mono" : null)" @onkeydown="OnKey"
+                             Message="@NewError" MessageState="@(NewError is null ? null : MessageState.Error)" />
+            <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(string.IsNullOrWhiteSpace(_new) || NewError is not null)" OnClick="Add">Add</FluentButton>
+        </div>
+    }
+</div>
+
+@code {
+    private string? _new;
+
+    [Parameter, EditorRequired] public List<string> Items { get; set; } = [];
+    [Parameter] public Func<string, string?>? Validate { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public string ItemLabel { get; set; } = "entry";
+    [Parameter] public string EmptyText { get; set; } = "No entries yet.";
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public bool Monospace { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    private string? NewError
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_new)) return null;
+            var v = _new.Trim();
+            if (Items.Any(x => string.Equals(x, v, StringComparison.OrdinalIgnoreCase))) return "Already in the list.";
+            return Validate?.Invoke(v);
+        }
+    }
+
+    private async Task Set(int index, string? value)
+    {
+        if (index >= Items.Count) return;
+        Items[index] = value?.Trim() ?? "";
+        await OnChange.InvokeAsync();
+    }
+
+    private async Task Remove(int index)
+    {
+        Items.RemoveAt(index);
+        await OnChange.InvokeAsync();
+    }
+
+    private async Task Add()
+    {
+        if (string.IsNullOrWhiteSpace(_new) || NewError is not null) return;
+        Items.Add(_new.Trim());
+        _new = null;
+        await OnChange.InvokeAsync();
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Add();
+    }
+}

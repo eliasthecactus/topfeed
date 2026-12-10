@@ -1,0 +1,86 @@
+site_name: TopFeed
+site_description: Reference documentation for TopFeed, the inventory middleware between your device sources and TOPdesk.
+site_url: https://eliasthecactus.github.io/topfeed/
+repo_url: https://github.com/eliasthecactus/topfeed
+repo_name: eliasthecactus/topfeed
+docs_dir: docs
+
+theme:
+  name: material
+  language: en
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+    - toc.follow
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - toc:
+      permalink: true
+
+validation:
+  links:
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+exclude_docs: |
+  requirements.txt
+
+nav:
+  - Home: index.md
+  - Status and known limitations: status.md
+  - How it works:
+      - Concepts and the sync cycle: concepts.md
+      - Sources: sources.md
+      - Matching: matching.md
+      - Merging: merging.md
+      - Software inventory: software.md
+      - Alerts and notifications: alerts.md
+      - Dry run: dry-run.md
+  - Push agent:
+      - Push agent: agent.md
+      - Enrolment and approval: agent-enrolment.md
+  - Operate:
+      - Admin UI guide: ui.md
+      - Deployment: deployment.md
+      - Configuration reference: configuration.md
+      - Security: security.md
+      - FAQ and scenarios: faq.md
+  - Reference:
+      - API reference: api.md
+      - Development: development.md

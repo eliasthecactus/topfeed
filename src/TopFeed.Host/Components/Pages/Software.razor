@@ -1,0 +1,167 @@
+@page "/software"
+@inherits AppPage
+@using System.Text.RegularExpressions
+@using TopFeed.Core.Software
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+<PageTitle>Software catalog · TopFeed</PageTitle>
+
+<PageHeader Title="Software catalog" Description="Software products found on devices and how they are written to TOPdesk. Merge different spellings of the same product, hide products you do not want to track and choose how detailed versions are." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<FluentTabs Class="tf-tabs">
+    <FluentTab Header="@($"Products ({_products.Count})")">
+        <CommandBar>
+            <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="280px" Placeholder="Product or publisher">
+                <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+            </FluentTextInput>
+            <FluentSelect TOption="Opt" TValue="string" Label="Show" Items="_showOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_show" Width="170px" />
+        </CommandBar>
+        <div class="tf-grid-card">
+            @if (!Loaded) { <LoadingSkeleton Rows="10" /> }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <FluentDataGrid TGridItem="ProductRow" Items="Filtered" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+                        <ChildContent>
+                            <TemplateColumn Title="Product" SortBy="_byName" IsDefaultSortColumn="true">
+                                <strong>@context.Entity.DisplayName</strong>
+                            </TemplateColumn>
+                            <PropertyColumn Title="Publisher" Property="@(p => p.Entity.Publisher)" Sortable="true" />
+                            <TemplateColumn Title="Versions" SortBy="_byVersions" Width="100px">@context.Versions</TemplateColumn>
+                            <TemplateColumn Title="Version detail" Width="230px">
+                                <FluentSelect TOption="VersionGranularity" TValue="VersionGranularity" Items="Enum.GetValues<VersionGranularity>()" OptionText="g => Display.Granularity(g)"
+                                              Value="Granularity(context.Entity.DisplayName)" ValueChanged="v => SetGranularity(context.Entity.DisplayName, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
+                                              AriaLabel="@($"Version detail for {context.Entity.DisplayName}")" />
+                            </TemplateColumn>
+                            <TemplateColumn Title="Track in TOPdesk" Width="140px">
+                                <FluentSwitch Value="!context.Entity.Excluded" ValueChanged="v => SetExcluded(context.Entity, !v)" Disabled="@(!IsAdmin || Busy)"
+                                              AriaLabel="@($"Track {context.Entity.DisplayName} in TOPdesk")" />
+                            </TemplateColumn>
+                        </ChildContent>
+                        <EmptyContent><EmptyState Title="No products" Text="No software matches the filter, or no device has reported software yet." /></EmptyContent>
+                    </FluentDataGrid>
+                </div>
+                <div class="tf-grid-footer"><span>Version detail and tracking are saved immediately and apply from the next sync.</span><FluentPaginator State="_page" /></div>
+            }
+        </div>
+    </FluentTab>
+
+    <FluentTab Header="Names and exclusions">
+        @if (_v is null)
+        {
+            <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
+        }
+        else
+        {
+            <SectionCard Title="Product names" Description="Merge different spellings into one product. When a reported title matches the left column exactly, it is stored under the name on the right.">
+                <PairListEditor Items="_v.Aliases" KeyLabel="Reported title" ValueLabel="Product name" AddLabel="Add product name" ReadOnly="!IsAdmin" OnChange="Changed"
+                                EmptyText="No custom product names. The built-in rules still apply." />
+            </SectionCard>
+            <SectionCard Title="Publisher names" Description="When the reported publisher contains the text on the left, it is stored as the name on the right. Added to the built-in names (Microsoft, Google, Adobe, Oracle and others).">
+                <PairListEditor Items="_v.Publishers" KeyLabel="Publisher contains" ValueLabel="Publisher name" AddLabel="Add publisher name" ReadOnly="!IsAdmin" OnChange="Changed"
+                                EmptyText="No custom publisher names." />
+            </SectionCard>
+            <SectionCard Title="Excluded software" Description="Titles matching one of these patterns (regular expressions) are never written to TOPdesk. Runtimes, redistributables, drivers and Windows updates are always excluded.">
+                <StringListEditor Items="_v.Exclusions" ReadOnly="!IsAdmin" ItemLabel="pattern" Placeholder="e.g. ^Microsoft Visual C\+\+" Monospace="true" Validate="ValidateRegex" OnChange="Changed"
+                                  EmptyText="No extra exclusions." />
+            </SectionCard>
+            <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
+        }
+    </FluentTab>
+</FluentTabs>
+
+@code {
+    private sealed record ProductRow(SoftwareProductEntity Entity, int Versions);
+    private sealed class Vm
+    {
+        public List<PairListEditor.Pair> Aliases { get; set; } = [];
+        public List<PairListEditor.Pair> Publishers { get; set; } = [];
+        public List<string> Exclusions { get; set; } = [];
+    }
+
+    private static readonly List<Opt> _showOptions = [new("", "All products"), new("tracked", "Tracked"), new("excluded", "Not tracked")];
+    private List<ProductRow> _products = [];
+    private RulesConfig _rules = new();
+    private string? _filter, _show = "";
+    private readonly PaginationState _page = new() { ItemsPerPage = 25 };
+    private readonly GridSort<ProductRow> _byName = GridSort<ProductRow>.ByAscending(p => p.Entity.DisplayName);
+    private readonly GridSort<ProductRow> _byVersions = GridSort<ProductRow>.ByDescending(p => p.Versions);
+    private Vm? _v;
+    private string _snapshot = "";
+
+    private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
+    private bool CanSave => _v is not null && PairListEditor.IsValid(_v.Aliases) && PairListEditor.IsValid(_v.Publishers) && _v.Exclusions.All(x => ValidateRegex(x) is null);
+
+    private IQueryable<ProductRow> Filtered => _products.Where(p =>
+        (_show != "tracked" || !p.Entity.Excluded) && (_show != "excluded" || p.Entity.Excluded)
+        && (string.IsNullOrWhiteSpace(_filter) || p.Entity.DisplayName.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+            || (p.Entity.Publisher?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false))).AsQueryable();
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var versionCounts = await db.SoftwareVersions.AsNoTracking().GroupBy(v => v.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        _products = (await db.SoftwareProducts.AsNoTracking().OrderBy(p => p.DisplayName).ToListAsync())
+            .Select(p => new ProductRow(p, versionCounts.GetValueOrDefault(p.Id))).ToList();
+        await LoadRulesAsync();
+    }
+
+    private async Task LoadRulesAsync()
+    {
+        _rules = await Settings.RulesAsync();
+        _v = new Vm
+        {
+            Aliases = _rules.SoftwareAliases.OrderBy(kv => kv.Key).Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList(),
+            Publishers = _rules.PublisherAliases.OrderBy(kv => kv.Key).Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList(),
+            Exclusions = _rules.ExtraSoftwareExclusions.ToList(),
+        };
+        _snapshot = Json.Write(_v);
+    }
+
+    private void Changed() => StateHasChanged();
+
+    private static string? ValidateRegex(string p)
+    {
+        try { _ = new Regex(p); return null; }
+        catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
+    }
+
+    private VersionGranularity Granularity(string product) => _rules.SoftwareGranularity.TryGetValue(product, out var g) ? g : VersionGranularity.Full;
+
+    private Task SetGranularity(string product, VersionGranularity g) => AdminAsync(async () =>
+    {
+        var rules = await Settings.RulesAsync();
+        var dict = new Dictionary<string, VersionGranularity>(rules.SoftwareGranularity, StringComparer.OrdinalIgnoreCase);
+        if (g == VersionGranularity.Full) dict.Remove(product); else dict[product] = g;
+        await Settings.SetAsync(SettingKeys.Rules, rules with { SoftwareGranularity = dict }, UserName);
+        _rules = await Settings.RulesAsync();
+    }, $"Version detail for {product}: {Display.Granularity(g)}.");
+
+    private Task SetExcluded(SoftwareProductEntity p, bool excluded) => AdminAsync(async () =>
+    {
+        await Create<AdminActionsService>().SetSoftwareExcludedAsync(p.Id, excluded, UserName);
+        p.Excluded = excluded;
+    }, excluded ? $"{p.DisplayName} is no longer tracked." : $"{p.DisplayName} is tracked again.");
+
+    private async Task Discard()
+    {
+        await LoadRulesAsync();
+        await ToastInfo("Changes discarded.");
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        var v = _v!;
+        static Dictionary<string, string> ToMap(IEnumerable<PairListEditor.Pair> pairs) =>
+            pairs.Where(p => !string.IsNullOrWhiteSpace(p.Key)).ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase);
+        var rules = await Settings.RulesAsync();
+        await Settings.SetAsync(SettingKeys.Rules, rules with
+        {
+            SoftwareAliases = ToMap(v.Aliases),
+            PublisherAliases = ToMap(v.Publishers),
+            ExtraSoftwareExclusions = v.Exclusions.ToList(),
+        }, UserName);
+        await LoadRulesAsync();
+    }, "Software rules saved. They apply from the next sync run.");
+}

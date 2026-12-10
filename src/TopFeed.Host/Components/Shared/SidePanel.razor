@@ -1,0 +1,84 @@
+@* Details panel that slides in from the right (Fluent drawer). Rendered inline so it shares the page state. *@
+@implements IAsyncDisposable
+
+<FluentDialog @ref="_dialog" Alignment="DialogAlignment.End" Modal="true" Style="@($"width:min({Width}, 100vw)")" OnStateChange="OnStateChange" Class="tf-panel">
+    @if (_rendered)
+    {
+        <div class="tf-panel-shell">
+            <div class="tf-panel-head">
+                <div class="tf-panel-title">
+                    <h2>@Title</h2>
+                    @if (!string.IsNullOrEmpty(Subtitle)) { <div class="tf-panel-subtitle">@Subtitle</div> }
+                </div>
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Close" aria-label="Close" OnClick="CloseAsync" />
+            </div>
+            <div class="tf-panel-body">@ChildContent</div>
+            <div class="tf-panel-foot">
+                @if (Footer is not null) { @Footer }
+                else { <FluentButton OnClick="CloseAsync">Close</FluentButton> }
+            </div>
+        </div>
+    }
+</FluentDialog>
+
+@code {
+    private FluentDialog? _dialog;
+    private bool _shown;
+    private bool _rendered;
+
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public string Width { get; set; } = "640px";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (Open) _rendered = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_dialog is null) return;
+        if (Open && !_shown)
+        {
+            _shown = true;
+            await _dialog.ShowAsync();
+        }
+        else if (!Open && _shown)
+        {
+            _shown = false;
+            await _dialog.HideAsync();
+        }
+    }
+
+    private async Task OnStateChange(DialogEventArgs e)
+    {
+        if (e.State == DialogState.Closed)
+        {
+            _shown = false;
+            _rendered = false;
+            if (Open) await OpenChanged.InvokeAsync(false);
+            StateHasChanged();
+        }
+    }
+
+    public async Task CloseAsync()
+    {
+        if (_dialog is not null && _shown) await _dialog.HideAsync();
+        _shown = false;
+        if (Open) await OpenChanged.InvokeAsync(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_shown && _dialog is not null) await _dialog.HideAsync();
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
+}

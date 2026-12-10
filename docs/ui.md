@@ -1,0 +1,160 @@
+# Admin UI guide
+
+The admin UI is a Blazor Server application. You reach it at the server address, for example `https://topfeed.example.com`.
+
+## Roles
+
+| Role | Can do |
+| --- | --- |
+| Viewer (`TopFeed.Viewer`) | See every page. All inputs are read-only and a notice says so. |
+| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, start runs. |
+
+## Layout
+
+The header shows a **Dry run** pill while the global dry run is on, a light and dark theme toggle and the signed-in user. Settings pages have a save bar at the bottom: nothing is stored until you choose **Save**, and **Discard** drops your edits.
+
+Navigation:
+
+| Section | Pages |
+| --- | --- |
+| Overview | Dashboard |
+| Inventory | Devices, Unknown devices |
+| Matching | Candidates & conflicts, Software catalog |
+| Operations | Agent approvals, Alerts, Dry run, Sync runs |
+| Settings | Integrations, TOPdesk mapping, Rules, Notifications, Agent deployment, API keys, Audit log |
+
+## Dashboard
+
+Path `/`. The starting point.
+
+- Counters: Devices, Unknown devices, Open candidates, Open alerts, Planned changes. Each leads to its page.
+- **Integration health**: per integration the last successful read, the record count and the last error.
+- **Recent runs** with status.
+- **Run sync now** (admin): starts a manual run that reads all enabled sources.
+
+## Devices
+
+Path `/inventory`. One row per TOPdesk hardware asset.
+
+Filters:
+
+| Filter | Use |
+| --- | --- |
+| Search | Name, hostname, serial number |
+| Template | Computer, Server, Phone, Tablet |
+| Class | Physical, virtual, server, mobile |
+| Activity | Active (has at least one record), Inactive (not set by the current code, see [limitations](status.md#behaviour-you-might-not-expect)), No source |
+| Reported by | Devices that a chosen source knows |
+| Not reported by | Devices that a chosen source does not know, for example "not reported by CrowdStrike" |
+| Coverage | "With sources" or "Only in TOPdesk" |
+| Server type, Server role | For servers |
+
+"Not reported by" is the quickest way to find gaps, for example computers without a push agent.
+
+### Device page
+
+Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
+
+| Tab | Content |
+| --- | --- |
+| Properties | Every merged field with its value, the source that supplied it and the [reason](merging.md#the-reason-column). |
+| Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its raw values and the match evidence. Admins can **unlink** a record or **link** another one. |
+| Network | Adapters, MAC and IP addresses. |
+| Software | The effective software list with version and reporting source. |
+| Relations | Host or cluster of a virtual machine, VMs of a host. |
+| History | Field changes over time with old value, new value and source. |
+| Alerts | Alerts of this device. |
+
+## Unknown devices
+
+Path `/unknown-devices`. Two tabs.
+
+**Unknown devices.** Groups of records that belong together and have no asset. Opening one shows its records and offers:
+
+- **Link all records** to an existing asset
+- **Create asset** in TOPdesk (respects dry run)
+- **Ignore this serial number**, when the group only exists because of a meaningless serial
+
+**Unlinked records.** Single records without a link, including Active Directory and Splashtop records that cannot form an unknown device.
+
+## Candidates & conflicts
+
+Path `/mappings`. Two tabs.
+
+**Open decisions.** Possible matches and conflicts. Each entry shows the record, the proposed assets and the evidence with points. Actions: **Accept** the proposal, **Link** to another asset, or **None of these**. See [Matching](matching.md#candidates-and-conflicts).
+
+**Shared MAC addresses.** MAC addresses seen on more than one device, which are not used for matching. You can clear the mark, or mark an address as shared yourself.
+
+## Software catalog
+
+Path `/software`. Two tabs.
+
+**Products.** All products found, with publisher, number of devices and versions. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
+
+**Names and exclusions.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns. Added to the built-in lists. See [Software inventory](software.md).
+
+## Agent approvals
+
+Path `/agent-approvals`. Tabs **Waiting**, **Approved**, **Rejected**, **Revoked**.
+
+A waiting request shows what the agent states about its machine, any warning, and under "Would write to" what approval would lead to. Actions: **Approve** (optional note, optional "Create the TOPdesk asset in the next sync run"), **Reject**, and on approved agents **Revoke access**. See [Enrolment and approval](agent-enrolment.md).
+
+## Alerts
+
+Path `/alerts`. Filter by text, type and status. Actions per alert: **Acknowledge**, **Resolve**, **Reopen**, **Mute** for a number of days. See [Alerts and notifications](alerts.md).
+
+## Dry run
+
+Path `/dry-run`.
+
+- The global switch. Turning it off asks for confirmation with a "Go live" button.
+- "Keep in dry run when live": one switch per kind of change.
+- The list of integrations that are in dry run.
+- The list of planned, executed and failed changes with filters, a before and after view and **Export CSV**.
+
+See [Dry run](dry-run.md).
+
+## Sync runs
+
+Path `/runs`. Every run with start, duration, trigger, status and counters. Opening a run shows its log, including the error of a failed source. Filters by result and integration.
+
+## Integrations
+
+Path `/integrations`. A table of all integrations with three switches each: **On**, **Dry run**, **Demo data**.
+
+- **Add** or edit an integration in the side panel. The fields depend on the type. Secrets are write-only.
+- **Test connection** checks the credentials without storing data. Not available for the push agent and the mail server.
+- **Sync now** starts a manual run that reads only this integration.
+- **Delete** removes the integration. Records it already delivered stay in the database.
+
+Switching "Dry run" off asks for confirmation. See the [configuration reference](configuration.md#integrations).
+
+## TOPdesk mapping
+
+Path `/topdesk-mapping`. Three tabs.
+
+- **Field mapping**: per hardware template, which TopFeed value goes to which TOPdesk field, what happens when the field was changed in TOPdesk, and value translations for dropdown fields.
+- **Templates**: which TOPdesk template is used for computers, servers, phones, tablets and software.
+- **Special fields**: exclude from sync, mute alerts until, serial number, hostname, and the software fields.
+
+**Reload fields from TOPdesk** reads the templates and their fields so that you can pick them from lists. If TOPdesk cannot be reached you can still type field IDs by hand.
+
+## Rules
+
+Path `/rules`. Four tabs: **Source priority** (default order, per-field order and mode, staleness timeouts), **Matching** (thresholds, points, time windows, ignore lists), **Inactivity** (thresholds and status lists), **Relations & software**. Every number shows its default. See the [configuration reference](configuration.md#rules).
+
+## Notifications
+
+Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, digest), **Recipient groups**, **E-mail and incidents** (mail server, digest hour, incident category and operator group, test e-mail).
+
+## Agent deployment
+
+Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, then copy the install command or download the script for Windows or for Linux and macOS. A banner shows how many devices wait for approval.
+
+## API keys
+
+Path `/api-keys`. Create and revoke keys. A key has a name and a purpose: enrollment of push agents, or monitoring. The key is shown once after creation. The list shows only how the key starts, when it was created and when it was last used.
+
+## Audit log
+
+Path `/audit`. Every settings change and every manual decision with time, user, area and a before and after comparison. Filters by area, user and text. Secrets are masked.

@@ -1,0 +1,18 @@
+# Keep the build context small and free of secrets.
+**/bin/
+**/obj/
+**/.vs/
+**/.idea/
+**/*.user
+**/.DS_Store
+**/.keys/
+**/appsettings.*.local.json
+.git/
+.github/
+tests/
+reviews/
+docs/
+deploy/
+*.md
+Dockerfile
+.dockerignore

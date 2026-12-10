@@ -1,0 +1,16 @@
+<div class="tf-empty" role="status">
+    <FluentIcon Value="@(Icon ?? new Icons.Regular.Size32.DocumentSearch())" Color="Color.Custom" CustomColor="var(--colorNeutralForeground3)" />
+    @if (!string.IsNullOrEmpty(Title))
+    {
+        <div class="tf-empty-title">@Title</div>
+    }
+    <div class="tf-empty-text">@Text</div>
+    @ChildContent
+</div>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public Icon? Icon { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

@@ -1,0 +1,32 @@
+@if (Href is null)
+{
+    <div class="tf-kpi @ToneClass">@Body</div>
+}
+else
+{
+    <a class="tf-kpi tf-kpi-link @ToneClass" href="@Href">@Body</a>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public int? Value { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public string? Href { get; set; }
+    [Parameter, EditorRequired] public Icon Icon { get; set; } = default!;
+    /// <summary>Optional accent: "warning", "danger", "success".</summary>
+    [Parameter] public string? Tone { get; set; }
+
+    private string ToneClass => Tone is null ? "" : "tf-kpi-" + Tone;
+
+    private RenderFragment Body => @<text>
+        <div class="tf-kpi-icon"><FluentIcon Value="@Icon" /></div>
+        <div class="tf-kpi-body">
+            <div class="tf-kpi-label">@Label</div>
+            <div class="tf-kpi-value">@(Value is null ? "-" : Fmt.Number(Value.Value))</div>
+            @if (!string.IsNullOrEmpty(Hint))
+            {
+                <div class="tf-kpi-hint">@Hint</div>
+            }
+        </div>
+    </text>;
+}

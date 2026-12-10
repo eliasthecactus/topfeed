@@ -1,0 +1,246 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Topdesk;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace TopFeed.Topdesk.Tests;
+
+public class TopdeskClientTests
+{
+    private const string TemplatesJson = """
+        {"dataSet":[{"id":"tpl-1","text":"Computer"}]}
+        """;
+    private const string TemplateDetailJson = """
+        {"id":"tpl-1","fields":[
+          {"id":"serial","text":"Serial number","type":"text"},
+          {"id":"form_factor","text":"Form factor","type":"dropdown","options":[{"id":"opt-nb","text":"Notebook"},{"id":"opt-pc","text":"Desktop"}]},
+          {"id":"installed","text":"Installed","type":"datagrid"}
+        ]}
+        """;
+
+    [Fact]
+    public async Task Templates_are_read_with_fields_options_and_basic_auth()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath switch
+        {
+            "/tas/api/assetmgmt/templates" => StubHandler.Json(TemplatesJson),
+            "/tas/api/assetmgmt/templates/tpl-1" => StubHandler.Json(TemplateDetailJson),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        var templates = await client.GetTemplatesAsync(CancellationToken.None);
+
+        var tpl = Assert.Single(templates);
+        Assert.Equal(("tpl-1", "Computer"), (tpl.Id, tpl.Name));
+        Assert.Equal(["serial", "form_factor", "installed"], tpl.Fields.Select(f => f.Id));
+        Assert.Equal([("opt-nb", "Notebook"), ("opt-pc", "Desktop")], tpl.Fields[1].Options);
+
+        var expectedAuth = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("api_topfeed:" + TestConfig.Password));
+        Assert.All(handler.Requests, r => Assert.Equal(expectedAuth, r.Authorization));
+        Assert.All(handler.Requests, r => Assert.Equal("topdesk.example.ch", r.Uri.Host));
+    }
+
+    [Fact]
+    public void Template_fields_keyed_object_shape_is_parsed()
+    {
+        var node = JsonNode.Parse("""{"fields":{"serial":{"displayName":"Serial","fieldType":"text"}}}""");
+        var field = Assert.Single(TopdeskClient.ParseTemplateFields(node));
+        Assert.Equal(("serial", "Serial", "text"), (field.Id, field.Name, field.Type));
+    }
+
+    [Fact]
+    public async Task Asset_list_pages_until_short_page_reads_archived_and_dedupes()
+    {
+        var (client, handler, _) = TestConfig.Client(r =>
+        {
+            var q = r.Uri.Query;
+            if (r.Uri.AbsolutePath == "/tas/api/assetmgmt/templates") return StubHandler.Json(TemplatesJson);
+            if (r.Uri.AbsolutePath == "/tas/api/assetmgmt/templates/tpl-1") return StubHandler.Json(TemplateDetailJson);
+            if (q.Contains("archived=false") && q.Contains("pageStart=0"))
+                return StubHandler.Json("""{"dataSet":[{"id":"a1","name":"NB-1","archived":false,"serial":"S1","form_factor":{"id":"opt-nb","name":"Notebook"},"@status":"OPERATIONAL"},{"id":"a2","name":"NB-2","serial":null}]}""");
+            if (q.Contains("archived=false") && q.Contains("pageStart=2"))
+                return StubHandler.Json("""{"dataSet":[{"id":"a2","name":"NB-2"}]}"""); // duplicate from offset paging
+            if (q.Contains("archived=true") && q.Contains("pageStart=0"))
+                return StubHandler.Json("""{"dataSet":[{"id":"a9","name":"OLD-1","archived":true}]}""");
+            return StubHandler.Json("""{"dataSet":[]}""");
+        }, new() { ["pageSize"] = "2" });
+
+        var assets = new List<TopdeskAsset>();
+        await foreach (var a in client.GetAssetsAsync(["tpl-1"], null, CancellationToken.None)) assets.Add(a);
+
+        Assert.Equal(["a1", "a2", "a9"], assets.Select(a => a.Id));
+        var a1 = assets[0];
+        Assert.Equal("NB-1", a1.Name);
+        Assert.Equal("tpl-1", a1.TemplateId);
+        Assert.Equal("Computer", a1.TemplateName);
+        Assert.Equal("S1", a1.Fields["serial"]);
+        Assert.Equal("opt-nb", a1.Fields["form_factor"]);
+        Assert.Equal("OPERATIONAL", a1.Status);
+        Assert.False(a1.Archived);
+        Assert.Null(assets[1].Fields["serial"]);
+        Assert.True(assets[2].Archived);
+
+        var listCalls = handler.Requests.Where(r => r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets").ToList();
+        Assert.Equal(3, listCalls.Count);
+        var first = Uri.UnescapeDataString(listCalls[0].Uri.Query);
+        Assert.Contains("templateId=tpl-1", first);
+        Assert.Contains("pageSize=2", first);
+        Assert.Contains("fields=name,archived,serial,form_factor", first);
+        Assert.DoesNotContain("installed", first); // grid fields are not requested in lists
+    }
+
+    [Fact]
+    public void Delta_query_uses_modification_date_filter()
+    {
+        var q = Uri.UnescapeDataString(TopdeskClient.BuildAssetListQuery("t", false, null, new DateTimeOffset(2026, 12, 9, 13, 30, 0, TimeSpan.FromHours(1)), 0, 50));
+        Assert.Contains("$filter=modificationDate gt '2026-12-09T12:30:00Z'", q);
+        Assert.DoesNotContain("fields=", q);
+    }
+
+    [Fact]
+    public async Task Single_asset_with_data_and_metadata_shape_and_404()
+    {
+        var (client, _, _) = TestConfig.Client(r => r.Uri.AbsolutePath switch
+        {
+            "/tas/api/assetmgmt/assets/a1" => StubHandler.Json("""
+                {"data":{"name":"SRV-01","serial":"CZ1","ram_mb":16384,"ignore_dynamic_sync":false},
+                 "metadata":{"templateId":"tpl-2","templateName":"Server","archived":true,"modificationDate":"2026-12-01T08:00:00Z"}}
+                """),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        var a = await client.GetAssetAsync("a1", CancellationToken.None);
+        Assert.NotNull(a);
+        Assert.Equal(("a1", "SRV-01", "tpl-2", "Server", true), (a.Id, a.Name, a.TemplateId, a.TemplateName, a.Archived));
+        Assert.Equal("16384", a.Fields["ram_mb"]);
+        Assert.Equal("false", a.Fields["ignore_dynamic_sync"]);
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero), a.ModifiedAt);
+        Assert.False(a.Fields.ContainsKey("name"));
+
+        Assert.Null(await client.GetAssetAsync("missing", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Update_posts_partial_body_with_field_ids()
+    {
+        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("{}"));
+        await client.UpdateAssetAsync("a 1", new Dictionary<string, string?>
+        {
+            ["serial"] = "5CG123", ["ignore_dynamic_sync"] = "true", ["model"] = null,
+        }, CancellationToken.None);
+
+        var req = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, req.Method);
+        Assert.Equal("/tas/api/assetmgmt/assets/a%201", req.Uri.AbsolutePath);
+        var body = JsonNode.Parse(req.Body!)!.AsObject();
+        Assert.Equal("5CG123", (string?)body["serial"]);
+        Assert.True((bool)body["ignore_dynamic_sync"]!);
+        Assert.True(body.ContainsKey("model"));
+        Assert.Null(body["model"]);
+    }
+
+    [Fact]
+    public async Task Empty_update_sends_nothing()
+    {
+        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("{}"));
+        await client.UpdateAssetAsync("a1", new Dictionary<string, string?>(), CancellationToken.None);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Create_sends_template_and_returns_id()
+    {
+        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("""{"id":"new-1"}""", HttpStatusCode.Created));
+        var id = await client.CreateAssetAsync("tpl-sw", "Google Chrome 131", new Dictionary<string, string?> { ["product"] = "Google Chrome" }, CancellationToken.None);
+        Assert.Equal("new-1", id);
+        var body = JsonNode.Parse(Assert.Single(handler.Requests).Body!)!;
+        Assert.Equal("tpl-sw", (string?)body["type_id"]);
+        Assert.Equal("Google Chrome 131", (string?)body["name"]);
+        Assert.Equal("Google Chrome", (string?)body["product"]);
+    }
+
+    [Fact]
+    public async Task Grid_rows_are_written_as_array()
+    {
+        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("{}"));
+        await client.SetGridAsync("sw1", "installed_on", [new Dictionary<string, string?> { ["device"] = "NB-1", ["hostname"] = "nb-1" }], CancellationToken.None);
+        var body = JsonNode.Parse(Assert.Single(handler.Requests).Body!)!;
+        Assert.Equal("nb-1", (string?)body["installed_on"]![0]!["hostname"]);
+    }
+
+    [Fact]
+    public async Task Incident_payload_is_encoded_and_truncated()
+    {
+        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("""{"id":"x","number":"I2612 001"}"""));
+        var number = await client.CreateIncidentAsync(new TopdeskIncidentRequest(
+            new string('A', 100), "Host <script>alert(1)</script>\nline2", null, "TopFeed", "6f1a3c1e-0000-4000-8000-000000000001"), CancellationToken.None);
+
+        Assert.Equal("I2612 001", number);
+        var req = Assert.Single(handler.Requests);
+        Assert.Equal("/tas/api/incidents", req.Uri.AbsolutePath);
+        var body = JsonNode.Parse(req.Body!)!;
+        Assert.Equal(80, ((string)body["briefDescription"]!).Length);
+        Assert.Equal("Host &lt;script&gt;alert(1)&lt;/script&gt;<br>line2", (string?)body["request"]);
+        Assert.Equal("TopFeed", (string?)body["category"]!["name"]);
+        Assert.Equal("6f1a3c1e-0000-4000-8000-000000000001", (string?)body["operatorGroup"]!["id"]);
+        Assert.Equal("TopFeed", (string?)body["caller"]!["dynamicName"]);
+    }
+
+    [Fact]
+    public async Task Errors_and_logs_never_contain_the_password()
+    {
+        var (client, _, logger) = TestConfig.Client(_ => StubHandler.Json("""{"message":"boom"}""", HttpStatusCode.InternalServerError));
+        var ex = await Assert.ThrowsAsync<TopdeskApiException>(() => client.UpdateAssetAsync("a1", new Dictionary<string, string?> { ["x"] = "y" }, CancellationToken.None));
+        Assert.Equal(HttpStatusCode.InternalServerError, ex.StatusCode);
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("api_topfeed:" + TestConfig.Password));
+        Assert.DoesNotContain(TestConfig.Password, ex.ToString());
+        Assert.DoesNotContain(b64, ex.ToString());
+        Assert.NotEmpty(logger.Messages);
+        Assert.All(logger.Messages, m => { Assert.DoesNotContain(TestConfig.Password, m); Assert.DoesNotContain(b64, m); });
+    }
+
+    [Fact]
+    public async Task Test_reports_bad_credentials()
+    {
+        var (client, _, _) = TestConfig.Client(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var result = await client.TestAsync(CancellationToken.None);
+        Assert.False(result.Ok);
+        Assert.Contains("401", result.Message);
+        Assert.DoesNotContain(TestConfig.Password, result.Message);
+    }
+
+    [Fact]
+    public async Task Client_retries_429_through_throttle()
+    {
+        var calls = 0;
+        var (client, _, _) = TestConfig.Client(_ => ++calls == 1
+            ? new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            : StubHandler.Json("""{"dataSet":[]}"""));
+        var templates = await client.GetTemplatesAsync(CancellationToken.None);
+        Assert.Empty(templates);
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData("http://topdesk.example.ch")]
+    [InlineData("https://user:pw@topdesk.example.ch")]
+    [InlineData("not a url")]
+    public void Insecure_or_invalid_base_url_is_rejected(string url) =>
+        Assert.Throws<InvalidOperationException>(() => TopdeskClient.NormalizeBaseUrl(url));
+
+    [Fact]
+    public void Base_url_is_normalized() =>
+        Assert.Equal("https://x.topdesk.net/", TopdeskClient.NormalizeBaseUrl("https://x.topdesk.net/tas/api/").ToString());
+
+    [Fact]
+    public void Factory_returns_shared_fake_or_http_client()
+    {
+        var services = new ServiceCollection().AddLogging().AddTopFeedTopdesk().BuildServiceProvider();
+        var factory = services.GetRequiredService<ITopdeskClientFactory>();
+        Assert.Same(FakeTopdeskClient.Shared, factory.Create(TestConfig.Topdesk() with { UseFake = true }));
+        Assert.IsType<TopdeskClient>(factory.Create(TestConfig.Topdesk()));
+        Assert.Throws<InvalidOperationException>(() => factory.Create(TestConfig.Topdesk() with { Type = IntegrationType.Intune }));
+    }
+}

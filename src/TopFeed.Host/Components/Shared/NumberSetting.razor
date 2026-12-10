@@ -1,0 +1,45 @@
+@* Number input with unit, help text, default value and reset. *@
+<div class="tf-setting">
+    <div class="tf-setting-label">
+        <label for="@_id">@Label</label>
+        @if (Help is not null) { <div class="tf-help">@Help</div> }
+    </div>
+    <div class="tf-setting-control">
+        <FluentNumberInput TValue="int" Id="@_id" Value="@Value" ValueChanged="Changed" Min="@Min" Max="@Max" ReadOnly="@ReadOnly"
+                           Immediate="true" Width="120px" AriaLabel="@Label" />
+        @if (Unit is not null) { <span class="tf-unit">@Unit</span> }
+        @if (Default is { } d)
+        {
+            @if (d != Value)
+            {
+                <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" Disabled="@ReadOnly" Title="@($"Reset to the default ({d} {Unit})")"
+                              IconStart="@(new Icons.Regular.Size20.ArrowReset())" OnClick="() => Changed(d)">Default: @d</FluentButton>
+            }
+            else
+            {
+                <span class="tf-default">Default</span>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private readonly string _id = "n" + Guid.NewGuid().ToString("N")[..8];
+
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Help { get; set; }
+    [Parameter] public string? Unit { get; set; }
+    [Parameter] public int Value { get; set; }
+    [Parameter] public EventCallback<int> ValueChanged { get; set; }
+    [Parameter] public int? Default { get; set; }
+    [Parameter] public int Min { get; set; }
+    [Parameter] public int Max { get; set; } = 100_000;
+    [Parameter] public bool ReadOnly { get; set; }
+
+    private async Task Changed(int v)
+    {
+        v = Math.Clamp(v, Min, Max);
+        Value = v;
+        await ValueChanged.InvokeAsync(v);
+    }
+}

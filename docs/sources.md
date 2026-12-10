@@ -1,0 +1,179 @@
+# Sources
+
+A source is an integration that delivers records. This page describes each source: what is read, which identifiers it provides, how often it is read, what counts as "disabled" and how its records may be linked.
+
+!!! warning "Verified against demo data only"
+    No source adapter has been run against a real system. The sections below describe what the code requests and expects. See [Status and known limitations](status.md).
+
+## Overview
+
+| Source | Direction | Hardware identifiers | Can form an unknown device | Supplies field values | Counts for "last seen" | Link by name only |
+| --- | --- | --- | --- | --- | --- | --- |
+| Push agent | Push | Yes | Yes | Yes | Yes | No |
+| Intune | Pull | Yes | Yes | Yes | Yes | No |
+| CrowdStrike Falcon | Pull | Yes | Yes | Yes | Yes | No |
+| vCenter | Pull | Yes | Yes | Yes | Yes | No |
+| Active Directory | Pull | No | No | Yes | Yes | Yes |
+| Splashtop | Pull | No | No | No | No | Yes |
+
+What the columns mean:
+
+- **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory and Splashtop know a device only by name and by their own object ID.
+- **Can form an unknown device**: if records have no TOPdesk asset, only these sources can create an entry on the Unknown devices page. An Active Directory computer account alone never does.
+- **Supplies field values**: the source takes part in [merging](merging.md). Splashtop never supplies a field value.
+- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used only for the "retired device still active" check.
+- **Link by name only**: see below.
+
+## Strong and weak links
+
+A **strong** link is backed by a device ID, a serial number, a stable MAC address or a hostname with enough supporting evidence. Records with a strong link take part in merging, activity and alerts.
+
+A **weak** link ("Linked by name only") is granted only to the two sources that cannot offer anything better than a name: Active Directory and Splashtop. If the hostname of such a record matches exactly one active asset and nothing contradicts it, the record is attached weakly. A weak link:
+
+- shows the record on the device page
+- lets the source's "disabled" signal and last-seen date be used by alert rules that look at that source
+- does **not** supply field values
+- does **not** count for the device's last-seen date
+- does not take part in the superseded logic
+
+Once the record gains real evidence (for example the push agent reports the Active Directory object GUID of the same computer account), the link becomes strong through the device ID step.
+
+## How often sources are read
+
+Each integration has an interval in minutes (minimum 5, maximum 10'080). The demo setup uses:
+
+| Integration ID | Type | Interval (minutes) |
+| --- | --- | --- |
+| `topdesk` | TOPdesk | 15 |
+| `push-agent` | Push agent | 60 (not used for reading, data arrives by push) |
+| `ad` | Active Directory | 240 |
+| `intune` | Intune | 60 |
+| `crowdstrike` | CrowdStrike | 60 |
+| `splashtop` | Splashtop | 240 |
+| `vcenter-1` | vCenter | 60 |
+
+You can add several integrations of the same type, for example a second vCenter with the ID `vcenter-2`.
+
+## Outage
+
+A pull source counts as **in outage** when it is enabled and its last successful read is older than twice its interval, or when it has never succeeded. During an outage:
+
+- the source's records keep their values and are not treated as stale (see [outage freeze](merging.md#source-outage))
+- nothing is deleted
+- after three failed reads in a row a "Sync failure" alert is raised
+
+The push agent integration is never in outage as a whole. A single silent agent simply ages.
+
+## Push agent
+
+| | |
+| --- | --- |
+| What is read | Hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtual flag, OS family, name, version and build, CPU, RAM, disks, disk encryption, Secure Boot, TPM, network adapters with MAC and IP addresses, last logged-on user, domain, and the installed software. |
+| Record ID | The agent ID, a random UUID created on the device at first run. |
+| Identifiers for matching | Agent ID, serial number, SMBIOS UUID, MAC addresses of physical adapters, hostname, plus the IDs the device knows about itself in other systems: Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID. |
+| Last seen | The collection time of the newest accepted payload. |
+| How often | The agent reports every 4 hours by default. The server processes the queue in every run. |
+| Disabled | There is no disabled state. A revoked or rejected agent can no longer deliver data. |
+| Ownership | Always treated as corporate. |
+
+The cross-system IDs are what makes the push agent valuable for matching: one agent record can tie the Intune, CrowdStrike, Active Directory and Splashtop records of the same machine together without relying on names.
+
+Details: [Push agent](agent.md) and [Enrolment and approval](agent-enrolment.md).
+
+## Active Directory
+
+| | |
+| --- | --- |
+| Connection | LDAPS (port 636 by default) with simple bind. |
+| What is read | Computer accounts below the base DN, in pages of 1'000, with the filter `(objectCategory=computer)` unless you set another one. Attributes: `objectGUID`, `cn`, `dNSHostName`, `operatingSystem`, `operatingSystemVersion`, `lastLogonTimestamp`, `pwdLastSet`, `userAccountControl`, `distinguishedName`, `whenChanged`. |
+| Record ID | `objectGUID` |
+| Identifiers for matching | The object GUID (same ID space as the Entra device ID for hybrid joined devices) and the hostname. No serial, no MAC. |
+| Last seen | The later of `lastLogonTimestamp` and `pwdLastSet`. Both are coarse: Active Directory replicates `lastLogonTimestamp` with a delay of up to about two weeks. This is why the staleness timeout for Active Directory is 45 days. |
+| Disabled | The account is disabled (`userAccountControl` bit `0x2`). |
+| Link | Through the object GUID reported by a push agent or Intune, otherwise by name only. |
+
+Settings: `server`, `port`, `baseDn`, `filter`, `bindDn`, `password`.
+
+## Intune
+
+| | |
+| --- | --- |
+| Connection | Microsoft Graph v1.0 with an app registration (certificate or client secret). |
+| What is read | `deviceManagement/managedDevices` with a fixed list of properties: device name, serial number, manufacturer, model, OS and version, primary user, compliance state, encryption state, ownership, Wi-Fi and Ethernet MAC, Entra device ID, last sync time, IMEI for mobile devices. A few optional properties are requested and dropped if Graph rejects them. |
+| Record ID | The Intune managed device ID. |
+| Identifiers for matching | Intune device ID, Entra device ID, serial number (IMEI as a fallback for mobile devices), hostname. The Wi-Fi MAC is stored but its adapter type is unknown, so it does not seed MAC matching. |
+| Last seen | Last sync time. |
+| Disabled | Management states `retirePending`, `retireIssued`, `wipePending`, `wipeIssued`, `wiped`. |
+| Ownership | `company` or `personal`. Personal devices are out of scope and never linked. |
+| Software | Optional (`includeSoftware`). Read through the Intune reports export `AppInvRawData`, with a timeout of 15 minutes by default. |
+
+Settings: `tenantId`, `clientId`, `certificatePath`, `certificateThumbprint`, `certificatePassword`, `clientSecret`, `includeSoftware`, `softwareReportTimeoutMinutes`.
+
+## CrowdStrike Falcon
+
+| | |
+| --- | --- |
+| Connection | Falcon API with OAuth2 client credentials. Base URL `https://api.crowdstrike.com` unless set otherwise. |
+| What is read | All hosts (scroll query for IDs, then host details): hostname, serial number, manufacturer, model, OS version and build, MAC and IP addresses, last logged-on user, last seen. |
+| Record ID | The Falcon agent ID (AID). |
+| Identifiers for matching | AID, serial number, hostname. |
+| Last seen | The sensor's last-seen time. |
+| Disabled | The host is hidden in Falcon. Hidden hosts are queried separately. If that query fails, the result is marked incomplete, so no record is deleted in that run. |
+| Software | Optional (`includeSoftware`), through Falcon Discover applications, with an optional filter (`softwareFilter`). |
+
+Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFilter`.
+
+## Splashtop
+
+| | |
+| --- | --- |
+| Connection | Either the Splashtop Open API with a token, or a CSV export read from a file path. |
+| What is read | The list of computers with name, Splashtop ID, online state and last-online time. |
+| Record ID | The Splashtop computer ID. |
+| Identifiers for matching | Splashtop ID and hostname. |
+| Last seen | Now if the computer is online, otherwise the last-online time. |
+| Disabled | Not available. |
+| Role | Splashtop supplies no field values and does not count for activity. It is used as evidence that a device is still reachable, mainly for the "retired device still active" alert. |
+
+Settings: `baseUrl` (default `https://webapi.splashtop.com`), `teamId`, `pathTemplate` (default `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}`), `pageSize` (default 100), `apiToken`, `csvPath`.
+
+!!! warning "Unverified field names"
+    The field names in the Splashtop response are assumptions. The adapter accepts several spellings per field. Use "Test connection" and check the first records on the Unknown devices page under "Unlinked records" before you rely on this source.
+
+## vCenter
+
+| | |
+| --- | --- |
+| Connection | vCenter REST API (`/api/vcenter/...`) with user name and password. Certificate validation is on by default. |
+| What is read | Clusters, hosts and virtual machines. For each VM the details and the guest identity (hostname, OS, IP). VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
+| Record ID | VM: the instance UUID. Host: the managed object reference. |
+| Identifiers for matching | VM: instance UUID, BIOS UUID, a serial of the form `VMware-<bytes>` derived from the BIOS UUID, MAC addresses of the virtual adapters, guest hostname. Host: serial number and hostname. |
+| Last seen | VM: now if powered on. Host: now if connected. |
+| Disabled | Not available. |
+| Extra fields | Cluster, hypervisor host and power state. These fields come from vCenter only. They drive the relation between a VM asset and its host or cluster asset. |
+
+If reading a single VM fails, the result is marked incomplete and no record is deleted in that run.
+
+Settings: `baseUrl`, `username`, `password`, `validateCertificate`, `hostHardwareViaSoap`, `excludeVmNameRegex`, `parallelism`. Use an account with a read-only role.
+
+## TOPdesk
+
+TOPdesk is both the starting point and the target, not a source of device facts.
+
+| | |
+| --- | --- |
+| Connection | HTTPS with Basic authentication (operator login and application password). |
+| What is read | All assets of the mapped templates, the template field definitions and, for write-back, the current field values. |
+| What is written | Field updates, new assets (only on request by an admin), software assets and their device lists, asset links between VMs and hosts, incidents. |
+| Throttling | 5 requests per second and 4 parallel requests by default. On HTTP 429 the client waits (at most 60 seconds per wait) and retries up to 5 times. |
+
+Settings: `baseUrl`, `username`, `applicationPassword`, `requestsPerSecond`, `maxConcurrency`, `pageSize`, `assetFields`, `statusFieldId`, `archiveReasonId`.
+
+!!! warning "Unverified"
+    The TOPdesk client contains about a dozen assumptions about the Asset Management API. See [Status and known limitations](status.md#topdesk-api-assumptions).
+
+## Demo data
+
+Every integration has a "Demo data" switch. With it on, the integration does not contact the real system and delivers a generated fleet instead: 120 clients named `nb-1000` and up or `pc-1000` and up, 6 mobile devices, 3 ESXi hosts `esx-01` to `esx-03`, 18 virtual machines and one bare-metal server. The fleet contains deliberate problem cases: an unknown device, a device with a dummy serial number, a retired device that is still active, an asset that exists only in TOPdesk, a device that has been inactive for 95 days, two assets with the same serial number, a personal phone and an unknown VM.
+
+In the Production environment you cannot switch demo data on for an integration. You can only switch it off.

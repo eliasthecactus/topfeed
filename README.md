@@ -1,0 +1,119 @@
+# TopFeed
+
+**One consistent hardware and software inventory in TOPdesk, merged from every system that knows your devices.**
+
+[![Docs](https://github.com/eliasthecactus/topfeed/actions/workflows/docs.yml/badge.svg)](https://eliasthecactus.github.io/topfeed/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
+
+TopFeed is a middleware between your device sources and TOPdesk asset management. It collects inventory from a push agent, Active Directory, Intune, CrowdStrike Falcon, Splashtop and VMware vCenter, works out which records belong to the same device, merges their values field by field, and keeps the TOPdesk assets up to date. Whatever it cannot decide safely, it hands to a human instead of guessing.
+
+![TopFeed dashboard with demo data](docs/assets/dashboard.png)
+
+> [!WARNING]
+> **Not production-proven.** TopFeed has only been run with its built-in demo data so far. No real TOPdesk, Intune, CrowdStrike, Splashtop, vCenter or Active Directory has been connected, and the Windows agent has not run on a real Windows machine. Read [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) before you use it.
+
+## What it does
+
+- **Matches** source records to TOPdesk assets by serial number, hardware identity, MAC address and hostname, in that order of trust. Weak evidence becomes a candidate for review, never a silent link.
+- **Merges** field values with a priority per field, staleness timeouts per source, and protection for values a human changed in TOPdesk.
+- **Tracks software** as one TOPdesk asset per product and version, with the list of devices that have it installed.
+- **Raises alerts** for unknown devices, matching conflicts, inactive and ghost devices, hardware changes, failing integrations and more, by e-mail or as TOPdesk incidents.
+- **Runs dry by default.** In dry run nothing is written and nothing is sent. Every change it would make is recorded so you can review it first.
+- **Explains itself.** For every value and every link you can see which source it came from, when, and why.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        A[Push agent]
+        B[Active Directory]
+        C[Intune]
+        D[CrowdStrike Falcon]
+        E[Splashtop]
+        F[vCenter]
+    end
+    Sources --> M[Match records to devices]
+    M --> G[Merge fields and software]
+    G --> T[(TOPdesk assets)]
+    M --> R[Candidates and unknown devices for review]
+    G --> N[Alerts and notifications]
+    T -. read current state .-> M
+```
+
+One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matches, merges, writes back, updates software and evaluates alerts. It runs every 15 minutes by default.
+
+## The push agent
+
+Two scripts, PowerShell for Windows and bash for Linux and macOS. No API key is needed: a device registers itself with a secret it generates, and an administrator approves it in the admin UI. An optional enrollment key approves devices at once for mass rollout.
+
+```powershell
+# Windows
+irm https://topfeed.example.com/agent/windows | iex
+```
+
+```sh
+# Linux and macOS
+curl -fsSL https://topfeed.example.com/agent/unix | sudo bash -s -- --install
+```
+
+An approval covers one machine. If an approved agent later reports a different serial number or hardware UUID, it goes back to approval.
+
+## Try it locally
+
+You need the .NET 10 SDK and Docker. Everything runs with generated demo devices and in dry run.
+
+```sh
+docker run -d --name topfeed-pg -e POSTGRES_USER=topfeed -e POSTGRES_PASSWORD=topfeed-dev \
+  -e POSTGRES_DB=topfeed -p 5433:5432 postgres:17
+ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 \
+  dotnet run --project src/TopFeed.Host --no-launch-profile
+```
+
+Open <http://localhost:5080>. In Development the host applies the database migrations, creates one demo integration per source and signs you in as a local administrator. The first sync starts after 10 seconds.
+
+## Documentation
+
+The full reference is at **<https://eliasthecactus.github.io/topfeed/>**:
+
+| Topic | Page |
+|---|---|
+| The sync cycle, step by step | [Concepts](https://eliasthecactus.github.io/topfeed/concepts/) |
+| How records are matched to devices | [Matching](https://eliasthecactus.github.io/topfeed/matching/) |
+| Which source wins for which field | [Merging](https://eliasthecactus.github.io/topfeed/merging/) |
+| Agent install, registration and approval | [Push agent](https://eliasthecactus.github.io/topfeed/agent/), [Enrolment](https://eliasthecactus.github.io/topfeed/agent-enrolment/) |
+| Docker Compose, reverse proxy, sign-in, backups | [Deployment](https://eliasthecactus.github.io/topfeed/deployment/) |
+| Endpoints | [API reference](https://eliasthecactus.github.io/topfeed/api/) |
+| Worked scenarios, for example a wiped device | [FAQ](https://eliasthecactus.github.io/topfeed/faq/) |
+
+The design documents are in the repository: [spec.md](spec.md) and [plan.md](plan.md).
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `src/TopFeed.Core` | Pure domain logic: normalisation, matching, field merging, classification, software, alert rules |
+| `src/TopFeed.Infrastructure` | EF Core and PostgreSQL, source adapters, TOPdesk client, notifications, the sync pipeline |
+| `src/TopFeed.Host` | ASP.NET Core host: admin UI (Blazor Server with Fluent UI), ingest API, health, scheduler |
+| `agent/` | The push agent scripts |
+| `deploy/` | Docker Compose stack with PostgreSQL, backups and an optional Caddy proxy |
+| `docs/` | Source of the documentation site |
+| `tests/` | xUnit tests for the domain logic, the adapters, the TOPdesk client and the whole pipeline |
+
+## Development
+
+```sh
+dotnet test TopFeed.slnx
+```
+
+The integration tests need the PostgreSQL container from above. To add a database migration:
+
+```sh
+dotnet tool restore
+DOTNET_ROLL_FORWARD=Major dotnet ef migrations add <Name> -p src/TopFeed.Infrastructure -s src/TopFeed.Host -o Persistence/Migrations
+```
+
+## License
+
+[MIT](LICENSE)

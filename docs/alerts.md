@@ -1,0 +1,141 @@
+# Alerts and notifications
+
+An **alert** is a finding that a person should look at. A **notification** is the message that tells someone about it. Alerts are evaluated at the end of every run. Notifications follow right after.
+
+## Alert types
+
+| Alert (name in the UI) | Raised when | On by default | Recipient group | Delivery |
+| --- | --- | --- | --- | --- |
+| **Unknown device** | A group of records with hardware identifiers has no TOPdesk asset, has existed longer than the grace period (3 days) and was active within the last 7 days. | Yes | Support | Digest |
+| **Matching conflict** | An open conflict exists on the Candidates and conflicts page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
+| **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. | Yes | Support | Digest |
+| **Hostname match without evidence** | A "possible match" by hostname is open and the record was active within the last 14 days. | Yes | Asset managers | Digest |
+| **Inactive device** | An asset in an in-use status has not been seen for longer than its threshold, or a source reports it as disabled. | Yes | Asset managers | Digest |
+| **Only in TOPdesk** | An asset in an in-use status has no source record with a last-seen date at all. | Yes | Asset managers | Digest |
+| **Retired device still active** | The asset is archived or inactive in TOPdesk, or a source has reported it as disabled for at least 14 days, and Splashtop or CrowdStrike has still seen the device within the last 7 days (for the disabled case: at least 7 days after it was disabled). One alert per tool. | Yes | Security | Digest |
+| **Missing security agent** | A Windows device was seen by Intune or Active Directory within the last 7 days, but neither CrowdStrike nor the push agent has seen it for more than 7 days. Mobile devices are excluded. | **No** | Security | Digest |
+| **Security settings differ** | The push agent and Intune disagree about disk encryption: the agent reports the OS volume as protected or not, and Intune's "is encrypted" says the opposite. | Yes | Security | Digest |
+| **Sync failure** | An integration failed three times in a row. | Yes | Administrators | Immediate |
+| **Too many alerts at once** | The circuit breaker held back a flood of new alerts of one type. | Yes | Administrators | Immediate |
+| **Manual edit in TOPdesk** | Someone changed a field in TOPdesk that TopFeed maintains, and the field is set to "Respect manual edits". | **No** | Asset managers | Digest |
+| **Push agent waiting for approval** | One or more push agents registered without an enrollment key and wait for an admin. One alert per batch. | Yes | Administrators | Immediate |
+
+!!! note "Details on three newer types"
+    - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared.
+    - **Missing security agent** uses fixed windows of 7 days. They cannot be changed in the UI yet.
+    - **Only in TOPdesk** does not use the "TOPdesk only days" setting shown under Rules. See [Status and known limitations](status.md#behaviour-you-might-not-expect).
+
+### Inactivity thresholds
+
+| Device kind | Days without contact (default) |
+| --- | --- |
+| Computer | 60 |
+| Mobile device | 45 |
+| Bare-metal server | 7 |
+| Virtual server | 30 |
+
+A disable signal from a source (disabled in Active Directory, retired or wiped in Intune, hidden in Falcon) raises the alert without waiting for the threshold. A disabled Active Directory account only counts for devices that are expected to be domain joined.
+
+### Which TOPdesk statuses count
+
+| Meaning | Statuses (default, case-insensitive) |
+| --- | --- |
+| In use | `in use`, `in gebrauch`, `active`, `aktiv`, and assets without a status |
+| Inactive | `archived`, `inactive`, `inaktiv`, `disposed`, `ausgemustert` |
+
+### Devices without alerts
+
+No device alert is raised for an asset when
+
+- the "exclude from sync" field is set
+- the device is a non-persistent VDI machine
+- the "mute alerts until" date in TOPdesk has not passed yet
+
+## Life cycle of an alert
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: condition detected
+    Open --> Acknowledged: admin acknowledges
+    Open --> Muted: admin mutes for N days
+    Open --> Resolved: condition gone, or admin resolves
+    Acknowledged --> Resolved: condition gone, or admin resolves
+    Muted --> Open: mute period over, condition still there
+    Resolved --> Open: condition returns
+    Resolved --> [*]
+```
+
+- Alerts **resolve by themselves** when their condition is gone, for example when the unknown device gets an asset.
+- If the condition comes back, the same alert is reopened and its occurrence counter goes up.
+- **Mute** hides an alert for 1 to 3'650 days (30 by default).
+- For a whole asset, set the "mute alerts until" date field in TOPdesk.
+
+## Baseline
+
+When you switch TopFeed on for an existing fleet, the first evaluation finds everything that has been wrong for years. Sending one notification per finding would be useless.
+
+The first time an alert type is evaluated, all its findings are flagged as **baseline**. Baseline alerts:
+
+- are shown on the Alerts page like any other alert
+- are **not** sent as immediate notifications and are not part of the daily digest
+- are sent once as a **baseline report** per recipient group (e-mail only, subject "Baseline report (one-time cleanup list)")
+
+Everything found later is a normal alert. "Push agent waiting for approval" is never baseline.
+
+## Circuit breaker
+
+A broken source or a wrong setting can produce hundreds of alerts in one run. If one run creates more new alerts of one type than the limit, those alerts are held back for one day and a single "Too many alerts at once" alert is raised.
+
+The limit is **25 or 1 % of the fleet, whichever is larger**. For 5'000 devices the limit is 50.
+
+## Notifications
+
+Configured on the **Notifications** page.
+
+### Channels
+
+Per alert type you choose:
+
+| Channel | Effect |
+| --- | --- |
+| E-mail | Message to the recipient group. This is the default for all types. |
+| TOPdesk incident | An incident is created with the configured category and operator group. |
+| Both | E-mail and incident. |
+| Off | The alert is shown in the UI only. |
+
+### Recipient groups
+
+A recipient group is a named list of e-mail addresses. Four groups exist by default and are empty until you fill them:
+
+| Group | Default alert types |
+| --- | --- |
+| Support | Unknown device, Matching conflict, Hardware changed |
+| Asset managers | Hostname match without evidence, Inactive device, Only in TOPdesk, Manual edit in TOPdesk |
+| Security | Retired device still active, Missing security agent, Security settings differ |
+| Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval |
+
+You can add groups and move alert types between them. An e-mail to an empty group is recorded as a failed action with the reason "recipient group is empty".
+
+### Immediate or digest
+
+| Mode | Behaviour |
+| --- | --- |
+| **Immediate** | One message per alert, in the run that created it. If the alert stays open, a reminder follows: Matching conflict after 7 days, Retired device still active after 30 days, Sync failure after 24 hours. |
+| **Daily digest** | One message per recipient group per day, sent in the first run after the digest hour (hour 7, that is 07:00 local time in the time zone Europe/Zurich, configurable from 0 to 23). It lists the new alerts per type (at most 25 per type) and the number of open alerts by age: under 7 days, 7 to 30 days, 30 days and more. |
+
+There is a daily digest only. A weekly digest is planned.
+
+### E-mail
+
+E-mail goes through your SMTP server. Settings: server, port (587 by default), sender address, STARTTLS (on by default), optional user name and password. The password is stored encrypted and never shown again. "Send test e-mail" sends a message at once, even while dry run is on.
+
+### TOPdesk incident
+
+An incident is created through the TOPdesk incident API with a short description of at most 80 characters, the alert text as the request, and the category and operator group from the settings.
+
+!!! warning "Unverified"
+    How TOPdesk resolves the category and operator group by name, and the maximum request length, are unverified assumptions. See [Status and known limitations](status.md#topdesk-api-assumptions).
+
+### Notifications and dry run
+
+"Send e-mails" and "Create TOPdesk incidents" are two of the write kinds controlled by [dry run](dry-run.md). While dry run is on, notifications are listed as planned changes and not sent.

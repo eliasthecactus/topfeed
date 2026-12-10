@@ -1,0 +1,14 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+appsettings.*.local.json
+
+# Data Protection keys and macOS metadata (never commit)
+.keys/
+.DS_Store
+
+# Documentation build output
+site/
+.venv/

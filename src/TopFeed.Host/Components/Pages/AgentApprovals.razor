@@ -1,0 +1,287 @@
+@page "/agent-approvals"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject AgentEnrollmentService Enrollments
+<PageTitle>Agent approvals · TopFeed</PageTitle>
+
+<PageHeader Title="Agent approvals" Description="Devices whose agent registered without an enrollment key wait here. Approve a device to accept its inventory; it then writes to the TOPdesk asset shown. Approved agents authenticate with their own secret, which you can revoke at any time.">
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+    </Actions>
+</PageHeader>
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<FluentTabs Class="tf-tabs" @bind-ActiveTabId="_tab">
+    @foreach (var (status, label) in _tabs)
+    {
+        var count = _rows.Count(r => r.Status == status);
+        <FluentTab Id="@status" Header="@(status == "pending" ? $"{label} ({count})" : label)">
+            <CommandBar>
+                <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number or address">
+                    <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+                </FluentTextInput>
+            </CommandBar>
+            @if (_tab == status)
+            {
+            <div class="tf-grid-card">
+                @if (!Loaded)
+                {
+                    <LoadingSkeleton Rows="6" />
+                }
+                else
+                {
+                    <div class="tf-grid-scroll">
+                        <FluentDataGrid TGridItem="Row" Items="Filtered(status)" Pagination="_page" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                                        OnRowClick="r => { if (r.Item is { } x) Select(x); }" RowClass="@(_ => "tf-row-link")">
+                            <ChildContent>
+                                <TemplateColumn Title="Device" SortBy="_sDevice">
+                                    <strong>@(context.Hostname ?? "No hostname")</strong>
+                                    @if (context.Warning is not null) { <FluentIcon Value="@(new Icons.Filled.Size16.Warning())" Color="Color.Warning" Title="@context.Warning" Style="margin-left:4px;vertical-align:middle" /> }
+                                    <div class="tf-muted tf-small">@Model(context)</div>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Serial number" SortBy="_sSerial">@(context.Serial ?? "-")</TemplateColumn>
+                                <TemplateColumn Title="Operating system" SortBy="_sOs">@(context.OsName ?? "-")</TemplateColumn>
+                                @if (status == "pending")
+                                {
+                                    <TemplateColumn Title="Would write to" Width="34%"><StatusBadge Status="@context.Preview?.Kind" Text="@KindText(context.Preview?.Kind)" Color="@KindColor(context.Preview?.Kind)" /><div class="tf-muted tf-small tf-wrap" style="white-space:normal">@(context.Preview?.Text ?? "No inventory received yet")</div></TemplateColumn>
+                                    <TemplateColumn Title="Requested" SortBy="_sRequested">@Fmt.Ago(context.RequestedAt)</TemplateColumn>
+                                }
+                                else
+                                {
+                                    <TemplateColumn Title="Decided" SortBy="_sDecided">@Fmt.Date(context.DecidedAt)<div class="tf-muted tf-small">@Via(context)</div></TemplateColumn>
+                                    <TemplateColumn Title="Last contact" SortBy="_sContact">@Fmt.Ago(context.LastContactAt)</TemplateColumn>
+                                }
+                                <TemplateColumn Title="Address" SortBy="_sAddress"><span class="tf-mono tf-small">@(context.RemoteIp ?? "-")</span></TemplateColumn>
+                            </ChildContent>
+                            <EmptyContent>
+                                <EmptyState Title="@EmptyTitle(status)" Text="@EmptyText(status)" Icon="@(new Icons.Regular.Size32.ShieldCheckmark())" />
+                            </EmptyContent>
+                        </FluentDataGrid>
+                    </div>
+                    <div class="tf-grid-footer"><span>@Footer(status)</span><FluentPaginator State="_page" /></div>
+                }
+            </div>
+            }
+        </FluentTab>
+    }
+</FluentTabs>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_selected?.Hostname ?? "Agent")" Subtitle="@(_selected is null ? null : $"{StatusText(_selected.Status)} · registered {Fmt.Ago(_selected.RequestedAt)}")" Width="640px">
+    <ChildContent>
+        @if (_selected is { } s)
+        {
+            @if (s.Warning is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning">@s.Warning</FluentMessageBar>
+            }
+            @if (s.Status == "pending")
+            {
+                <h3>Where the inventory goes</h3>
+                @if (s.Preview is { } p)
+                {
+                    <FluentMessageBar Intent="@(p.Kind == "existing" ? MessageBarIntent.Success : p.Kind == "review" ? MessageBarIntent.Warning : MessageBarIntent.Info)">@p.Text</FluentMessageBar>
+                    @if (p.Kind == "existing" && p.DeviceId is { } d)
+                    {
+                        <p class="tf-help"><a href="@($"inventory/{d}")">Open @p.DeviceName</a></p>
+                    }
+                }
+                else
+                {
+                    <p class="tf-help">The agent has not sent an inventory yet. It will appear after the next agent run.</p>
+                }
+            }
+            <dl class="tf-props">
+                <div><dt>Hostname</dt><dd>@(s.Hostname ?? "-")</dd></div>
+                <div><dt>Serial number</dt><dd>@(s.Serial ?? "-")</dd></div>
+                <div><dt>SMBIOS UUID</dt><dd class="tf-mono">@(s.SmbiosUuid ?? "-")</dd></div>
+                <div><dt>Manufacturer and model</dt><dd>@Model(s)</dd></div>
+                <div><dt>Operating system</dt><dd>@(s.OsName ?? "-")</dd></div>
+                <div><dt>Agent</dt><dd><span class="tf-mono tf-small">@s.AgentId</span><div class="tf-muted tf-small">Version @(s.AgentVersion ?? "-")</div></dd></div>
+                <div><dt>Address</dt><dd class="tf-mono">@(s.RemoteIp ?? "-")</dd></div>
+                <div><dt>Last contact</dt><dd>@Fmt.Ago(s.LastContactAt)</dd></div>
+                @if (s.DecidedAt is not null)
+                {
+                    <div><dt>Decision</dt><dd>@StatusText(s.Status) on @Fmt.Date(s.DecidedAt) · @Via(s)@(s.DecisionNote is null ? "" : $" · {s.DecisionNote}")</dd></div>
+                }
+            </dl>
+
+            @if (IsAdmin && s.Status == "pending")
+            {
+                <h3>Decision</h3>
+                @if (s.Preview?.Kind != "existing")
+                {
+                    <FluentCheckbox @bind-Value="_createAsset" Label="Create the TOPdesk asset in the next sync run" />
+                    <p class="tf-help">Otherwise the device appears under Unknown devices, where support can link or create it. While dry run is on, creating is only recorded as a planned change.</p>
+                }
+                <FluentTextInput Label="Note (optional)" @bind-Value="_note" Width="100%" Placeholder="e.g. new notebook for J. Muster" />
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && _selected is { Status: "pending" })
+        {
+            <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="Reject">Reject</FluentButton>
+            <FluentSpacer />
+            <FluentButton OnClick="() => _panelOpen = false">Close</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Checkmark())" Disabled="Busy" Loading="Busy" OnClick="Approve">Approve</FluentButton>
+        }
+        else if (IsAdmin && _selected is { Status: "approved" })
+        {
+            <FluentButton IconStart="@(new Icons.Regular.Size20.KeyReset())" Disabled="Busy" OnClick="Revoke">Revoke access</FluentButton>
+            <FluentSpacer />
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
+        }
+        else
+        {
+            <FluentSpacer />
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    private readonly GridSort<Row> _sDevice = GridSort<Row>.ByAscending(r => r.Hostname);
+    private readonly GridSort<Row> _sSerial = GridSort<Row>.ByAscending(r => r.Serial);
+    private readonly GridSort<Row> _sOs = GridSort<Row>.ByAscending(r => r.OsName);
+    private readonly GridSort<Row> _sRequested = GridSort<Row>.ByDescending(r => r.RequestedAt);
+    private readonly GridSort<Row> _sDecided = GridSort<Row>.ByDescending(r => r.DecidedAt);
+    private readonly GridSort<Row> _sContact = GridSort<Row>.ByDescending(r => r.LastContactAt);
+    private readonly GridSort<Row> _sAddress = GridSort<Row>.ByAscending(r => r.RemoteIp);
+    private sealed record Row(Guid Id, string AgentId, string Status, string? Hostname, string? Serial, string? SmbiosUuid, string? Manufacturer, string? Model,
+        string? OsName, string? AgentVersion, string? RemoteIp, DateTimeOffset RequestedAt, DateTimeOffset? LastContactAt, DateTimeOffset? DecidedAt,
+        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview);
+
+    private static readonly (string Status, string Label)[] _tabs = [("pending", "Waiting"), ("approved", "Approved"), ("rejected", "Rejected"), ("revoked", "Revoked")];
+
+    private List<Row> _rows = [];
+    private string _tab = "pending";
+    private string? _filter;
+    private readonly PaginationState _page = new() { ItemsPerPage = 25 };
+    private Row? _selected;
+    private bool _panelOpen;
+    private bool _createAsset;
+    private string? _note;
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var list = await db.AgentEnrollments.AsNoTracking().OrderByDescending(e => e.RequestedAt).Take(5000).ToListAsync();
+        _rows = list.Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
+            e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
+            Json.TryRead<AgentPreview>(e.PreviewJson))).ToList();
+        if (_selected is not null) _selected = _rows.FirstOrDefault(r => r.Id == _selected.Id);
+    }
+
+    private IQueryable<Row> Filtered(string status) => _rows.Where(r => r.Status == status && (string.IsNullOrWhiteSpace(_filter)
+        || (r.Hostname?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (r.Serial?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (r.RemoteIp?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false))).AsQueryable();
+
+    private async Task Refresh()
+    {
+        await LoadAsync();
+        await ToastInfo("List updated.");
+    }
+
+    private void Select(Row r)
+    {
+        _selected = r;
+        _createAsset = false;
+        _note = null;
+        _panelOpen = true;
+    }
+
+    private async Task Approve()
+    {
+        if (_selected is not { } s) return;
+        await AdminAsync(async () =>
+        {
+            var r = await Enrollments.ApproveAsync(s.Id, UserName, _createAsset && s.Preview?.Kind != "existing", Note());
+            await Report(r.Ok, r.Message);
+            if (r.Ok) _panelOpen = false;
+            await LoadAsync();
+        });
+    }
+
+    private async Task Reject()
+    {
+        if (_selected is not { } s) return;
+        if (!await ConfirmAsync("Reject device", $"Reject {s.Hostname ?? "this device"}? Its agent can no longer send an inventory until it is reinstalled.", "Reject", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            var r = await Enrollments.RejectAsync(s.Id, UserName, Note());
+            await Report(r.Ok, r.Message);
+            if (r.Ok) _panelOpen = false;
+            await LoadAsync();
+        });
+    }
+
+    private async Task Revoke()
+    {
+        if (_selected is not { } s) return;
+        if (!await ConfirmAsync("Revoke access", $"Revoke the credential of {s.Hostname ?? "this device"}? Its agent registers again on its next run and has to be approved again.", "Revoke", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            var r = await Enrollments.RevokeAsync(s.Id, UserName);
+            await Report(r.Ok, r.Message);
+            if (r.Ok) _panelOpen = false;
+            await LoadAsync();
+        });
+    }
+
+    private string? Note() => string.IsNullOrWhiteSpace(_note) ? null : _note.Trim();
+
+    private static string Model(Row r) => string.Join(" ", new[] { r.Manufacturer, r.Model }.Where(x => !string.IsNullOrWhiteSpace(x))) is { Length: > 0 } m ? m : "-";
+
+    private static string Via(Row r) => r.ApprovedVia switch
+    {
+        null or "manual" => r.DecidedBy ?? "-",
+        var v => v.StartsWith("enrollment key", StringComparison.Ordinal) ? v : $"enrollment key {v}",
+    };
+
+    private static string KindText(string? kind) => kind switch
+    {
+        "existing" => "Existing asset",
+        "new" => "Not in TOPdesk",
+        "review" => "Needs review",
+        _ => "No inventory yet",
+    };
+
+    private static BadgeColor KindColor(string? kind) => kind switch
+    {
+        "existing" => BadgeColor.Success,
+        "review" => BadgeColor.Warning,
+        "new" => BadgeColor.Informative,
+        _ => BadgeColor.Subtle,
+    };
+
+    private static string StatusText(string status) => status switch
+    {
+        "pending" => "Waiting for approval",
+        "approved" => "Approved",
+        "rejected" => "Rejected",
+        _ => "Revoked",
+    };
+
+    private static string EmptyTitle(string status) => status switch
+    {
+        "pending" => "No devices waiting",
+        "approved" => "No approved agents",
+        "rejected" => "No rejected devices",
+        _ => "No revoked credentials",
+    };
+
+    private static string EmptyText(string status) => status switch
+    {
+        "pending" => "Agents that register without an enrollment key appear here. Administrators are notified by e-mail.",
+        "approved" => "Agents appear here after approval or after registering with an enrollment key.",
+        _ => "",
+    };
+
+    private static string Footer(string status) => status switch
+    {
+        "pending" => "Requests without contact for 30 days are removed.",
+        "approved" => "Revoke a credential when a device is lost or retired.",
+        _ => "",
+    };
+}

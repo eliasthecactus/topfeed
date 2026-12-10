@@ -1,0 +1,253 @@
+using TopFeed.Core.Classification;
+using TopFeed.Core.Model;
+using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Persistence;
+using TopFeed.Infrastructure.Topdesk;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace TopFeed.Infrastructure.Sync;
+
+public sealed record RunResult(Guid RunId, string Status, bool DryRun, string Summary);
+
+/// <summary>
+/// One full cycle: TOPdesk read → pull sources → push queue → matching → merge and write-back → software → alerts → notifications.
+/// Only one cycle runs at a time: a semaphore within the process and a PostgreSQL advisory lock across processes.
+/// </summary>
+public sealed class SyncOrchestrator(
+    IDbContextFactory<TopFeedDbContext> dbFactory,
+    IntegrationStore integrations,
+    SettingsStore settings,
+    ISourceAdapterFactory adapters,
+    ITopdeskClientFactory topdeskFactory,
+    INotificationDispatcher notifier,
+    MatchResolutionService resolution,
+    AgentEnrollmentService enrollments,
+    ILogger<SyncOrchestrator> log)
+{
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+    public const string RemergeStateKey = "daily_remerge_state";
+    private sealed record RemergeState(DateTimeOffset? LastRemerge);
+
+    public bool IsRunning => Gate.CurrentCount == 0;
+
+    private const long SyncLockKey = 0x54_4F_50_46_45_45_44; // "TOPFEED"
+
+    private static async Task<bool> AdvisoryLockAsync(NpgsqlConnection conn, string sql, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("k", SyncLockKey);
+        return (bool)(await cmd.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <param name="onlyIntegrationId">Pull only this source (other sources are not fetched, everything else runs).</param>
+    public async Task<RunResult> RunAsync(string trigger, string? onlyIntegrationId = null, CancellationToken ct = default)
+    {
+        if (!await Gate.WaitAsync(0, ct)) return new RunResult(Guid.Empty, "skipped", true, "another run is in progress");
+        try
+        {
+            // Across processes (a second instance by mistake, scheduled and manual runs alike): a PostgreSQL advisory
+            // lock held on its own connection for the duration of the run and released right after it.
+            string cs;
+            await using (var db = await dbFactory.CreateDbContextAsync(ct)) cs = db.Database.GetConnectionString()!;
+            await using var lockConn = new NpgsqlConnection(cs);
+            await lockConn.OpenAsync(ct);
+            if (!await AdvisoryLockAsync(lockConn, "select pg_try_advisory_lock(@k)", ct))
+                return new RunResult(Guid.Empty, "skipped", true, "another TopFeed instance is running a sync");
+            try { return await RunInternalAsync(trigger, onlyIntegrationId, ct); }
+            finally
+            {
+                try { await AdvisoryLockAsync(lockConn, "select pg_advisory_unlock(@k)", CancellationToken.None); }
+                catch (Exception ex) { log.LogWarning(ex, "Releasing the sync lock failed; it is released when the connection closes"); }
+            }
+        }
+        finally { Gate.Release(); }
+    }
+
+    private async Task<RunResult> RunInternalAsync(string trigger, string? onlyIntegrationId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var dryCfg = await settings.DryRunAsync(ct);
+        var rules = await settings.RulesAsync(ct);
+        var mapping = await settings.MappingAsync(ct);
+        var notifications = await settings.NotificationsAsync(ct);
+        var configs = await integrations.GetConfigsAsync(ct);
+        var dry = dryCfg.ToSettings(configs.Where(c => c.DryRun).Select(c => c.Id));
+        var matchSettings = rules.ToMatchSettings();
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = trigger, IntegrationId = onlyIntegrationId, StartedAt = now, DryRun = dry.Global };
+        db.SyncRuns.Add(run);
+        await db.SaveChangesAsync(ct);
+        var actions = new ActionDispatcher(db, dry, run.Id);
+        var summary = new List<string>();
+
+        try
+        {
+            var topdeskCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.Topdesk && c.Enabled)
+                             ?? throw new InvalidOperationException("No enabled TOPdesk integration configured.");
+            var topdesk = topdeskFactory.Create(topdeskCfg);
+
+            // 1. TOPdesk read
+            var (tdStats, templateIds) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct);
+            await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
+            summary.Add($"TOPdesk: {tdStats.Assets} assets ({tdStats.New} new, {tdStats.Changed} changed)");
+
+            // 2. Pull sources. Scheduled runs only pull integrations whose interval has elapsed (1 min tolerance);
+            // manual runs pull everything (or only the requested integration).
+            var lastRuns = await db.Integrations.AsNoTracking().ToDictionaryAsync(i => i.Id, i => i.LastRunAt, ct);
+            bool Due(IntegrationConfig c) => trigger != "scheduled" || onlyIntegrationId is not null
+                || lastRuns.GetValueOrDefault(c.Id) is not { } last || now - last >= TimeSpan.FromMinutes(Math.Max(1, c.IntervalMinutes - 1));
+            foreach (var cfg in configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent or IntegrationType.Smtp)))
+            {
+                if (onlyIntegrationId is not null && cfg.Id != onlyIntegrationId) continue;
+                if (!Due(cfg)) continue;
+                try
+                {
+                    var result = await adapters.Get(cfg).FetchAsync(cfg, ct);
+                    var stats = await RecordStore.UpsertAsync(db, cfg.Id, result.Records, isFullSnapshot: true, result.IsComplete, matchSettings, now, ct);
+                    await MarkIntegrationAsync(db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, now, ct);
+                    run.RecordsReturned += stats.Returned;
+                    run.RecordsChanged += stats.New + stats.Changed;
+                    run.RecordsMissing += stats.Missing;
+                    summary.Add($"{cfg.Name}: {stats.Returned} records ({stats.New} new, {stats.Changed} changed, {stats.Deleted} deleted" +
+                                (stats.DeletionGuardTriggered ? ", deletion guard active" : "") + ")");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.LogWarning(ex, "Integration {Integration} failed", cfg.Name);
+                    await MarkIntegrationAsync(db, cfg.Id, ex.Message, null, now, ct);
+                    summary.Add($"{cfg.Name}: FAILED ({ex.Message})");
+                }
+            }
+
+            // 2b. Push agent queue
+            var pushCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.PushAgent && c.Enabled);
+            if (pushCfg is not null)
+            {
+                var pushed = await PushIngest.ProcessQueueAsync(db, matchSettings, now, ct);
+                if (pushCfg.UseFake)
+                {
+                    var fake = await adapters.Get(pushCfg).FetchAsync(pushCfg, ct);
+                    await RecordStore.UpsertAsync(db, PushIngest.IntegrationId, fake.Records, isFullSnapshot: false, isComplete: true, matchSettings, now, ct);
+                    pushed += fake.Records.Count;
+                }
+                await MarkIntegrationAsync(db, pushCfg.Id, null, pushed, now, ct);
+                summary.Add($"Push agents: {pushed} payloads");
+            }
+
+            // 3. Matching
+            var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var m = await new MatchingService(matchSettings, inUse, mapping).RunAsync(db, now, ct);
+            summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
+
+            // 3b. Agents approved with "create the TOPdesk asset": create it once the device is an unknown device.
+            var created = await CreateAssetsForApprovedAgentsAsync(db, now, ct);
+            if (created > 0) summary.Add($"Agent approvals: {created} TOPdesk asset(s) created or planned");
+            var expired = await enrollments.ExpireAsync(TimeSpan.FromDays(30), ct);
+            if (expired > 0) summary.Add($"Agent approvals: {expired} request(s) older than 30 days removed");
+
+            // 4. Merge + write-back. Once a day every device is re-merged (staleness depends on time).
+            // The last re-merge is kept in its own setting: checking for earlier "ok" runs never fires with a 15-minute schedule.
+            var remergeState = await db.Settings.FirstOrDefaultAsync(s => s.Key == RemergeStateKey, ct);
+            var lastRemerge = Json.TryRead<RemergeState>(remergeState?.ValueJson)?.LastRemerge;
+            if (lastRemerge is null || now - lastRemerge.Value >= TimeSpan.FromDays(1))
+            {
+                var marked = await DeviceDirty.MarkAsync(db, db.Devices, _ => true, "daily re-merge", ct);
+                if (remergeState is null) db.Settings.Add(remergeState = new SettingEntity { Key = RemergeStateKey });
+                remergeState.ValueJson = Json.Write(new RemergeState(now));
+                remergeState.UpdatedAt = now;
+                await db.SaveChangesAsync(ct);
+                summary.Add($"Daily re-merge: {marked} device(s) marked");
+            }
+            var outage = configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.Smtp))
+                .Where(c => IsInOutage(db, c, now)).Select(c => c.SourceKind).ToHashSet();
+            var ctx = new ProcessContext(topdesk, actions, mapping, rules, outage, configs.ToDictionary(c => c.Id, c => c.DryRun), now);
+            var processed = await new DeviceProcessor().ProcessDirtyAsync(db, ctx, ct);
+            summary.Add($"Devices merged: {processed}");
+
+            // 5. Software
+            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, templateIds, now, ct);
+            summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
+
+            // 6. Alerts + notifications
+            var alerts = await AlertService.EvaluateAsync(db, rules, notifications, now, ct);
+            summary.Add($"Alerts: {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved" +
+                        (alerts.SuppressedByCircuitBreaker.Count > 0 ? $", circuit breaker: {string.Join(",", alerts.SuppressedByCircuitBreaker)}" : ""));
+            var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
+            summary.Add($"Notifications: {sent}");
+
+            summary.Add($"Actions: {actions.Executed} executed, {actions.Planned} planned (dry run), {actions.Failed} failed");
+            run.Status = actions.Failed > 0 ? "partial" : "ok";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogError(ex, "Sync run failed");
+            run.Status = "failed";
+            run.Error = ex.Message;
+        }
+        run.FinishedAt = DateTimeOffset.UtcNow;
+        run.Summary = string.Join("\n", summary);
+        await db.SaveChangesAsync(CancellationToken.None);
+        return new RunResult(run.Id, run.Status, dry.Global, run.Summary);
+    }
+
+    private static bool IsInOutage(TopFeedDbContext db, IntegrationConfig c, DateTimeOffset now)
+    {
+        var e = db.Integrations.Local.FirstOrDefault(i => i.Id == c.Id) ?? db.Integrations.AsNoTracking().FirstOrDefault(i => i.Id == c.Id);
+        if (e?.LastSuccessAt is null) return c.Type != IntegrationType.PushAgent;
+        if (c.Type == IntegrationType.PushAgent) return false; // push agents report individually
+        return now - e.LastSuccessAt.Value > TimeSpan.FromMinutes(c.IntervalMinutes * 2);
+    }
+
+    private async Task<int> CreateAssetsForApprovedAgentsAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
+    {
+        var todo = await db.AgentEnrollments
+            .Where(e => e.Status == "approved" && e.CreateAssetOnApproval && !e.AssetCreated && (e.AssetPlannedAt == null || e.AssetPlannedAt < now.AddDays(-1)))
+            .ToListAsync(ct);
+        var count = 0;
+        foreach (var e in todo)
+        {
+            var rec = await db.SourceRecords.AsNoTracking()
+                .FirstOrDefaultAsync(r => r.IntegrationId == PushIngest.IntegrationId && r.RecordId == e.AgentId && !r.IsDeleted, ct);
+            if (rec is null) continue;                                   // inventory not processed yet
+            if (rec.DeviceId is not null) { e.AssetCreated = true; continue; } // matched an existing asset after all
+            if (rec.ClusterId is not { } clusterId) continue;
+            try
+            {
+                var (name, template, fields) = await resolution.ProposeAssetAsync(clusterId, ct);
+                var r = await resolution.CreateAssetForClusterAsync(clusterId, template, name, fields, $"agent approval by {e.DecidedBy}", ct);
+                if (!r.Ok) { log.LogWarning("Creating the TOPdesk asset for agent {Agent} failed: {Message}", e.AgentId, r.Message); continue; }
+                if (r.Message.StartsWith("Dry run", StringComparison.Ordinal)) e.AssetPlannedAt = now; else e.AssetCreated = true;
+                count++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Creating the TOPdesk asset for agent {Agent} failed", e.AgentId);
+            }
+        }
+        await db.SaveChangesAsync(ct);
+        return count;
+    }
+
+    private static async Task MarkIntegrationAsync(TopFeedDbContext db, string id, string? error, int? count, DateTimeOffset now, CancellationToken ct)
+    {
+        var e = await db.Integrations.FirstOrDefaultAsync(i => i.Id == id, ct);
+        if (e is null) return;
+        e.LastRunAt = now;
+        if (error is null)
+        {
+            e.LastSuccessAt = now;
+            e.LastError = null;
+            e.ConsecutiveFailures = 0;
+        }
+        else
+        {
+            e.LastError = error.Length > 1000 ? error[..1000] : error;
+            e.ConsecutiveFailures++;
+        }
+        if (count is not null) e.LastRecordCount = count;
+        await db.SaveChangesAsync(ct);
+    }
+}

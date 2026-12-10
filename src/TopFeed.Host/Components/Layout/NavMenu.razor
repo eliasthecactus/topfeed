@@ -1,0 +1,27 @@
+<FluentNav Width="100%" Density="NavDensity.Small" Class="tf-nav">
+    <FluentNavSectionHeader Title="Overview" />
+    <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Board())" IconActive="@(new Icons.Filled.Size20.Board())">Dashboard</FluentNavItem>
+
+    <FluentNavSectionHeader Title="Inventory" />
+    <FluentNavItem Href="inventory" IconRest="@(new Icons.Regular.Size20.LaptopPerson())" IconActive="@(new Icons.Filled.Size20.LaptopPerson())">Devices</FluentNavItem>
+    <FluentNavItem Href="unknown-devices" IconRest="@(new Icons.Regular.Size20.QuestionCircle())" IconActive="@(new Icons.Filled.Size20.QuestionCircle())">Unknown devices</FluentNavItem>
+
+    <FluentNavSectionHeader Title="Matching" />
+    <FluentNavItem Href="mappings" IconRest="@(new Icons.Regular.Size20.LinkMultiple())" IconActive="@(new Icons.Filled.Size20.LinkMultiple())">Candidates &amp; conflicts</FluentNavItem>
+    <FluentNavItem Href="software" IconRest="@(new Icons.Regular.Size20.AppsList())" IconActive="@(new Icons.Filled.Size20.AppsList())">Software catalog</FluentNavItem>
+
+    <FluentNavSectionHeader Title="Operations" />
+    <FluentNavItem Href="agent-approvals" IconRest="@(new Icons.Regular.Size20.ShieldPerson())" IconActive="@(new Icons.Filled.Size20.ShieldPerson())">Agent approvals</FluentNavItem>
+    <FluentNavItem Href="alerts" IconRest="@(new Icons.Regular.Size20.AlertBadge())" IconActive="@(new Icons.Filled.Size20.AlertBadge())">Alerts</FluentNavItem>
+    <FluentNavItem Href="dry-run" IconRest="@(new Icons.Regular.Size20.ShieldCheckmark())" IconActive="@(new Icons.Filled.Size20.ShieldCheckmark())">Dry run</FluentNavItem>
+    <FluentNavItem Href="runs" IconRest="@(new Icons.Regular.Size20.ArrowSync())" IconActive="@(new Icons.Filled.Size20.ArrowSync())">Sync runs</FluentNavItem>
+
+    <FluentNavSectionHeader Title="Settings" />
+    <FluentNavItem Href="integrations" IconRest="@(new Icons.Regular.Size20.PlugConnected())" IconActive="@(new Icons.Filled.Size20.PlugConnected())">Integrations</FluentNavItem>
+    <FluentNavItem Href="topdesk-mapping" IconRest="@(new Icons.Regular.Size20.TableSimple())" IconActive="@(new Icons.Filled.Size20.TableSimple())">TOPdesk mapping</FluentNavItem>
+    <FluentNavItem Href="rules" IconRest="@(new Icons.Regular.Size20.Options())" IconActive="@(new Icons.Filled.Size20.Options())">Rules</FluentNavItem>
+    <FluentNavItem Href="notifications" IconRest="@(new Icons.Regular.Size20.Mail())" IconActive="@(new Icons.Filled.Size20.Mail())">Notifications</FluentNavItem>
+    <FluentNavItem Href="agent" IconRest="@(new Icons.Regular.Size20.WindowConsole())" IconActive="@(new Icons.Filled.Size20.WindowConsole())">Agent deployment</FluentNavItem>
+    <FluentNavItem Href="api-keys" IconRest="@(new Icons.Regular.Size20.Key())" IconActive="@(new Icons.Filled.Size20.Key())">API keys</FluentNavItem>
+    <FluentNavItem Href="audit" IconRest="@(new Icons.Regular.Size20.History())" IconActive="@(new Icons.Filled.Size20.History())">Audit log</FluentNavItem>
+</FluentNav>

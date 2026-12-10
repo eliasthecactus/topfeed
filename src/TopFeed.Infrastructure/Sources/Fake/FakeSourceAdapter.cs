@@ -1,0 +1,263 @@
+using TopFeed.Core.Model;
+using TopFeed.Infrastructure.Fake;
+using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Sources.Common;
+
+namespace TopFeed.Infrastructure.Sources.Fake;
+
+/// <summary>
+/// Produces source records from a <see cref="FakeFleet"/> with the quirks of the real APIs (AD without hardware IDs,
+/// Falcon with one unclassified MAC, Intune without serial for personal devices, Splashtop hostname + OS only).
+/// </summary>
+public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : ISourceAdapter
+{
+    public IntegrationType Type => type;
+    public IReadOnlyList<SettingDescriptor> Settings => [];
+
+    public Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
+    {
+        var id = config.IntegrationIdOrKind();
+        return Task.FromResult(SourceFetchResult.Complete(Records(fleet, type, id)));
+    }
+
+    public Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct) =>
+        Task.FromResult(new ConnectionTestResult(true, $"Fake {type}: {Records(fleet, type, "test").Count} records."));
+
+    public static IReadOnlyList<SourceRecord> Records(FakeFleet fleet, IntegrationType type, string integrationId = "") => type switch
+    {
+        IntegrationType.ActiveDirectory => fleet.Devices.Where(d => d.InAd).Select(d => Ad(fleet, d, integrationId)).ToList(),
+        IntegrationType.Intune => fleet.Devices.Where(d => d.InIntune).Select(d => Intune(fleet, d, integrationId)).ToList(),
+        IntegrationType.CrowdStrike => fleet.Devices.Where(d => d.InFalcon).Select(d => Falcon(fleet, d, integrationId)).ToList(),
+        IntegrationType.Splashtop => fleet.Devices.Where(d => d.InSplashtop).Select(d => Splashtop(fleet, d, integrationId)).ToList(),
+        IntegrationType.VCenter => VCenter(fleet, integrationId),
+        IntegrationType.PushAgent => PushRecords(fleet),
+        _ => [],
+    };
+
+    /// <summary>Host record ID of an ESXi host in the fake vCenter.</summary>
+    public static string HostMoRef(FakeDevice host) => $"host-{1000 + host.Index}";
+
+    private static DateTimeOffset LastSeen(FakeFleet f, FakeDevice d, int lagDays = 0) => f.Now.AddDays(-(d.DaysSinceSeen + lagDays));
+
+    private static SourceRecord Ad(FakeFleet f, FakeDevice d, string integrationId)
+    {
+        // lastLogonTimestamp replication lag: AD sees activity a few days late.
+        var seen = LastSeen(f, d, lagDays: d.Index % 10);
+        var fqdn = $"{d.Hostname}.{d.Domain}";
+        return new SourceRecord
+        {
+            Source = SourceKind.ActiveDirectory,
+            IntegrationId = integrationId,
+            RecordId = d.DirectoryId,
+            LastSeen = seen,
+            Ids = new Identifiers { AdObjectGuid = d.DirectoryId, Hostname = fqdn },
+            Fields = new FieldBag(seen)
+                .Set(FieldKeys.Hostname, fqdn)
+                .Set(FieldKeys.OsName, d.OsName)
+                .Set(FieldKeys.OsVersion, d.OsVersion)
+                .Set(FieldKeys.Domain, d.Domain)
+                .Set(FieldKeys.OuPath, d.OuPath)
+                .Build(),
+            Disabled = d.AdDisabled ? new DisableSignal("computer account disabled in AD", f.Now.AddDays(-30)) : null,
+        };
+    }
+
+    private static SourceRecord Intune(FakeFleet f, FakeDevice d, string integrationId)
+    {
+        var seen = LastSeen(f, d);
+        var personal = d.PersonalPhone;
+        var serial = personal ? null : d.Serial;
+        var wifi = d.Macs.Where(m => m.Type == "wifi").Select(m => new NetworkAdapter(m.Mac, Description: "Wi-Fi (Intune, unclassified)")).Take(1).ToList();
+        var deviceType = d.Kind switch { FakeKind.Phone => "iPhone", FakeKind.Tablet => "iPad", _ => "windowsRT" };
+        return new SourceRecord
+        {
+            Source = SourceKind.Intune,
+            IntegrationId = integrationId,
+            RecordId = d.IntuneId,
+            LastSeen = seen,
+            Ownership = personal ? Ownership.Personal : Ownership.Corporate,
+            Ids = new Identifiers
+            {
+                Serial = serial,
+                Manufacturer = d.Manufacturer,
+                Hostname = d.Hostname,
+                IntuneDeviceId = d.IntuneId,
+                EntraDeviceId = d.Kind is FakeKind.Phone or FakeKind.Tablet ? null : d.DirectoryId,
+            },
+            Fields = new FieldBag(seen)
+                .Set(FieldKeys.Hostname, d.Hostname)
+                .Set(FieldKeys.Manufacturer, d.Manufacturer)
+                .Set(FieldKeys.Model, d.Model)
+                .Set(FieldKeys.Serial, serial)
+                .Set(FieldKeys.OsName, d.Kind is FakeKind.Phone or FakeKind.Tablet ? d.OsName : "Windows")
+                .Set(FieldKeys.OsVersion, d.OsVersion)
+                .Set(FieldKeys.PrimaryUser, d.User)
+                .Set(FieldKeys.ComplianceState, "compliant")
+                .Set(FieldKeys.IsEncrypted, d.Kind is not (FakeKind.Phone or FakeKind.Tablet) ? true : null)
+                .Set(FieldKeys.DeviceType, deviceType)
+                .Build(),
+            Adapters = wifi,
+        };
+    }
+
+    private static SourceRecord Falcon(FakeFleet f, FakeDevice d, string integrationId)
+    {
+        var seen = LastSeen(f, d);
+        var mac = d.Macs.FirstOrDefault();
+        return new SourceRecord
+        {
+            Source = SourceKind.CrowdStrike,
+            IntegrationId = integrationId,
+            RecordId = d.FalconAid,
+            LastSeen = seen,
+            Ids = new Identifiers { Serial = d.Serial, Manufacturer = d.Manufacturer, Hostname = d.Hostname, FalconAid = d.FalconAid },
+            Fields = new FieldBag(seen)
+                .Set(FieldKeys.Hostname, d.Hostname)
+                .Set(FieldKeys.Serial, d.Serial)
+                .Set(FieldKeys.Manufacturer, d.Manufacturer)
+                .Set(FieldKeys.Model, d.Model)
+                .Set(FieldKeys.OsName, d.OsName.Contains("Windows Server", StringComparison.Ordinal) ? "Windows Server 2022" : d.OsName.Contains("Windows", StringComparison.Ordinal) ? "Windows 11" : d.OsName)
+                .Set(FieldKeys.Domain, d.Domain)
+                .Set(FieldKeys.OuPath, d.OuPath)
+                .Set(FieldKeys.IpAddress, d.Ip)
+                .Build(),
+            Adapters = mac.Mac is null ? [] : [new NetworkAdapter(mac.Mac, Description: "primary (Falcon, unclassified)", IpAddresses: d.Ip is null ? null : [d.Ip])],
+        };
+    }
+
+    private static SourceRecord Splashtop(FakeFleet f, FakeDevice d, string integrationId)
+    {
+        var seen = LastSeen(f, d);
+        return new SourceRecord
+        {
+            Source = SourceKind.Splashtop,
+            IntegrationId = integrationId,
+            RecordId = d.SplashtopId,
+            LastSeen = seen,
+            Ids = new Identifiers { SplashtopId = d.SplashtopId, Hostname = d.Hostname },
+            Fields = new FieldBag(seen).Set(FieldKeys.Hostname, d.Hostname).Set(FieldKeys.OsName, d.OsName).Build(),
+        };
+    }
+
+    private static List<SourceRecord> VCenter(FakeFleet f, string integrationId)
+    {
+        var result = new List<SourceRecord>();
+        var hosts = f.Devices.Where(d => d.InVCenter && d.Kind == FakeKind.Hypervisor).ToDictionary(d => d.Index);
+        foreach (var h in hosts.Values)
+        {
+            result.Add(new SourceRecord
+            {
+                Source = SourceKind.VCenter,
+                IntegrationId = integrationId,
+                RecordId = HostMoRef(h),
+                LastSeen = f.Now,
+                Ids = new Identifiers { Hostname = h.Hostname, Serial = h.Serial, Manufacturer = h.Manufacturer, SmbiosUuid = h.SmbiosUuid },
+                Fields = new FieldBag(f.Now)
+                    .Set(FieldKeys.Hostname, h.Hostname)
+                    .Set(FieldKeys.ServerRole, "hypervisor")
+                    .Set(FieldKeys.ServerType, "bare_metal")
+                    .Set(FieldKeys.IsVirtual, false)
+                    .Set(FieldKeys.OsName, "VMware ESXi")
+                    .Set(FieldKeys.OsVersion, h.OsVersion)
+                    .Set(FieldKeys.Cluster, h.Cluster)
+                    .Set(FieldKeys.Manufacturer, h.Manufacturer)
+                    .Set(FieldKeys.Model, h.Model)
+                    .Set(FieldKeys.Serial, h.Serial)
+                    .Set(FieldKeys.PowerState, "powered_on")
+                    .Build(),
+            });
+        }
+        foreach (var vm in f.Devices.Where(d => d.InVCenter && d.Kind == FakeKind.VirtualServer && d.HostIndex is not null && d.VmInstanceUuid is not null))
+        {
+            if (!hosts.TryGetValue(vm.HostIndex!.Value, out var host)) continue;
+            var poweredOn = vm.DaysSinceSeen == 0;
+            DateTimeOffset? seen = poweredOn ? f.Now : null;
+            result.Add(new SourceRecord
+            {
+                Source = SourceKind.VCenter,
+                IntegrationId = integrationId,
+                RecordId = vm.VmInstanceUuid!,
+                ParentRecordId = HostMoRef(host),
+                LastSeen = seen,
+                Ids = new Identifiers
+                {
+                    SmbiosUuid = vm.SmbiosUuid,
+                    VCenterVmInstanceUuid = vm.VmInstanceUuid,
+                    Hostname = poweredOn ? vm.Hostname : null,
+                    Manufacturer = vm.Manufacturer,
+                    Serial = vm.Serial,
+                },
+                Fields = new FieldBag(seen)
+                    .Set(FieldKeys.Hostname, poweredOn ? vm.Hostname : null)
+                    .Set(FieldKeys.PowerState, poweredOn ? "powered_on" : "powered_off")
+                    .Set(FieldKeys.Cluster, vm.Cluster)
+                    .Set(FieldKeys.HypervisorHost, host.Hostname)
+                    .Set(FieldKeys.OsName, vm.OsName)
+                    .Set(FieldKeys.RamMb, vm.RamMb)
+                    .Set(FieldKeys.CpuCores, 4L)
+                    .Set(FieldKeys.IsVirtual, true)
+                    .Set(FieldKeys.ServerType, "virtual")
+                    .Set(FieldKeys.Manufacturer, vm.Manufacturer)
+                    .Set(FieldKeys.IpAddress, poweredOn ? vm.Ip : null)
+                    .Build(),
+                Adapters = vm.Macs.Select(m => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "vNIC")).ToList(),
+            });
+        }
+        return result;
+    }
+
+    /// <summary>Push agent payloads (as the ingest API would produce them) for every device with an agent.</summary>
+    public static IReadOnlyList<SourceRecord> PushRecords(FakeFleet fleet) =>
+        fleet.Devices.Where(d => d.HasAgent).Select(d => Push(fleet, d)).ToList();
+
+    private static SourceRecord Push(FakeFleet f, FakeDevice d)
+    {
+        var seen = LastSeen(f, d);
+        var isVm = d.Kind == FakeKind.VirtualServer;
+        var adapters = d.Macs.Select(m => m.Type switch
+        {
+            "ethernet" => new NetworkAdapter(m.Mac, AdapterType.Ethernet, BusType.Pci, IsPhysical: true, Description: "Intel Ethernet Connection", IpAddresses: d.Ip is null ? null : [d.Ip]),
+            "wifi" => new NetworkAdapter(m.Mac, AdapterType.Wifi, BusType.Pci, IsPhysical: true, Description: "Intel Wi-Fi 6E AX211"),
+            _ => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "vmxnet3 Ethernet Adapter", IpAddresses: d.Ip is null ? null : [d.Ip]),
+        }).ToList();
+        return new SourceRecord
+        {
+            Source = SourceKind.PushAgent,
+            IntegrationId = "PushAgent",
+            RecordId = d.AgentId,
+            LastSeen = seen,
+            Ids = new Identifiers
+            {
+                Serial = d.Serial,
+                Manufacturer = d.Manufacturer,
+                SmbiosUuid = d.SmbiosUuid,
+                Hostname = d.Hostname,
+                AgentId = d.AgentId,
+                EntraDeviceId = d.InAd || d.InIntune ? d.DirectoryId : null,
+                AdObjectGuid = d.InAd ? d.DirectoryId : null,
+                IntuneDeviceId = d.InIntune ? d.IntuneId : null,
+                FalconAid = d.InFalcon ? d.FalconAid : null,
+                SplashtopId = d.InSplashtop ? d.SplashtopId : null,
+            },
+            Fields = new FieldBag(seen)
+                .Set(FieldKeys.Hostname, d.Hostname)
+                .Set(FieldKeys.Manufacturer, d.Manufacturer)
+                .Set(FieldKeys.Model, d.Model)
+                .Set(FieldKeys.Serial, d.Serial)
+                .Set(FieldKeys.OsName, d.OsName)
+                .Set(FieldKeys.OsVersion, d.OsVersion)
+                .Set(FieldKeys.Cpu, d.Cpu)
+                .Set(FieldKeys.RamMb, d.RamMb)
+                .Set(FieldKeys.DiskTotalGb, d.DiskGb)
+                .Set(FieldKeys.Domain, d.Domain)
+                .Set(FieldKeys.LastLoggedOnUser, d.User)
+                .Set(FieldKeys.IpAddress, d.Ip)
+                .Set(FieldKeys.IsVirtual, isVm)
+                .Set(FieldKeys.ChassisType, d.Kind switch { FakeKind.Notebook => "notebook", FakeKind.Desktop => "desktop", FakeKind.VirtualServer => "other", _ => "rack" })
+                .Set(FieldKeys.BitLocker, d.Kind is FakeKind.Notebook or FakeKind.Desktop ? "on" : null)
+                .Build(),
+            Adapters = adapters,
+            Software = new SoftwareReport(d.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher)).ToList(), IsComplete: true),
+        };
+    }
+}

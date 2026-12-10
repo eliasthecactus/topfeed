@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TopFeed.Core/TopFeed.Core.csproj" />
+    <Project Path="src/TopFeed.Host/TopFeed.Host.csproj" />
+    <Project Path="src/TopFeed.Infrastructure/TopFeed.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TopFeed.Core.Tests/TopFeed.Core.Tests.csproj" />
+    <Project Path="tests/TopFeed.Sources.Tests/TopFeed.Sources.Tests.csproj" />
+    <Project Path="tests/TopFeed.Integration.Tests/TopFeed.Integration.Tests.csproj" />
+    <Project Path="tests/TopFeed.Topdesk.Tests/TopFeed.Topdesk.Tests.csproj" />
+  </Folder>
+</Solution>

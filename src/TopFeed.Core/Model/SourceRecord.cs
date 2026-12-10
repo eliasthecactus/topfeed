@@ -1,0 +1,111 @@
+namespace TopFeed.Core.Model;
+
+/// <summary>Kind of integration a record comes from.</summary>
+public enum SourceKind
+{
+    PushAgent,
+    ActiveDirectory,
+    Intune,
+    CrowdStrike,
+    Splashtop,
+    VCenter,
+    Topdesk,
+}
+
+public enum Ownership { Unknown, Corporate, Personal }
+
+public enum DeviceClass { Unknown, Physical, Virtual, Server, VdiPersistent, VdiNonPersistent, Mobile }
+
+public enum ServerType { Unknown, Virtual, BareMetal }
+
+public enum ServerRole { Unknown, Os, Hypervisor }
+
+public enum OsFamily { Unknown, Windows, Linux, MacOs, Ios, Android, Esxi, Other }
+
+/// <summary>Hard disable signal reported by a source (AD account disabled, Intune retired, Falcon hidden).</summary>
+public sealed record DisableSignal(string Reason, DateTimeOffset? Since);
+
+/// <summary>A value of one field as reported by one source record.</summary>
+/// <param name="Value">Canonical string value (numbers invariant, structured values as compact JSON). Null = unknown.</param>
+/// <param name="SourceUpdatedAt">When the source says the value was observed. Falls back to the record's LastSeen.</param>
+public sealed record FieldValue(string? Value, DateTimeOffset? SourceUpdatedAt = null)
+{
+    public static FieldValue Of(string? value, DateTimeOffset? at = null) => new(value, at);
+    public static FieldValue Of(long? value, DateTimeOffset? at = null) =>
+        new(value?.ToString(System.Globalization.CultureInfo.InvariantCulture), at);
+    public static FieldValue Of(bool? value, DateTimeOffset? at = null) =>
+        new(value is null ? null : value.Value ? "true" : "false", at);
+}
+
+/// <summary>Kind of network adapter as classified by the reporting source.</summary>
+public enum AdapterType { Unknown, Ethernet, Wifi, Cellular, Virtual, Vpn, Bluetooth, UsbDock }
+
+public enum BusType { Unknown, Pci, Usb, Thunderbolt, Virtual }
+
+public sealed record NetworkAdapter(
+    string Mac,
+    AdapterType Type = AdapterType.Unknown,
+    BusType Bus = BusType.Unknown,
+    bool? IsPhysical = null,
+    string? Description = null,
+    IReadOnlyList<string>? IpAddresses = null);
+
+/// <summary>Cross-source identifiers and hardware keys of a record.</summary>
+public sealed record Identifiers
+{
+    public string? Serial { get; init; }
+    public string? Manufacturer { get; init; }
+    public string? SmbiosUuid { get; init; }
+    public IReadOnlyList<string> Imeis { get; init; } = [];
+    public string? Hostname { get; init; }
+    public string? EntraDeviceId { get; init; }
+    public string? AdObjectGuid { get; init; }
+    public string? IntuneDeviceId { get; init; }
+    public string? FalconAid { get; init; }
+    public string? SplashtopId { get; init; }
+    public string? VCenterVmInstanceUuid { get; init; }
+    public string? AgentId { get; init; }
+}
+
+public enum SoftwareScope { Machine, User }
+
+public sealed record SoftwareItem(
+    string Name,
+    string? Version,
+    string? Publisher = null,
+    SoftwareScope Scope = SoftwareScope.Machine,
+    string? UpgradeCode = null,
+    string? PackageFamilyName = null,
+    string? Architecture = null);
+
+/// <summary>Full software state of one record. <see cref="IsComplete"/> must be true for an empty list to count.</summary>
+public sealed record SoftwareReport(IReadOnlyList<SoftwareItem> Items, bool IsComplete, bool AllUserProfilesEnumerated = true);
+
+/// <summary>
+/// Canonical, normalized representation of one record of one source. Every adapter produces these.
+/// </summary>
+public sealed record SourceRecord
+{
+    public required SourceKind Source { get; init; }
+
+    /// <summary>Integration instance (e.g. two vCenters). Defaults to the source kind.</summary>
+    public string IntegrationId { get; init; } = "";
+
+    /// <summary>Stable ID of the record inside its source (objectGUID, AID, managedDevice.id, instance UUID, ...).</summary>
+    public required string RecordId { get; init; }
+
+    /// <summary>Source-reported last activity.</summary>
+    public DateTimeOffset? LastSeen { get; init; }
+
+    public Identifiers Ids { get; init; } = new();
+    public IReadOnlyDictionary<string, FieldValue> Fields { get; init; } = new Dictionary<string, FieldValue>();
+    public IReadOnlyList<NetworkAdapter> Adapters { get; init; } = [];
+    public SoftwareReport? Software { get; init; }
+    public DisableSignal? Disabled { get; init; }
+    public Ownership Ownership { get; init; } = Ownership.Unknown;
+
+    /// <summary>For VMs: record ID of the hypervisor host record in the same source (vCenter host MoRef).</summary>
+    public string? ParentRecordId { get; init; }
+
+    public string? Field(string key) => Fields.TryGetValue(key, out var v) ? v.Value : null;
+}

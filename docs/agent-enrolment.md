@@ -1,0 +1,134 @@
+# Agent enrolment and approval
+
+Every push agent has its own credential. Before the server processes data from an agent, the agent must be **enrolled** (registered) and **approved**. There is no shared key that all agents use to send data.
+
+## The idea in short
+
+1. On its first run the agent invents an agent ID and a secret and registers both with the server.
+2. The server stores a hash of the secret and the facts the agent states about its machine: hostname, serial number, SMBIOS UUID, manufacturer, model, OS.
+3. An admin approves the request on the **Agent approvals** page. Or the agent presented a valid **enrollment key** and is approved at once.
+4. From then on the agent authenticates every report with `X-Agent-Id` and `X-Agent-Secret`.
+5. The approval is tied to the machine: serial number plus SMBIOS UUID.
+
+## Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Push agent
+    participant S as TopFeed
+    participant U as Admin
+
+    A->>A: Create agent ID and secret
+    A->>S: POST /api/v1/agent/enroll (agent ID, secret, machine facts)
+    alt Valid enrollment key in X-Enrollment-Key
+        S-->>A: 200 status approved
+    else No key
+        S-->>A: 200 status pending
+        S->>U: Alert "Push agent waiting for approval"
+    end
+    A->>S: POST /api/v1/ingest/device (X-Agent-Id, X-Agent-Secret)
+    alt Agent is pending
+        S-->>A: 202 pending_approval
+        Note over S: Newest payload is held, not processed
+        U->>S: Approve on the Agent approvals page
+        Note over S: Held payload goes to the queue
+    else Agent is approved
+        S->>S: Check serial and UUID against the approval
+        S-->>A: 202 accepted
+    end
+    Note over S: Next sync run processes the queue
+```
+
+## States of an enrolment
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: registered without key
+    [*] --> Approved: registered with enrollment key
+    Pending --> Approved: admin approves
+    Pending --> Rejected: admin rejects
+    Pending --> [*]: no contact for 30 days
+    Approved --> Revoked: admin revokes, or replaced by a new enrolment
+    Approved --> Pending: reports a different machine
+```
+
+| State | What the agent experiences | What the server does with its data |
+| --- | --- | --- |
+| Pending | Reports are answered with `202 pending_approval`. | The newest payload is held. Nothing is processed. |
+| Approved | `202 accepted` | Payloads go to the queue and are processed in the next run. |
+| Rejected | `403` | Nothing is accepted. |
+| Revoked | `401`, the agent registers again and waits for a new approval. | Nothing is accepted with the old secret. |
+
+## With or without an enrollment key
+
+| | Without key | With enrollment key |
+| --- | --- | --- |
+| Suited for | Single devices, small numbers | Mass rollout through Intune, GPO, Ansible |
+| Approval | By an admin, per device | Automatic |
+| Risk | None from the key | Anyone who has the key can register devices. Treat it like a password. |
+
+An enrollment key is an API key with the purpose "ingest". Create it on the **Agent deployment** page or under **API keys**. It has the form `tf_<prefix>_<secret>`, is shown once and stored only as a hash. Revoke it under API keys when the rollout is done. Agents that are already approved keep working, because they no longer use the key.
+
+The key is **only** used for registration. It is never part of a report, and the server never writes a key into the script it serves at `/agent/windows` or `/agent/unix`. Only the download from the Agent deployment page, made by a signed-in admin, contains the key.
+
+## Approving a request
+
+The **Agent approvals** page has four tabs: Waiting, Approved, Rejected, Revoked. Each waiting request shows the stated machine facts, the address it came from and a preview of what approval would lead to:
+
+| "Would write to" | Meaning |
+| --- | --- |
+| Existing asset | The held inventory was run through the matching steps and leads to one TOPdesk asset. The text names the asset and the method, for example "matched by serial number". |
+| New (not in TOPdesk yet) | No asset matches. After approval the device shows up as an unknown device, unless you tick "Create the TOPdesk asset in the next sync run". |
+| Needs review | Matching found only a hostname candidate, or a conflict. Decide on the Candidates and conflicts page after approval. |
+
+The preview is built from the held inventory, so it appears once the agent has delivered its first report.
+
+Actions:
+
+- **Approve**, optionally with a note and with "Create the TOPdesk asset in the next sync run". The asset creation respects [dry run](dry-run.md).
+- **Reject**. The agent's data is not accepted.
+- **Revoke access** (on the Approved tab). The agent must register again.
+
+Every decision is written to the audit log (area "agent").
+
+### Warnings
+
+| Warning text | When | What to do |
+| --- | --- | --- |
+| "This agent ID is already enrolled with another secret. Expected after a reinstall; otherwise another machine may be impersonating it." | The agent ID is known and approved, but the secret is new. | Normal when the agent lost its secret but kept its ID. If you did not expect it, check the machine first. |
+| "Another approved agent already reports this serial number and UUID. Expected after a wipe or reinstall of the device (approving replaces the old agent); otherwise another machine may be impersonating it." | A different agent ID claims a machine that already has an approved agent. | Normal after a wipe. Approving **revokes the old agent**. |
+| "Approved as X, but now reports a different machine: ..." | An approved agent sent a payload with another serial number or UUID. | See identity pinning below. |
+
+When a request is approved, older approvals of the **same agent ID** and of the **same machine** (serial number and UUID) are revoked. With an enrollment key this happens automatically at registration.
+
+## Identity pinning
+
+An approval is given to one machine, not to whoever holds the secret. The approval covers the **serial number and SMBIOS UUID** the agent stated when it was approved. If they were not known at that time, they are pinned from the first inventory.
+
+Each later report is checked against the pinned values. If the payload states a **different serial number or UUID**:
+
+- the payload is **held, not processed**
+- the agent goes **back to pending** with the warning "Approved as X, but now reports a different machine"
+- the administrators are **notified again**
+
+This stops a copied secret from being used to feed data for another machine. If the change is legitimate, for example a mainboard replacement, approve the request again.
+
+## Limits and housekeeping
+
+| Rule | Value |
+| --- | --- |
+| Secret length | 32 to 200 characters |
+| Pending requests in total | at most 2'000 |
+| Pending requests per source address | at most 50 |
+| Registration attempts per address | 30 per hour by default (`Ingest:EnrollPerAddressPerHour`) |
+| Pending request without contact | removed after 30 days |
+| Repeated registration with the same ID and secret | answered with the current state, nothing new is created |
+
+## What happens after a wipe
+
+1. The wipe deletes the agent ID and the secret.
+2. The reinstalled agent creates a new ID and secret and registers.
+3. Without an enrollment key the request waits for approval, with the warning that another approved agent already reports this serial number and UUID. With an enrollment key it is approved at once.
+4. Approval revokes the old agent.
+5. Until the new agent delivers its first inventory, the old agent's record stays linked to the device and keeps supplying values. See the [wiped device scenario](faq.md#a-device-was-wiped-and-reinstalled).

@@ -1,0 +1,221 @@
+# Push agent
+
+The push agent is a script that runs on the device itself, collects inventory and sends it to TopFeed over HTTPS. It is the most accurate source, because it sees the hardware directly and knows the IDs the device has in other systems.
+
+There are two scripts:
+
+| Script | Platforms | Needs |
+| --- | --- | --- |
+| `topfeed-agent.ps1` | Windows 10 and 11, Windows Server 2016 and later | Windows PowerShell 5.1 or PowerShell 7 |
+| `topfeed-agent.sh` | Linux (Debian, Ubuntu, RHEL, Rocky, Alma, SUSE, Arch, Alpine with bash) and macOS 12 and later | bash 3.2 or later, curl |
+
+!!! warning "Test status"
+    The Unix script was run on macOS and in Ubuntu and Rocky containers, including the systemd timer. The macOS LaunchDaemon installation as root was not tested. The Windows script has **not been run on real Windows**: only its syntax and logic were checked with PowerShell 7 on macOS and with PSScriptAnalyzer. Test it on a few machines with `-DryRun` first.
+
+## What the agent collects
+
+| Group | Data |
+| --- | --- |
+| Identity of the machine | Hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtual or physical |
+| Operating system | Family, name, version, build |
+| Hardware | CPU, RAM, disks (model, size, type) |
+| Security | Disk encryption of the OS volume (BitLocker on Windows) with method and protectors, Secure Boot, TPM presence and version |
+| IDs in other systems | Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID, domain |
+| User | Last logged-on user |
+| Network | Adapters with MAC address, type, bus, physical flag, description and IP addresses |
+| Software | Installed software with name, version, publisher, scope, MSI upgrade code or package family name, architecture |
+
+Software collection can be switched off with `-NoSoftware` or `--no-software`.
+
+On Windows, per-user installations are read for users who are logged on. Profiles that are not loaded are not read, and the report says so with the flag `all_user_profiles_enumerated`. If more than 5'000 software entries are found, the list is cut and `software_inventory_complete` is false.
+
+Run the agent with administrator or root rights. Without them the serial number, the SMBIOS UUID, the Falcon ID and the Store apps may be missing.
+
+!!! warning "Unverified registry locations"
+    Where Windows stores the Splashtop ID (value `SUUID`) and the Falcon agent ID is assumed from documentation and was not confirmed on real installations.
+
+## How a run works
+
+```mermaid
+flowchart TD
+    A["Start (schedule or manual)"] --> L["Take the run lock"]
+    L --> C["Collect inventory"]
+    C --> D{"Dry run?"}
+    D -->|"yes"| P["Print the JSON, stop"]
+    D -->|"no"| S{"Secret stored?"}
+    S -->|"no"| E["Create secret, register<br/>POST /api/v1/agent/enroll"]
+    S -->|"yes"| I
+    E --> I["Send inventory<br/>POST /api/v1/ingest/device"]
+    I --> R{"Answer"}
+    R -->|"202 accepted"| OK["Done"]
+    R -->|"202 pending_approval"| W["Done. Data is held until an admin approves."]
+    R -->|"401"| F["Delete the secret,<br/>register again, send once more"]
+    R -->|"403"| X["Rejected by an admin. Stop."]
+    R -->|"429 or 5xx or unreachable"| T["Retry, then wait for the next scheduled run"]
+```
+
+- The **agent ID** is a random UUID that the agent creates on its first run and keeps in a file.
+- The **secret** is a random value that the agent creates itself and sends once when it registers. The server stores only a hash.
+- The agent needs **no API key** to report. Each report carries the headers `X-Agent-Id` and `X-Agent-Secret`.
+- An **enrollment key** is optional. It only saves the approval step. It is removed from the agent's configuration after the first successful registration.
+
+See [Enrolment and approval](agent-enrolment.md) for the server side.
+
+## Install on Windows
+
+Run in PowerShell as administrator. Replace the server address with yours. The **Agent deployment** page of the admin UI shows these commands with your address filled in.
+
+=== "One command, wait for approval"
+
+    ```powershell
+    irm https://topfeed.example.com/agent/windows | iex
+    ```
+
+=== "One command, with enrollment key"
+
+    ```powershell
+    $env:TOPFEED_ENROLLMENT_KEY='tf_xxx'; irm https://topfeed.example.com/agent/windows | iex
+    ```
+
+=== "One command, explicit parameters"
+
+    ```powershell
+    & ([scriptblock]::Create((irm https://topfeed.example.com/agent/windows))) -Install -EnrollmentKey tf_xxx
+    ```
+
+=== "Downloaded script"
+
+    ```powershell
+    .\topfeed-agent.ps1 -Server https://topfeed.example.com -Install
+    ```
+
+Test and remove:
+
+```powershell
+.\topfeed-agent.ps1 -Server https://topfeed.example.com -DryRun
+.\topfeed-agent.ps1 -Uninstall
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `-Server <url>` | Base URL of TopFeed. |
+| `-EnrollmentKey <key>` | Optional. Approves the device without waiting for an admin. Alias `-ApiKey`. |
+| `-Install` | Copies the script to `%ProgramData%\TopFeed`, writes `config.json` and registers the scheduled task. |
+| `-Uninstall` | Removes the task and the installation. |
+| `-DryRun` | Collects and prints the data, sends nothing. |
+| `-IntervalHours <n>` | Report interval, 1 to 24, default 4. |
+| `-NoSoftware` | Does not collect software. |
+
+What `-Install` creates:
+
+| Item | Value |
+| --- | --- |
+| Folder | `%ProgramData%\TopFeed` |
+| Configuration | `%ProgramData%\TopFeed\config.json` |
+| Scheduled task | "TopFeed Agent", runs as SYSTEM every N hours with a random delay of up to 30 minutes, and 10 minutes after boot |
+| Log | `%ProgramData%\TopFeed\agent.log` |
+| Secret | `%ProgramData%\TopFeed\agent-secret`, protected with DPAPI (machine scope). Without administrator rights: `%LOCALAPPDATA%\TopFeed`, DPAPI user scope. |
+
+For Intune or GPO deployment, download the script from the Agent deployment page. The server address, and the enrollment key if you chose one, are already written into it. Then run it with `-Install`.
+
+## Install on Linux and macOS
+
+Run as root.
+
+=== "One command, wait for approval"
+
+    ```bash
+    curl -fsSL https://topfeed.example.com/agent/unix | sudo bash -s -- --install
+    ```
+
+=== "One command, with enrollment key"
+
+    ```bash
+    curl -fsSL https://topfeed.example.com/agent/unix | sudo bash -s -- --install --enrollment-key tf_xxx
+    ```
+
+=== "Downloaded script"
+
+    ```bash
+    sudo bash topfeed-agent.sh --server https://topfeed.example.com --install
+    ```
+
+Test and remove:
+
+```bash
+bash topfeed-agent.sh --dry-run
+sudo bash topfeed-agent.sh --uninstall
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--server URL` | Base URL of TopFeed. |
+| `--enrollment-key KEY` | Optional. Approves the device without waiting for an admin. Alias `--api-key`. |
+| `--install` | Installs the script and schedules runs. |
+| `--uninstall` | Removes the schedule, the installation, the agent ID and the secret. |
+| `--dry-run` | Collects and prints the data, sends nothing. |
+| `--interval HOURS` | Report interval when installed, default 4. |
+| `--no-software` | Does not collect software. |
+| `--help` | Prints the usage text. |
+
+What `--install` creates:
+
+| Item | Linux | macOS |
+| --- | --- | --- |
+| Script | `/usr/local/lib/topfeed/topfeed-agent.sh` | `/Library/Application Support/TopFeed/topfeed-agent.sh` |
+| Configuration (mode 600) | `/etc/topfeed/agent.conf` | `/Library/Application Support/TopFeed/agent.conf` |
+| Schedule | systemd timer `topfeed-agent.timer` (10 minutes after boot, then every N hours, random delay up to 30 minutes). Without systemd: `/etc/cron.d/topfeed-agent`. | LaunchDaemon `ch.topfeed.agent` |
+| Agent ID and secret | `/var/lib/topfeed/agent-id`, `/var/lib/topfeed/agent-secret` | `/Library/Application Support/TopFeed/agent-id`, `agent-secret` |
+| Log | `/var/log/topfeed-agent.log` | `/Library/Logs/topfeed-agent.log` |
+
+Without root, the agent ID and secret are kept in the home directory (`~/.topfeed-agent-id`, `~/.topfeed-agent-secret`).
+
+The Unix script takes a run lock, so two runs on the same machine do not overlap. A lock left behind by a run that died is removed after 30 minutes.
+
+## Environment variables
+
+Both scripts read these variables. Note that `sudo` drops the environment unless you use `sudo -E`.
+
+| Variable | Meaning |
+| --- | --- |
+| `TOPFEED_SERVER` | Server address |
+| `TOPFEED_ENROLLMENT_KEY` | Enrollment key |
+| `TOPFEED_INTERVAL_HOURS` | Report interval |
+| `TOPFEED_DRY_RUN=1` | Dry run |
+| `TOPFEED_NO_SOFTWARE=1` | No software collection |
+| `TOPFEED_ACTION=install|run|uninstall` | Action for the Windows one-liner, where parameters cannot be passed |
+
+Order of precedence: parameter, then environment variable, then the installed configuration, then the configuration block inside the script.
+
+## Agent dry run and server dry run
+
+These are two different things.
+
+| | Agent dry run (`-DryRun`, `--dry-run`) | Server dry run |
+| --- | --- | --- |
+| Where | On the device | In the admin UI |
+| Effect | The agent prints the JSON it would send and sends nothing. | The server accepts and processes agent data normally, but does not write to TOPdesk. |
+
+## Limits on the server side
+
+| Limit | Value |
+| --- | --- |
+| Request body | 10 MB |
+| Reports per agent | 10 per hour by default (`Ingest:PerAgentPerHour`) |
+| Clock | `collected_at` at most 5 minutes in the future and at most 30 days old |
+| Software entries | 5'000 |
+| Network adapters | 32, each with at most 16 IP addresses |
+| Disks | 16 |
+
+The full payload format is in the [API reference](api.md#post-apiv1ingestdevice).
+
+## Troubleshooting
+
+| Symptom in the agent log | Meaning | What to do |
+| --- | --- | --- |
+| "Registered. An administrator has to approve this device" | The device waits on the Agent approvals page. | Approve it, or use an enrollment key. |
+| "Inventory delivered. Waiting for approval" | The data was received and is held. | Approve the device. The held data is processed in the next run. |
+| "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
+| "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
+| "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
+| HTTP 429 | The rate limit was reached. | Do not run the agent more often than the limit allows. |

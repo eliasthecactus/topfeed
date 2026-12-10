@@ -1,0 +1,409 @@
+@page "/rules"
+@inherits AppPage
+@using System.Net
+@using System.Text.RegularExpressions
+@using TopFeed.Core.Matching
+@using TopFeed.Core.Merging
+@using TopFeed.Core.Relations
+@inject SettingsStore Settings
+<PageTitle>Rules · TopFeed</PageTitle>
+
+<PageHeader Title="Rules" Description="How TopFeed picks the best value for each field, how it matches records to devices and when devices count as inactive." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (_v is null)
+{
+    <SectionCard><LoadingSkeleton Rows="10" /></SectionCard>
+    return;
+}
+
+<FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
+    <FluentTab Id="priority" Header="Source priority" IconStart="@(new Icons.Regular.Size20.TableSimple())">
+        <SectionCard Title="Default order" Description="Used for every field that has no order of its own. The first source that has a current value wins.">
+            <SourceOrderEditor Items="_v.DefaultPriority" ReadOnly="!IsAdmin" AriaLabel="Default source order" OnChange="Changed" />
+        </SectionCard>
+
+        <SectionCard Title="Order per field" Description="Turn off &quot;Use default&quot; to give a field its own order. &quot;Freshest value wins&quot; ignores the order and takes the most recently reported value.">
+            <div class="tf-grid-scroll">
+                <table class="tf-table tf-priority-table">
+                    <thead>
+                        <tr><th style="width:200px">Field</th><th style="width:210px">How the value is chosen</th><th style="width:130px">Use default</th><th>Source order (highest first)</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in _v.Fields)
+                        {
+                            var r = row;
+                            <tr>
+                                <td><strong>@Display.Field(r.Key)</strong></td>
+                                <td>
+                                    <FluentSelect TOption="MasteringMode" TValue="MasteringMode" Items="Enum.GetValues<MasteringMode>()" OptionText="m => Display.Mode(m)"
+                                                  Value="r.Mode" ValueChanged="m => { r.Mode = m; Changed(); }" Disabled="!IsAdmin" Width="190px" AriaLabel="@($"How {Display.Field(r.Key)} is chosen")" />
+                                </td>
+                                <td>
+                                    <FluentSwitch Value="r.UseDefault" ValueChanged="v => SetUseDefault(r, v)" Disabled="!IsAdmin" AriaLabel="@($"Use default order for {Display.Field(r.Key)}")" />
+                                </td>
+                                <td>
+                                    @if (r.Mode == MasteringMode.Freshest)
+                                    {
+                                        <div class="tf-help">Newest reported value wins; the order only breaks ties.</div>
+                                    }
+                                    @if (r.UseDefault)
+                                    {
+                                        <span class="tf-muted">Default order: @string.Join(" › ", _v.DefaultPriority.Select(Display.Source))</span>
+                                    }
+                                    else
+                                    {
+                                        <SourceOrderEditor Items="r.Order" ReadOnly="!IsAdmin" AriaLabel="@($"Source order for {Display.Field(r.Key)}")" OnChange="Changed" />
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </SectionCard>
+
+        <SectionCard Title="Source timeouts" Description="When a source has not reported a device for longer than this, its values no longer count for that device.">
+            @foreach (var s in Display.DataSources)
+            {
+                var src = s;
+                <NumberSetting Label="@Display.Source(src)" Help="@Display.SourceHelp(src)" Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin"
+                               Value="@_v.Timeouts.GetValueOrDefault(src, DefaultTimeout(src))" ValueChanged="d => { _v.Timeouts[src] = d; Changed(); }" Default="DefaultTimeout(src)" />
+            }
+        </SectionCard>
+    </FluentTab>
+
+    <FluentTab Id="matching" Header="Matching" IconStart="@(new Icons.Regular.Size20.LinkMultiple())">
+        <SectionCard Title="Hostname matching" Description="When serial number and MAC address do not decide, TopFeed scores the evidence for a hostname match. A record is linked when the best device reaches the threshold and leads the runner-up clearly.">
+            <NumberSetting Label="Link threshold" Help="Minimum score to link a record to a device automatically." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.MatchThreshold" @bind-Value:after="Changed" Default="_ds.MatchThreshold" />
+            <NumberSetting Label="Weak link threshold" Help="Scores from here up to the link threshold create a weak link that is shown for review." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.WeakLinkThreshold" @bind-Value:after="Changed" Default="_ds.WeakLinkThreshold" />
+            <NumberSetting Label="Required lead" Help="How far the best device must be ahead of the second best. Otherwise the record becomes a candidate for manual review." Unit="points" Min="0" Max="200" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.RequiredLead" @bind-Value:after="Changed" Default="_ds.RequiredLead" />
+        </SectionCard>
+
+        <SectionCard Title="Evidence weights" Description="Points added when a record and a device agree, or subtracted when they clearly disagree.">
+            <NumberSetting Label="Same domain / OU" Help="Both are in the same domain or organisational unit." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.DomainOu" @bind-Value:after="Changed" Default="_ds.DomainOu" />
+            <NumberSetting Label="Same model (exact)" Help="Points for an exact model match." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.ModelMax" @bind-Value:after="Changed" Default="_ds.ModelMax" />
+            <NumberSetting Label="Similar model" Help="Points when only the model family or manufacturer matches." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.ModelMin" @bind-Value:after="Changed" Default="_ds.ModelMin" />
+            <NumberSetting Label="Same hardware" Help="CPU, memory and disk size agree." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.HardwareFingerprint" @bind-Value:after="Changed" Default="_ds.HardwareFingerprint" />
+            <NumberSetting Label="Same OS build" Help="The operating system build is identical." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.OsBuild" @bind-Value:after="Changed" Default="_ds.OsBuild" />
+            <NumberSetting Label="Same user" Help="The last or main user is the same person." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.User" @bind-Value:after="Changed" Default="_ds.User" />
+            <NumberSetting Label="Same IP address" Help="Both reported the same IP address at about the same time (see time window below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.SameIp" @bind-Value:after="Changed" Default="_ds.SameIp" />
+            <NumberSetting Label="Seamless hand-over" Help="The record starts reporting right after the device stopped, without overlap." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.TemporalContinuity" @bind-Value:after="Changed" Default="_ds.TemporalContinuity" />
+            <NumberSetting Label="Different model" Help="Penalty when the models clearly differ. Use a negative number." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.ModelMismatchPenalty" @bind-Value:after="Changed" Default="_ds.ModelMismatchPenalty" />
+            <NumberSetting Label="Different hardware" Help="Penalty when CPU, memory or disk clearly differ. Use a negative number." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.HardwareMismatchPenalty" @bind-Value:after="Changed" Default="_ds.HardwareMismatchPenalty" />
+        </SectionCard>
+
+        <SectionCard Title="Time windows">
+            <NumberSetting Label="Hand-over window" Help="How close together the old device's last report and the record's first report must be to count as a hand-over." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.ContinuityDays" @bind-Value:after="Changed" Default="(int)_ds.ContinuityWindow.TotalDays" />
+            <NumberSetting Label="Maximum gap" Help="A longer silence between two devices with the same name means they are different machines." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.HandoverGapDays" @bind-Value:after="Changed" Default="(int)_ds.HandoverGap.TotalDays" />
+            <NumberSetting Label="IP address window" Help="Two reports of the same IP address count as evidence only within this time." Unit="hours" Min="0" Max="720" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.IpWindowHours" @bind-Value:after="Changed" Default="(int)_ds.IpWindow.TotalHours" />
+            <NumberSetting Label="MAC address stability" Help="A MAC address is trusted for matching only after it has been seen on the same device this long." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.MacStabilityDays" @bind-Value:after="Changed" Default="_dr.MacStabilityDays" />
+        </SectionCard>
+
+        <div class="tf-cols-2">
+            <SectionCard Title="Ignored serial numbers" Description="Placeholder serials such as &quot;To be filled by O.E.M.&quot; are always ignored. Add more here.">
+                <StringListEditor Items="_v.SerialBlocklist" ReadOnly="!IsAdmin" ItemLabel="serial number" Placeholder="e.g. 0123456789" Monospace="true" OnChange="Changed"
+                                  EmptyText="No extra serial numbers." />
+            </SectionCard>
+            <SectionCard Title="Ignored MAC vendors" Description="Virtual adapters (Hyper-V, VMware, Docker) are always ignored. Add the first three bytes of other MAC addresses here.">
+                <StringListEditor Items="_v.MacOuiBlocklist" ReadOnly="!IsAdmin" ItemLabel="MAC prefix" Placeholder="e.g. 00:15:5D" Monospace="true" Validate="ValidateOui" OnChange="Changed"
+                                  EmptyText="No extra MAC prefixes." />
+            </SectionCard>
+            <SectionCard Title="Ignored hostnames" Description="Hostnames matching one of these patterns (regular expressions, case-insensitive) are never used for matching.">
+                <StringListEditor Items="_v.HostnameBlocklist" ReadOnly="!IsAdmin" ItemLabel="pattern" Placeholder="e.g. ^DESKTOP-[A-Z0-9]{7}$" Monospace="true" Validate="ValidateRegex" OnChange="Changed"
+                                  EmptyText="No hostname patterns." />
+            </SectionCard>
+            <SectionCard Title="IP ranges without evidence" Description="Shared address pools (VPN, NAT) where the same IP address proves nothing. Use CIDR notation.">
+                <StringListEditor Items="_v.IgnoredIpRanges" ReadOnly="!IsAdmin" ItemLabel="IP range" Placeholder="e.g. 10.8.0.0/16" Monospace="true" Validate="ValidateCidr" OnChange="Changed"
+                                  EmptyText="No ranges. IP addresses always count as evidence." />
+            </SectionCard>
+        </div>
+    </FluentTab>
+
+    <FluentTab Id="inactivity" Header="Inactivity" IconStart="@(new Icons.Regular.Size20.Clock())">
+        <SectionCard Title="Inactive after" Description="A device counts as inactive when no source has reported it for this long.">
+            <NumberSetting Label="Notebooks and desktops" Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveComputerDays" @bind-Value:after="Changed" Default="_dr.InactiveComputerDays" />
+            <NumberSetting Label="Phones and tablets" Help="Company-owned mobile devices." Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveMobileDays" @bind-Value:after="Changed" Default="_dr.InactiveMobileDays" />
+            <NumberSetting Label="Physical servers" Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveBareMetalServerDays" @bind-Value:after="Changed" Default="_dr.InactiveBareMetalServerDays" />
+            <NumberSetting Label="Virtual servers" Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveVirtualServerDays" @bind-Value:after="Changed" Default="_dr.InactiveVirtualServerDays" />
+            <NumberSetting Label="Only in TOPdesk" Help="An asset that exists only in TOPdesk is reported after this long." Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.TopdeskOnlyDays" @bind-Value:after="Changed" Default="_dr.TopdeskOnlyDays" />
+            <NumberSetting Label="Unknown device grace period" Help="A device seen by a source but not yet in TOPdesk is reported only after this long." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin" @bind-Value="_v.UnknownDeviceGraceDays" @bind-Value:after="Changed" Default="_dr.UnknownDeviceGraceDays" />
+        </SectionCard>
+        <div class="tf-cols-2">
+            <SectionCard Title="TOPdesk statuses meaning &quot;in use&quot;" Description="Assets with one of these statuses are expected to report. Inactivity alerts are raised only for them.">
+                <StringListEditor Items="_v.InUseStatuses" ReadOnly="!IsAdmin" ItemLabel="status" Placeholder="e.g. In use" OnChange="Changed" EmptyText="No statuses." />
+            </SectionCard>
+            <SectionCard Title="TOPdesk statuses meaning &quot;inactive&quot;" Description="Assets with one of these statuses are retired or in stock. A report from them raises an alert.">
+                <StringListEditor Items="_v.InactiveStatuses" ReadOnly="!IsAdmin" ItemLabel="status" Placeholder="e.g. Archived" OnChange="Changed" EmptyText="No statuses." />
+            </SectionCard>
+        </div>
+    </FluentTab>
+
+    <FluentTab Id="other" Header="Relations & software" IconStart="@(new Icons.Regular.Size20.Server())">
+        <SectionCard Title="Virtual machine placement">
+            <div class="tf-setting">
+                <div class="tf-setting-label">
+                    <span class="tf-label">Link virtual machines to</span>
+                    <div class="tf-help">Which TOPdesk asset a virtual machine is linked to: the physical host it runs on, or the cluster.</div>
+                </div>
+                <div class="tf-setting-control">
+                    <FluentSelect TOption="RelationTarget" TValue="RelationTarget" Items="Enum.GetValues<RelationTarget>()" OptionText="t => Display.RelationTarget(t)"
+                                  @bind-Value="_v.RelationTarget" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" AriaLabel="Link virtual machines to" />
+                </div>
+            </div>
+            <NumberSetting Label="Placement stable after" Help="A virtual machine must stay on the same host this long before the relation in TOPdesk is updated. Prevents churn during live migrations."
+                           Unit="hours" Min="0" Max="720" ReadOnly="!IsAdmin" @bind-Value="_v.PlacementStableHours" @bind-Value:after="Changed" Default="_dr.PlacementStableHours" />
+        </SectionCard>
+        <SectionCard Title="Software">
+            <NumberSetting Label="Minimum devices for agent-only software" Help="Software reported only by push agents is created in TOPdesk once it is installed on at least this many devices."
+                           Unit="devices" Min="1" Max="10000" ReadOnly="!IsAdmin" @bind-Value="_v.PushOnlySoftwareMinDevices" @bind-Value:after="Changed" Default="_dr.PushOnlySoftwareMinDevices" />
+            <NumberSetting Label="Software unused after" Help="Software that no device has reported for this long is marked as unused in TOPdesk."
+                           Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.SoftwareUnusedAfterDays" @bind-Value:after="Changed" Default="_dr.SoftwareUnusedAfterDays" />
+            <p class="tf-help tf-mt">Product names, publishers, exclusions and version detail are managed in the <a href="software">software catalog</a>.</p>
+        </SectionCard>
+    </FluentTab>
+</FluentTabs>
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="_valid" OnSave="Save" OnDiscard="Discard" />
+
+@code {
+    private sealed class FieldRow
+    {
+        public string Key { get; set; } = "";
+        public bool UseDefault { get; set; }
+        public List<SourceKind> Order { get; set; } = [];
+        public MasteringMode Mode { get; set; }
+    }
+
+    private sealed class ScoringVm
+    {
+        public int MatchThreshold { get; set; }
+        public int WeakLinkThreshold { get; set; }
+        public int RequiredLead { get; set; }
+        public int DomainOu { get; set; }
+        public int ModelMax { get; set; }
+        public int ModelMin { get; set; }
+        public int HardwareFingerprint { get; set; }
+        public int OsBuild { get; set; }
+        public int User { get; set; }
+        public int SameIp { get; set; }
+        public int TemporalContinuity { get; set; }
+        public int ModelMismatchPenalty { get; set; }
+        public int HardwareMismatchPenalty { get; set; }
+
+        public static ScoringVm From(HostnameScoring h) => new()
+        {
+            MatchThreshold = h.MatchThreshold,
+            WeakLinkThreshold = h.WeakLinkThreshold,
+            RequiredLead = h.RequiredLead,
+            DomainOu = h.DomainOu,
+            ModelMax = h.ModelMax,
+            ModelMin = h.ModelMin,
+            HardwareFingerprint = h.HardwareFingerprint,
+            OsBuild = h.OsBuild,
+            User = h.User,
+            SameIp = h.SameIp,
+            TemporalContinuity = h.TemporalContinuity,
+            ModelMismatchPenalty = h.ModelMismatchPenalty,
+            HardwareMismatchPenalty = h.HardwareMismatchPenalty,
+        };
+
+        public HostnameScoring ApplyTo(HostnameScoring h) => h with
+        {
+            MatchThreshold = MatchThreshold,
+            WeakLinkThreshold = WeakLinkThreshold,
+            RequiredLead = RequiredLead,
+            DomainOu = DomainOu,
+            ModelMax = ModelMax,
+            ModelMin = ModelMin,
+            HardwareFingerprint = HardwareFingerprint,
+            OsBuild = OsBuild,
+            User = User,
+            SameIp = SameIp,
+            TemporalContinuity = TemporalContinuity,
+            ModelMismatchPenalty = ModelMismatchPenalty,
+            HardwareMismatchPenalty = HardwareMismatchPenalty,
+        };
+    }
+
+    private sealed class Vm
+    {
+        public List<SourceKind> DefaultPriority { get; set; } = [];
+        public List<FieldRow> Fields { get; set; } = [];
+        public Dictionary<SourceKind, int> Timeouts { get; set; } = [];
+        public ScoringVm Scoring { get; set; } = new();
+        public int ContinuityDays { get; set; }
+        public int HandoverGapDays { get; set; }
+        public int IpWindowHours { get; set; }
+        public int MacStabilityDays { get; set; }
+        public List<string> SerialBlocklist { get; set; } = [];
+        public List<string> MacOuiBlocklist { get; set; } = [];
+        public List<string> HostnameBlocklist { get; set; } = [];
+        public List<string> IgnoredIpRanges { get; set; } = [];
+        public int InactiveComputerDays { get; set; }
+        public int InactiveMobileDays { get; set; }
+        public int InactiveBareMetalServerDays { get; set; }
+        public int InactiveVirtualServerDays { get; set; }
+        public int TopdeskOnlyDays { get; set; }
+        public int UnknownDeviceGraceDays { get; set; }
+        public List<string> InUseStatuses { get; set; } = [];
+        public List<string> InactiveStatuses { get; set; } = [];
+        public RelationTarget RelationTarget { get; set; }
+        public int PlacementStableHours { get; set; }
+        public int PushOnlySoftwareMinDevices { get; set; }
+        public int SoftwareUnusedAfterDays { get; set; }
+    }
+
+    private static readonly RulesConfig _dr = new();
+    private static readonly HostnameScoring _ds = new();
+    private Vm? _v;
+    private string _snapshot = "";
+    private string? _tab = "priority";
+    private bool _valid = true;
+
+    private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
+
+    private static int DefaultTimeout(SourceKind s) => _dr.SourceTimeoutDays.GetValueOrDefault(s, 30);
+
+    protected override async Task LoadAsync()
+    {
+        var r = await Settings.RulesAsync();
+        var keys = Display.AllFieldKeys.Concat(r.FieldPriorities.Keys).Concat(r.FieldModes.Keys).Distinct(StringComparer.Ordinal)
+            .OrderBy(Display.Field, StringComparer.OrdinalIgnoreCase).ToList();
+        _v = new Vm
+        {
+            DefaultPriority = r.DefaultPriority.ToList(),
+            Fields = keys.Select(k => new FieldRow
+            {
+                Key = k,
+                UseDefault = !r.FieldPriorities.ContainsKey(k),
+                Order = r.FieldPriorities.TryGetValue(k, out var p) ? p.ToList() : r.DefaultPriority.ToList(),
+                Mode = r.FieldModes.GetValueOrDefault(k, MasteringMode.Priority),
+            }).ToList(),
+            Timeouts = Display.DataSources.ToDictionary(s => s, s => r.SourceTimeoutDays.GetValueOrDefault(s, DefaultTimeout(s))),
+            Scoring = ScoringVm.From(r.HostnameScoring),
+            ContinuityDays = (int)r.HostnameScoring.ContinuityWindow.TotalDays,
+            HandoverGapDays = (int)r.HostnameScoring.HandoverGap.TotalDays,
+            IpWindowHours = (int)r.HostnameScoring.IpWindow.TotalHours,
+            MacStabilityDays = r.MacStabilityDays,
+            SerialBlocklist = r.ExtraSerialBlocklist.ToList(),
+            MacOuiBlocklist = r.ExtraMacOuiBlocklist.ToList(),
+            HostnameBlocklist = r.HostnameBlocklist.ToList(),
+            IgnoredIpRanges = r.HostnameScoring.IgnoredIpRanges.ToList(),
+            InactiveComputerDays = r.InactiveComputerDays,
+            InactiveMobileDays = r.InactiveMobileDays,
+            InactiveBareMetalServerDays = r.InactiveBareMetalServerDays,
+            InactiveVirtualServerDays = r.InactiveVirtualServerDays,
+            TopdeskOnlyDays = r.TopdeskOnlyDays,
+            UnknownDeviceGraceDays = r.UnknownDeviceGraceDays,
+            InUseStatuses = r.InUseStatuses.ToList(),
+            InactiveStatuses = r.InactiveStatuses.ToList(),
+            RelationTarget = r.RelationTarget,
+            PlacementStableHours = r.PlacementStableHours,
+            PushOnlySoftwareMinDevices = r.PushOnlySoftwareMinDevices,
+            SoftwareUnusedAfterDays = r.SoftwareUnusedAfterDays,
+        };
+        _snapshot = Json.Write(_v);
+        _valid = true;
+    }
+
+    private void Changed()
+    {
+        if (_v is null) return;
+        _valid = _v.HostnameBlocklist.All(p => ValidateRegex(p) is null)
+                 && _v.MacOuiBlocklist.All(o => ValidateOui(o) is null)
+                 && _v.IgnoredIpRanges.All(c => ValidateCidr(c) is null)
+                 && _v.DefaultPriority.Count > 0;
+        StateHasChanged();
+    }
+
+    private void SetUseDefault(FieldRow r, bool useDefault)
+    {
+        r.UseDefault = useDefault;
+        if (!useDefault && r.Order.Count == 0) r.Order = _v!.DefaultPriority.ToList();
+        Changed();
+    }
+
+    private static string? ValidateRegex(string p)
+    {
+        try { _ = new Regex(p); return null; }
+        catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
+    }
+
+    private static string? ValidateOui(string o)
+    {
+        var hex = new string(o.Where(Uri.IsHexDigit).ToArray());
+        return hex.Length == 6 && o.All(c => Uri.IsHexDigit(c) || c is ':' or '-' or '.' or ' ') ? null : "Enter three bytes, e.g. 00:15:5D.";
+    }
+
+    private static string? ValidateCidr(string c)
+    {
+        var parts = c.Split('/');
+        if (parts.Length != 2 || !IPAddress.TryParse(parts[0], out var ip) || !int.TryParse(parts[1], out var bits)) return "Use CIDR notation, e.g. 10.8.0.0/16.";
+        var max = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32;
+        return bits < 0 || bits > max ? $"The prefix length must be between 0 and {max}." : null;
+    }
+
+    private async Task Discard()
+    {
+        await LoadAsync();
+        await ToastInfo("Changes discarded.");
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        var v = _v!;
+        var current = await Settings.RulesAsync();
+        var updated = current with
+        {
+            DefaultPriority = v.DefaultPriority.ToList(),
+            FieldPriorities = v.Fields.Where(f => !f.UseDefault && f.Order.Count > 0).ToDictionary(f => f.Key, f => f.Order.ToList()),
+            FieldModes = v.Fields.Where(f => f.Mode != MasteringMode.Priority).ToDictionary(f => f.Key, f => f.Mode),
+            SourceTimeoutDays = v.Timeouts.ToDictionary(kv => kv.Key, kv => kv.Value),
+            HostnameScoring = v.Scoring.ApplyTo(current.HostnameScoring) with
+            {
+                ContinuityWindow = TimeSpan.FromDays(v.ContinuityDays),
+                HandoverGap = TimeSpan.FromDays(v.HandoverGapDays),
+                IpWindow = TimeSpan.FromHours(v.IpWindowHours),
+                IgnoredIpRanges = v.IgnoredIpRanges.ToList(),
+            },
+            MacStabilityDays = v.MacStabilityDays,
+            ExtraSerialBlocklist = v.SerialBlocklist.ToList(),
+            ExtraMacOuiBlocklist = v.MacOuiBlocklist.ToList(),
+            HostnameBlocklist = v.HostnameBlocklist.ToList(),
+            InactiveComputerDays = v.InactiveComputerDays,
+            InactiveMobileDays = v.InactiveMobileDays,
+            InactiveBareMetalServerDays = v.InactiveBareMetalServerDays,
+            InactiveVirtualServerDays = v.InactiveVirtualServerDays,
+            TopdeskOnlyDays = v.TopdeskOnlyDays,
+            UnknownDeviceGraceDays = v.UnknownDeviceGraceDays,
+            InUseStatuses = v.InUseStatuses.ToList(),
+            InactiveStatuses = v.InactiveStatuses.ToList(),
+            RelationTarget = v.RelationTarget,
+            PlacementStableHours = v.PlacementStableHours,
+            PushOnlySoftwareMinDevices = v.PushOnlySoftwareMinDevices,
+            SoftwareUnusedAfterDays = v.SoftwareUnusedAfterDays,
+        };
+        _ = updated.ToMatchSettings();
+        _ = updated.ToMergePolicy();
+        await Settings.SetAsync(SettingKeys.Rules, updated, UserName);
+        await LoadAsync();
+    }, "Rules saved. They apply from the next sync run.");
+}

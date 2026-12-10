@@ -1,0 +1,65 @@
+@* Reorderable list of sources (highest priority first) with up/down buttons, removal and an "add" picker. *@
+<div class="tf-order" role="list" aria-label="@AriaLabel">
+    @for (var i = 0; i < Items.Count; i++)
+    {
+        var index = i;
+        var s = Items[index];
+        <div class="tf-chip" role="listitem" title="@Display.SourceHelp(s)">
+            <span class="tf-chip-rank">@(index + 1)</span>
+            <span class="tf-chip-text">@Display.Source(s)</span>
+            @if (!ReadOnly)
+            {
+                <button type="button" class="tf-chip-btn" title="Move up" aria-label="@($"Move {Display.Source(s)} up")" disabled="@(index == 0)" @onclick="() => Move(index, -1)">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronLeft())" />
+                </button>
+                <button type="button" class="tf-chip-btn" title="Move down" aria-label="@($"Move {Display.Source(s)} down")" disabled="@(index == Items.Count - 1)" @onclick="() => Move(index, 1)">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" />
+                </button>
+                <button type="button" class="tf-chip-btn" title="Remove" aria-label="@($"Remove {Display.Source(s)}")" disabled="@(Items.Count <= 1)" @onclick="() => Remove(index)">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
+                </button>
+            }
+        </div>
+    }
+    @if (!ReadOnly && Missing.Count > 0)
+    {
+        <FluentSelect TOption="string" TValue="string" Value="@_add" ValueChanged="Add" Placeholder="Add source" Width="150px" AriaLabel="Add source"
+                      Items="@Missing.Select(m => m.ToString())" OptionText="@(v => v is null ? "" : Display.Source(v))" />
+    }
+</div>
+
+@code {
+    private string? _add;
+
+    [Parameter, EditorRequired] public List<SourceKind> Items { get; set; } = [];
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    private List<SourceKind> Missing => Display.DataSources.Where(s => !Items.Contains(s)).ToList();
+
+    private async Task Move(int index, int delta)
+    {
+        var to = index + delta;
+        if (to < 0 || to >= Items.Count) return;
+        (Items[index], Items[to]) = (Items[to], Items[index]);
+        await OnChange.InvokeAsync();
+    }
+
+    private async Task Remove(int index)
+    {
+        if (Items.Count <= 1) return;
+        Items.RemoveAt(index);
+        await OnChange.InvokeAsync();
+    }
+
+    private async Task Add(string? value)
+    {
+        _add = null;
+        if (value is not null && Enum.TryParse<SourceKind>(value, out var s) && !Items.Contains(s))
+        {
+            Items.Add(s);
+            await OnChange.InvokeAsync();
+        }
+    }
+}

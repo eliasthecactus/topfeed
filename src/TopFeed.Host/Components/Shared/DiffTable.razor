@@ -1,0 +1,37 @@
+@* Before/after view for a change: key-level table for JSON objects, otherwise both values side by side. *@
+@{ var diff = JsonView.Diff(Before, After); }
+@if (diff is not null)
+{
+    <table class="tf-table tf-table-compact">
+        <thead><tr><th>@KeyHeader</th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+            @foreach (var row in diff.Where(r => !OnlyChanges || r.Changed))
+            {
+                <tr>
+                    <td class="tf-nowrap">@(KeyText?.Invoke(row.Key) ?? row.Key)</td>
+                    <td>@if (row.Changed) { <span class="tf-before">@(row.Before ?? "(empty)")</span> } else { <span>@row.Before</span> }</td>
+                    <td>@if (row.Changed) { <span class="tf-after">@(row.After ?? "(empty)")</span> } else { <span>@row.After</span> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (OnlyChanges && diff.All(r => !r.Changed))
+    {
+        <p class="tf-muted">No differences.</p>
+    }
+}
+else
+{
+    <div class="tf-cols-2">
+        <div><div class="tf-muted tf-small">Before</div><div class="tf-pre">@JsonView.Pretty(Before)</div></div>
+        <div><div class="tf-muted tf-small">After</div><div class="tf-pre">@JsonView.Pretty(After)</div></div>
+    </div>
+}
+
+@code {
+    [Parameter] public string? Before { get; set; }
+    [Parameter] public string? After { get; set; }
+    [Parameter] public bool OnlyChanges { get; set; }
+    [Parameter] public string KeyHeader { get; set; } = "Field";
+    [Parameter] public Func<string, string>? KeyText { get; set; }
+}

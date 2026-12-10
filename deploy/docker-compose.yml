@@ -1,0 +1,109 @@
+# TopFeed production stack. Run from this directory:
+#   cp .env.example .env   # then fill in the values
+#   docker compose up -d --build
+# Optional TLS reverse proxy (Caddy, automatic certificates):
+#   docker compose --profile proxy up -d
+# See README.md in this directory for the full procedure.
+
+name: topfeed
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-topfeed}
+      POSTGRES_USER: ${POSTGRES_USER:-topfeed}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      TZ: ${TZ:-Europe/Zurich}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # No published port: only the app and the backup job reach the database.
+
+  topfeed:
+    image: ${TOPFEED_IMAGE:-topfeed:local}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # App settings (AzureAd__*, ForwardedHeaders__*, Agent__PublicUrl, Scheduler__*, Serilog__*, ...) come from .env.
+    env_file:
+      - path: .env
+        required: true
+    environment:
+      ConnectionStrings__TopFeed: "Host=db;Port=5432;Database=${POSTGRES_DB:-topfeed};Username=${POSTGRES_USER:-topfeed};Password=${POSTGRES_PASSWORD}"
+      DataProtection__KeyDirectory: /keys
+      ASPNETCORE_HTTP_PORTS: "8080"
+      # With DataProtection__CertificateThumbprint: trust the PKI root that issued the certificate (see README 7).
+      # SSL_CERT_DIR: /etc/ssl/certs:/etc/topfeed/ca
+    volumes:
+      - dp-keys:/keys
+      # Certificate that protects the Data Protection key ring (DataProtection__CertificateThumbprint).
+      # The .NET CurrentUser\My store on Linux is a directory of <THUMBPRINT>.pfx files without password.
+      # The certificate must chain to a trusted root, so also mount the issuing CA certificates (PEM).
+      # - ./certs/x509stores-my:/home/app/.dotnet/corefx/cryptography/x509stores/my:ro
+      # - ./certs/ca:/etc/topfeed/ca:ro
+    ports:
+      # Bound to localhost by default; put a reverse proxy with TLS in front (profile "proxy" or your own).
+      - "${TOPFEED_BIND:-127.0.0.1}:${TOPFEED_HTTP_PORT:-8080}:8080"
+
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-topfeed}
+      PGUSER: ${POSTGRES_USER:-topfeed}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      TZ: ${TZ:-Europe/Zurich}
+    volumes:
+      - ./backup:/scripts:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - dp-keys:/keys:ro
+    entrypoint: ["bash", "/scripts/backup.sh"]
+    command: ["daemon"]
+
+  caddy:
+    image: caddy:2
+    profiles: ["proxy"]
+    restart: unless-stopped
+    depends_on:
+      - topfeed
+    environment:
+      TOPFEED_DOMAIN: ${TOPFEED_DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "${PROXY_HTTP_PORT:-80}:80"
+      - "${PROXY_HTTPS_PORT:-443}:443"
+      - "${PROXY_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed subnet so ForwardedHeaders__KnownNetworks__0 can trust the proxy. Change if it collides.
+        - subnet: ${TOPFEED_SUBNET:-172.30.50.0/24}
+
+volumes:
+  db-data:
+  dp-keys:
+  caddy-data:
+  caddy-config:

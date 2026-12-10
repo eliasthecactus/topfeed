@@ -1,0 +1,120 @@
+@page "/api-keys"
+@inherits AppPage
+@using TopFeed.Host.Security
+@inject ApiKeyService Keys
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+<PageTitle>API keys · TopFeed</PageTitle>
+
+<PageHeader Title="API keys" Description="Keys let push agents register without approval and let monitoring tools read detailed health. Only a hash is stored: a key is shown once, right after it is created." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (IsAdmin)
+{
+    <SectionCard Title="Create a key">
+        <div class="tf-row">
+            <FluentTextInput Label="Name" @bind-Value="_name" Immediate="true" Width="300px" Placeholder="e.g. Intune rollout 2026" />
+            <FluentSelect TOption="Opt" TValue="string" Label="Used for" Items="_scopes" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_scope" Width="300px" />
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Key())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name))" OnClick="CreateKey">Create key</FluentButton>
+        </div>
+        <p class="tf-help">@ScopeHelp(_scope)</p>
+        @if (_createdKey is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Success" Title="@($"Key \"{_createdName}\" created")" Class="tf-mt-s">
+                Copy it now and keep it in a safe place. It cannot be shown again.
+            </FluentMessageBar>
+            <CopyField Label="New key" Value="@_createdKey" />
+            @if (_createdScope == "ingest")
+            {
+                <p class="tf-help">Next: <a href="agent">open Agent deployment</a> and paste the key to get install commands and scripts that include it.</p>
+            }
+        }
+    </SectionCard>
+}
+
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid TGridItem="ApiKeyEntity" Items="_keys.AsQueryable()" DisplayMode="DataGridDisplayMode.Table" RowClass="@(k => k.Revoked ? "tf-row-off" : null)">
+            <ChildContent>
+                <TemplateColumn Title="Name" SortBy="_byName"><strong>@context.Name</strong></TemplateColumn>
+                <TemplateColumn Title="Used for" SortBy="_byScope" Width="150px">@ScopeText(context.Scope)</TemplateColumn>
+                <TemplateColumn Title="Starts with" Width="150px"><code>tf_@(context.Prefix)_…</code></TemplateColumn>
+                <TemplateColumn Title="Created" Width="120px" SortBy="_byCreated"><span title="@Fmt.Time(context.CreatedAt)">@Fmt.Date(context.CreatedAt)</span></TemplateColumn>
+                <TemplateColumn Title="Last used" Width="120px" SortBy="_byUsed">
+                    @if (context.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(context.LastUsedAt)">@Fmt.Ago(context.LastUsedAt)</span> }
+                </TemplateColumn>
+                <TemplateColumn Title="State" SortBy="_byState" Width="100px">
+                    <StatusBadge Text="@(context.Revoked ? "Revoked" : "Active")" Color="@(context.Revoked ? BadgeColor.Subtle : BadgeColor.Success)" />
+                </TemplateColumn>
+                <TemplateColumn Title="" Width="110px">
+                    @if (IsAdmin && !context.Revoked)
+                    {
+                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(context)">Revoke</FluentButton>
+                    }
+                </TemplateColumn>
+            </ChildContent>
+            <EmptyContent>
+                <EmptyState Title="No keys yet" Text="Without keys every push agent waits for approval and the health endpoint shows only the overall state." />
+            </EmptyContent>
+        </FluentDataGrid>
+    </div>
+</div>
+
+@code {
+    private static readonly GridSort<ApiKeyEntity> _byScope = GridSort<ApiKeyEntity>.ByAscending(k => k.Scope);
+    private static readonly GridSort<ApiKeyEntity> _byState = GridSort<ApiKeyEntity>.ByAscending(k => k.Revoked);
+    private static readonly List<Opt> _scopes = [new("ingest", "Enrollment key (push agents)"), new("monitoring", "Monitoring (health details)")];
+
+    private static readonly GridSort<ApiKeyEntity> _byName = GridSort<ApiKeyEntity>.ByAscending(k => k.Name);
+    private static readonly GridSort<ApiKeyEntity> _byCreated = GridSort<ApiKeyEntity>.ByDescending(k => k.CreatedAt);
+    private static readonly GridSort<ApiKeyEntity> _byUsed = GridSort<ApiKeyEntity>.ByDescending(k => k.LastUsedAt);
+
+    private List<ApiKeyEntity> _keys = [];
+    private string? _name, _createdKey, _createdName, _createdScope;
+    private string? _scope = "ingest";
+
+    private static string ScopeText(string scope) => scope switch
+    {
+        "ingest" => "Enrollment key",
+        "monitoring" => "Monitoring",
+        _ => scope,
+    };
+
+    private static string ScopeHelp(string? scope) => scope switch
+    {
+        "ingest" => "Push agents that present this key when they register are accepted without admin approval. Use it for mass rollouts and revoke it when the rollout is finished.",
+        "monitoring" => "Send it in the X-API-Key header to /api/v1/health to get the state of each integration instead of just the overall state.",
+        _ => "",
+    };
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _keys = await db.ApiKeys.AsNoTracking().OrderBy(k => k.Revoked).ThenByDescending(k => k.CreatedAt)
+            .Select(k => new ApiKeyEntity { Id = k.Id, Name = k.Name, Scope = k.Scope, Prefix = k.Prefix, CreatedAt = k.CreatedAt, LastUsedAt = k.LastUsedAt, Revoked = k.Revoked })
+            .ToListAsync();
+    }
+
+    private Task CreateKey() => AdminAsync(async () =>
+    {
+        var name = _name!.Trim();
+        var scope = _scope ?? "ingest";
+        _createdKey = await Keys.CreateAsync(name, scope);
+        _createdName = name;
+        _createdScope = scope;
+        await Create<AdminActionsService>().AuditAsync("api_key", name, null, $"created (scope {scope}, prefix {_createdKey.Split('_')[1]})", UserName);
+        _name = null;
+        await LoadAsync();
+    }, "Key created. Copy it now.");
+
+    private async Task Revoke(ApiKeyEntity k)
+    {
+        var what = k.Scope == "ingest" ? "New agents that present it then wait for approval; agents already registered keep working." : "Monitoring tools using it only see the overall state.";
+        if (!await ConfirmAsync("Revoke key", $"Revoke \"{k.Name}\"? This cannot be undone. {what}", "Revoke", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Keys.RevokeAsync(k.Id);
+            await Create<AdminActionsService>().AuditAsync("api_key", k.Name, "active", $"revoked (prefix {k.Prefix})", UserName);
+            await LoadAsync();
+        }, "Key revoked.");
+    }
+}

@@ -1,0 +1,138 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace TopFeed.Infrastructure.Persistence;
+
+public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options) : DbContext(options)
+{
+    public DbSet<IntegrationEntity> Integrations => Set<IntegrationEntity>();
+    public DbSet<SettingEntity> Settings => Set<SettingEntity>();
+    public DbSet<DeviceEntity> Devices => Set<DeviceEntity>();
+    public DbSet<SourceRecordEntity> SourceRecords => Set<SourceRecordEntity>();
+    public DbSet<MacEntryEntity> MacEntries => Set<MacEntryEntity>();
+    public DbSet<DeviceFieldHistoryEntity> FieldHistory => Set<DeviceFieldHistoryEntity>();
+    public DbSet<TopdeskPushedStateEntity> PushedState => Set<TopdeskPushedStateEntity>();
+    public DbSet<SoftwareProductEntity> SoftwareProducts => Set<SoftwareProductEntity>();
+    public DbSet<SoftwareVersionEntity> SoftwareVersions => Set<SoftwareVersionEntity>();
+    public DbSet<DeviceSoftwareEntity> DeviceSoftware => Set<DeviceSoftwareEntity>();
+    public DbSet<DeviceRelationEntity> Relations => Set<DeviceRelationEntity>();
+    public DbSet<UnknownClusterEntity> UnknownClusters => Set<UnknownClusterEntity>();
+    public DbSet<MatchCandidateEntity> MatchCandidates => Set<MatchCandidateEntity>();
+    public DbSet<AgentEnrollmentEntity> AgentEnrollments => Set<AgentEnrollmentEntity>();
+    public DbSet<AlertEntity> Alerts => Set<AlertEntity>();
+    public DbSet<SyncRunEntity> SyncRuns => Set<SyncRunEntity>();
+    public DbSet<PlannedActionEntity> PlannedActions => Set<PlannedActionEntity>();
+    public DbSet<IngestQueueEntity> IngestQueue => Set<IngestQueueEntity>();
+    public DbSet<ConfigAuditEntity> ConfigAudit => Set<ConfigAuditEntity>();
+    public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<IntegrationEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SettingsJson).HasColumnType("jsonb");
+        });
+        b.Entity<SettingEntity>(e =>
+        {
+            e.HasKey(x => x.Key);
+            e.Property(x => x.ValueJson).HasColumnType("jsonb");
+        });
+        b.Entity<DeviceEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.TopdeskAssetId).IsUnique();
+            e.HasIndex(x => x.Dirty).HasFilter("dirty");
+            e.Property(x => x.TopdeskFieldsJson).HasColumnType("jsonb");
+            e.Property(x => x.MergedJson).HasColumnType("jsonb");
+        });
+        b.Entity<SourceRecordEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.IntegrationId, x.RecordId }).IsUnique();
+            e.HasIndex(x => x.DeviceId);
+            e.HasIndex(x => x.Serial);
+            e.HasIndex(x => x.Hostname);
+            e.HasIndex(x => x.NeedsMatch).HasFilter("needs_match");
+            e.Property(x => x.NormalizedJson).HasColumnType("jsonb");
+            e.Property(x => x.MatchEvidenceJson).HasColumnType("jsonb");
+            e.Property(x => x.IdentityHistoryJson).HasColumnType("jsonb");
+        });
+        b.Entity<MacEntryEntity>(e =>
+        {
+            e.HasKey(x => new { x.Mac, x.DeviceId });
+            e.HasIndex(x => x.DeviceId);
+        });
+        b.Entity<DeviceFieldHistoryEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.DeviceId, x.At });
+        });
+        b.Entity<TopdeskPushedStateEntity>(e => e.HasKey(x => new { x.TopdeskAssetId, x.FieldId }));
+        b.Entity<SoftwareProductEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.ProductKey).IsUnique();
+        });
+        b.Entity<SoftwareVersionEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.ProductId, x.Version }).IsUnique();
+        });
+        b.Entity<DeviceSoftwareEntity>(e =>
+        {
+            e.HasKey(x => new { x.DeviceId, x.VersionId });
+            e.HasIndex(x => x.VersionId);
+        });
+        b.Entity<DeviceRelationEntity>(e => e.HasKey(x => x.ChildDeviceId));
+        b.Entity<UnknownClusterEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.ClusterKey).IsUnique();
+            e.Property(x => x.DetailsJson).HasColumnType("jsonb");
+        });
+        b.Entity<AgentEnrollmentEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.AgentId, x.SecretHash }).IsUnique();
+            e.HasIndex(x => x.Status);
+            e.Property(x => x.PendingPayloadJson).HasColumnType("jsonb");
+            e.Property(x => x.PreviewJson).HasColumnType("jsonb");
+        });
+        b.Entity<MatchCandidateEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.SourceRecordEntityId).IsUnique().HasFilter("status = 'open'");
+            e.Property(x => x.CandidatesJson).HasColumnType("jsonb");
+        });
+        b.Entity<AlertEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.DedupKey).IsUnique();
+            e.HasIndex(x => new { x.Status, x.Type });
+        });
+        b.Entity<SyncRunEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.StartedAt);
+        });
+        b.Entity<PlannedActionEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.RunId);
+            e.HasIndex(x => x.CreatedAt);
+        });
+        b.Entity<IngestQueueEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.AgentId, x.CollectedAt }).IsUnique();
+            e.HasIndex(x => x.Status).HasFilter("status = 'pending'");
+            e.Property(x => x.PayloadJson).HasColumnType("jsonb");
+        });
+        b.Entity<ConfigAuditEntity>(e => e.HasKey(x => x.Id));
+        b.Entity<ApiKeyEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.Prefix);
+        });
+    }
+}

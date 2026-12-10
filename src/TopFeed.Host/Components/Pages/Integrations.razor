@@ -1,0 +1,371 @@
+@page "/integrations"
+@inherits AppPage
+@using TopFeed.Infrastructure.Topdesk
+@using System.Text.RegularExpressions
+@inject IntegrationStore Store
+@inject ISourceAdapterFactory Adapters
+@inject ITopdeskClientFactory TopdeskFactory
+@inject SyncOrchestrator Orchestrator
+@inject IWebHostEnvironment Env
+<PageTitle>Integrations · TopFeed</PageTitle>
+
+<PageHeader Title="Integrations" Description="The systems TopFeed reads devices from, and the TOPdesk instance it writes to. Credentials are stored encrypted and are never shown again.">
+    <Actions>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="New">Add integration</FluentButton>
+        }
+    </Actions>
+</PageHeader>
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<div class="tf-grid-card">
+    @if (!Loaded)
+    {
+        <LoadingSkeleton Rows="7" />
+    }
+    else if (_list.Count == 0)
+    {
+        <EmptyState Title="No integrations" Text="Add a source such as Intune or Active Directory, and your TOPdesk instance.">
+            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" OnClick="New">Add integration</FluentButton> }
+        </EmptyState>
+    }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead>
+                    <tr><th>Name</th><th>Health</th><th style="width:80px">On</th><th style="width:90px">Dry run</th><th style="width:100px">Demo data</th><th>Last sync</th><th style="width:150px"></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var i in _list)
+                    {
+                        var e = i;
+                        var h = Fmt.Health(e);
+                        <tr>
+                            <td>
+                                <a href="@($"integrations?edit={Uri.EscapeDataString(e.Id)}")" @onclick="() => Edit(e)" @onclick:preventDefault="true"><strong>@e.Name</strong></a>
+                                <div class="tf-muted tf-small">@Display.Integration(e.Type) · every @e.IntervalMinutes min</div>
+                            </td>
+                            <td>
+                                <StatusBadge Status="@h" Text="@Display.Health(h)" />
+                                @if (!string.IsNullOrEmpty(e.LastError)) { <div class="tf-danger tf-small" title="@e.LastError">@Fmt.Short(e.LastError, 80)</div> }
+                            </td>
+                            <td><FluentSwitch Value="e.Enabled" ValueChanged="v => Toggle(e, x => x.Enabled = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} on")" /></td>
+                            <td><FluentSwitch Value="e.DryRun" ValueChanged="v => Toggle(e, x => x.DryRun = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} dry run")" /></td>
+                            <td><FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" /></td>
+                            <td>
+                                <span title="@Fmt.Time(e.LastRunAt)">@(e.LastRunAt is null ? "Never" : Fmt.Ago(e.LastRunAt))</span>
+                                <div class="tf-muted tf-small">@(e.LastRecordCount is { } n ? $"{Fmt.Number(n)} records" : "")</div>
+                            </td>
+                            <td class="tf-nowrap">
+                                @if (IsAdmin)
+                                {
+                                    @if (CanTest(e.Type))
+                                    {
+                                        <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.PlugConnected())" Title="Test connection" Disabled="Busy" OnClick="() => TestStored(e)" />
+                                    }
+                                    @if (e.Type != nameof(IntegrationType.Smtp))
+                                    {
+                                        <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Sync this integration now" Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="() => RunNow(e)" />
+                                    }
+                                }
+                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Edit())" Title="@(IsAdmin ? "Edit" : "View")" OnClick="() => Edit(e)" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="tf-grid-footer"><span>Dry run: changes caused by this source are only planned. Demo data: the integration returns generated test devices instead of calling the real system.</span></div>
+    }
+</div>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_isNew ? "Add integration" : _form?.Name)" Subtitle="@(_isNew ? null : Display.Integration(_type))" Width="680px">
+    <ChildContent>
+        @if (_form is not null)
+        {
+            <h3>General</h3>
+            <div class="tf-form-grid">
+                @if (_isNew)
+                {
+                    <FluentSelect TOption="IntegrationType" TValue="IntegrationType" Label="Type" Items="Enum.GetValues<IntegrationType>()" OptionText="t => Display.Integration(t)"
+                                  Value="_type" ValueChanged="TypeChanged" />
+                    <FluentTextInput Label="ID" @bind-Value="_form.Id" Immediate="true" Placeholder="e.g. intune-main"
+                                     Message="@(IdError ?? "Lowercase letters, digits and dashes. Cannot be changed later.")" MessageState="@(IdError is null ? null : MessageState.Error)" />
+                }
+                <FluentTextInput Label="Name" @bind-Value="_form.Name" Immediate="true" ReadOnly="!IsAdmin" Required="true"
+                                 Message="@(string.IsNullOrWhiteSpace(_form.Name) ? "A name is required." : null)" MessageState="@(string.IsNullOrWhiteSpace(_form.Name) ? MessageState.Error : null)" />
+                <div>
+                    <FluentNumberInput TValue="int" Label="Sync every (minutes)" @bind-Value="_form.IntervalMinutes" Min="5" Max="10080" ReadOnly="!IsAdmin" Width="160px" />
+                    <div class="tf-field-help">At least 5 minutes.</div>
+                </div>
+            </div>
+            <p class="tf-help tf-mt-s">@Display.IntegrationHelp(_type)</p>
+            <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_form.Enabled" Disabled="!IsAdmin" /></div>
+            <div class="tf-switch-row"><FluentSwitch Label="Dry run (only plan changes caused by this source)" @bind-Value="_form.DryRun" Disabled="!IsAdmin" /></div>
+            <div class="tf-switch-row"><FluentSwitch Label="Use demo data instead of the real system" @bind-Value="_form.UseFake" Disabled="@(!IsAdmin || (Env.IsProduction() && !_form.UseFake))" /></div>
+
+            <h3>Connection</h3>
+            @if (_descriptors.Count == 0)
+            {
+                <p class="tf-help">
+                    @(_type switch
+                    {
+                        IntegrationType.PushAgent => "Push agents need no key: they register themselves and wait for approval under Agent approvals. An optional enrollment key (Agent deployment) approves them at once.",
+                        IntegrationType.Smtp => "Mail server settings are on the Notifications page.",
+                        _ => "This type has no connection settings.",
+                    })
+                </p>
+                @if (_type == IntegrationType.PushAgent) { <FluentAnchorButton Href="agent">Agent deployment</FluentAnchorButton> }
+                @if (_type == IntegrationType.Smtp) { <FluentAnchorButton Href="notifications">Notifications</FluentAnchorButton> }
+            }
+            else
+            {
+                <div class="tf-stack">
+                    @foreach (var d in _descriptors)
+                    {
+                        var desc = d;
+                        @if (desc.IsSecret)
+                        {
+                            <FluentTextInput Label="@desc.Label" TextInputType="TextInputType.Password" Value="@_newSecrets.GetValueOrDefault(desc.Key)" ValueChanged="v => _newSecrets[desc.Key] = v ?? string.Empty"
+                                             Immediate="true" ReadOnly="!IsAdmin" Required="desc.Required" autocomplete="new-password" Width="100%"
+                                             Placeholder="@(_secretSet.Contains(desc.Key) ? "Saved. Type to replace it" : desc.Placeholder)"
+                                             Message="@(desc.Help ?? (_secretSet.Contains(desc.Key) ? "Stored encrypted. Leave empty to keep it." : null))" />
+                        }
+                        else
+                        {
+                            <FluentTextInput Label="@desc.Label" Value="@_settings.GetValueOrDefault(desc.Key)" ValueChanged="v => _settings[desc.Key] = v ?? string.Empty"
+                                             Immediate="true" ReadOnly="!IsAdmin" Required="desc.Required" Placeholder="@desc.Placeholder" Message="@desc.Help" Width="100%" />
+                        }
+                    }
+                </div>
+            }
+            @if (_extraSettings.Count > 0)
+            {
+                <h3>Other stored settings</h3>
+                <dl class="tf-props">
+                    @foreach (var k in _extraSettings) { <div><dt>@k</dt><dd>@_settings.GetValueOrDefault(k)</dd></div> }
+                </dl>
+            }
+            @if (_testResult is not null)
+            {
+                <FluentMessageBar Intent="@(_testResult.Ok ? MessageBarIntent.Success : MessageBarIntent.Error)" Title="@(_testResult.Ok ? "Connection works" : "Connection failed")" Class="tf-mt">
+                    @_testResult.Message
+                </FluentMessageBar>
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && _form is not null)
+        {
+            @if (!_isNew)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="() => Delete(_form)">Delete</FluentButton>
+            }
+            @if (CanTest(_type.ToString()))
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.PlugConnected())" Disabled="Busy" Loading="_testing" OnClick="TestForm">Test connection</FluentButton>
+            }
+            <FluentSpacer />
+            <FluentButton OnClick="() => _panelOpen = false">Cancel</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || Validate() is not null)" Title="@Validate()" Loading="Busy" OnClick="Save">Save</FluentButton>
+        }
+        else
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    [SupplyParameterFromQuery(Name = "edit")] public string? EditParam { get; set; }
+
+    private List<IntegrationEntity> _list = [];
+    private IntegrationEntity? _form;
+    private bool _isNew, _panelOpen, _testing, _editHandled;
+    private IntegrationType _type;
+    private IReadOnlyList<SettingDescriptor> _descriptors = [];
+    private Dictionary<string, string> _settings = [];
+    private List<string> _extraSettings = [];
+    private Dictionary<string, string> _newSecrets = [];
+    private HashSet<string> _secretSet = [];
+    private ConnectionTestResult? _testResult;
+
+    private string? IdError => !_isNew || _form is null || string.IsNullOrEmpty(_form.Id) ? null
+        : !Regex.IsMatch(_form.Id, "^[a-z0-9][a-z0-9-]{1,40}$") ? "2 to 41 characters: lowercase letters, digits and dashes."
+        : _list.Any(i => i.Id == _form.Id) ? "This ID is already used." : null;
+
+    protected override async Task LoadAsync()
+    {
+        _list = (await Store.ListAsync()).OrderBy(i => i.Name).ToList();
+        if (!_editHandled && EditParam is not null && _list.FirstOrDefault(i => i.Id == EditParam) is { } e)
+        {
+            _editHandled = true;
+            await Edit(e);
+        }
+    }
+
+    private bool FakeAllowed(IntegrationEntity e) => !Env.IsProduction() || e.UseFake;
+    private static bool CanTest(string type) => type is not (nameof(IntegrationType.PushAgent) or nameof(IntegrationType.Smtp));
+
+    private IReadOnlyList<SettingDescriptor> DescriptorsFor(IntegrationType t) => t switch
+    {
+        IntegrationType.Topdesk => TopdeskClientFactory.Settings,
+        IntegrationType.PushAgent or IntegrationType.Smtp => [],
+        _ => Adapters.SettingsFor(t),
+    };
+
+    private void New()
+    {
+        _isNew = true;
+        _type = IntegrationType.ActiveDirectory;
+        _form = new IntegrationEntity { Id = "", Type = _type.ToString(), Name = "", Enabled = false, DryRun = true, IntervalMinutes = 60 };
+        _settings = [];
+        _newSecrets = [];
+        _secretSet = [];
+        _testResult = null;
+        _descriptors = DescriptorsFor(_type);
+        _extraSettings = [];
+        _panelOpen = true;
+    }
+
+    private void TypeChanged(IntegrationType t)
+    {
+        _type = t;
+        _descriptors = DescriptorsFor(t);
+    }
+
+    private async Task Edit(IntegrationEntity e)
+    {
+        _isNew = false;
+        _type = Enum.Parse<IntegrationType>(e.Type);
+        _form = new IntegrationEntity
+        {
+            Id = e.Id, Type = e.Type, Name = e.Name, Enabled = e.Enabled, DryRun = e.DryRun, UseFake = e.UseFake, IntervalMinutes = e.IntervalMinutes, SettingsJson = e.SettingsJson,
+        };
+        _settings = Json.TryRead<Dictionary<string, string>>(e.SettingsJson) ?? [];
+        _descriptors = DescriptorsFor(_type);
+        _extraSettings = _settings.Keys.Where(k => _descriptors.All(d => d.Key != k)).ToList();
+        _newSecrets = [];
+        _testResult = null;
+        // Only the names of stored secrets are used; values never leave the server or reach a form field.
+        var cfg = await Store.GetConfigAsync(e.Id);
+        _secretSet = cfg?.Secrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).Select(kv => kv.Key).ToHashSet() ?? [];
+        _panelOpen = true;
+        StateHasChanged();
+    }
+
+    private string? Validate()
+    {
+        if (_form is null) return "Nothing to save.";
+        if (string.IsNullOrWhiteSpace(_form.Name)) return "A name is required.";
+        if (_isNew && string.IsNullOrEmpty(_form.Id)) return "An ID is required.";
+        if (IdError is { } idErr) return idErr;
+        if (_form.IntervalMinutes < 5) return "The interval must be at least 5 minutes.";
+        if (_form.Enabled && !_form.UseFake)
+        {
+            var missing = _descriptors.Where(d => d.Required && (d.IsSecret
+                ? !_secretSet.Contains(d.Key) && string.IsNullOrEmpty(_newSecrets.GetValueOrDefault(d.Key))
+                : string.IsNullOrWhiteSpace(_settings.GetValueOrDefault(d.Key)))).Select(d => d.Label).ToList();
+            if (missing.Count > 0) return "Required when the integration is on: " + string.Join(", ", missing);
+        }
+        return null;
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        if (Validate() is { } err) { await ToastWarning(err); return; }
+        var settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
+        _form!.Type = _type.ToString();
+        _form.SettingsJson = Json.Write(settings);
+        await Store.SaveAsync(_form, _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary(), UserName);
+        await ToastSuccess($"{_form.Name} saved.");
+        _panelOpen = false;
+        await LoadAsync();
+    });
+
+    private async Task Toggle(IntegrationEntity e, Action<IntegrationEntity> change)
+    {
+        var copy = new IntegrationEntity
+        {
+            Id = e.Id, Type = e.Type, Name = e.Name, Enabled = e.Enabled, DryRun = e.DryRun, UseFake = e.UseFake, IntervalMinutes = e.IntervalMinutes, SettingsJson = e.SettingsJson,
+        };
+        change(copy);
+        if (!copy.DryRun && e.DryRun && !await ConfirmAsync("Leave dry run", $"Switch {e.Name} to live? Changes caused by its data are written to TOPdesk, unless dry run is on globally or for that kind of change.", "Go live", destructive: true))
+        {
+            StateHasChanged();
+            return;
+        }
+        await AdminAsync(async () =>
+        {
+            await Store.SaveAsync(copy, new Dictionary<string, string>(), UserName);
+            await LoadAsync();
+        }, $"{e.Name} updated.");
+    }
+
+    private async Task Delete(IntegrationEntity e)
+    {
+        if (!await ConfirmAsync("Delete integration", $"Delete {e.Name}? Records it already delivered stay in the database. This cannot be undone.", "Delete", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Store.DeleteAsync(e.Id, UserName);
+            _panelOpen = false;
+            await LoadAsync();
+        }, $"{e.Name} deleted.");
+    }
+
+    private async Task<ConnectionTestResult> TestAsync(IntegrationConfig cfg)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            return cfg.Type == IntegrationType.Topdesk
+                ? await TopdeskFactory.Create(cfg).TestAsync(cts.Token)
+                : await Adapters.Get(cfg).TestAsync(cfg, cts.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || cts.IsCancellationRequested)
+        {
+            return new ConnectionTestResult(false, ex.Message);
+        }
+    }
+
+    private Task TestStored(IntegrationEntity e) => AdminAsync(async () =>
+    {
+        var cfg = await Store.GetConfigAsync(e.Id);
+        if (cfg is null) return;
+        await ToastInfo($"Testing {e.Name}...");
+        var r = await TestAsync(cfg);
+        await Report(r.Ok, $"{e.Name}: {r.Message}");
+    });
+
+    private async Task TestForm()
+    {
+        if (_form is null || !IsAdmin) return;
+        _testing = true;
+        try
+        {
+            var stored = _isNew ? null : await Store.GetConfigAsync(_form.Id);
+            var secrets = new Dictionary<string, string>(stored?.Secrets ?? new Dictionary<string, string>());
+            foreach (var (k, v) in _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value))) secrets[k] = v;
+            var cfg = new IntegrationConfig
+            {
+                Id = string.IsNullOrWhiteSpace(_form.Id) ? "test" : _form.Id, Type = _type, Name = _form.Name, Enabled = true, DryRun = true, UseFake = _form.UseFake,
+                IntervalMinutes = _form.IntervalMinutes, Settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(), Secrets = secrets,
+            };
+            _testResult = await TestAsync(cfg);
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private Task RunNow(IntegrationEntity e) => AdminAsync(async () =>
+    {
+        await ToastInfo($"Syncing {e.Name}...");
+        var r = await Orchestrator.RunAsync("manual (UI)", e.Id);
+        await Report(r.Status is "ok" or "partial", $"{e.Name}: sync {Display.RunStatus(r.Status).ToLowerInvariant()}.");
+        await LoadAsync();
+    });
+}

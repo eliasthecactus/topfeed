@@ -1,0 +1,37 @@
+namespace TopFeed.Core.Model;
+
+/// <summary>Well-known field keys. Adapters may add more; mapping to TOPdesk is configured per template.</summary>
+public static class FieldKeys
+{
+    public const string Hostname = "hostname";
+    public const string Manufacturer = "manufacturer";
+    public const string Model = "model";
+    public const string Serial = "serial_number";
+    public const string ChassisType = "chassis_type";
+    public const string OsFamily = "os_family";
+    public const string OsName = "os_name";
+    public const string OsVersion = "os_version";
+    public const string OsBuild = "os_build";
+    public const string Cpu = "cpu";
+    public const string CpuCores = "cpu_cores";
+    public const string RamMb = "ram_mb";
+    public const string DiskTotalGb = "disk_total_gb";
+    public const string Domain = "domain";
+    public const string OuPath = "ou_path";
+    public const string PrimaryUser = "primary_user";
+    public const string LastLoggedOnUser = "last_logged_on_user";
+    public const string IpAddress = "ip_address";
+    public const string BitLocker = "bitlocker";
+    public const string SecureBoot = "secure_boot";
+    public const string Tpm = "tpm";
+    public const string BiosPassword = "bios_password";
+    public const string ComplianceState = "compliance_state";
+    public const string IsEncrypted = "is_encrypted";
+    public const string IsVirtual = "is_virtual";
+    public const string ServerType = "server_type";
+    public const string ServerRole = "server_role";
+    public const string PowerState = "power_state";
+    public const string Cluster = "cluster";
+    public const string HypervisorHost = "hypervisor_host";
+    public const string DeviceType = "device_type";
+}

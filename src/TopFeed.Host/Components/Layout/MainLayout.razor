@@ -1,0 +1,118 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject IThemeService ThemeService
+@inject SettingsStore Settings
+@inject NavigationManager Nav
+
+<FluentLayout Class="tf-layout">
+    <FluentLayoutItem Area="LayoutArea.Header" Sticky="true" Class="tf-header">
+        <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8px" Style="height:100%">
+            <FluentLayoutHamburger />
+            <a href="" class="tf-brand">
+                <img src="favicon.svg" alt="" width="22" height="22" />
+                <span>TopFeed</span>
+            </a>
+            <FluentSpacer />
+            @if (_dryRun)
+            {
+                <a href="dry-run" class="tf-header-pill" title="Global dry run is on: nothing is written to TOPdesk and nothing is sent.">Dry run</a>
+            }
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" Class="tf-header-button"
+                          Title="@ThemeTitle" aria-label="@ThemeTitle" OnClick="CycleTheme"
+                          IconStart="@ThemeIcon" />
+            <AuthorizeView>
+                <Authorized>
+                    <span class="tf-user" title="Signed in">@context.User.Identity?.Name</span>
+                </Authorized>
+            </AuthorizeView>
+        </FluentStack>
+    </FluentLayoutItem>
+
+    <FluentLayoutItem Area="LayoutArea.Navigation" Width="248px" Class="tf-nav-area">
+        <NavMenu />
+    </FluentLayoutItem>
+
+    <FluentLayoutItem Area="LayoutArea.Content" Class="tf-content">
+        <div class="tf-page">
+            @Body
+        </div>
+    </FluentLayoutItem>
+</FluentLayout>
+
+<FluentProviders />
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong. <a href="." class="reload">Reload the page</a>
+    <span class="dismiss">✕</span>
+</div>
+
+@code {
+    private ThemeMode _mode = ThemeMode.System;
+    private bool _dryRun;
+
+    private string ThemeTitle => _mode switch
+    {
+        ThemeMode.Light => "Theme: light (click for dark)",
+        ThemeMode.Dark => "Theme: dark (click to follow the system)",
+        _ => "Theme: follows the system (click for light)",
+    };
+
+    private Icon ThemeIcon => _mode switch
+    {
+        ThemeMode.Light => new Icons.Regular.Size20.WeatherSunny(),
+        ThemeMode.Dark => new Icons.Regular.Size20.WeatherMoon(),
+        _ => new Icons.Regular.Size20.DarkTheme(),
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        await RefreshDryRunAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var settings = await ThemeService.GetThemeSettingsAsync();
+            if (settings is not null && settings.Mode != _mode)
+            {
+                _mode = settings.Mode;
+                StateHasChanged();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private async Task CycleTheme()
+    {
+        _mode = _mode switch
+        {
+            ThemeMode.System => ThemeMode.Light,
+            ThemeMode.Light => ThemeMode.Dark,
+            _ => ThemeMode.System,
+        };
+        await ThemeService.SetThemeAsync(_mode);
+    }
+
+    private async Task RefreshDryRunAsync()
+    {
+        try { _dryRun = (await Settings.DryRunAsync()).Global; }
+        catch (Exception) { _dryRun = false; }
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        try
+        {
+            var before = _dryRun;
+            await RefreshDryRunAsync();
+            if (before != _dryRun) await InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+}

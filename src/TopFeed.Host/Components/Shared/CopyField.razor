@@ -1,0 +1,30 @@
+@inject IJSRuntime JS
+@inject INotificationService Toasts
+<div class="tf-copy">
+    @if (!string.IsNullOrEmpty(Label))
+    {
+        <div class="tf-copy-label">@Label</div>
+    }
+    <div class="tf-copy-row">
+        <code class="tf-code">@Value</code>
+        <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Copy())" Title="Copy to clipboard" OnClick="Copy">Copy</FluentButton>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string? Label { get; set; }
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+
+    private async Task Copy()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("topFeed.copy", Value);
+            await Toasts.ShowInfoToastAsync("Copied to the clipboard.", lifetime: 3000);
+        }
+        catch (JSException)
+        {
+            await Toasts.ShowWarningToastAsync("Copy failed. Select the text and copy it manually.", lifetime: 6000);
+        }
+    }
+}

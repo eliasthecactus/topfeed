@@ -1,0 +1,11 @@
+<div class="tf-skeleton" aria-busy="true" aria-label="Loading">
+    @for (var i = 0; i < Rows; i++)
+    {
+        <FluentSkeleton Shimmer="true" Height="@Height" Width="@(i % 3 == 2 ? "60%" : "100%")" Style="margin-bottom:10px" />
+    }
+</div>
+
+@code {
+    [Parameter] public int Rows { get; set; } = 6;
+    [Parameter] public string Height { get; set; } = "28px";
+}

@@ -1,0 +1,41 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using TopFeed.Infrastructure.Sources.Common;
+
+namespace TopFeed.Infrastructure.Sources.CrowdStrike;
+
+/// <summary>Caches Falcon OAuth2 tokens (valid ~30 min) per base URL and client ID.</summary>
+public sealed class FalconTokenCache
+{
+    private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> _tokens = new();
+    private readonly SemaphoreSlim _lock = new(1, 1);
+
+    internal async Task<string> GetAsync(HttpClient http, Uri baseUri, string clientId, string clientSecret, CancellationToken ct)
+    {
+        var key = baseUri + "|" + clientId;
+        if (_tokens.TryGetValue(key, out var t) && t.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return t.Token;
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_tokens.TryGetValue(key, out t) && t.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return t.Token;
+            using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "oauth2/token"))
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = clientId, ["client_secret"] = clientSecret }),
+            };
+            using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                var region = res.Headers.TryGetValues("X-Cs-Region", out var r) ? $" (API client belongs to region '{r.FirstOrDefault()}')" : "";
+                throw new SourceApiException($"Falcon token request failed with HTTP {(int)res.StatusCode}{region}.", res.StatusCode);
+            }
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            var token = doc.RootElement.Str("access_token") ?? throw new SourceApiException("Falcon token response without access_token.");
+            var expires = DateTimeOffset.UtcNow.AddSeconds(doc.RootElement.Long("expires_in") ?? 1799);
+            _tokens[key] = (token, expires);
+            return token;
+        }
+        finally { _lock.Release(); }
+    }
+
+    internal void Invalidate(Uri baseUri, string clientId) => _tokens.TryRemove(baseUri + "|" + clientId, out _);
+}

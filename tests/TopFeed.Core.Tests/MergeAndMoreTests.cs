@@ -1,0 +1,317 @@
+using TopFeed.Core.Alerts;
+using TopFeed.Core.Classification;
+using TopFeed.Core.DryRun;
+using TopFeed.Core.Merging;
+using TopFeed.Core.Model;
+using TopFeed.Core.Reconciliation;
+using TopFeed.Core.Relations;
+using TopFeed.Core.Software;
+using static TopFeed.Core.Tests.T;
+
+namespace TopFeed.Core.Tests;
+
+public class MergeTests
+{
+    private static readonly FieldMerger Merger = new(new MergePolicy());
+
+    [Fact]
+    public void Higher_priority_source_wins()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.CrowdStrike, "c", b => b.F(FieldKeys.Model, "HP EliteBook 840 14 inch G9 Notebook PC"))),
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.Model, "EliteBook 840 G9"))),
+        ], Now);
+        Assert.Equal("EliteBook 840 G9", m.Get(FieldKeys.Model));
+        Assert.Equal(SourceKind.PushAgent, m.Fields[FieldKeys.Model].Source);
+    }
+
+    [Fact]
+    public void Stale_source_falls_back_relative_to_freshest()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.Model, "Agent model").Seen(Now.AddDays(-40)))),
+            new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.Model, "Intune model").Seen(Now.AddHours(-1)))),
+        ], Now);
+        Assert.Equal("Intune model", m.Get(FieldKeys.Model));
+        Assert.StartsWith("fallback", m.Fields[FieldKeys.Model].Reason);
+    }
+
+    [Fact]
+    public void Device_off_during_holidays_does_not_flap()
+    {
+        // All sources equally old: nothing is stale relative to the freshest, priority still wins.
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.Model, "Agent model").Seen(Now.AddDays(-21)))),
+            new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.Model, "Intune model").Seen(Now.AddDays(-20)))),
+        ], Now);
+        Assert.Equal("Agent model", m.Get(FieldKeys.Model));
+    }
+
+    [Fact]
+    public void Source_in_outage_is_frozen_not_stale()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.Model, "Agent model").Seen(Now.AddDays(-40)))),
+            new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.Model, "Intune model").Seen(Now))),
+        ], Now, new HashSet<SourceKind> { SourceKind.PushAgent });
+        Assert.Equal("Agent model", m.Get(FieldKeys.Model));
+    }
+
+    [Fact]
+    public void Sentinel_and_null_never_overwrite()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.RamMb, "0").F(FieldKeys.Cpu, "Unknown"))),
+            new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.RamMb, "16384").F(FieldKeys.Cpu, "Intel i5"))),
+        ], Now);
+        Assert.Equal("16384", m.Get(FieldKeys.RamMb));
+        Assert.Equal("Intel i5", m.Get(FieldKeys.Cpu));
+    }
+
+    [Fact]
+    public void Volatile_field_uses_freshest()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.IpAddress, "10.0.0.1", Now.AddHours(-10)))),
+            new(Rec(SourceKind.CrowdStrike, "c", b => b.F(FieldKeys.IpAddress, "10.0.0.2", Now.AddMinutes(-5)))),
+        ], Now);
+        Assert.Equal("10.0.0.2", m.Get(FieldKeys.IpAddress));
+    }
+
+    [Fact]
+    public void Superseded_weak_and_unstable_records_do_not_master()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "old", b => b.F(FieldKeys.Model, "Old")), IsSuperseded: true),
+            new(Rec(SourceKind.ActiveDirectory, "ad", b => b.F(FieldKeys.Model, "Weak")), IsWeakLink: true),
+            new(Rec(SourceKind.CrowdStrike, "clone", b => b.F(FieldKeys.Model, "Clone")), IsIdentityUnstable: true),
+            new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.Model, "Good"))),
+        ], Now);
+        Assert.Equal("Good", m.Get(FieldKeys.Model));
+    }
+}
+
+public class SoftwareTests
+{
+    private static readonly SoftwareRules Rules = new();
+
+    [Theory]
+    [InlineData("Mozilla Firefox (x64 de)", "Mozilla Firefox")]
+    [InlineData("Mozilla Firefox 115.5.0 ESR (x64 de)", "Mozilla Firefox")]
+    [InlineData("7-Zip 24.08 (x64)", "7-Zip")]
+    [InlineData("Microsoft 365 Apps for enterprise - de-de", "Microsoft 365 Apps for enterprise")]
+    public void Names_are_cleaned(string raw, string expected) => Assert.Equal(expected, SoftwareNormalizer.CleanName(raw));
+
+    [Theory]
+    [InlineData("Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135")]
+    [InlineData("Realtek Audio Driver")]
+    [InlineData("Microsoft.WindowsCalculator")]
+    public void Noise_is_excluded(string name) => Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
+
+    [Fact]
+    public void Freshest_version_per_product_wins_no_duplicates()
+    {
+        var installs = EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.Intune, Now.AddDays(-6), new([new("Google Chrome", "131.0.6778.70", "Google LLC")], true)),
+            new(SourceKind.PushAgent, Now.AddHours(-1), new([new("Google Chrome", "131.0.6778.86", "Google LLC")], true)),
+        ], Rules);
+        var chrome = Assert.Single(installs);
+        Assert.Equal("131.0.6778.86", chrome.Version);
+    }
+
+    [Fact]
+    public void Granularity_major_minor()
+    {
+        Assert.Equal("131.0", SoftwareNormalizer.NormalizeVersion("131.0.6778.86", VersionGranularity.MajorMinor));
+        Assert.Equal("8", SoftwareNormalizer.NormalizeVersion("8.0.4310.11", VersionGranularity.Major));
+    }
+
+    [Fact]
+    public void Grid_contains_only_active_not_ignored_devices()
+    {
+        var ff = new EffectiveInstall(new ProductKey("name:mozilla|mozilla firefox", "Mozilla Firefox", "Mozilla"), "133.0.3", SourceKind.PushAgent, Now);
+        var grids = SoftwareGridBuilder.Build([
+            new(Guid.NewGuid(), "NB-1", "nb-1", true, false, [ff]),
+            new(Guid.NewGuid(), "NB-2", "nb-2", false, false, [ff]),
+            new(Guid.NewGuid(), "NB-3", "nb-3", true, true, [ff]),
+        ]);
+        var rows = Assert.Single(grids).Value;
+        Assert.Equal("NB-1", Assert.Single(rows).TopdeskAssetName);
+    }
+}
+
+public class ClassificationTests
+{
+    [Fact]
+    public void VCenter_host_is_bare_metal_hypervisor()
+    {
+        var c = DeviceClassifier.Classify(Rec(SourceKind.VCenter, "host-12", b => b.F(FieldKeys.OsName, "VMware ESXi 8.0.3")));
+        Assert.Equal((TemplateKind.Server, ServerType.BareMetal, ServerRole.Hypervisor), (c.Template, c.ServerType, c.ServerRole));
+    }
+
+    [Fact]
+    public void VCenter_vm_is_virtual_os_server()
+    {
+        var c = DeviceClassifier.Classify(Rec(SourceKind.VCenter, "uuid", b => b.Parent("host-12").F(FieldKeys.OsName, "Microsoft Windows Server 2022")));
+        Assert.Equal((TemplateKind.Server, ServerType.Virtual, ServerRole.Os), (c.Template, c.ServerType, c.ServerRole));
+    }
+
+    [Fact]
+    public void Notebook_is_computer()
+    {
+        var c = DeviceClassifier.Classify(Rec(SourceKind.PushAgent, "a", b => b.F(FieldKeys.OsName, "Windows 11 Enterprise").F(FieldKeys.ChassisType, "notebook")));
+        Assert.Equal(TemplateKind.Computer, c.Template);
+    }
+
+    [Fact]
+    public void Iphone_is_phone() =>
+        Assert.Equal(TemplateKind.Phone, DeviceClassifier.Classify(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.OsName, "iOS 18.2"))).Template);
+}
+
+public class DiffAndDryRunTests
+{
+    private static MergedDevice Desired(string model) =>
+        new(new Dictionary<string, MergedField> { [FieldKeys.Model] = new(model, SourceKind.PushAgent, "p", Now, "priority") }, Now);
+
+    [Fact]
+    public void Writes_only_changed_fields()
+    {
+        var cs = TopdeskDiff.Compute(Desired("EliteBook"), new Dictionary<string, string?> { ["f_model"] = "EliteBook" },
+            new Dictionary<string, string?>(), [new FieldMapping(FieldKeys.Model, "f_model")]);
+        Assert.True(cs.IsEmpty);
+    }
+
+    [Fact]
+    public void Manual_change_in_topdesk_is_respected()
+    {
+        var cs = TopdeskDiff.Compute(Desired("EliteBook G10"),
+            new Dictionary<string, string?> { ["f_model"] = "Edited by human" },
+            new Dictionary<string, string?> { ["f_model"] = "EliteBook G9" },
+            [new FieldMapping(FieldKeys.Model, "f_model")]);
+        Assert.True(cs.IsEmpty);
+        Assert.Single(cs.Conflicts);
+    }
+
+    [Fact]
+    public void TopFeed_owned_field_overwrites()
+    {
+        var cs = TopdeskDiff.Compute(Desired("EliteBook G10"),
+            new Dictionary<string, string?> { ["f_model"] = "Edited by human" },
+            new Dictionary<string, string?> { ["f_model"] = "EliteBook G9" },
+            [new FieldMapping(FieldKeys.Model, "f_model", FieldOwnership.TopFeedOwns)]);
+        Assert.Single(cs.Changes);
+    }
+
+    [Fact]
+    public void Dry_run_scopes()
+    {
+        Assert.True(new DryRunSettings().IsDry(WriteKind.Email)); // default: global dry run
+        var s = new DryRunSettings { Global = false, Integrations = new HashSet<string> { "vcenter-1" }, Kinds = new HashSet<WriteKind> { WriteKind.Email } };
+        Assert.True(s.IsDry(WriteKind.Email));
+        Assert.True(s.IsDry(WriteKind.TopdeskFieldUpdate, ["vcenter-1"]));
+        Assert.False(s.IsDry(WriteKind.TopdeskFieldUpdate, ["intune"]));
+    }
+
+    [Fact]
+    public void Placement_is_debounced()
+    {
+        var p = new Placement("host-2", "cl-1", Now.AddHours(-2));
+        Assert.Null(PlacementDebouncer.DesiredParent(p, "host-1", Now, TimeSpan.FromHours(24), RelationTarget.Host));
+        Assert.Equal("host-2", PlacementDebouncer.DesiredParent(p with { Since = Now.AddDays(-2) }, "host-1", Now, TimeSpan.FromHours(24), RelationTarget.Host));
+        Assert.Null(PlacementDebouncer.DesiredParent(p, "cl-1", Now, TimeSpan.FromHours(24), RelationTarget.Cluster));
+    }
+}
+
+public class AlertTests
+{
+    private static readonly InactivitySettings S = new();
+
+    [Fact]
+    public void Silent_notebook_raises_inactive()
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in use", LastStrongSeen = Now.AddDays(-70),
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-70) } }, Now, S).ToList();
+        Assert.Contains(a, x => x.Type == AlertType.DeviceInactive);
+    }
+
+    [Fact]
+    public void Device_in_stock_does_not_alert() =>
+        Assert.Empty(AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in stock", LastStrongSeen = Now.AddDays(-200) }, Now, S));
+
+    [Fact]
+    public void Ad_disabled_after_entra_migration_is_ignored()
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in use", LastStrongSeen = Now.AddDays(-1), ExpectedAdJoined = false,
+            DisableSignals = [(SourceKind.ActiveDirectory, new DisableSignal("account disabled", Now.AddDays(-30)))],
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-1) },
+        }, Now, S);
+        Assert.Empty(a);
+    }
+
+    [Fact]
+    public void Ghost_device_in_splashtop()
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-OLD", TopdeskStatus = "archived",
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Splashtop] = Now.AddDays(-1) },
+        }, Now, S).ToList();
+        Assert.Contains(a, x => x.Type == AlertType.GhostDevice);
+    }
+
+    [Fact]
+    public void Suppression_field_silences_alerts() =>
+        Assert.Empty(AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in use",
+            LastStrongSeen = Now.AddDays(-100), SuppressAlertsUntil = DateOnly.FromDateTime(Now.UtcDateTime).AddDays(10) }, Now, S));
+
+    [Fact]
+    public void Windows_device_without_falcon_or_agent_raises_agent_gap()
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-2", TopdeskStatus = "in use", LastStrongSeen = Now.AddDays(-1), IsWindows = true, KnownSince = Now.AddDays(-20),
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-1), [SourceKind.CrowdStrike] = Now.AddDays(-12) },
+        }, Now, S).ToList();
+        Assert.Contains(a, x => x.Type == AlertType.AgentGap);
+    }
+
+    [Theory]
+    [InlineData(SourceKind.CrowdStrike, false, false)] // Falcon reported yesterday
+    [InlineData(SourceKind.PushAgent, false, false)]   // push agent reported yesterday
+    [InlineData(null, true, false)]                     // mobile devices are excluded
+    [InlineData(null, false, true)]                     // not Windows
+    public void Agent_gap_exclusions(SourceKind? protectedBy, bool mobile, bool notWindows)
+    {
+        var seen = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-1) };
+        if (protectedBy is { } k) seen[k] = Now.AddDays(-1);
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-3", TopdeskStatus = "in use", LastStrongSeen = Now.AddDays(-1), IsWindows = !notWindows, IsMobile = mobile,
+            KnownSince = Now.AddDays(-30), LastSeenBySource = seen,
+        }, Now, S);
+        Assert.DoesNotContain(a, x => x.Type == AlertType.AgentGap);
+    }
+
+    [Fact]
+    public void New_device_gets_grace_period_before_agent_gap() =>
+        Assert.DoesNotContain(AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-4", TopdeskStatus = "in use", LastStrongSeen = Now.AddDays(-1), IsWindows = true, KnownSince = Now.AddDays(-2),
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-1) },
+        }, Now, S), x => x.Type == AlertType.AgentGap);
+
+    [Theory]
+    [InlineData("{\"os_volume\":\"off\",\"method\":\"XtsAes256\"}", "true", true)]
+    [InlineData("{\"os_volume\":\"on\"}", "true", false)]
+    [InlineData("\"on\"", "false", true)]
+    [InlineData("on", null, false)]
+    [InlineData(null, "false", false)]
+    [InlineData("{\"os_volume\":null}", "true", false)]
+    public void Encryption_posture_mismatch(string? agent, string? intune, bool expected) =>
+        Assert.Equal(expected, AlertRules.EvaluatePosture(Guid.NewGuid(), "NB-5", agent, intune) is { Type: AlertType.SecurityPostureMismatch });
+
+    [Fact]
+    public void Circuit_breaker() => Assert.True(AlertRules.ExceedsCircuitBreaker(60, 5000));
+}

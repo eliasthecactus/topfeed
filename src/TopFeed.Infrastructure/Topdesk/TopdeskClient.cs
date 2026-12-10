@@ -1,0 +1,484 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using TopFeed.Infrastructure.Integrations;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace TopFeed.Infrastructure.Topdesk;
+
+/// <summary>Non-success response from TOPdesk. Never contains request headers or credentials.</summary>
+public sealed class TopdeskApiException(HttpStatusCode status, string method, string path, string? responseExcerpt)
+    : Exception($"TOPdesk {method} {path} failed with {(int)status} {status}." + (string.IsNullOrEmpty(responseExcerpt) ? "" : $" Response: {responseExcerpt}"))
+{
+    public HttpStatusCode StatusCode { get; } = status;
+}
+
+/// <summary>
+/// Real TOPdesk client (Asset Management API under <c>/tas/api/assetmgmt</c>, incidents under <c>/tas/api/incidents</c>).
+/// Settings: <c>baseUrl</c> (root URL, https), <c>username</c> (API operator), secret <c>applicationPassword</c>
+/// (Basic auth), optional <c>requestsPerSecond</c> (5), <c>maxConcurrency</c> (4), <c>pageSize</c> (100),
+/// <c>assetFields</c> (comma-separated field IDs to read; default: all fields of the template),
+/// <c>statusFieldId</c> (field holding the asset status; default TOPdesk's <c>@status</c>),
+/// <c>archiveReasonId</c> (optional archiving reason).
+/// All request shapes that could not be verified against a TOPdesk tenant are isolated in methods marked
+/// "Unverified: confirm in M0 TOPdesk spike".
+/// </summary>
+public sealed class TopdeskClient : ITopdeskClient
+{
+    public const string HttpClientName = "TopFeed.Topdesk";
+    private const string AssetApi = "tas/api/assetmgmt/";
+    private const string IncidentApi = "tas/api/incidents";
+    private const int MaxErrorExcerpt = 300;
+
+    private static readonly HashSet<string> MetaKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "id", "unid", "text", "archived", "templateId", "templateName", "type_id", "modificationDate", "@modificationDate",
+        "@status", "@etag", "creationDate", "@creationDate", "metadata", "data", "settings", "fields",
+    };
+
+    private readonly HttpClient _http;
+    private readonly TopdeskRequestThrottle _throttle;
+    private readonly ILogger _logger;
+    private readonly Uri _baseUri;
+    private readonly AuthenticationHeaderValue _auth;
+    private readonly int _pageSize;
+    private readonly IReadOnlyList<string>? _assetFields;
+    private readonly string _statusFieldId;
+    private readonly string? _archiveReasonId;
+    private readonly SemaphoreSlim _templateLock = new(1, 1);
+    private IReadOnlyList<TopdeskTemplate>? _templates;
+
+    public TopdeskClient(HttpClient http, IntegrationConfig config, TopdeskRequestThrottle throttle, ILogger<TopdeskClient>? logger = null)
+    {
+        _http = http;
+        _throttle = throttle;
+        _logger = logger ?? NullLogger<TopdeskClient>.Instance;
+        _baseUri = NormalizeBaseUrl(config.RequiredSetting("baseUrl"));
+        var user = config.RequiredSetting("username");
+        var password = config.RequiredSecret("applicationPassword");
+        _auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{password}")));
+        _pageSize = int.TryParse(config.Setting("pageSize"), CultureInfo.InvariantCulture, out var ps) && ps > 0 ? ps : 100;
+        _assetFields = config.Setting("assetFields")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        _statusFieldId = config.Setting("statusFieldId") ?? "@status";
+        _archiveReasonId = config.Setting("archiveReasonId");
+    }
+
+    internal static Uri NormalizeBaseUrl(string baseUrl)
+    {
+        var s = baseUrl.Trim().TrimEnd('/');
+        foreach (var suffix in new[] { "/tas/api", "/tas" })
+            if (s.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) s = s[..^suffix.Length];
+        if (!Uri.TryCreate(s + "/", UriKind.Absolute, out var uri)) throw new InvalidOperationException("TOPdesk baseUrl is not a valid absolute URL.");
+        if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidOperationException("TOPdesk baseUrl must use https.");
+        if (!string.IsNullOrEmpty(uri.UserInfo)) throw new InvalidOperationException("TOPdesk baseUrl must not contain credentials.");
+        return uri;
+    }
+
+    // ------------------------------------------------------------------ connection test
+
+    public async Task<ConnectionTestResult> TestAsync(CancellationToken ct)
+    {
+        try
+        {
+            var node = await SendAsync(HttpMethod.Get, AssetApi + "templates", null, ct).ConfigureAwait(false);
+            var count = DataSet(node).Count;
+            return new ConnectionTestResult(true, $"Connected to TOPdesk asset management, {count} templates visible.");
+        }
+        catch (TopdeskApiException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return new ConnectionTestResult(false, $"TOPdesk rejected the credentials ({(int)ex.StatusCode}). Check operator login, application password and its expiry, and the REST API / asset management permissions.");
+        }
+        catch (Exception ex) when (ex is TopdeskApiException or HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return new ConnectionTestResult(false, $"TOPdesk connection failed: {ex.Message}");
+        }
+    }
+
+    // ------------------------------------------------------------------ templates
+
+    public async Task<IReadOnlyList<TopdeskTemplate>> GetTemplatesAsync(CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "templates", null, ct).ConfigureAwait(false);
+        var result = new List<TopdeskTemplate>();
+        foreach (var item in DataSet(node))
+        {
+            if (item is not JsonObject o) continue;
+            var id = Str(o, "id");
+            if (id is null) continue;
+            var name = Str(o, "text") ?? Str(o, "name") ?? id;
+            var fields = await GetTemplateFieldsAsync(id, ct).ConfigureAwait(false);
+            result.Add(new TopdeskTemplate(id, name, fields));
+        }
+        _templates = result;
+        return result;
+    }
+
+    /// <summary>
+    /// Field definitions (ID, display name, type, dropdown options) of one template.
+    /// Unverified: confirm in M0 TOPdesk spike. Assumed: <c>GET /assetmgmt/templates/{id}</c> returns the template with
+    /// a <c>fields</c> collection (array or object keyed by field ID) whose dropdown fields carry <c>options</c>
+    /// (<c>id</c> + <c>text</c>/<c>name</c>). If the tenant only exposes this via <c>GET /assetmgmt/assets/blank?templateId=</c>
+    /// or a separate dropdown endpoint, change only this method and <see cref="ParseTemplateFields"/>.
+    /// </summary>
+    private async Task<IReadOnlyList<TopdeskTemplateField>> GetTemplateFieldsAsync(string templateId, CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "templates/" + Uri.EscapeDataString(templateId), null, ct).ConfigureAwait(false);
+        return ParseTemplateFields(node);
+    }
+
+    internal static IReadOnlyList<TopdeskTemplateField> ParseTemplateFields(JsonNode? node)
+    {
+        var fieldsNode = node is JsonObject o ? (o["fields"] ?? (o["data"] as JsonObject)?["fields"]) : null;
+        var entries = new List<(string? Key, JsonObject Field)>();
+        switch (fieldsNode)
+        {
+            case JsonArray arr:
+                entries.AddRange(arr.OfType<JsonObject>().Select(f => ((string?)null, f)));
+                break;
+            case JsonObject obj:
+                entries.AddRange(obj.Where(kv => kv.Value is JsonObject).Select(kv => ((string?)kv.Key, (JsonObject)kv.Value!)));
+                break;
+        }
+
+        var result = new List<TopdeskTemplateField>();
+        foreach (var (key, f) in entries)
+        {
+            var id = Str(f, "id") ?? Str(f, "fieldId") ?? key;
+            if (id is null) continue;
+            var name = Str(f, "text") ?? Str(f, "displayName") ?? Str(f, "name") ?? id;
+            var type = Str(f, "type") ?? Str(f, "fieldType") ?? Str(f, "dataType") ?? "text";
+            var options = new List<(string Id, string Name)>();
+            if ((f["options"] ?? f["dropdownOptions"]) is JsonArray opts)
+                foreach (var opt in opts.OfType<JsonObject>())
+                    if (Str(opt, "id") is { } oid) options.Add((oid, Str(opt, "text") ?? Str(opt, "name") ?? oid));
+            result.Add(new TopdeskTemplateField(id, name, type, options));
+        }
+        return result;
+    }
+
+    private async Task<IReadOnlyList<TopdeskTemplate>> CachedTemplatesAsync(CancellationToken ct)
+    {
+        if (_templates is { } t) return t;
+        await _templateLock.WaitAsync(ct).ConfigureAwait(false);
+        try { return _templates ?? await GetTemplatesAsync(ct).ConfigureAwait(false); }
+        finally { _templateLock.Release(); }
+    }
+
+    // ------------------------------------------------------------------ assets: read
+
+    public async IAsyncEnumerable<TopdeskAsset> GetAssetsAsync(IReadOnlyCollection<string> templateIds, DateTimeOffset? modifiedSince,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        var templates = await CachedTemplatesAsync(ct).ConfigureAwait(false);
+        foreach (var templateId in templateIds)
+        {
+            var template = templates.FirstOrDefault(t => t.Id == templateId);
+            var fields = _assetFields ?? template?.Fields.Where(f => !IsGridType(f.Type)).Select(f => f.Id).ToList();
+            // Offset paging over a changing set can return a row twice; dedupe per template.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var archived in new[] { false, true }) // archived assets are excluded from default lists
+            {
+                for (var pageStart = 0; ; pageStart += _pageSize)
+                {
+                    var path = BuildAssetListQuery(templateId, archived, fields, modifiedSince, pageStart, _pageSize);
+                    var node = await SendAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false);
+                    var items = DataSet(node);
+                    foreach (var item in items.OfType<JsonObject>())
+                    {
+                        var asset = ParseAsset(item, templateId, template?.Name, archived);
+                        if (asset is not null && seen.Add(asset.Id)) yield return asset;
+                    }
+                    if (items.Count < _pageSize) break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Query string for the asset list. Unverified: confirm in M0 TOPdesk spike. Assumed parameters:
+    /// <c>templateId</c>, <c>archived</c> (true = only archived), <c>fields</c> (comma-separated field IDs),
+    /// <c>pageStart</c>/<c>pageSize</c> (offset paging) and <c>$filter=modificationDate gt '...'</c> for the delta read.
+    /// </summary>
+    internal static string BuildAssetListQuery(string templateId, bool archived, IReadOnlyList<string>? fields,
+        DateTimeOffset? modifiedSince, int pageStart, int pageSize)
+    {
+        var q = new List<string>
+        {
+            "templateId=" + Uri.EscapeDataString(templateId),
+            "archived=" + (archived ? "true" : "false"),
+            "pageStart=" + pageStart.ToString(CultureInfo.InvariantCulture),
+            "pageSize=" + pageSize.ToString(CultureInfo.InvariantCulture),
+        };
+        if (fields is { Count: > 0 })
+        {
+            var all = new[] { "name", "archived" }.Concat(fields).Distinct(StringComparer.OrdinalIgnoreCase);
+            q.Add("fields=" + Uri.EscapeDataString(string.Join(',', all)));
+        }
+        if (modifiedSince is { } since)
+            q.Add("$filter=" + Uri.EscapeDataString($"modificationDate gt '{since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}'"));
+        return AssetApi + "assets?" + string.Join('&', q);
+    }
+
+    public async Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "assets/" + Uri.EscapeDataString(id), null, ct, allowNotFound: true).ConfigureAwait(false);
+        if (node is not JsonObject o) return null;
+        var asset = ParseAsset(o, null, null, false);
+        if (asset is null) return null;
+        if (asset.Id.Length == 0) asset = asset with { Id = id };
+        if (asset.TemplateName is null && _templates?.FirstOrDefault(t => t.Id == asset.TemplateId) is { } tpl)
+            asset = asset with { TemplateName = tpl.Name };
+        return asset;
+    }
+
+    /// <summary>
+    /// Maps a list item or a single-asset response to <see cref="TopdeskAsset"/>.
+    /// Unverified: confirm in M0 TOPdesk spike. Assumed: list items are flat objects (<c>id</c>, <c>text</c>/<c>name</c>,
+    /// <c>archived</c>, field IDs as properties); the single GET wraps values in <c>data</c> and template info in
+    /// <c>metadata</c>. Dropdown values are objects; we keep their option <c>id</c> because mappings use option IDs.
+    /// </summary>
+    internal TopdeskAsset? ParseAsset(JsonObject item, string? templateId, string? templateName, bool archivedDefault)
+    {
+        var data = item["data"] as JsonObject ?? item;
+        var meta = item["metadata"] as JsonObject;
+        var id = Str(item, "id") ?? Str(data, "id") ?? Str(data, "unid") ?? Str(meta, "id") ?? "";
+        if (id.Length == 0 && templateId is not null) return null;
+
+        var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (key, value) in data)
+            if (!MetaKeys.Contains(key) || key == "@status") fields[key] = FieldValueToString(value);
+
+        var name = Str(data, "name") ?? Str(item, "text") ?? Str(data, "text") ?? id;
+        fields.Remove("name");
+        var archived = Bool(data, "archived") ?? Bool(meta, "archived") ?? Bool(item, "archived") ?? archivedDefault;
+        var tplId = Str(meta, "templateId") ?? Str(data, "templateId") ?? Str(data, "type_id") ?? templateId ?? "";
+        var tplName = Str(meta, "templateName") ?? Str(data, "templateName") ?? templateName;
+        fields.TryGetValue(_statusFieldId, out var status);
+        var modified = Date(meta, "modificationDate") ?? Date(data, "modificationDate") ?? Date(data, "@modificationDate");
+        return new TopdeskAsset(id, name, tplId, tplName, status, archived, fields, modified);
+    }
+
+    internal static string? FieldValueToString(JsonNode? value) => value switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b ? "true" : "false",
+        JsonValue v => v.ToJsonString(),
+        JsonObject o => Str(o, "id") ?? Str(o, "name") ?? Str(o, "text") ?? o.ToJsonString(),
+        _ => value.ToJsonString(),
+    };
+
+    // ------------------------------------------------------------------ assets: write
+
+    public async Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    {
+        if (fields.Count == 0) return;
+        await SendAsync(HttpMethod.Post, AssetApi + "assets/" + Uri.EscapeDataString(id), BuildFieldPayload(fields), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Partial-update / create body: field IDs as keys. Values are sent as strings except "true"/"false" (booleans) and
+    /// null (clears the field). Dropdown values must already be option IDs.
+    /// Unverified: confirm in M0 TOPdesk spike whether number/date/dropdown fields accept string values or need typed JSON
+    /// (e.g. <c>{"id": "..."}</c> for dropdowns).
+    /// </summary>
+    internal static JsonObject BuildFieldPayload(IReadOnlyDictionary<string, string?> fields)
+    {
+        var body = new JsonObject();
+        foreach (var (key, value) in fields)
+        {
+            body[key] = value switch
+            {
+                null => null,
+                "true" => JsonValue.Create(true),
+                "false" => JsonValue.Create(false),
+                _ => JsonValue.Create(value),
+            };
+        }
+        return body;
+    }
+
+    public async Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, name, fields), ct).ConfigureAwait(false);
+        var o = node as JsonObject;
+        return Str(o, "id") ?? Str(o?["data"] as JsonObject, "id") ?? Str(o?["data"] as JsonObject, "unid")
+            ?? throw new InvalidOperationException("TOPdesk did not return the ID of the created asset.");
+    }
+
+    /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets</c> with <c>type_id</c> = template ID.</summary>
+    internal static JsonObject BuildCreatePayload(string templateId, string name, IReadOnlyDictionary<string, string?> fields)
+    {
+        var body = BuildFieldPayload(fields);
+        body["type_id"] = templateId;
+        body["name"] = name;
+        return body;
+    }
+
+    /// <summary>
+    /// Status change. "archived" archives the asset, any other status unarchives it if needed and writes the status field
+    /// (<c>statusFieldId</c>, value = status or option ID as configured).
+    /// Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets/{id}/archive</c> (optional <c>reasonId</c>) and
+    /// <c>POST /assets/{id}/unarchive</c>.
+    /// </summary>
+    public async Task SetStatusAsync(string id, string status, CancellationToken ct)
+    {
+        var path = AssetApi + "assets/" + Uri.EscapeDataString(id);
+        if (string.Equals(status, "archived", StringComparison.OrdinalIgnoreCase))
+        {
+            var body = _archiveReasonId is null ? new JsonObject() : new JsonObject { ["reasonId"] = _archiveReasonId };
+            await SendAsync(HttpMethod.Post, path + "/archive", body, ct).ConfigureAwait(false);
+            return;
+        }
+        var current = await GetAssetAsync(id, ct).ConfigureAwait(false) ?? throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "assets/{id}", null);
+        if (current.Archived) await SendAsync(HttpMethod.Post, path + "/unarchive", new JsonObject(), ct).ConfigureAwait(false);
+        await SendAsync(HttpMethod.Post, path, BuildFieldPayload(new Dictionary<string, string?> { [_statusFieldId] = status }), ct).ConfigureAwait(false);
+    }
+
+    public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct) =>
+        await SendAsync(HttpMethod.Post, AssetApi + "assets/" + Uri.EscapeDataString(assetId), BuildGridPayload(gridFieldId, rows), ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Replaces all rows of a data grid field. Unverified: confirm in M0 TOPdesk spike (also the maximum grid size, spec 11.4).
+    /// Assumed: partial update <c>POST /assets/{id}</c> with the grid field ID mapped to an array of row objects keyed by
+    /// column field ID.
+    /// </summary>
+    internal static JsonObject BuildGridPayload(string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows)
+    {
+        var arr = new JsonArray();
+        foreach (var row in rows) arr.Add(BuildFieldPayload(row));
+        return new JsonObject { [gridFieldId] = arr };
+    }
+
+    // ------------------------------------------------------------------ asset links
+
+    /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assetmgmt/assetLinks</c> {sourceId, targetId, type: "child"}.</summary>
+    public async Task LinkAsync(string parentId, string childId, CancellationToken ct)
+    {
+        var existing = await GetLinksAsync(parentId, ct).ConfigureAwait(false);
+        if (existing.Any(l => l.ChildId == childId)) return;
+        var body = new JsonObject { ["sourceId"] = parentId, ["targetId"] = childId, ["type"] = "child" };
+        await SendAsync(HttpMethod.Post, AssetApi + "assetLinks", body, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>DELETE /assetmgmt/assetLinks/{linkId}</c>.</summary>
+    public async Task UnlinkAsync(string parentId, string childId, CancellationToken ct)
+    {
+        foreach (var link in (await GetLinksAsync(parentId, ct).ConfigureAwait(false)).Where(l => l.ChildId == childId))
+            await SendAsync(HttpMethod.Delete, AssetApi + "assetLinks/" + Uri.EscapeDataString(link.LinkId), null, ct, allowNotFound: true).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<string>> GetLinkedChildrenAsync(string parentId, CancellationToken ct) =>
+        (await GetLinksAsync(parentId, ct).ConfigureAwait(false)).Select(l => l.ChildId).Distinct().ToList();
+
+    /// <summary>
+    /// Child links of an asset. Unverified: confirm in M0 TOPdesk spike. Assumed: <c>GET /assetmgmt/assetLinks?sourceId=</c>
+    /// returns an array (or dataSet) of {id, targetId|assetId, type}; only type "child" counts.
+    /// </summary>
+    private async Task<IReadOnlyList<(string LinkId, string ChildId)>> GetLinksAsync(string parentId, CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "assetLinks?sourceId=" + Uri.EscapeDataString(parentId), null, ct, allowNotFound: true).ConfigureAwait(false);
+        var result = new List<(string, string)>();
+        foreach (var l in DataSet(node).OfType<JsonObject>())
+        {
+            var type = Str(l, "type");
+            if (type is not null && !type.Equals("child", StringComparison.OrdinalIgnoreCase)) continue;
+            var linkId = Str(l, "id") ?? Str(l, "linkId");
+            var child = Str(l, "targetId") ?? Str(l, "assetId");
+            if (linkId is not null && child is not null) result.Add((linkId, child));
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ incidents
+
+    public async Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Post, IncidentApi, BuildIncidentPayload(request), ct).ConfigureAwait(false);
+        var o = node as JsonObject;
+        return Str(o, "number") ?? Str(o, "id") ?? throw new InvalidOperationException("TOPdesk did not return the incident number.");
+    }
+
+    /// <summary>
+    /// Incident body for <c>POST /tas/api/incidents</c>. briefDescription is plain text (max 80 characters); the request
+    /// text is HTML-encoded with line breaks as <c>&lt;br&gt;</c>, because TOPdesk renders a subset of HTML in it.
+    /// Unverified: confirm in M0 TOPdesk spike whether category/operatorGroup accept <c>name</c> lookups (we send
+    /// <c>id</c> when the value is a GUID) and the maximum request length.
+    /// </summary>
+    internal static JsonObject BuildIncidentPayload(TopdeskIncidentRequest r)
+    {
+        var body = new JsonObject
+        {
+            ["briefDescription"] = Truncate(StripControl(r.BriefDescription), 80),
+            ["request"] = WebUtility.HtmlEncode(Truncate(r.Request, 20_000)).Replace("\r\n", "\n").Replace("\n", "<br>"),
+        };
+        if (!string.IsNullOrWhiteSpace(r.CallerEmail)) body["callerLookup"] = new JsonObject { ["email"] = r.CallerEmail };
+        else body["caller"] = new JsonObject { ["dynamicName"] = "TopFeed" };
+        if (!string.IsNullOrWhiteSpace(r.Category)) body["category"] = Lookup(r.Category);
+        if (!string.IsNullOrWhiteSpace(r.OperatorGroup)) body["operatorGroup"] = Lookup(r.OperatorGroup);
+        return body;
+
+        static JsonObject Lookup(string v) => Guid.TryParse(v, out _) ? new JsonObject { ["id"] = v } : new JsonObject { ["name"] = v };
+    }
+
+    // ------------------------------------------------------------------ transport
+
+    private async Task<JsonNode?> SendAsync(HttpMethod method, string relative, JsonNode? body, CancellationToken ct, bool allowNotFound = false)
+    {
+        var uri = new Uri(_baseUri, relative);
+        var json = body?.ToJsonString();
+        using var response = await _throttle.SendAsync(async token =>
+        {
+            using var request = new HttpRequestMessage(method, uri);
+            request.Headers.Authorization = _auth;
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (json is not null) request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            return await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+
+        // Log path only: no query values, no headers, no bodies.
+        _logger.LogDebug("TOPdesk {Method} {Path} -> {Status}", method.Method, uri.AbsolutePath, (int)response.StatusCode);
+
+        if (allowNotFound && response.StatusCode == HttpStatusCode.NotFound) return null;
+        var text = response.Content is null ? "" : await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogWarning("TOPdesk {Method} {Path} failed with {Status}", method.Method, uri.AbsolutePath, (int)response.StatusCode);
+            throw new TopdeskApiException(response.StatusCode, method.Method, uri.AbsolutePath, Truncate(StripControl(text), MaxErrorExcerpt));
+        }
+        return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
+    }
+
+    // ------------------------------------------------------------------ JSON helpers
+
+    internal static IReadOnlyList<JsonNode?> DataSet(JsonNode? node) => node switch
+    {
+        JsonArray a => a.ToList(),
+        JsonObject o when o["dataSet"] is JsonArray a => a.ToList(),
+        JsonObject o when o["results"] is JsonArray a => a.ToList(),
+        _ => [],
+    };
+
+    private static string? Str(JsonObject? o, string key) =>
+        o is not null && o.TryGetPropertyValue(key, out var v) && v is JsonValue jv
+            ? (jv.TryGetValue<string>(out var s) ? s : jv.ToJsonString())
+            : null;
+
+    private static bool? Bool(JsonObject? o, string key) =>
+        o is not null && o.TryGetPropertyValue(key, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b) ? b : null;
+
+    private static DateTimeOffset? Date(JsonObject? o, string key) =>
+        Str(o, key) is { } s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+
+    private static bool IsGridType(string type) => type.Contains("grid", StringComparison.OrdinalIgnoreCase);
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    private static string StripControl(string s) =>
+        new(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+}

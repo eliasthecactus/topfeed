@@ -1,0 +1,96 @@
+@page "/audit"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+<PageTitle>Audit log · TopFeed</PageTitle>
+
+<PageHeader Title="Audit log" Description="Every configuration change and manual decision: who did what and when. Passwords and secrets are masked." />
+
+<CommandBar>
+    <FluentSelect TOption="Opt" TValue="string" Label="Area" Items="_areaOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@(_area ?? "")" ValueChanged="v => Filter(() => _area = string.IsNullOrEmpty(v) ? null : v)" Width="190px" />
+    <FluentTextInput Label="User" Value="@_user" ValueChanged="v => Filter(() => _user = v)" Immediate="true" ImmediateDelay="400" Width="200px" Placeholder="Name or e-mail" />
+    <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Setting, record or value">
+        <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+    </FluentTextInput>
+</CommandBar>
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_grid" TGridItem="ConfigAuditEntity" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true"
+                        DisplayMode="DataGridDisplayMode.Table" OnRowClick="r => { if (r.Item is { } i) Open(i); }" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="When" SortBy="@(GridSorting.Server<ConfigAuditEntity>())" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending" Width="160px"><span class="tf-nowrap" title="@Fmt.Time(context.At)">@Fmt.Time(context.At)</span></TemplateColumn>
+                <TemplateColumn Title="User" SortBy="@(GridSorting.Server<ConfigAuditEntity>())">@context.User</TemplateColumn>
+                <TemplateColumn Title="Area" SortBy="@(GridSorting.Server<ConfigAuditEntity>())" Width="160px">@Display.AuditArea(context.Area)</TemplateColumn>
+                <TemplateColumn Title="What" SortBy="@(GridSorting.Server<ConfigAuditEntity>())">@Display.SettingKey(context.Key)</TemplateColumn>
+                <TemplateColumn Title="Change"><span class="tf-muted tf-wrap">@Summary(context)</span></TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="No entries" Text="Nothing matches the filters. Changes appear here as soon as someone saves a setting or links a record." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Newest first. Click an entry for details.</span><FluentPaginator State="_pagination" /></div>
+</div>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_selected is null ? "" : $"{Display.AuditArea(_selected.Area)}: {Display.SettingKey(_selected.Key)}")"
+           Subtitle="@(_selected is null ? null : $"{_selected.User} · {Fmt.Time(_selected.At)}")" Width="760px">
+    @if (_selected is not null)
+    {
+        <DiffTable Before="@Fmt.MaskSecrets(_selected.OldValue)" After="@Fmt.MaskSecrets(_selected.NewValue)" OnlyChanges="true" KeyHeader="Setting" />
+    }
+</SidePanel>
+
+@code {
+    private FluentDataGrid<ConfigAuditEntity>? _grid;
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<ConfigAuditEntity> _provider = default!;
+    private List<Opt> _areaOptions = [new("", "All areas")];
+    private string? _area, _user, _search;
+    private ConfigAuditEntity? _selected;
+    private bool _panelOpen;
+
+    protected override void OnInitialized() => _provider = LoadPage;
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var areas = await db.ConfigAudit.AsNoTracking().Select(a => a.Area).Distinct().OrderBy(a => a).ToListAsync();
+        _areaOptions = [new("", "All areas"), .. areas.Select(a => new Opt(a, Display.AuditArea(a)))];
+    }
+
+    private static string Summary(ConfigAuditEntity a)
+    {
+        var n = Fmt.MaskSecrets(a.NewValue);
+        if (n is not null && !n.TrimStart().StartsWith('{') && !n.TrimStart().StartsWith('[')) return Fmt.Short(n, 140);
+        return a.OldValue is null ? "Created" : n is null ? "Removed" : "Changed (open for details)";
+    }
+
+    private void Open(ConfigAuditEntity a)
+    {
+        _selected = a;
+        _panelOpen = true;
+    }
+
+    private async Task Filter(Action set)
+    {
+        set();
+        await _pagination.SetCurrentPageIndexAsync(0);
+        if (_grid is not null) await _grid.RefreshDataAsync(force: true);
+    }
+
+    private async ValueTask<GridItemsProviderResult<ConfigAuditEntity>> LoadPage(GridItemsProviderRequest<ConfigAuditEntity> req)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync(req.CancellationToken);
+        var q = db.ConfigAudit.AsNoTracking();
+        if (_area is not null) q = q.Where(a => a.Area == _area);
+        if (!string.IsNullOrWhiteSpace(_user)) { var u = $"%{_user.Trim()}%"; q = q.Where(a => EF.Functions.ILike(a.User, u)); }
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            var like = $"%{_search.Trim()}%";
+            q = q.Where(a => EF.Functions.ILike(a.Key, like) || EF.Functions.ILike(a.OldValue!, like) || EF.Functions.ILike(a.NewValue!, like));
+        }
+        var total = await q.CountAsync(req.CancellationToken);
+        var items = await (q.ApplySort(req, ("When", a => a.Id), ("User", a => a.User), ("Area", a => a.Area), ("What", a => a.Key))
+                ?? q.OrderByDescending(a => a.Id)).Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(req.CancellationToken);
+        return GridItemsProviderResult.From(items, total);
+    }
+}

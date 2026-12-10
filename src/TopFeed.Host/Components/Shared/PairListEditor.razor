@@ -1,0 +1,62 @@
+@* Editable two-column table (for aliases): add/remove rows with validation. *@
+<div class="tf-list-editor">
+    <div class="tf-pair-grid tf-pair-head">
+        <span>@KeyLabel</span><span>@ValueLabel</span><span></span>
+    </div>
+    @if (Items.Count == 0)
+    {
+        <div class="tf-list-empty">@EmptyText</div>
+    }
+    @for (var i = 0; i < Items.Count; i++)
+    {
+        var index = i;
+        var row = Items[index];
+        var keyError = string.IsNullOrWhiteSpace(row.Key) ? "Required." : Items.Count(x => string.Equals(x.Key.Trim(), row.Key.Trim(), StringComparison.OrdinalIgnoreCase)) > 1 ? "Listed twice." : null;
+        var valueError = string.IsNullOrWhiteSpace(row.Value) ? "Required." : null;
+        <div class="tf-pair-grid">
+            <FluentTextInput Value="@row.Key" ValueChanged="v => SetKey(row, v)" Immediate="true" ImmediateDelay="250" ReadOnly="@ReadOnly" Width="100%"
+                             AriaLabel="@KeyLabel" Message="@keyError" MessageState="@(keyError is null ? null : MessageState.Error)" />
+            <FluentTextInput Value="@row.Value" ValueChanged="v => SetValue(row, v)" Immediate="true" ImmediateDelay="250" ReadOnly="@ReadOnly" Width="100%"
+                             AriaLabel="@ValueLabel" Message="@valueError" MessageState="@(valueError is null ? null : MessageState.Error)" />
+            @if (!ReadOnly)
+            {
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())"
+                              Title="Remove" aria-label="Remove row" OnClick="() => Remove(index)" />
+            }
+            else { <span></span> }
+        </div>
+    }
+    @if (!ReadOnly)
+    {
+        <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="Add" Class="tf-mt-s">@AddLabel</FluentButton>
+    }
+</div>
+
+@code {
+    public sealed class Pair
+    {
+        public string Key { get; set; } = "";
+        public string Value { get; set; } = "";
+    }
+
+    [Parameter, EditorRequired] public List<Pair> Items { get; set; } = [];
+    [Parameter] public string KeyLabel { get; set; } = "Name";
+    [Parameter] public string ValueLabel { get; set; } = "Value";
+    [Parameter] public string AddLabel { get; set; } = "Add row";
+    [Parameter] public string EmptyText { get; set; } = "No entries yet.";
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    /// <summary>True when all rows are complete and keys are unique.</summary>
+    public static bool IsValid(IEnumerable<Pair> items)
+    {
+        var list = items.ToList();
+        return list.All(p => !string.IsNullOrWhiteSpace(p.Key) && !string.IsNullOrWhiteSpace(p.Value))
+               && list.Select(p => p.Key.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == list.Count;
+    }
+
+    private async Task SetKey(Pair p, string? v) { p.Key = v ?? ""; await OnChange.InvokeAsync(); }
+    private async Task SetValue(Pair p, string? v) { p.Value = v ?? ""; await OnChange.InvokeAsync(); }
+    private async Task Remove(int index) { Items.RemoveAt(index); await OnChange.InvokeAsync(); }
+    private async Task Add() { Items.Add(new Pair()); await OnChange.InvokeAsync(); }
+}

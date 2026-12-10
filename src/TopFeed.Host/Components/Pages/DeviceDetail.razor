@@ -1,0 +1,585 @@
+@page "/inventory/{Id:guid}"
+@inherits AppPage
+@using TopFeed.Core.Merging
+@using TopFeed.Core.Matching
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+<PageTitle>@(_d?.TopdeskName ?? "Device") · TopFeed</PageTitle>
+
+@if (_d is null)
+{
+    @if (Loaded)
+    {
+        <PageHeader Title="Device not found"><Breadcrumb><a href="inventory">Devices</a></Breadcrumb></PageHeader>
+        <EmptyState Title="This device does not exist" Text="It may have been removed from TOPdesk. Go back to the device list and search again.">
+            <FluentAnchorButton Href="inventory" Appearance="ButtonAppearance.Primary">Back to devices</FluentAnchorButton>
+        </EmptyState>
+    }
+    else
+    {
+        <SectionCard><LoadingSkeleton Rows="8" /></SectionCard>
+    }
+    return;
+}
+
+<PageHeader Title="@_d.TopdeskName" Description="@($"{Display.Template(_d.TemplateKind)} · {KindText}")">
+    <Breadcrumb><a href="inventory">Devices</a> <span aria-hidden="true">›</span> @_d.TopdeskName</Breadcrumb>
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+    </Actions>
+    <ChildContent>
+        <div class="tf-badges tf-mt-s">
+            <StatusBadge Status="@_d.ActivityState" Text="@Display.Activity(_d.ActivityState)" />
+            @if (_d.TopdeskArchived) { <StatusBadge Text="Archived in TOPdesk" Color="BadgeColor.Subtle" /> }
+            @if (_d.IgnoreDynamicSync) { <StatusBadge Text="Excluded from sync in TOPdesk" Color="BadgeColor.Warning" /> }
+            @if (_d.Dirty) { <StatusBadge Text="@($"Update pending: {_d.DirtyReason}")" Color="BadgeColor.Informative" /> }
+            @if (_alerts.Any(a => a.Status == "open")) { <StatusBadge Text="@($"{_alerts.Count(a => a.Status == "open")} open alerts")" Color="BadgeColor.Danger" /> }
+        </div>
+    </ChildContent>
+</PageHeader>
+
+<SectionCard Title="Essentials">
+    <dl class="tf-props">
+        @Prop("TOPdesk asset ID", _d.TopdeskAssetId)
+        @Prop("TOPdesk status", _d.TopdeskStatus)
+        @Prop("Device class", Display.DeviceClass(_d.DeviceClass))
+        @if (_d.TemplateKind == nameof(TemplateKind.Server)) { @Prop("Server", $"{Display.ServerType(_d.ServerType)} · {Display.ServerRole(_d.ServerRole)}") }
+        @Prop("Last seen", _d.LastSeenAt is null ? "Never" : $"{Fmt.Ago(_d.LastSeenAt)} ({Fmt.Time(_d.LastSeenAt)})")
+        @Prop("Last seen by a reliable source", Fmt.Time(_d.LastStrongSeenAt))
+        @Prop("Reported by", _records.Count == 0 ? "Only in TOPdesk" : string.Join(", ", _records.Select(r => Display.Source(r.Entity.Source)).Distinct()))
+        @Prop("Alerts muted until", _d.SuppressAlertsUntil is null ? "Not muted" : _d.SuppressAlertsUntil.Value.ToString("yyyy-MM-dd"))
+        @Prop("Values merged", Fmt.Time(_d.MergedAt))
+        @Prop("Read from TOPdesk", Fmt.Time(_d.TopdeskReadAt))
+    </dl>
+</SectionCard>
+
+<FluentTabs Class="tf-tabs">
+    <FluentTab Header="@($"Properties ({_fields.Count})")">
+        <SectionCard Description="The value TopFeed chose for each field, which source it came from and what TOPdesk currently shows. Highlighted values differ from TOPdesk.">
+            @if (_fields.Count == 0)
+            {
+                <EmptyState Title="No merged values yet" Text="No source reports this device yet, or the next sync has not processed it." />
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table">
+                        <thead><tr><th>Field</th><th>Value</th><th>From</th><th>In TOPdesk</th><th>Last written</th></tr></thead>
+                        <tbody>
+                            @foreach (var f in _fields)
+                            {
+                                var differs = f.TopdeskFieldId is not null && f.TopdeskValue != f.Value;
+                                <tr>
+                                    <td><strong>@Display.Field(f.Key)</strong></td>
+                                    <td class="tf-wrap">@f.Value</td>
+                                    <td>
+                                        @Display.Source(f.Source)
+                                        <div class="tf-muted tf-small" title="@f.Reason">updated @Fmt.Ago(f.SourceUpdatedAt)</div>
+                                    </td>
+                                    <td class="tf-wrap">
+                                        @if (f.TopdeskFieldId is null) { <span class="tf-muted">Not mapped</span> }
+                                        else if (differs) { <span class="tf-warning-text" title="Differs from the merged value">@(f.TopdeskValue ?? "(empty)")</span> }
+                                        else { <span>@f.TopdeskValue</span> }
+                                    </td>
+                                    <td class="tf-muted tf-small">@(f.Pushed ?? "-")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </SectionCard>
+        @if (_topdeskOnly.Count > 0)
+        {
+            <FluentAccordion>
+                <FluentAccordionItem Header="@($"Other TOPdesk fields ({_topdeskOnly.Count})")">
+                    <table class="tf-table tf-table-compact">
+                        <tbody>@foreach (var kv in _topdeskOnly) { <tr><td style="width:260px">@kv.Key</td><td class="tf-wrap">@kv.Value</td></tr> }</tbody>
+                    </table>
+                </FluentAccordionItem>
+            </FluentAccordion>
+        }
+    </FluentTab>
+
+    <FluentTab Header="@($"Sources ({_records.Count})")">
+        @if (IsAdmin)
+        {
+            <CommandBar>
+                <FluentAutocomplete TOption="RecordOption" TValue="string" Label="Link another record to this device" Multiple="false" Width="460px"
+                                    Placeholder="Search hostname, serial number or record ID" OnOptionsSearch="SearchRecords"
+                                    OptionText="@(r => r?.Label)" @bind-SelectedItem="_bindRecord" />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(_bindRecord is null || Busy)" OnClick="BindRecord">Link record</FluentButton>
+            </CommandBar>
+        }
+        <div class="tf-grid-card">
+            @if (_records.Count == 0)
+            {
+                <EmptyState Title="No linked records" Text="No source reports this device. Link a record above if you know which one belongs here." />
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table">
+                        <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th>How it was matched</th><th>Last seen</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in _records)
+                            {
+                                var row = r;
+                                <tr class="tf-row-link" @onclick="() => OpenRecord(row)" tabindex="0" @onkeydown="e => OnRowKey(e, row)">
+                                    <td><strong>@Display.Source(r.Entity.Source)</strong><div class="tf-muted tf-small">@r.Entity.IntegrationId</div></td>
+                                    <td>@(r.Entity.Hostname ?? "-")</td>
+                                    <td>@(r.Entity.Serial ?? "-")</td>
+                                    <td>
+                                        @Display.Method(r.Entity.MatchMethod)
+                                        <div class="tf-badges">
+                                            @if (r.Entity.IsWeakLink) { <StatusBadge Text="Weak link" Color="BadgeColor.Warning" /> }
+                                            @if (r.Entity.SupersededBy is not null) { <StatusBadge Text="Replaced" Color="BadgeColor.Subtle" /> }
+                                            @if (r.Entity.IdentityUnstable) { <StatusBadge Text="Identity changes" Color="BadgeColor.Danger" /> }
+                                            @if (r.Entity.IsDisabled) { <StatusBadge Text="Disabled at source" Color="BadgeColor.Warning" /> }
+                                            @if (r.Entity.HardwareChanged) { <StatusBadge Text="Hardware changed" Color="BadgeColor.Warning" /> }
+                                        </div>
+                                    </td>
+                                    <td title="@Fmt.Time(r.Entity.LastSeenAt)">@Fmt.Ago(r.Entity.LastSeenAt)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="tf-grid-footer"><span>Select a record for its identifiers, match evidence and reported values.</span></div>
+            }
+        </div>
+
+        @if (_idHistory.Count > 0)
+        {
+            <SectionCard Title="Identifier history" Description="Earlier hostnames, serial numbers and hardware IDs reported by the linked records." Class="tf-mt">
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>When</th><th>Source</th><th>Hostname</th><th>Serial number</th><th>Hardware ID</th></tr></thead>
+                        <tbody>
+                            @foreach (var h in _idHistory.Take(100))
+                            {
+                                <tr><td class="tf-nowrap">@Fmt.Time(h.At)</td><td>@Display.Source(h.Source)</td><td>@h.Hostname</td><td>@h.Serial</td><td class="tf-small">@h.Uuid</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </SectionCard>
+        }
+    </FluentTab>
+
+    <FluentTab Header="Network">
+        <div class="tf-grid-card">
+            @if (_adapters.Count == 0)
+            {
+                <EmptyState Title="No network adapters" Text="None of the linked sources reports network adapters for this device." />
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table">
+                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th>IP addresses</th><th>Used for matching</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in _adapters)
+                            {
+                                <tr>
+                                    <td class="tf-mono">@a.Adapter.Mac</td>
+                                    <td>@Display.Source(a.Source)</td>
+                                    <td>@a.Adapter.Type @(a.Adapter.IsPhysical == false ? "(virtual)" : "")</td>
+                                    <td class="tf-wrap">@a.Adapter.Description</td>
+                                    <td class="tf-wrap">@string.Join(", ", a.Adapter.IpAddresses ?? [])</td>
+                                    <td>@a.Index</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </FluentTab>
+
+    <FluentTab Header="@($"Software ({_software.Count})")">
+        <CommandBar>
+            <FluentTextInput Label="Filter" @bind-Value="_swFilter" Immediate="true" ImmediateDelay="200" Width="260px" Placeholder="Product or publisher">
+                <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+            </FluentTextInput>
+        </CommandBar>
+        <div class="tf-grid-card">
+            <div class="tf-grid-scroll">
+                <FluentDataGrid TGridItem="SoftwareRow" Items="FilteredSoftware" Pagination="_swPage" DisplayMode="DataGridDisplayMode.Table">
+                    <ChildContent>
+                        <PropertyColumn Title="Product" Property="@(s => s.Product)" Sortable="true" />
+                        <PropertyColumn Title="Version" Property="@(s => s.Version)" Sortable="true" />
+                        <PropertyColumn Title="Publisher" Property="@(s => s.Publisher)" Sortable="true" />
+                        <TemplateColumn Title="Reported by" SortBy="_swBySource">@Display.Source(context.Source)</TemplateColumn>
+                        <TemplateColumn Title="Last seen" SortBy="_swBySeen">@Fmt.Date(context.LastSeen)</TemplateColumn>
+                        <TemplateColumn Title="In TOPdesk" SortBy="_swByTopdesk">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
+                    </ChildContent>
+                    <EmptyContent><EmptyState Title="No software" Text="No software is reported for this device, or nothing matches the filter." /></EmptyContent>
+                </FluentDataGrid>
+            </div>
+            <div class="tf-grid-footer"><span></span><FluentPaginator State="_swPage" /></div>
+        </div>
+    </FluentTab>
+
+    <FluentTab Header="Relations">
+        <SectionCard>
+            @if (_parent is null && _children.Count == 0)
+            {
+                <EmptyState Title="No relations" Text="This device is neither a virtual machine on a known host nor a host with virtual machines." />
+            }
+            @if (_parent is not null)
+            {
+                <h3 class="tf-h3">Runs on</h3>
+                <dl class="tf-props">
+                    <div><dt>Host</dt><dd>@if (_parent.ParentDeviceId is { } pid) { <a href="@($"inventory/{pid}")">@DeviceName(pid)</a> } else { <span>Host record @_parent.ParentHostRecordId (not in TOPdesk)</span> }</dd></div>
+                    @Prop("Cluster", _parent.Cluster)
+                    @Prop("On this host since", Fmt.Time(_parent.PlacementSince))
+                    @Prop("Linked in TOPdesk", _parent.LinkedParentTopdeskId is null ? "No" : "Yes")
+                </dl>
+            }
+            @if (_children.Count > 0)
+            {
+                <h3 class="tf-h3">Virtual machines on this host (@_children.Count)</h3>
+                <table class="tf-table tf-table-compact">
+                    <thead><tr><th>Virtual machine</th><th>Cluster</th><th>On this host since</th><th>Linked in TOPdesk</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in _children)
+                        {
+                            <tr><td><a href="@($"inventory/{c.ChildDeviceId}")">@DeviceName(c.ChildDeviceId)</a></td><td>@c.Cluster</td><td>@Fmt.Time(c.PlacementSince)</td><td>@(c.LinkedParentTopdeskId is null ? "No" : "Yes")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </SectionCard>
+    </FluentTab>
+
+    <FluentTab Header="History">
+        <SectionCard Title="Value changes" Description="How the merged values of this device changed over time.">
+            <FluentDataGrid TGridItem="DeviceFieldHistoryEntity" Items="_history.AsQueryable()" Pagination="_histPage" DisplayMode="DataGridDisplayMode.Table">
+                <ChildContent>
+                    <TemplateColumn Title="When" SortBy="_hWhen" Width="150px"><span class="tf-nowrap">@Fmt.Time(context.At)</span></TemplateColumn>
+                    <TemplateColumn Title="Field" SortBy="_hField">@Display.Field(context.FieldKey)</TemplateColumn>
+                    <TemplateColumn Title="Before"><span class="tf-wrap tf-muted">@Fmt.Short(context.OldValue, 80)</span></TemplateColumn>
+                    <TemplateColumn Title="After"><span class="tf-wrap">@Fmt.Short(context.NewValue, 80)</span></TemplateColumn>
+                    <TemplateColumn Title="From" SortBy="_hFrom">@Display.Source(context.Source)</TemplateColumn>
+                </ChildContent>
+                <EmptyContent><EmptyState Title="No changes yet" /></EmptyContent>
+            </FluentDataGrid>
+            <div class="tf-grid-footer"><span></span><FluentPaginator State="_histPage" /></div>
+        </SectionCard>
+        <SectionCard Title="TOPdesk changes" Description="Changes TopFeed wrote to TOPdesk for this device, or planned while dry run is on. Select a row to compare.">
+            <FluentDataGrid TGridItem="PlannedActionEntity" Items="_actions.AsQueryable()" Pagination="_actPage" DisplayMode="DataGridDisplayMode.Table" ShowHover="true"
+                            OnRowClick="r => { if (r.Item is { } a) OpenAction(a); }" RowClass="@(_ => "tf-row-link")">
+                <ChildContent>
+                    <TemplateColumn Title="When" SortBy="_aWhen" Width="150px"><span class="tf-nowrap">@Fmt.Time(context.CreatedAt)</span></TemplateColumn>
+                    <TemplateColumn Title="Change" SortBy="_aKind">@Display.WriteKind(context.Kind)</TemplateColumn>
+                    <TemplateColumn Title="Status" SortBy="_aStatus"><StatusBadge Status="@context.Status" Text="@Display.ActionStatus(context.Status)" /></TemplateColumn>
+                    <TemplateColumn Title="Summary"><span class="tf-wrap">@context.Summary</span></TemplateColumn>
+                </ChildContent>
+                <EmptyContent><EmptyState Title="No TOPdesk changes" Text="Nothing was written or planned for this device." /></EmptyContent>
+            </FluentDataGrid>
+            <div class="tf-grid-footer"><span></span><FluentPaginator State="_actPage" /></div>
+        </SectionCard>
+    </FluentTab>
+
+    <FluentTab Header="@($"Alerts ({_alerts.Count})")">
+        <div class="tf-grid-card">
+            @if (_alerts.Count == 0)
+            {
+                <EmptyState Title="No alerts" Text="There are no alerts for this device." />
+            }
+            else
+            {
+                <table class="tf-table">
+                    <thead><tr><th>Alert</th><th>Type</th><th>Status</th><th>First raised</th><th>Last raised</th></tr></thead>
+                    <tbody>
+                        @foreach (var a in _alerts)
+                        {
+                            <tr>
+                                <td><a href="@($"alerts?id={a.Id}")">@a.Title</a></td>
+                                <td>@Display.AlertType(a.Type)</td>
+                                <td><StatusBadge Status="@a.Status" Text="@Display.AlertStatus(a.Status)" /></td>
+                                <td>@Fmt.Time(a.FirstRaisedAt)</td>
+                                <td>@Fmt.Time(a.LastRaisedAt)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </FluentTab>
+</FluentTabs>
+
+<SidePanel @bind-Open="_recordOpen" Title="@(_record is null ? "" : $"{Display.Source(_record.Entity.Source)} record")"
+           Subtitle="@(_record?.Entity.Hostname ?? _record?.Entity.RecordId)" Width="720px">
+    <ChildContent>
+        @if (_record is { } r)
+        {
+            <dl class="tf-props">
+                @Prop("Integration", r.Entity.IntegrationId)
+                @Prop("Record ID", r.Entity.RecordId)
+                @Prop("Serial number", r.Entity.Serial)
+                @Prop("Manufacturer", r.Entity.Manufacturer)
+                @Prop("Hardware ID (SMBIOS)", r.Entity.SmbiosUuid)
+                @Prop("Ownership", r.Entity.Ownership)
+                @Prop("Matched by", $"{Display.Method(r.Entity.MatchMethod)}{(r.Entity.MatchConfidence is { } conf ? $" (score {conf})" : "")}")
+                @Prop("Linked", $"{Fmt.Time(r.Entity.BoundAt)} by {r.Entity.BoundBy ?? "automatic matching"}")
+                @Prop("Last confirmed", Fmt.Time(r.Entity.LastValidatedAt))
+                @Prop("First seen", Fmt.Time(r.Entity.FirstSeenAt))
+                @Prop("Disabled at source", r.Record?.Disabled is { } dis ? $"{dis.Reason} since {Fmt.Date(dis.Since)}" : "No")
+            </dl>
+            @if (!string.IsNullOrEmpty(r.Entity.MatchReason))
+            {
+                <p class="tf-help tf-mt-s">@r.Entity.MatchReason</p>
+            }
+            @if (r.Record is not null)
+            {
+                <h3>Identifiers</h3>
+                <dl class="tf-props">
+                    @foreach (var (label, value) in Ids(r.Record.Ids)) { @Prop(label, value) }
+                </dl>
+            }
+            @if (r.Evidence.Count > 0)
+            {
+                <h3>Match evidence</h3>
+                @foreach (var c in r.Evidence)
+                {
+                    <p><strong>@DeviceName(c.DeviceId)</strong>: score @c.Score @(c.Veto is null ? "" : $"· ruled out: {c.Veto}")</p>
+                    <table class="tf-table tf-table-compact tf-block">
+                        <thead><tr><th>Evidence</th><th>Record</th><th>Device</th><th>Points</th></tr></thead>
+                        <tbody>
+                            @foreach (var e in c.Evidence)
+                            {
+                                <tr><td>@e.Attribute @(e.IsVeto ? "(rules out)" : "")</td><td class="tf-wrap">@e.RecordValue</td><td class="tf-wrap">@e.DeviceValue</td><td>@e.Points</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            }
+            @if (r.Record is not null && r.Record.Fields.Count > 0)
+            {
+                <h3>Reported values</h3>
+                <table class="tf-table tf-table-compact">
+                    <tbody>
+                        @foreach (var f in r.Record.Fields.OrderBy(f => Display.Field(f.Key)))
+                        {
+                            <tr><td style="width:200px">@Display.Field(f.Key)</td><td class="tf-wrap">@f.Value.Value</td><td class="tf-muted tf-small tf-nowrap">@Fmt.Ago(f.Value.SourceUpdatedAt)</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && _record is not null)
+        {
+            <FluentButton IconStart="@(new Icons.Regular.Size20.LinkDismiss())" Disabled="Busy" OnClick="() => Unbind(_record.Entity)">Unlink from this device</FluentButton>
+        }
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _recordOpen = false">Close</FluentButton>
+    </Footer>
+</SidePanel>
+
+<SidePanel @bind-Open="_actionOpen" Title="@(_action is null ? "" : Display.WriteKind(_action.Kind))" Subtitle="@(_action is null ? null : $"{Display.ActionStatus(_action.Status)} · {Fmt.Time(_action.CreatedAt)}")" Width="720px">
+    @if (_action is not null)
+    {
+        <p>@_action.Summary</p>
+        @if (!string.IsNullOrEmpty(_action.Reason)) { <p class="tf-help">@_action.Reason</p> }
+        @if (!string.IsNullOrEmpty(_action.Error)) { <FluentMessageBar Intent="MessageBarIntent.Error" Title="Failed">@_action.Error</FluentMessageBar> }
+        <DiffTable Before="@_action.Before" After="@_action.After" KeyText="Display.Field" />
+    }
+</SidePanel>
+
+@code {
+    private readonly GridSort<SoftwareRow> _swBySource = GridSort<SoftwareRow>.ByAscending(s => s.Source);
+    private readonly GridSort<SoftwareRow> _swByTopdesk = GridSort<SoftwareRow>.ByDescending(s => s.TopdeskAssetId != null);
+    private readonly GridSort<DeviceFieldHistoryEntity> _hWhen = GridSort<DeviceFieldHistoryEntity>.ByDescending(h => h.At);
+    private readonly GridSort<DeviceFieldHistoryEntity> _hField = GridSort<DeviceFieldHistoryEntity>.ByAscending(h => h.FieldKey);
+    private readonly GridSort<DeviceFieldHistoryEntity> _hFrom = GridSort<DeviceFieldHistoryEntity>.ByAscending(h => h.Source);
+    private readonly GridSort<PlannedActionEntity> _aWhen = GridSort<PlannedActionEntity>.ByDescending(a => a.CreatedAt);
+    private readonly GridSort<PlannedActionEntity> _aKind = GridSort<PlannedActionEntity>.ByAscending(a => a.Kind);
+    private readonly GridSort<PlannedActionEntity> _aStatus = GridSort<PlannedActionEntity>.ByAscending(a => a.Status);
+    [Parameter] public Guid Id { get; set; }
+
+    private sealed record FieldRow(string Key, string Value, SourceKind Source, string RecordId, DateTimeOffset? SourceUpdatedAt, string Reason, string? TopdeskFieldId, string? TopdeskValue, string? Pushed);
+    private sealed record RecordRow(SourceRecordEntity Entity, SourceRecord? Record, List<CandidateScore> Evidence);
+    private sealed record IdRow(DateTimeOffset At, string Source, string? Hostname, string? Serial, string? Uuid);
+    private sealed record AdapterRow(string Source, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
+    private sealed record SoftwareRow(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, string? TopdeskAssetId);
+    public sealed record RecordOption(Guid Id, string Label);
+
+    private DeviceEntity? _d;
+    private List<FieldRow> _fields = [];
+    private Dictionary<string, string?> _topdeskOnly = [];
+    private List<RecordRow> _records = [];
+    private List<IdRow> _idHistory = [];
+    private List<AdapterRow> _adapters = [];
+    private List<SoftwareRow> _software = [];
+    private DeviceRelationEntity? _parent;
+    private List<DeviceRelationEntity> _children = [];
+    private List<DeviceFieldHistoryEntity> _history = [];
+    private List<PlannedActionEntity> _actions = [];
+    private List<AlertEntity> _alerts = [];
+    private Dictionary<Guid, string> _names = [];
+    private RecordOption? _bindRecord;
+    private string? _swFilter;
+    private readonly PaginationState _swPage = new() { ItemsPerPage = 25 };
+    private readonly PaginationState _histPage = new() { ItemsPerPage = 15 };
+    private readonly PaginationState _actPage = new() { ItemsPerPage = 15 };
+    private readonly GridSort<SoftwareRow> _swBySeen = GridSort<SoftwareRow>.ByDescending(s => s.LastSeen);
+    private RecordRow? _record;
+    private bool _recordOpen;
+    private PlannedActionEntity? _action;
+    private bool _actionOpen;
+    private Guid _loadedId;
+
+    private string KindText => _d is null ? "" : _d.TemplateKind == nameof(TemplateKind.Server)
+        ? $"{Display.ServerType(_d.ServerType)} · {Display.ServerRole(_d.ServerRole)}" : Display.DeviceClass(_d.DeviceClass);
+
+    private IQueryable<SoftwareRow> FilteredSoftware => (string.IsNullOrWhiteSpace(_swFilter) ? _software
+        : _software.Where(r => r.Product.Contains(_swFilter, StringComparison.OrdinalIgnoreCase) || (r.Publisher?.Contains(_swFilter, StringComparison.OrdinalIgnoreCase) ?? false))).AsQueryable();
+
+    private static RenderFragment Prop(string label, string? value) =>
+        @<div><dt>@label</dt><dd>@(string.IsNullOrEmpty(value) ? "-" : value)</dd></div>;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Loaded && _loadedId != Id) await LoadAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        _loadedId = Id;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _d = await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == Id);
+        if (_d is null) return;
+
+        var mapping = await Settings.MappingAsync();
+        var merged = Json.TryRead<Dictionary<string, MergedField>>(_d.MergedJson) ?? [];
+        var td = Json.TryRead<Dictionary<string, string?>>(_d.TopdeskFieldsJson) ?? [];
+        var pushed = await db.PushedState.AsNoTracking().Where(p => p.TopdeskAssetId == _d.TopdeskAssetId).ToDictionaryAsync(p => p.FieldId);
+        var fieldMap = Enum.TryParse<TemplateKind>(_d.TemplateKind, out var kind) && mapping.Fields.TryGetValue(kind, out var fm)
+            ? fm.ToDictionary(m => m.FieldKey, m => m.TopdeskFieldId) : [];
+        _fields = merged.OrderBy(kv => Display.Field(kv.Key)).Select(kv =>
+        {
+            var tdId = fieldMap.GetValueOrDefault(kv.Key);
+            var p = tdId is null ? null : pushed.GetValueOrDefault(tdId);
+            return new FieldRow(kv.Key, kv.Value.Value, kv.Value.Source, kv.Value.RecordId, kv.Value.SourceUpdatedAt, kv.Value.Reason,
+                tdId, tdId is null ? null : td.GetValueOrDefault(tdId), p is null ? null : $"{p.Value} ({Fmt.Date(p.PushedAt)})");
+        }).ToList();
+        var mappedIds = fieldMap.Values.ToHashSet();
+        _topdeskOnly = td.Where(kv => !mappedIds.Contains(kv.Key)).OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value);
+
+        var recs = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == Id).OrderBy(r => r.Source).ThenByDescending(r => r.LastSeenAt).ToListAsync();
+        _records = recs.Select(r => new RecordRow(r, Json.TryRead<SourceRecord>(r.NormalizedJson),
+            Json.TryRead<List<CandidateScore>>(r.MatchEvidenceJson) ?? [])).ToList();
+        _idHistory = recs.SelectMany(r => (Json.TryRead<List<IdentityObservation>>(r.IdentityHistoryJson) ?? [])
+            .Select(h => new IdRow(h.At, r.Source, h.Hostname, h.Serial, h.SmbiosUuid))).OrderByDescending(h => h.At).ToList();
+
+        var macs = await db.MacEntries.AsNoTracking().Where(m => m.DeviceId == Id).ToListAsync();
+        var macNames = macs.Select(m => m.Mac).ToList();
+        var sharedMacs = await db.MacEntries.AsNoTracking().Where(m => macNames.Contains(m.Mac) && m.DeviceId != Id).Select(m => m.Mac).Distinct().ToListAsync();
+        _adapters = _records.Where(r => r.Record is not null).SelectMany(r => r.Record!.Adapters.Select(a =>
+        {
+            var norm = TopFeed.Core.Normalization.MacAddressNormalizer.Normalize(a.Mac);
+            var entry = macs.FirstOrDefault(m => m.Mac == norm);
+            var index = entry is null ? "No" : sharedMacs.Contains(entry.Mac) && !entry.ClearedShared ? "No, shared with other devices" : $"Yes, since {Fmt.Date(entry.FirstSeenAt)}";
+            return new AdapterRow(r.Entity.Source, a, index);
+        })).ToList();
+
+        _software = await (from s in db.DeviceSoftware.AsNoTracking()
+                           join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id
+                           join p in db.SoftwareProducts.AsNoTracking() on v.ProductId equals p.Id
+                           where s.DeviceId == Id
+                           orderby p.DisplayName, v.Version
+                           select new SoftwareRow(p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, v.TopdeskAssetId)).ToListAsync();
+
+        _parent = await db.Relations.AsNoTracking().FirstOrDefaultAsync(r => r.ChildDeviceId == Id);
+        _children = await db.Relations.AsNoTracking().Where(r => r.ParentDeviceId == Id).ToListAsync();
+        _history = await db.FieldHistory.AsNoTracking().Where(h => h.DeviceId == Id).OrderByDescending(h => h.At).Take(500).ToListAsync();
+        _actions = await db.PlannedActions.AsNoTracking().Where(p => p.DeviceId == Id).OrderByDescending(p => p.CreatedAt).Take(500).ToListAsync();
+        _alerts = await db.Alerts.AsNoTracking().Where(a => a.DeviceId == Id).OrderByDescending(a => a.LastRaisedAt).ToListAsync();
+
+        var ids = _children.Select(c => c.ChildDeviceId)
+            .Concat(_parent?.ParentDeviceId is { } parentId ? [parentId] : [])
+            .Concat(_records.SelectMany(r => r.Evidence.Select(e => e.DeviceId))).Distinct().ToList();
+        _names = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.TopdeskName);
+        if (_record is not null) _record = _records.FirstOrDefault(r => r.Entity.Id == _record.Entity.Id);
+    }
+
+    private async Task Refresh()
+    {
+        await LoadAsync();
+        await ToastInfo("Device reloaded.");
+    }
+
+    private string DeviceName(Guid id) => id == Id ? _d?.TopdeskName ?? id.ToString() : _names.GetValueOrDefault(id) ?? "Unknown device";
+
+    private void OpenRecord(RecordRow r)
+    {
+        _record = r;
+        _recordOpen = true;
+    }
+
+    private void OnRowKey(KeyboardEventArgs e, RecordRow row)
+    {
+        if (e.Key is "Enter" or " ") OpenRecord(row);
+    }
+
+    private void OpenAction(PlannedActionEntity a)
+    {
+        _action = a;
+        _actionOpen = true;
+    }
+
+    private static IEnumerable<(string, string?)> Ids(Identifiers i)
+    {
+        (string, string?)[] all =
+        [
+            ("Push agent ID", i.AgentId), ("Entra device ID", i.EntraDeviceId), ("Active Directory GUID", i.AdObjectGuid), ("Intune device ID", i.IntuneDeviceId),
+            ("CrowdStrike sensor ID", i.FalconAid), ("Splashtop ID", i.SplashtopId), ("vCenter VM ID", i.VCenterVmInstanceUuid), ("Hardware ID (SMBIOS)", i.SmbiosUuid),
+            ("IMEI", i.Imeis.Count > 0 ? string.Join(", ", i.Imeis) : null),
+        ];
+        return all.Where(x => !string.IsNullOrEmpty(x.Item2));
+    }
+
+    private async Task SearchRecords(OptionsSearchEventArgs<RecordOption> e)
+    {
+        var text = e.Text?.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length < 2) { e.Items = []; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var like = $"%{text}%";
+        var upper = text.ToUpperInvariant();
+        var list = await db.SourceRecords.AsNoTracking()
+            .Where(r => !r.IsDeleted && r.DeviceId != Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper || r.RecordId == text))
+            .OrderByDescending(r => r.LastSeenAt).Take(20)
+            .Select(r => new { r.Id, r.Source, r.Hostname, r.Serial, r.RecordId, r.DeviceId }).ToListAsync();
+        e.Items = list.Select(r => new RecordOption(r.Id,
+            $"{Display.Source(r.Source)} · {r.Hostname ?? "no hostname"} · {r.Serial ?? "no serial"}" + (r.DeviceId is null ? " (not linked)" : " (linked to another device)")));
+    }
+
+    private async Task BindRecord()
+    {
+        if (_bindRecord is null) return;
+        var label = _bindRecord.Label;
+        if (!await ConfirmAsync("Link record", $"Link {label} to {_d!.TopdeskName}? If it is linked to another device, it moves here. The change is recorded in the audit log.", "Link")) return;
+        await AdminAsync(async () =>
+        {
+            var res = await Create<MatchResolutionService>().BindAsync(_bindRecord.Id, Id, UserName);
+            await Report(res.Ok, res.Message);
+            _bindRecord = null;
+            await LoadAsync();
+        });
+    }
+
+    private async Task Unbind(SourceRecordEntity r)
+    {
+        if (!await ConfirmAsync("Unlink record", $"Unlink the {Display.Source(r.Source)} record {r.Hostname ?? r.RecordId} from {_d!.TopdeskName}? It will be matched again in the next sync. The change is recorded in the audit log.", "Unlink", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            var res = await Create<MatchResolutionService>().UnbindAsync(r.Id, UserName);
+            await Report(res.Ok, res.Message);
+            _recordOpen = false;
+            await LoadAsync();
+        });
+    }
+}

@@ -1,0 +1,168 @@
+# Merging
+
+Once records are linked to a device, merging decides **which value each field gets**. The result, including the source and the reason, is shown on the device page under **Properties**, and every change is kept in the **History** tab.
+
+## Which records take part
+
+For each device, TopFeed takes **one record per source**: the freshest record of that source that is
+
+- not superseded (see [superseded records](matching.md#superseded-records))
+- strongly linked (not "linked by name only")
+- not unstable
+- from a source that supplies field values (all sources except Splashtop)
+
+Everything else is ignored for field values.
+
+## Stale sources
+
+A source can be linked and still be out of date, for example an Intune object of a device that no longer checks in. Such a source must not overrule fresher ones.
+
+**Rule:** a source is **stale** for a device when the freshest record of *any* source is newer than this source's record by more than this source's timeout.
+
+| Source | Timeout (default) |
+| --- | --- |
+| Push agent | 14 days |
+| Intune | 14 days |
+| CrowdStrike | 14 days |
+| vCenter | 14 days |
+| Active Directory | 45 days |
+| Splashtop | 30 days |
+
+Staleness is relative to the freshest source, not to today. A laptop that has been in a drawer for two months has no stale source: all sources stopped at about the same time, so the best-ranked one still supplies the values.
+
+!!! example
+    Device `NB-1013` on 05.11.2026:
+
+    | Source | Last seen | Age behind the freshest | Stale? |
+    | --- | --- | --- | --- |
+    | Intune | 05.11.2026 | 0 days | No |
+    | CrowdStrike | 04.11.2026 | 1 day | No |
+    | Push agent | 10.10.2026 | 26 days | Yes (more than 14) |
+    | Active Directory | 01.10.2026 | 35 days | No (limit is 45) |
+
+    The push agent normally wins `model`. Here it is stale, so `model` comes from the next source in the list, with the reason "fallback (Push agent stale)".
+
+The timeouts are set under **Rules > Source priority**.
+
+## Two kinds of fields
+
+### Priority fields
+
+For a priority field, the sources are tried in a fixed order. The first source that is not stale and has a usable value wins.
+
+The default order for any field without its own list is:
+
+**vCenter, Push agent, Intune, CrowdStrike, Active Directory, Splashtop**
+
+Fields with their own order:
+
+| Field | Order |
+| --- | --- |
+| `hostname` | Active Directory, Intune, Push agent, vCenter, CrowdStrike |
+| `model` | Push agent, vCenter, Intune, CrowdStrike |
+| `manufacturer` | Push agent, vCenter, Intune, CrowdStrike |
+| `primary_user` | Intune, Push agent |
+| `compliance_state` | Intune |
+| `server_type` | vCenter, Push agent, CrowdStrike |
+| `server_role` | vCenter, Push agent |
+| `cluster` | vCenter |
+| `hypervisor_host` | vCenter |
+| `power_state` | vCenter |
+
+A source that is not in a field's list still counts, ranked after all listed sources.
+
+### Freshest-wins fields
+
+Some values change often and the newest observation is the best one, whoever made it. For these fields the non-stale source with the most recent last-seen date wins. The order below is only used to break ties.
+
+| Field | Sources considered (tie order) |
+| --- | --- |
+| `ip_address` | default order |
+| `last_logged_on_user` | Push agent, CrowdStrike, Intune |
+| `os_version` | default order |
+| `os_build` | default order |
+| `bitlocker` | Push agent, Intune |
+| `is_encrypted` | Intune, Push agent |
+
+You can change every order under **Rules > Source priority**.
+
+## Values that do not count
+
+A source that reports a placeholder is treated as if it reported nothing. The next source is asked.
+
+| Applies to | Ignored values (case-insensitive) |
+| --- | --- |
+| All fields | empty, `unknown`, `n/a`, `none`, `null`, `to be filled by o.e.m.` |
+| `ram_mb`, `disk_total_gb` | `0` |
+
+## The reason column
+
+Every merged field stores why it has its value:
+
+| Reason | Meaning |
+| --- | --- |
+| `priority` | The best-ranked source supplied the value. |
+| `fallback (X stale)` | A better-ranked source X was skipped because it is stale. |
+| `freshest` | Freshest-wins field: the newest non-stale source supplied the value. |
+| `kept (no current value)` | No eligible source has a usable value for this field at the moment. The previous value is kept. |
+| `frozen (all sources stale)` | All sources that could supply this field are stale. The previous value is kept and not replaced by old data. |
+| `all sources stale, best priority` | All sources are stale and there is no previous value. The best-ranked source is used so that the field is not empty. |
+
+"Kept" and "frozen" mean that TopFeed never clears a field in TOPdesk just because a source went quiet.
+
+## Source outage
+
+If a source cannot be read, its records keep their old last-seen dates while other sources move on. Without protection, every device would see that source as stale after a while and switch to worse values.
+
+TopFeed therefore treats a source as **in outage** when it is enabled and its last successful read is older than twice its interval (or it never succeeded). Records of a source in outage are **never stale**. Their values stay in place until the source works again. The push agent integration is never in outage, because silence of one agent says nothing about the others.
+
+## Last seen
+
+The device's last-seen date is the newest last-seen date among its records that are not superseded, strongly linked, stable and from a source that counts for activity (all but Splashtop). The inactivity alerts use this date.
+
+## Write-back and manual changes in TOPdesk
+
+After merging, the values are compared with the TOPdesk asset. The **TOPdesk mapping** page defines which merged field goes to which TOPdesk field, per template. Default mappings:
+
+| Template | Fields |
+| --- | --- |
+| All hardware | `serial`, `hostname`, `model`, `manufacturer`, `os_name`, `os_version` |
+| Computer | plus `cpu`, `ram_mb`, `chassis_type`, `primary_user` |
+| Server | plus `cpu`, `ram_mb`, `server_type`, `server_role` |
+| Phone, Tablet | no `hostname`, plus `primary_user` |
+
+For dropdown fields you can add a **value translation** that maps an TopFeed value to a TOPdesk option ID. If a value has no matching option, the field is skipped.
+
+### Protection of manual changes
+
+TopFeed remembers the value it last wrote to each field. On the next comparison three values are known: the wanted value, the current TOPdesk value and the last written value.
+
+```mermaid
+flowchart TD
+    A{"Current TOPdesk value<br/>equals wanted value?"} -->|"yes"| N["Nothing to do"]
+    A -->|"no"| B{"Has TopFeed written<br/>this field before?"}
+    B -->|"no"| W["Write"]
+    B -->|"yes"| C{"Current value equals<br/>last written value?"}
+    C -->|"yes"| W
+    C -->|"no: someone edited it"| D{"Field setting"}
+    D -->|"Respect manual edits"| K["Leave the field alone<br/>and report a conflict"]
+    D -->|"TopFeed always wins"| W
+```
+
+| Setting per field | Behaviour |
+| --- | --- |
+| **Respect manual edits** (default) | If someone changed the field in TOPdesk since TopFeed last wrote it, TopFeed leaves it alone. With the alert type "Manual edit in TOPdesk" enabled (off by default) you are told about it. |
+| **TopFeed always wins** | The field is overwritten in every sync. |
+
+The last written value is only updated after a real, successful write. Planned changes in dry run do not count as written.
+
+### Assets that are never written
+
+- assets with the "exclude from sync" field set
+- archived assets
+
+The flag is read again from TOPdesk right before each real write.
+
+## Relations between virtual machines and hosts
+
+For a VM, vCenter reports the host and the cluster. TopFeed maintains an asset link from the VM asset to the host asset. Because VMs move between hosts, a changed placement is only written after it has been stable for 24 hours (configurable under **Rules > Relations & software**). The first link is written at once. If you choose the cluster as the relation target, no asset link to a host is written.

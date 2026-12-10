@@ -1,0 +1,184 @@
+@page "/"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+@inject SyncOrchestrator Orchestrator
+<PageTitle>Dashboard · TopFeed</PageTitle>
+
+<PageHeader Title="Dashboard" Description="Overview of devices, open work and the health of all connected systems.">
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Play())" Loading="@(Busy || Orchestrator.IsRunning)"
+                          Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="RunNow">Run sync now</FluentButton>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_dry is not null)
+{
+    @if (_dry.Global)
+    {
+        <div class="tf-banner" role="status">
+            <FluentIcon Value="@(new Icons.Regular.Size24.Beaker())" Color="Color.Custom" CustomColor="#8a5a00" />
+            <div class="tf-banner-text">
+                <strong>Dry run is on</strong>
+                <div>Nothing is written to TOPdesk and no notifications are sent. TopFeed only records what it would do@(_c is null ? "" : $": {Fmt.Number(_c.PlannedActions)} planned changes in the latest run").</div>
+            </div>
+            <FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Primary">Review planned changes</FluentAnchorButton>
+        </div>
+    }
+    else if (_dry.Kinds.Count > 0)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Info" Title="Partly in dry run" Class="tf-block">
+            These changes are only planned, not written: @string.Join(", ", _dry.Kinds.Select(k => Display.WriteKind(k))).
+        </FluentMessageBar>
+    }
+}
+
+@if (_pendingAgents > 0)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="@(_pendingAgents == 1 ? "1 device is waiting for approval" : $"{_pendingAgents} devices are waiting for approval")" Class="tf-block">
+        Registered without an enrollment key. <a href="agent-approvals">Review agent approvals</a>
+    </FluentMessageBar>
+}
+
+<div class="tf-kpis">
+    @if (_c is null)
+    {
+        @for (var i = 0; i < 5; i++) { <div class="tf-kpi"><FluentSkeleton Shimmer="true" Width="100%" Height="64px" /></div> }
+    }
+    else
+    {
+        <KpiCard Label="Devices" Value="_c.Devices" Hint="@($"{Fmt.Number(_c.TopdeskOnly)} only in TOPdesk")" Href="inventory" Icon="@(new Icons.Regular.Size24.LaptopPerson())" />
+        <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="unknown-devices" Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
+        <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="mappings" Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
+        <KpiCard Label="Open alerts" Value="_c.OpenAlerts" Hint="Need attention" Href="alerts" Icon="@(new Icons.Regular.Size24.AlertBadge())" Tone="@(_c.OpenAlerts > 0 ? "danger" : "success")" />
+        <KpiCard Label="Planned changes" Value="_c.PlannedActions" Hint="Latest dry run" Href="dry-run" Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
+    }
+</div>
+
+<div class="tf-cols-2 tf-dashboard">
+    <SectionCard Title="Integration health" Description="State of every connected system after its latest sync.">
+        <Actions><FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Transparent">Manage</FluentAnchorButton></Actions>
+        <ChildContent>
+            @if (!Loaded) { <LoadingSkeleton Rows="5" /> }
+            else if (_integrations.Count == 0)
+            {
+                <EmptyState Title="No integrations yet" Text="Connect a source such as Intune or Active Directory to start collecting devices.">
+                    <FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Primary">Add integration</FluentAnchorButton>
+                </EmptyState>
+            }
+            else
+            {
+                <ul class="tf-health">
+                    @foreach (var i in _integrations)
+                    {
+                        var h = Fmt.Health(i);
+                        <li>
+                            <a class="tf-health-name" href="@($"integrations?edit={Uri.EscapeDataString(i.Id)}")">@i.Name</a>
+                            <span class="tf-muted tf-small">@Display.Integration(i.Type)</span>
+                            <span class="tf-health-badges">
+                                <StatusBadge Status="@h" Text="@Display.Health(h)" />
+                                @if (i.DryRun) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" /> }
+                                @if (i.UseFake) { <StatusBadge Text="Demo data" Color="BadgeColor.Informative" Appearance="BadgeAppearance.Outline" /> }
+                            </span>
+                            <span class="tf-muted tf-small tf-nowrap" title="@Fmt.Time(i.LastSuccessAt)">@(i.LastSuccessAt is null ? "Never synced" : "Last sync " + Fmt.Ago(i.LastSuccessAt))</span>
+                            @if (!string.IsNullOrEmpty(i.LastError))
+                            {
+                                <div class="tf-danger tf-small tf-health-error" title="@i.LastError">@Fmt.Short(i.LastError, 140)</div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </ChildContent>
+    </SectionCard>
+
+    <SectionCard Title="Recent runs" Description="The last ten sync runs.">
+        <Actions><FluentAnchorButton Href="runs" Appearance="ButtonAppearance.Transparent">All runs</FluentAnchorButton></Actions>
+        <ChildContent>
+            @if (!Loaded) { <LoadingSkeleton Rows="5" /> }
+            else if (_runs.Count == 0)
+            {
+                <EmptyState Title="No runs yet" Text="Runs appear here after the first scheduled or manual sync." />
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Started</th><th>What</th><th>Result</th><th>Records</th><th>Changes</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in _runs)
+                            {
+                                <tr>
+                                    <td class="tf-nowrap" title="@Fmt.Time(r.Run.StartedAt)">@Fmt.Ago(r.Run.StartedAt)</td>
+                                    <td>@Display.Job(r.Run.Job)@(r.Run.IntegrationId is null ? "" : $" · {r.Run.IntegrationId}")</td>
+                                    <td class="tf-nowrap"><StatusBadge Status="@r.Run.Status" Text="@Display.RunStatus(r.Run.Status)" /></td>
+                                    <td>@Fmt.Number(r.Run.RecordsReturned)</td>
+                                    <td>
+                                        @if (r.Actions > 0) { <a href="@($"dry-run?run={r.Run.Id}")">@Fmt.Number(r.Actions) @(r.Run.DryRun ? "planned" : "")</a> }
+                                        else { <span class="tf-muted">None</span> }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </ChildContent>
+    </SectionCard>
+</div>
+
+@if (_c is not null && (_c.IngestBacklog > 0 || _c.DirtyDevices > 0))
+{
+    <p class="tf-help">Waiting to be processed: @Fmt.Number(_c.IngestBacklog) agent reports, @Fmt.Number(_c.DirtyDevices) changed devices.</p>
+}
+
+@code {
+    private int _pendingAgents;
+    private sealed record Counts(int Devices, int TopdeskOnly, int UnknownDevices, int OpenCandidates, int OpenAlerts, int PlannedActions, int IngestBacklog, int DirtyDevices);
+    private sealed record RunRow(SyncRunEntity Run, int Actions);
+
+    private DryRunConfig? _dry;
+    private Counts? _c;
+    private List<IntegrationEntity> _integrations = [];
+    private List<RunRow> _runs = [];
+
+    protected override async Task LoadAsync()
+    {
+        _dry = await Settings.DryRunAsync();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var lastPlanRun = await db.PlannedActions.OrderByDescending(p => p.CreatedAt).Select(p => p.RunId).FirstOrDefaultAsync();
+        _pendingAgents = await db.AgentEnrollments.CountAsync(e => e.Status == "pending");
+        _c = new Counts(
+            await db.Devices.CountAsync(),
+            await db.Devices.CountAsync(d => !db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted)),
+            await db.UnknownClusters.CountAsync(c => !c.Resolved),
+            await db.MatchCandidates.CountAsync(m => m.Status == "open"),
+            await db.Alerts.CountAsync(a => a.Status == "open"),
+            lastPlanRun is null ? 0 : await db.PlannedActions.CountAsync(p => p.RunId == lastPlanRun && p.Status == "Planned"),
+            await db.IngestQueue.CountAsync(q => q.Status == "pending"),
+            await db.Devices.CountAsync(d => d.Dirty));
+        _integrations = await db.Integrations.AsNoTracking().OrderBy(i => i.Type).ThenBy(i => i.Name).ToListAsync();
+        var runs = await db.SyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).Take(10).ToListAsync();
+        var ids = runs.Select(r => (Guid?)r.Id).ToList();
+        var counts = await db.PlannedActions.Where(p => ids.Contains(p.RunId)).GroupBy(p => p.RunId).Select(g => new { g.Key, N = g.Count() }).ToListAsync();
+        _runs = runs.Select(r => new RunRow(r, counts.FirstOrDefault(c => c.Key == r.Id)?.N ?? 0)).ToList();
+    }
+
+    private async Task Refresh()
+    {
+        await LoadAsync();
+        await ToastInfo("Dashboard updated.");
+    }
+
+    private Task RunNow() => AdminAsync(async () =>
+    {
+        await ToastInfo("Sync started. This can take a minute.");
+        var r = await Orchestrator.RunAsync("manual (UI)");
+        await Report(r.Status is "ok" or "partial", $"Sync {Display.RunStatus(r.Status).ToLowerInvariant()}: {r.Summary.Split('\n').LastOrDefault()}");
+        await LoadAsync();
+    });
+}

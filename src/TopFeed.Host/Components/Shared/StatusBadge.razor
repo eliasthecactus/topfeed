@@ -1,0 +1,21 @@
+<span class="tf-pill tf-pill-@Tone @(Appearance == BadgeAppearance.Outline ? "tf-pill-outline" : "")" @attributes="Attributes">@(Text ?? Status)@ChildContent</span>
+
+@code {
+    /// <summary>Raw status value; used for the color and as text when <see cref="Text"/> is empty.</summary>
+    [Parameter] public string? Status { get; set; }
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public BadgeColor? Color { get; set; }
+    [Parameter] public BadgeAppearance Appearance { get; set; } = BadgeAppearance.Tint;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? Attributes { get; set; }
+
+    // Own markup instead of FluentBadge: its tint style (bold text, coloured border, filled yellow) is too loud in tables.
+    private string Tone => (Color ?? Fmt.StatusColor(Status)) switch
+    {
+        BadgeColor.Success => "success",
+        BadgeColor.Warning => "warning",
+        BadgeColor.Danger or BadgeColor.Severe or BadgeColor.Important => "danger",
+        BadgeColor.Subtle => "subtle",
+        _ => "info",
+    };
+}

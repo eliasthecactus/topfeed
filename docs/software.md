@@ -1,0 +1,93 @@
+# Software inventory
+
+TopFeed builds one **effective software list** per device from all sources that report software, and maintains a catalog of software assets in TOPdesk.
+
+## Who reports software
+
+| Source | How | Notes |
+| --- | --- | --- |
+| Push agent | Windows: uninstall entries of the machine and of logged-on users, plus Store apps. Linux: the package manager (dpkg, rpm, pacman or apk), plus snap and flatpak. macOS: application bundles, without the ones from the OS vendor. | The most complete list. At most 5'000 entries per report. |
+| Intune | Report export of discovered apps | Optional, switch `includeSoftware` on the integration. |
+| CrowdStrike | Falcon Discover applications | Optional, switch `includeSoftware` on the integration. |
+
+Active Directory, Splashtop and the vCenter adapter report no software. vCenter appears in the tie order below only because the order covers all sources with hardware data.
+
+## From raw entries to products
+
+Each raw entry goes through four steps.
+
+**1. Exclusions.** Entries that are noise are dropped: Visual C++ redistributables, .NET and ASP.NET Core runtimes, Windows updates, drivers, built-in Windows Store apps, and on Linux the base packages such as libraries, fonts and kernel images. You can add your own exclusions on the **Software catalog** page under "Names and exclusions".
+
+**2. Publisher name.** Known variants are unified, for example "Microsoft Corporation" becomes "Microsoft", "Google LLC" becomes "Google" and the author name that 7-Zip reports as publisher becomes "7-Zip".
+
+**3. Product name.** Architecture markers, language suffixes, a trailing version number and "Update N" are removed. "7-Zip 24.08 (x64)" becomes "7-Zip".
+
+**4. Product key.** The key decides whether two entries are the same product:
+
+| Priority | Key | Example |
+| --- | --- | --- |
+| 1 | MSI upgrade code | `msi:23170f69-...` (lower case, without braces) |
+| 2 | Package family name (Store apps) | `appx:contoso.app_8wekyb3d8bbwe` |
+| 3 | Publisher and cleaned name | `name:7-zip|7-zip` |
+
+!!! info "When two sources mean the same product"
+    Two sources count as reporting the **same product** only if their product keys are equal: same MSI upgrade code, same package family name, or same publisher plus cleaned name. If Intune calls a product "Contoso Reader" by "Contoso" and the push agent reports "Contoso Reader DC" by "Contoso Inc.", these are two products until you unify the names on the Software catalog page.
+
+**Version granularity.** Per product you choose how exact the version is tracked: full version, major and minor, or major only. With "major only", 126.0.1 and 126.0.3 are the same entry.
+
+## Which source wins
+
+Software has **no source priority**. The rules are:
+
+1. For each product on a device, the **newest report** wins. That report sets the version.
+2. If two reports have the same time, the order is push agent, CrowdStrike, Intune, vCenter.
+3. If a report has no version, the version is "unknown".
+
+A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software.
+
+## When a product disappears
+
+A source can only say "installed". It **cannot say "not installed"**: a product that is missing from one source's list may just be invisible to that source. So a product stays on the device as long as at least one non-stale source lists it.
+
+When **no** non-stale source lists a product any more, it is still not removed at once. It is removed only when both conditions hold:
+
+- it was missing in at least **two merges**, and
+- it has been missing for at least **7 days**
+
+This protects against a half-finished inventory or a single bad report.
+
+**Exception: upgrades.** If another version of the same product is present on the device, the old version is removed at once. An upgrade from 7-Zip 23.01 to 24.08 shows up as one change, not as two versions side by side for a week.
+
+If none of the device's records carries any software data at all, for example because software collection was switched off, the list is kept as it is.
+
+```mermaid
+flowchart TD
+    A["Product P version V<br/>on the device list"] --> B{"Listed by a<br/>non-stale source?"}
+    B -->|"yes"| KEEP["Keep, missing counter reset"]
+    B -->|"no"| C{"Another version of P<br/>present now?"}
+    C -->|"yes"| RM["Remove V at once (upgrade)"]
+    C -->|"no"| D{"Missing in 2 merges<br/>and for 7 days?"}
+    D -->|"no"| WAIT["Keep, count this merge"]
+    D -->|"yes"| RM2["Remove"]
+```
+
+!!! example
+    `NB-1013` has "Contoso VPN 5.2", reported by the push agent only. On 01.11.2026 the user uninstalls it. The agent's next report no longer lists it. The product stays on the device with a missing counter. The daily re-merge keeps counting. On 08.11.2026, 7 days later and after more than two merges, it is removed from the device and from the device list of the software asset.
+
+## Software assets in TOPdesk
+
+Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
+
+- There is one software asset per product and version, named `<product> <version>`, with product, version and publisher fields.
+- Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source and last seen.
+- Only devices that are not archived, not excluded from sync and in an in-use status are listed.
+- The list is written only when its content changed.
+- A title reported **only by push agents** gets an asset only when at least 2 devices have it (setting "push-only software minimum devices"). This keeps one-off tools out of the catalog.
+- When the "installed on" list of a software asset has been empty for 90 days, the asset is set to the "unused" status. It is not deleted.
+
+On the **Software catalog** page you choose which products are tracked in TOPdesk ("Track in TOPdesk").
+
+All these writes are separate kinds in the [dry run](dry-run.md) settings: creating software assets, changing their status, updating device lists.
+
+!!! warning "Unverified"
+    Writing TOPdesk data grids, and their maximum size, is one of the unverified TOPdesk assumptions. See [Status and known limitations](status.md#topdesk-api-assumptions).

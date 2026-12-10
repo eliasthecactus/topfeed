@@ -1,0 +1,15 @@
+<Router AppAssembly="typeof(Program).Assembly">
+    <Found Context="routeData">
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)">
+            <NotAuthorized>
+                <FluentMessageBar Intent="MessageBarIntent.Error" Title="Access denied">You are not authorized to use TopFeed.</FluentMessageBar>
+            </NotAuthorized>
+        </AuthorizeRouteView>
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(MainLayout)">
+            <EmptyState Title="Page not found" Text="The address does not exist. Use the navigation on the left." />
+        </LayoutView>
+    </NotFound>
+</Router>

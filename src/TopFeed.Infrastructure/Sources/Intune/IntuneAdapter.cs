@@ -1,0 +1,98 @@
+using System.Net;
+using System.Text.Json;
+using TopFeed.Core.Model;
+using TopFeed.Infrastructure.Integrations;
+using TopFeed.Infrastructure.Sources.Common;
+using Microsoft.Extensions.Logging;
+
+namespace TopFeed.Infrastructure.Sources.Intune;
+
+/// <summary>Microsoft Intune via Graph v1.0: full <c>managedDevices</c> list with paging (no delta exists in v1.0).</summary>
+public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredentialFactory credentials, ILogger<IntuneAdapter> logger) : ISourceAdapter
+{
+    public IntegrationType Type => IntegrationType.Intune;
+
+    public IReadOnlyList<SettingDescriptor> Settings { get; } =
+    [
+        new("tenantId", "Tenant ID"),
+        new("clientId", "App registration (client) ID"),
+        new("certificatePath", "Client certificate file (PFX/PEM)", Required: false, Help: "Preferred over a client secret."),
+        new("certificateThumbprint", "Client certificate thumbprint (certificate store)", Required: false),
+        new("certificatePassword", "Certificate password", IsSecret: true, Required: false),
+        new("clientSecret", "Client secret", IsSecret: true, Required: false),
+        new("includeSoftware", "Import discovered apps (reports export AppInvRawData)", Required: false, Placeholder: "false"),
+        new("softwareReportTimeoutMinutes", "Report export timeout (minutes)", Required: false, Placeholder: "15"),
+    ];
+
+    public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
+    {
+        var graph = new GraphClient(httpFactory.CreateClient(SourceHttpClients.Graph), credentials.Create(config));
+        var integrationId = config.IntegrationIdOrKind();
+        var warnings = new List<string>();
+
+        var devices = await ListDevicesAsync(graph, warnings, ct).ConfigureAwait(false);
+        var records = devices.Select(d => IntuneMapper.Map(integrationId, d)).OfType<SourceRecord>().ToList();
+
+        if (config.Flag("includeSoftware", false))
+        {
+            try
+            {
+                var timeout = TimeSpan.FromMinutes(config.Int("softwareReportTimeoutMinutes", 15));
+                var software = await IntuneSoftwareReport.FetchAsync(graph, timeout, ct).ConfigureAwait(false);
+                // Devices absent from the report get no software report at all (not an empty "complete" one).
+                records = records.Select(r => software.TryGetValue(r.RecordId, out var items) ? r with { Software = new SoftwareReport(items, IsComplete: true) } : r).ToList();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                warnings.Add("Software report failed: " + SafeError.Describe(ex));
+                logger.LogWarning("Intune {Integration}: software report failed: {Error}", config.Name, SafeError.Describe(ex));
+            }
+        }
+
+        logger.LogInformation("Intune {Integration}: {Count} managed devices", config.Name, records.Count);
+        return new SourceFetchResult(records, true, warnings);
+    }
+
+    /// <summary>Pages through <c>@odata.nextLink</c>. Any page failure throws, so no partial list is ever returned as complete.</summary>
+    private static async Task<List<JsonElement>> ListDevicesAsync(GraphClient graph, List<string> warnings, CancellationToken ct)
+    {
+        JsonElement page;
+        try
+        {
+            page = await graph.GetAsync(DevicesUri(IntuneMapper.SelectCore.Concat(IntuneMapper.SelectOptional)), ct).ConfigureAwait(false);
+        }
+        catch (SourceApiException ex) when (ex.Status == HttpStatusCode.BadRequest)
+        {
+            warnings.Add($"Graph rejected optional properties ({string.Join(", ", IntuneMapper.SelectOptional)}); fetched without them.");
+            page = await graph.GetAsync(DevicesUri(IntuneMapper.SelectCore), ct).ConfigureAwait(false);
+        }
+
+        var all = new List<JsonElement>();
+        while (true)
+        {
+            all.AddRange(page.Array("value"));
+            var next = page.Str("@odata.nextLink");
+            if (next is null) break;
+            page = await graph.GetAsync(new Uri(next), ct).ConfigureAwait(false);
+        }
+        return all;
+    }
+
+    private static Uri DevicesUri(IEnumerable<string> select) =>
+        new(GraphClient.BaseUri, "deviceManagement/managedDevices?$select=" + string.Join(',', select));
+
+    public async Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct)
+    {
+        try
+        {
+            var graph = new GraphClient(httpFactory.CreateClient(SourceHttpClients.Graph), credentials.Create(config));
+            await graph.GetAsync(new Uri(GraphClient.BaseUri, "deviceManagement/managedDevices?$select=id&$top=1"), ct).ConfigureAwait(false);
+            return new ConnectionTestResult(true, "Connected to Microsoft Graph, managedDevices readable.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var msg = ex is Azure.Identity.AuthenticationFailedException ? "authentication failed (check tenant, client ID and credential)" : SafeError.Describe(ex);
+            return new ConnectionTestResult(false, "Intune: " + msg);
+        }
+    }
+}

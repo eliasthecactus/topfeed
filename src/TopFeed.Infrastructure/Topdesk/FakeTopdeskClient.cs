@@ -1,0 +1,346 @@
+using System.Globalization;
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using TopFeed.Infrastructure.Fake;
+using TopFeed.Infrastructure.Integrations;
+
+namespace TopFeed.Infrastructure.Topdesk;
+
+/// <summary>One write against the fake TOPdesk (kind: update, create, status, grid, link, unlink, incident).</summary>
+public sealed record FakeTopdeskWrite(string Kind, string Target, IReadOnlyDictionary<string, string?> Payload, DateTimeOffset At);
+
+/// <summary>
+/// Thread-safe in-memory TOPdesk seeded from <see cref="FakeFleet"/> (only devices with <c>InTopdesk</c>). Field IDs are
+/// stable and readable (<c>serial</c>, <c>hostname</c>, ...); template IDs are <c>tpl-computer</c>, <c>tpl-server</c>,
+/// <c>tpl-phone</c>, <c>tpl-tablet</c>, <c>tpl-software</c>. Writes are validated like the real API (unknown asset → 404,
+/// unknown field → 400) and recorded in <see cref="Writes"/>. <see cref="Shared"/> keeps state between sync runs.
+/// </summary>
+public sealed class FakeTopdeskClient : ITopdeskClient
+{
+    public const string ComputerTemplateId = "tpl-computer";
+    public const string ServerTemplateId = "tpl-server";
+    public const string PhoneTemplateId = "tpl-phone";
+    public const string TabletTemplateId = "tpl-tablet";
+    public const string SoftwareTemplateId = "tpl-software";
+    public const string InstalledOnGridField = "installed_on";
+
+    private static readonly Lazy<FakeTopdeskClient> SharedInstance = new(() => new FakeTopdeskClient(FakeFleet.Default));
+
+    /// <summary>Process-wide instance used by <see cref="TopdeskClientFactory"/> for fake integrations.</summary>
+    public static FakeTopdeskClient Shared => SharedInstance.Value;
+
+    private readonly object _lock = new();
+    private readonly FakeFleet _fleet;
+    private readonly TimeProvider _time;
+    private readonly Dictionary<string, FakeAsset> _assets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _links = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Asset, string Field), List<IReadOnlyDictionary<string, string?>>> _grids = new();
+    private readonly List<FakeTopdeskWrite> _writes = [];
+    private int _nextAssetNumber;
+    private int _nextIncidentNumber;
+
+    public IReadOnlyList<TopdeskTemplate> Templates { get; } = BuildTemplates();
+
+    public FakeTopdeskClient(FakeFleet fleet, TimeProvider? timeProvider = null)
+    {
+        _fleet = fleet;
+        _time = timeProvider ?? TimeProvider.System;
+        Seed();
+    }
+
+    /// <summary>Device index → TOPdesk asset ID (deterministic).</summary>
+    public static string AssetIdFor(int deviceIndex) => $"00000000-0000-4000-8000-{deviceIndex:000000000000}";
+
+    /// <summary>Snapshot of all writes since the last <see cref="Reset"/>.</summary>
+    public IReadOnlyList<FakeTopdeskWrite> Writes { get { lock (_lock) return _writes.ToList(); } }
+
+    public int AssetCount { get { lock (_lock) return _assets.Count; } }
+
+    /// <summary>Current rows of a grid field (copy).</summary>
+    public IReadOnlyList<IReadOnlyDictionary<string, string?>> GetGrid(string assetId, string gridFieldId)
+    {
+        lock (_lock) return _grids.TryGetValue((assetId, gridFieldId), out var rows) ? rows.ToList() : [];
+    }
+
+    /// <summary>Restores the seeded state and clears the write log.</summary>
+    public void Reset()
+    {
+        lock (_lock)
+        {
+            _assets.Clear();
+            _links.Clear();
+            _grids.Clear();
+            _writes.Clear();
+            Seed();
+        }
+    }
+
+    // ------------------------------------------------------------------ ITopdeskClient
+
+    public Task<ConnectionTestResult> TestAsync(CancellationToken ct) =>
+        Task.FromResult(new ConnectionTestResult(true, $"Fake TOPdesk: {AssetCount} assets, {Templates.Count} templates."));
+
+    public Task<IReadOnlyList<TopdeskTemplate>> GetTemplatesAsync(CancellationToken ct) => Task.FromResult(Templates);
+
+    public async IAsyncEnumerable<TopdeskAsset> GetAssetsAsync(IReadOnlyCollection<string> templateIds, DateTimeOffset? modifiedSince,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        List<TopdeskAsset> snapshot;
+        lock (_lock)
+        {
+            snapshot = _assets.Values
+                .Where(a => templateIds.Contains(a.TemplateId, StringComparer.OrdinalIgnoreCase))
+                .Where(a => modifiedSince is null || a.ModifiedAt >= modifiedSince)
+                .OrderBy(a => a.Id, StringComparer.Ordinal)
+                .Select(ToAsset)
+                .ToList();
+        }
+        foreach (var a in snapshot)
+        {
+            ct.ThrowIfCancellationRequested();
+            yield return a;
+        }
+        await Task.CompletedTask;
+    }
+
+    public Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct)
+    {
+        lock (_lock) return Task.FromResult(_assets.TryGetValue(id, out var a) ? ToAsset(a) : null);
+    }
+
+    public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var asset = Get(id);
+            ValidateFields(asset.TemplateId, fields.Keys);
+            foreach (var (k, v) in fields)
+            {
+                if (k == "name") asset.Name = v ?? asset.Name;
+                else asset.Fields[k] = v;
+            }
+            asset.ModifiedAt = _time.GetUtcNow();
+            Record("update", id, fields);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var tpl = Templates.FirstOrDefault(t => t.Id == templateId)
+                ?? throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets", $"Unknown template '{templateId}'.");
+            ValidateFields(tpl.Id, fields.Keys);
+            var id = AssetIdFor(_nextAssetNumber++);
+            var asset = new FakeAsset(id, name, tpl.Id, "in use", _time.GetUtcNow());
+            foreach (var (k, v) in fields) if (k != "name") asset.Fields[k] = v;
+            _assets[id] = asset;
+            var payload = new Dictionary<string, string?>(fields) { ["@template"] = templateId, ["@name"] = name };
+            Record("create", id, payload);
+            return Task.FromResult(id);
+        }
+    }
+
+    public Task SetStatusAsync(string id, string status, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var asset = Get(id);
+            var before = asset.Archived ? "archived" : asset.Status;
+            asset.Archived = string.Equals(status, "archived", StringComparison.OrdinalIgnoreCase);
+            asset.Status = status;
+            asset.ModifiedAt = _time.GetUtcNow();
+            Record("status", id, new Dictionary<string, string?> { ["before"] = before, ["status"] = status });
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var asset = Get(assetId);
+            var field = Templates.First(t => t.Id == asset.TemplateId).Fields.FirstOrDefault(f => f.Id == gridFieldId);
+            if (field is null || field.Type != "grid")
+                throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets/{id}", $"'{gridFieldId}' is not a grid field.");
+            _grids[(assetId, gridFieldId)] = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>(r)).ToList();
+            asset.ModifiedAt = _time.GetUtcNow();
+            Record("grid", $"{assetId}/{gridFieldId}", new Dictionary<string, string?>
+            {
+                ["rowCount"] = rows.Count.ToString(CultureInfo.InvariantCulture),
+                ["rows"] = JsonSerializer.Serialize(rows),
+            });
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task LinkAsync(string parentId, string childId, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            Get(parentId); Get(childId);
+            if (!_links.TryGetValue(parentId, out var children)) _links[parentId] = children = new(StringComparer.OrdinalIgnoreCase);
+            if (children.Add(childId)) Record("link", parentId, new Dictionary<string, string?> { ["child"] = childId });
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task UnlinkAsync(string parentId, string childId, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (_links.TryGetValue(parentId, out var children) && children.Remove(childId))
+                Record("unlink", parentId, new Dictionary<string, string?> { ["child"] = childId });
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<string>> GetLinkedChildrenAsync(string parentId, CancellationToken ct)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<string>>(_links.TryGetValue(parentId, out var c) ? c.OrderBy(x => x).ToList() : []);
+    }
+
+    public Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var number = $"I{_time.GetUtcNow():yyMM} {++_nextIncidentNumber:000}";
+            Record("incident", number, new Dictionary<string, string?>
+            {
+                ["briefDescription"] = request.BriefDescription,
+                ["request"] = request.Request,
+                ["callerEmail"] = request.CallerEmail,
+                ["category"] = request.Category,
+                ["operatorGroup"] = request.OperatorGroup,
+            });
+            return Task.FromResult(number);
+        }
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    private FakeAsset Get(string id) =>
+        _assets.TryGetValue(id, out var a) ? a : throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "/tas/api/assetmgmt/assets/{id}", null);
+
+    private void ValidateFields(string templateId, IEnumerable<string> keys)
+    {
+        var tpl = Templates.First(t => t.Id == templateId);
+        var unknown = keys.Where(k => k != "name" && !tpl.Fields.Any(f => f.Id == k && f.Type != "grid")).ToList();
+        if (unknown.Count > 0)
+            throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets", $"Unknown field(s) for template {tpl.Name}: {string.Join(", ", unknown)}");
+    }
+
+    private void Record(string kind, string target, IReadOnlyDictionary<string, string?> payload) =>
+        _writes.Add(new FakeTopdeskWrite(kind, target, new Dictionary<string, string?>(payload), _time.GetUtcNow()));
+
+    private TopdeskAsset ToAsset(FakeAsset a) => new(
+        a.Id, a.Name, a.TemplateId, Templates.First(t => t.Id == a.TemplateId).Name,
+        a.Archived ? "archived" : a.Status, a.Archived, new Dictionary<string, string?>(a.Fields), a.ModifiedAt);
+
+    private void Seed()
+    {
+        var now = _fleet.Now;
+        foreach (var d in _fleet.Devices.Where(d => d.InTopdesk))
+        {
+            var (templateId, extra) = d.Kind switch
+            {
+                FakeKind.Notebook => (ComputerTemplateId, new Dictionary<string, string?> { ["form_factor"] = "notebook" }),
+                FakeKind.Desktop => (ComputerTemplateId, new Dictionary<string, string?> { ["form_factor"] = "desktop" }),
+                FakeKind.Phone => (PhoneTemplateId, new Dictionary<string, string?>()),
+                FakeKind.Tablet => (TabletTemplateId, new Dictionary<string, string?>()),
+                FakeKind.Hypervisor => (ServerTemplateId, new Dictionary<string, string?> { ["server_type"] = "bare_metal", ["server_role"] = "hypervisor" }),
+                FakeKind.VirtualServer => (ServerTemplateId, new Dictionary<string, string?> { ["server_type"] = "virtual", ["server_role"] = "os" }),
+                _ => (ServerTemplateId, new Dictionary<string, string?> { ["server_type"] = "bare_metal", ["server_role"] = "os" }),
+            };
+            var archived = string.Equals(d.TopdeskStatus, "archived", StringComparison.OrdinalIgnoreCase);
+            var asset = new FakeAsset(AssetIdFor(d.Index), d.Hostname.ToUpperInvariant(), templateId, d.TopdeskStatus,
+                now.AddDays(-(d.Index % 60) - 1)) { Archived = archived };
+            asset.Fields["serial"] = d.Serial;
+            asset.Fields["hostname"] = d.Hostname;
+            asset.Fields["model"] = d.Model;
+            asset.Fields["manufacturer"] = d.Manufacturer;
+            asset.Fields["os"] = d.OsName;
+            asset.Fields["os_version"] = d.OsVersion;
+            asset.Fields["primary_user"] = d.User;
+            asset.Fields["ignore_dynamic_sync"] = "false";
+            asset.Fields["suppress_alerts_until"] = null;
+            if (templateId is ComputerTemplateId or ServerTemplateId)
+            {
+                asset.Fields["cpu"] = string.IsNullOrEmpty(d.Cpu) ? null : d.Cpu;
+                asset.Fields["ram_mb"] = d.RamMb > 0 ? d.RamMb.ToString(CultureInfo.InvariantCulture) : null;
+            }
+            foreach (var (k, v) in extra) asset.Fields[k] = v;
+            _assets[asset.Id] = asset;
+        }
+
+        // Realistic data-quality gaps (only on normal clients so the FakeFleet scenarios stay intact).
+        void Patch(int index, string field, string? value) { if (_assets.TryGetValue(AssetIdFor(index), out var a)) a.Fields[field] = value; }
+        foreach (var i in new[] { 10, 11, 12, 20 }) Patch(i, "serial", null);           // serial never entered
+        Patch(13, "ignore_dynamic_sync", "true");                                          // excluded from sync by a human
+        Patch(14, "model", "EliteBook (Leihgerät Pool 2)");                                // human-edited model
+        Patch(15, "suppress_alerts_until", _fleet.Now.AddDays(30).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        Patch(16, "hostname", null);                                                       // hostname missing
+        Patch(17, "primary_user", "former.employee@example.ch");                            // stale primary user
+
+        // Hypervisor → VM links for the first half of the VMs; the rest is missing (to be created by TopFeed).
+        var vms = _fleet.Devices.Where(d => d.Kind == FakeKind.VirtualServer && d.InTopdesk && d.HostIndex is not null).ToList();
+        foreach (var vm in vms.Take(vms.Count / 2))
+        {
+            var parent = AssetIdFor(vm.HostIndex!.Value);
+            if (!_assets.ContainsKey(parent)) continue;
+            if (!_links.TryGetValue(parent, out var children)) _links[parent] = children = new(StringComparer.OrdinalIgnoreCase);
+            children.Add(AssetIdFor(vm.Index));
+        }
+
+        // One existing software asset (created earlier), so update paths can be exercised.
+        var swIndex = _fleet.Devices.Count + 1;
+        var sw = new FakeAsset(AssetIdFor(swIndex), "Google Chrome 131.0.6778.86", SoftwareTemplateId, "in use", now.AddDays(-20));
+        sw.Fields["product"] = "Google Chrome";
+        sw.Fields["version"] = "131.0.6778.86";
+        sw.Fields["publisher"] = "Google LLC";
+        _assets[sw.Id] = sw;
+        _nextAssetNumber = swIndex + 1;
+        _nextIncidentNumber = 0;
+    }
+
+    private static IReadOnlyList<TopdeskTemplate> BuildTemplates()
+    {
+        static TopdeskTemplateField T(string id, string name, string type = "text", params (string, string)[] options) => new(id, name, type, options);
+        TopdeskTemplateField[] common =
+        [
+            T("serial", "Serial number"), T("hostname", "Hostname"), T("model", "Model"), T("manufacturer", "Manufacturer"),
+            T("os", "Operating system"), T("os_version", "OS version"), T("primary_user", "Primary user"),
+            T("ignore_dynamic_sync", "TopFeed: ignore dynamic sync", "boolean"),
+            T("suppress_alerts_until", "TopFeed: suppress alerts until", "date"),
+        ];
+        TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number")];
+        return
+        [
+            new(ComputerTemplateId, "Computer", [.. common, .. hardware, T("form_factor", "Form factor", "dropdown", ("notebook", "Notebook"), ("desktop", "Desktop"))]),
+            new(ServerTemplateId, "Server", [.. common, .. hardware,
+                T("server_type", "Server type", "dropdown", ("virtual", "Virtual"), ("bare_metal", "Bare metal")),
+                T("server_role", "Server role", "dropdown", ("os", "Operating system"), ("hypervisor", "Hypervisor"))]),
+            new(PhoneTemplateId, "Phone", common),
+            new(TabletTemplateId, "Tablet", common),
+            new(SoftwareTemplateId, "Software",
+            [
+                T("product", "Product"), T("version", "Version"), T("publisher", "Publisher"),
+                T(InstalledOnGridField, "Installed on", "grid"),
+            ]),
+        ];
+    }
+
+    private sealed class FakeAsset(string id, string name, string templateId, string status, DateTimeOffset modifiedAt)
+    {
+        public string Id { get; } = id;
+        public string Name { get; set; } = name;
+        public string TemplateId { get; } = templateId;
+        public string Status { get; set; } = status;
+        public bool Archived { get; set; }
+        public DateTimeOffset ModifiedAt { get; set; } = modifiedAt;
+        public Dictionary<string, string?> Fields { get; } = new(StringComparer.Ordinal);
+    }
+}
