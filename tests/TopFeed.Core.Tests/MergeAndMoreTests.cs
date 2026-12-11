@@ -295,6 +295,68 @@ public class AlertTests
     }
 
     [Fact]
+    public void Windows_vm_seen_only_by_vcenter_raises_agent_gap()
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "SRV-1", TopdeskStatus = "in use", Template = TemplateKind.Server, ServerType = ServerType.Virtual,
+            LastStrongSeen = Now.AddDays(-1), IsWindows = true, KnownSince = Now.AddDays(-30), LinkedSources = new HashSet<SourceKind> { SourceKind.VCenter },
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.VCenter] = Now.AddDays(-1) },
+        }, Now, S).ToList();
+        var gap = Assert.Single(a);
+        Assert.Equal(AlertType.AgentGap, gap.Type);
+        Assert.Contains("VCenter", gap.Details);
+    }
+
+    [Fact]
+    public void Powered_off_vm_becomes_inactive_not_topdesk_only()
+    {
+        DeviceActivity Vm(DateTimeOffset lastOn) => new()
+        {
+            DeviceId = Guid.NewGuid(), Name = "SRV-2", TopdeskStatus = "in use", Template = TemplateKind.Server, ServerType = ServerType.Virtual,
+            LastStrongSeen = lastOn, KnownSince = Now.AddDays(-400), FirstLinkedAt = Now.AddDays(-400), LastSourceContact = Now,
+            LinkedSources = new HashSet<SourceKind> { SourceKind.VCenter },
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.VCenter] = lastOn },
+        };
+        Assert.Empty(AlertRules.Evaluate(Vm(Now.AddDays(-20)), Now, S));
+        var a = Assert.Single(AlertRules.Evaluate(Vm(Now.AddDays(-40)), Now, S));
+        Assert.Equal(AlertType.DeviceInactive, a.Type);
+    }
+
+    [Theory]
+    [InlineData(SourceKind.VCenter, 5, false)]    // never powered on, linked 5 days ago
+    [InlineData(SourceKind.VCenter, 40, true)]    // never powered on, linked 40 days ago (VM threshold 30)
+    [InlineData(SourceKind.Splashtop, 70, true)]  // known only to Splashtop, which does not count as activity
+    public void Device_known_to_sources_without_activity_becomes_inactive(SourceKind source, int linkedDaysAgo, bool expected)
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "DEV-1", TopdeskStatus = "in use",
+            Template = source == SourceKind.VCenter ? TemplateKind.Server : TemplateKind.Computer, ServerType = ServerType.Virtual,
+            KnownSince = Now.AddDays(-400), FirstLinkedAt = Now.AddDays(-linkedDaysAgo), LastSourceContact = Now,
+            LinkedSources = new HashSet<SourceKind> { source },
+            LastSeenBySource = source == SourceKind.Splashtop ? new Dictionary<SourceKind, DateTimeOffset> { [source] = Now.AddDays(-1) } : new Dictionary<SourceKind, DateTimeOffset>(),
+        }, Now, S).ToList();
+        Assert.DoesNotContain(a, x => x.Type == AlertType.TopdeskOnly);
+        Assert.Equal(expected, a.Any(x => x.Type == AlertType.DeviceInactive));
+    }
+
+    [Theory]
+    [InlineData(5, null, false)]   // TopFeed has known the asset for 5 days
+    [InlineData(40, null, true)]   // 40 days, never in a source
+    [InlineData(400, 5, false)]    // a source reported it 5 days ago
+    [InlineData(400, 40, true)]    // the last source record went away 40 days ago
+    public void Topdesk_only_waits_for_the_configured_days(int knownDaysAgo, int? lastContactDaysAgo, bool expected)
+    {
+        var a = AlertRules.Evaluate(new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-9", TopdeskStatus = "in use", KnownSince = Now.AddDays(-knownDaysAgo),
+            LastSourceContact = lastContactDaysAgo is { } d ? Now.AddDays(-d) : null,
+        }, Now, S);
+        Assert.Equal(expected, a.Any(x => x.Type == AlertType.TopdeskOnly));
+    }
+
+    [Fact]
     public void New_device_gets_grace_period_before_agent_gap() =>
         Assert.DoesNotContain(AlertRules.Evaluate(new DeviceActivity
         {

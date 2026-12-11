@@ -72,7 +72,7 @@ Every new or changed record, and every record without a link, goes through the m
 - a strong link to a device
 - a weak link ("linked by name only")
 - a candidate or a conflict that waits for an admin
-- no match: the record becomes part of an unknown device if it has hardware identifiers
+- no match: the record becomes part of an unknown device (records from Active Directory and Splashtop join the unknown device with the same hostname)
 - out of scope: personal devices and non-persistent VDI are ignored
 
 Matching runs up to three passes, because one new link can make another record matchable (for example through a shared device ID).

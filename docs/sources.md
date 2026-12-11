@@ -13,15 +13,15 @@ A source is an integration that delivers records. This page describes each sourc
 | Intune | Pull | Yes | Yes | Yes | Yes | No |
 | CrowdStrike Falcon | Pull | Yes | Yes | Yes | Yes | No |
 | vCenter | Pull | Yes | Yes | Yes | Yes | No |
-| Active Directory | Pull | No | No | Yes | Yes | Yes |
-| Splashtop | Pull | No | No | No | No | Yes |
+| Active Directory | Pull | No | Yes | Yes | Yes | Yes |
+| Splashtop | Pull | No | Yes | No | No | Yes |
 
 What the columns mean:
 
 - **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory and Splashtop know a device only by name and by their own object ID.
-- **Can form an unknown device**: if records have no TOPdesk asset, only these sources can create an entry on the Unknown devices page. An Active Directory computer account alone never does.
+- **Can form an unknown device**: every source does. A record without a TOPdesk asset appears on the Unknown devices page. Active Directory and Splashtop records join the group of a hardware record with the same hostname; two hardware records are never grouped by name alone.
 - **Supplies field values**: the source takes part in [merging](merging.md). Splashtop never supplies a field value.
-- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used only for the "retired device still active" check.
+- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used for the "retired device still active" and "missing security agent" checks. A device known only to Splashtop raises "Inactive device" once its threshold has passed since it was linked.
 - **Link by name only**: see below.
 
 ## Strong and weak links

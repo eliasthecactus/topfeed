@@ -89,7 +89,9 @@ public static class RecordStore
             e.Serial = facts.Serial;
             e.Manufacturer = facts.Manufacturer;
             e.SmbiosUuid = UuidNormalizer.Normalize(r.Ids.SmbiosUuid);
-            e.LastSeenAt = r.LastSeen;
+            // Keep the last known date when a source stops reporting one (vCenter reports none for a powered-off VM):
+            // "last seen" must not fall back to unknown, or the device would look as if no source knew it.
+            e.LastSeenAt = r.LastSeen ?? e.LastSeenAt;
             e.LastReceivedAt = now;
             e.IsDisabled = r.Disabled is not null && !r.Disabled.Reason.Contains("hidden", StringComparison.OrdinalIgnoreCase);
             e.IsHidden = r.Disabled?.Reason.Contains("hidden", StringComparison.OrdinalIgnoreCase) == true;

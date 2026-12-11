@@ -81,7 +81,7 @@ Path `/unknown-devices`. Two tabs.
 - **Create asset** in TOPdesk (respects dry run)
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 
-**Unlinked records.** Single records without a link, including Active Directory and Splashtop records that cannot form an unknown device.
+**Unlinked records.** Single records without a link, with their match result.
 
 ## Candidates & conflicts
 

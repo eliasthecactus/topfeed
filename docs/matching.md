@@ -186,7 +186,7 @@ A record is also treated as **unstable** when it shows more than two different h
 
 ## Unknown devices
 
-Records that match no asset are grouped. Two records land in the same group when they share a serial number, a device ID, an SMBIOS UUID or a trustworthy MAC address. A group is shown as an **unknown device** when at least one of its records comes from a source that can stand for a real machine: push agent, Intune, CrowdStrike or vCenter. A lone Active Directory or Splashtop record is listed under "Unlinked records" only.
+Records that match no asset are grouped. Two records land in the same group when they share a serial number, a device ID, an SMBIOS UUID or a trustworthy MAC address. Active Directory and Splashtop records, which have no hardware identifiers, join the group of a record with the same hostname (or form their own group). Every group is shown as an **unknown device**, so a device that exists in any source but not in TOPdesk is always visible.
 
 For an unknown device you can:
 

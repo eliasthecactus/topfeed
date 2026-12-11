@@ -277,9 +277,10 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         void Union(int a, int b) { a = Find(a); b = Find(b); if (a != b) parent[b] = a; }
 
         var keyOwner = new Dictionary<string, int>();
+        var facts = recs.Select(r => RecordFacts.From(r.Record, settings)).ToList();
         for (var i = 0; i < recs.Count; i++)
         {
-            var f = RecordFacts.From(recs[i].Record, settings);
+            var f = facts[i];
             var keys = new List<string>();
             if (f.Serial is not null) keys.Add("s:" + f.Serial);
             keys.AddRange(f.Anchors.Select(a => $"a:{a.Type}:{a.Value}"));
@@ -291,12 +292,24 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             }
         }
 
+        // Sources that know a device only by name (AD, Splashtop) join the group with the same hostname. Two records
+        // with hardware identifiers are never joined by name alone, because names are reused.
+        var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < recs.Count; i++)
+            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers && facts[i].Hostname is { } h)
+                byName.TryAdd(h, i);
+        for (var i = 0; i < recs.Count; i++)
+        {
+            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Hostname is not { } h) continue;
+            if (byName.TryGetValue(h, out var j)) Union(i, j); else byName[h] = i;
+        }
+
         var clusters = await db.UnknownClusters.Where(c => !c.Resolved).ToListAsync(ct);
         var touched = new HashSet<Guid>();
         foreach (var group in Enumerable.Range(0, recs.Count).GroupBy(Find))
         {
             var members = group.Select(i => recs[i]).ToList();
-            // Only sources with hardware identifiers may open a cluster; AD/Splashtop only join one.
+            // Every source may open a cluster: a device that is anywhere but not in TOPdesk is an unknown device.
             if (!members.Any(m => SourceCapabilities.For(m.Record.Source).CanCreateCluster)) continue;
             var best = members.OrderBy(m => m.Record.Source switch
             {

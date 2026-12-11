@@ -23,8 +23,12 @@ public static class AlertService
         // Device rules (inactivity, TOPdesk only, ghost)
         var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
         var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
-            .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, r.NormalizedJson }).ToListAsync(ct);
+            .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, r.NormalizedJson }).ToListAsync(ct);
         var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        // Last delivery per device, deleted records included: tells how long a device has been in no source.
+        var lastContact = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null)
+            .GroupBy(r => r.DeviceId!.Value).Select(g => new { Id = g.Key, At = g.Max(r => r.LastReceivedAt) })
+            .ToDictionaryAsync(x => x.Id, x => x.At, ct);
         foreach (var d in devices)
         {
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
@@ -62,6 +66,9 @@ public static class AlertService
                 IsWindows = merged.GetValueOrDefault(FieldKeys.OsFamily)?.Value?.Contains("windows", StringComparison.OrdinalIgnoreCase) == true
                             || Core.Normalization.OsNormalizer.Family(merged.GetValueOrDefault(FieldKeys.OsName)?.Value) == OsFamily.Windows,
                 KnownSince = d.CreatedAt,
+                LinkedSources = recs.Select(r => Enum.Parse<SourceKind>(r.Source)).ToHashSet(),
+                FirstLinkedAt = recs.Count == 0 ? null : recs.Min(r => r.FirstSeenAt),
+                LastSourceContact = lastContact.TryGetValue(d.Id, out var lc) ? lc : null,
             };
             candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity));
 
@@ -88,7 +95,10 @@ public static class AlertService
 
         // Unknown devices (clusters) with grace period: seen ≥ N days, active within 7 days
         var clusters = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync(ct);
-        foreach (var c in clusters.Where(c => now - c.FirstSeenAt >= TimeSpan.FromDays(rules.UnknownDeviceGraceDays) && now - c.LastSeenAt <= TimeSpan.FromDays(7)))
+        // AD updates lastLogonTimestamp only every 9 to 14 days, so a group known only to AD gets a longer window.
+        static TimeSpan ActiveWindow(UnknownClusterEntity c) =>
+            TimeSpan.FromDays(c.Sources == nameof(SourceKind.ActiveDirectory) ? 21 : 7);
+        foreach (var c in clusters.Where(c => now - c.FirstSeenAt >= TimeSpan.FromDays(rules.UnknownDeviceGraceDays) && now - c.LastSeenAt <= ActiveWindow(c)))
         {
             candidates.Add(new AlertCandidate(AlertType.UnknownDevice, $"unknown:{c.ClusterKey}",
                 $"Unknown device {c.Hostname ?? c.Serial ?? c.ClusterKey}",

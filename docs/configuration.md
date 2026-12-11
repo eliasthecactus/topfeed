@@ -216,7 +216,7 @@ Edited on the **Rules** page.
 | Phones and tablets | 45 days |
 | Physical servers | 7 days |
 | Virtual servers | 30 days |
-| Only in TOPdesk | 30 days (stored, not used by the rule at the moment) |
+| Only in TOPdesk | 30 days |
 | Unknown device grace period | 3 days |
 | Statuses that mean "in use" | `in use`, `in gebrauch`, `active`, `aktiv` |
 | Statuses that mean "inactive" | `archived`, `inactive`, `inaktiv`, `disposed`, `ausgemustert` |

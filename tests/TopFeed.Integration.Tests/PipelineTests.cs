@@ -45,6 +45,11 @@ public sealed class PipelineTests
         var alerts = await p.QueryAsync(db => db.Alerts.Select(a => a.Type).ToListAsync());
         Assert.Contains("GhostDevice", alerts);
         Assert.Contains("DeviceInactive", alerts);
+        // "In TOPdesk but in no source" waits for the configured days (30 by default) after TopFeed first knew the asset.
+        Assert.DoesNotContain("TopdeskOnly", alerts);
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(u => u.SetProperty(d => d.CreatedAt, d => d.CreatedAt.AddDays(-31))));
+        await p.RunAsync();
+        alerts = await p.QueryAsync(db => db.Alerts.Select(a => a.Type).ToListAsync());
         Assert.Single(alerts, a => a == "TopdeskOnly");
         // Hypervisor → VM relations from vCenter
         Assert.True(await p.QueryAsync(db => db.Relations.CountAsync(r => r.ParentDeviceId != null)) >= 15);

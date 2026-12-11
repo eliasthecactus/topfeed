@@ -53,6 +53,12 @@ public sealed record DeviceActivity
     public bool IsWindows { get; init; }
     /// <summary>When TopFeed first knew the device (agent gap needs the gap to last longer than the grace period).</summary>
     public DateTimeOffset? KnownSince { get; init; }
+    /// <summary>Sources that currently have a record linked to the device, whether or not they report a last-seen date.</summary>
+    public IReadOnlySet<SourceKind> LinkedSources { get; init; } = new HashSet<SourceKind>();
+    /// <summary>When the oldest of the currently linked records was first received.</summary>
+    public DateTimeOffset? FirstLinkedAt { get; init; }
+    /// <summary>When any source last delivered a record for the device, including records that have since been deleted.</summary>
+    public DateTimeOffset? LastSourceContact { get; init; }
 }
 
 public sealed record InactivitySettings
@@ -64,7 +70,7 @@ public sealed record InactivitySettings
     public TimeSpan TopdeskOnlyAfter { get; init; } = TimeSpan.FromDays(30);
     public TimeSpan GhostDisableHeld { get; init; } = TimeSpan.FromDays(14);
     public TimeSpan GhostActivityAfterDisable { get; init; } = TimeSpan.FromDays(7);
-    /// <summary>Agent gap (10.2 case C): how long a managed Windows device may be without Falcon or push agent.</summary>
+    /// <summary>Agent gap (10.2 case C): how long an active Windows device may be without Falcon or push agent.</summary>
     public TimeSpan AgentGapAfter { get; init; } = TimeSpan.FromDays(7);
     public IReadOnlySet<string> InUseStatuses { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "in use", "in gebrauch", "active", "aktiv" };
     public IReadOnlySet<string> InactiveStatuses { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "archived", "inactive", "inaktiv", "disposed", "ausgemustert" };
@@ -92,46 +98,63 @@ public static class AlertRules
             var threshold = d.IsMobile ? s.Mobile
                 : d.Template == TemplateKind.Server ? (d.ServerType == ServerType.Virtual ? s.VirtualServer : s.BareMetalServer)
                 : s.Computer;
-            var silent = d.LastStrongSeen is null ? (TimeSpan?)null : now - d.LastStrongSeen.Value;
+            // A device that sources know but that none of them has reported as active (a VM that was never powered on
+            // while TopFeed watched, or a device known only by Splashtop or by name) is measured from when it was linked.
+            var reference = d.LastStrongSeen ?? (d.LinkedSources.Count > 0 ? d.FirstLinkedAt : null);
+            var silent = reference is null ? (TimeSpan?)null : now - reference.Value;
             if (disable.Signal is not null)
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: disabled in {disable.Source}",
                     $"{disable.Signal.Reason} since {disable.Signal.Since:yyyy-MM-dd}. Check for retirement.", d.DeviceId);
             }
-            else if (silent > threshold)
+            else if (silent > threshold && d.LastStrongSeen is not null)
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: no activity for {(int)silent.Value.TotalDays} days",
                     $"Last seen {d.LastStrongSeen:yyyy-MM-dd}. Threshold {(int)threshold.TotalDays} days. Check for retirement.", d.DeviceId);
             }
+            else if (silent > threshold)
+            {
+                yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
+                    $"{d.Name}: no activity reported for {(int)silent.Value.TotalDays} days",
+                    $"Known to {string.Join(", ", d.LinkedSources.Order())} since {reference:yyyy-MM-dd}, but none of them has reported the device as active "
+                    + "(for example a powered-off VM, or a device known only to Splashtop or only by name). "
+                    + $"Threshold {(int)threshold.TotalDays} days. Check for retirement.", d.DeviceId);
+            }
 
-            // 10.2 case A: in TOPdesk, no source knows it at all. A device that sources know but have not seen
-            // for a long time is DeviceInactive, not TopdeskOnly (avoids double alerts).
-            if (d.LastSeenBySource.Count == 0)
+            // 10.2 case A: in TOPdesk, no source knows it, for longer than the configured wait. A device that sources know
+            // but have not seen for a long time is DeviceInactive, not TopdeskOnly (avoids double alerts).
+            var orphanSince = d.LastSourceContact ?? d.KnownSince;
+            if (d.LinkedSources.Count == 0 && orphanSince is { } o && now - o > s.TopdeskOnlyAfter)
             {
                 yield return new AlertCandidate(AlertType.TopdeskOnly, $"topdesk_only:{d.DeviceId}",
                     $"{d.Name}: in TOPdesk but in no source",
-                    "Retire the asset or set the ignore flag in TOPdesk.", d.DeviceId);
+                    (d.LastSourceContact is null ? $"No source has reported it since TopFeed has known it ({o:yyyy-MM-dd})."
+                        : $"No source has reported it since {o:yyyy-MM-dd}.")
+                    + " Retire the asset or set the ignore flag in TOPdesk.", d.DeviceId);
             }
         }
 
-        // 10.2 case C: agent gap. A Windows computer or server that Intune or AD saw in the last 7 days, but neither the
-        // CrowdStrike sensor nor the push agent for longer than the grace period. Mobile and non-persistent VDI are excluded.
+        // 10.2 case C: agent gap. A Windows computer or server that another source (Intune, AD, vCenter, Splashtop) saw
+        // in the last 7 days, but neither the CrowdStrike sensor nor the push agent for longer than the grace period.
+        // Mobile and non-persistent VDI are excluded.
         if (inUse && disable.Signal is null && d.IsWindows && !d.IsMobile)
         {
-            var managed = new[] { SourceKind.Intune, SourceKind.ActiveDirectory }
-                .Select(k => d.LastSeenBySource.TryGetValue(k, out var t) ? t : (DateTimeOffset?)null).Max();
+            var alive = d.LastSeenBySource.Where(x => x.Key is not (SourceKind.CrowdStrike or SourceKind.PushAgent or SourceKind.Topdesk)
+                                                      && now - x.Value <= TimeSpan.FromDays(7)).ToList();
             var protectedSeen = new[] { SourceKind.CrowdStrike, SourceKind.PushAgent }
                 .Select(k => d.LastSeenBySource.TryGetValue(k, out var t) ? t : (DateTimeOffset?)null).Max();
             var gapSince = protectedSeen ?? d.KnownSince;
-            if (managed is { } m && now - m <= TimeSpan.FromDays(7) && gapSince is { } g && now - g > s.AgentGapAfter)
+            if (alive.Count > 0 && gapSince is { } g && now - g > s.AgentGapAfter)
             {
+                var m = alive.Max(x => x.Value);
+                var by = string.Join(", ", alive.Select(x => x.Key).Order());
                 yield return new AlertCandidate(AlertType.AgentGap, $"agent_gap:{d.DeviceId}",
                     $"{d.Name}: no CrowdStrike sensor or push agent",
                     protectedSeen is null
-                        ? $"Active in Intune/AD (last {m:yyyy-MM-dd}) but never reported by CrowdStrike or the push agent. Install the sensor or agent."
-                        : $"Active in Intune/AD (last {m:yyyy-MM-dd}) but CrowdStrike and the push agent last reported on {protectedSeen:yyyy-MM-dd}.",
+                        ? $"Active in {by} (last {m:yyyy-MM-dd}) but never reported by CrowdStrike or the push agent. Install the sensor or agent."
+                        : $"Active in {by} (last {m:yyyy-MM-dd}) but CrowdStrike and the push agent last reported on {protectedSeen:yyyy-MM-dd}.",
                     d.DeviceId);
             }
         }

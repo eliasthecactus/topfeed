@@ -575,7 +575,7 @@ public sealed class FailedRunTests
         Assert.Contains(nameof(Core.Alerts.AlertType.SyncFailure), open);
         Assert.Contains(nameof(Core.Alerts.AlertType.CertificateExpiry), open);
         Assert.Contains(p.Email.Sent, m => m.Subject.Contains("expires in"));
-        Assert.Contains(p.Email.Sent, m => m.Subject.Contains("topdesk", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(p.Email.Sent, m => m.Subject.Contains("sync_failure") && m.TextBody.Contains("Integration topdesk failing"));
     }
 }
 

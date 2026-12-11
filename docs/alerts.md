@@ -6,14 +6,14 @@ An **alert** is a finding that a person should look at. A **notification** is th
 
 | Alert (name in the UI) | Raised when | On by default | Recipient group | Delivery |
 | --- | --- | --- | --- | --- |
-| **Unknown device** | A group of records with hardware identifiers has no TOPdesk asset, has existed longer than the grace period (3 days) and was active within the last 7 days. | Yes | Support | Digest |
+| **Unknown device** | A group of records from any source has no TOPdesk asset, has existed longer than the grace period (3 days) and was active within the last 7 days (21 days for a group known only to Active Directory, because AD updates its logon date only every 9 to 14 days). | Yes | Support | Digest |
 | **Matching conflict** | An open conflict exists on the Candidates and conflicts page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
 | **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. | Yes | Support | Digest |
 | **Hostname match without evidence** | A "possible match" by hostname is open and the record was active within the last 14 days. | Yes | Asset managers | Digest |
-| **Inactive device** | An asset in an in-use status has not been seen for longer than its threshold, or a source reports it as disabled. | Yes | Asset managers | Digest |
-| **Only in TOPdesk** | An asset in an in-use status has no source record with a last-seen date at all. | Yes | Asset managers | Digest |
+| **Inactive device** | An asset in an in-use status has not been seen for longer than its threshold, or a source reports it as disabled. A device that sources know but none of them reports as active (a VM that stays powered off, a device known only to Splashtop or only by name) is measured from the day its records were first linked. | Yes | Asset managers | Digest |
+| **Only in TOPdesk** | An asset in an in-use status has no linked source record at all, for longer than "TOPdesk only days" (30 by default). The days count from the last record any source delivered for it, or from when TopFeed first read the asset. | Yes | Asset managers | Digest |
 | **Retired device still active** | The asset is archived or inactive in TOPdesk, or a source has reported it as disabled for at least 14 days, and Splashtop or CrowdStrike has still seen the device within the last 7 days (for the disabled case: at least 7 days after it was disabled). One alert per tool. | Yes | Security | Digest |
-| **Missing security agent** | A Windows device was seen by Intune or Active Directory within the last 7 days, but neither CrowdStrike nor the push agent has seen it for more than 7 days. Mobile devices are excluded. | **No** | Security | Digest |
+| **Missing security agent** | A Windows device was seen by another source (Intune, Active Directory, vCenter or Splashtop) within the last 7 days, but neither CrowdStrike nor the push agent has seen it for more than 7 days. Mobile devices are excluded. | **No** | Security | Digest |
 | **Security settings differ** | The push agent and Intune disagree about disk encryption: the agent reports the OS volume as protected or not, and Intune's "is encrypted" says the opposite. | Yes | Security | Digest |
 | **Sync failure** | An integration failed three times in a row. TOPdesk counts too: a run whose TOPdesk read fails is a failure of the TOPdesk integration. | Yes | Administrators | Immediate |
 | **Too many alerts at once** | The circuit breaker held back a flood of new alerts of one type. | Yes | Administrators | Immediate |
@@ -23,8 +23,8 @@ An **alert** is a finding that a person should look at. A **notification** is th
 
 !!! note "Details on three newer types"
     - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared. Both reports must be current: each source must have seen the device within its merge timeout (14 days by default, set under Rules), and weak links do not count.
-    - **Missing security agent** uses fixed windows of 7 days. They cannot be changed in the UI yet. A device counts as Windows when a source reports a Windows OS family or OS name, so devices known only to Active Directory or Intune are covered too.
-    - **Only in TOPdesk** does not use the "TOPdesk only days" setting shown under Rules. See [Status and known limitations](status.md#behaviour-you-might-not-expect).
+    - **Missing security agent** uses fixed windows of 7 days. They cannot be changed in the UI yet. A device counts as Windows when a source reports a Windows OS family or OS name, so devices known only to Active Directory or Intune are covered too. A Windows VM that only vCenter sees counts as active as long as it is powered on.
+    - **A powered-off VM** keeps the date vCenter last saw it powered on. When it stays off longer than the virtual server threshold (30 days), it raises "Inactive device", not "Only in TOPdesk".
 
 ### Inactivity thresholds
 
