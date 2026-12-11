@@ -24,6 +24,12 @@ public enum AlertType
     CertificateExpiry,
 }
 
+/// <summary>The three groups of TOPdesk statuses TopFeed checks. Other statuses (for example "in stock") are left alone.</summary>
+public enum TopdeskState { Active, Inactive, Retired, Other }
+
+/// <summary>What the sources show for a device.</summary>
+public enum SeenState { Active, Inactive, NoSource }
+
 public enum AlertChannel { Email, TopdeskIncident, Both, Off }
 
 public sealed record AlertCandidate(AlertType Type, string DedupKey, string Title, string Details, Guid? DeviceId = null);
@@ -41,6 +47,8 @@ public sealed record DeviceActivity
     public DateOnly? SuppressAlertsUntil { get; init; }
     /// <summary>TOPdesk status, e.g. "in use", "in stock", "archived".</summary>
     public string? TopdeskStatus { get; init; }
+    /// <summary>When TopFeed noticed that the TOPdesk status changed. Null when it has not changed since TopFeed knows the asset.</summary>
+    public DateTimeOffset? TopdeskStatusChangedAt { get; init; }
     /// <summary>Last activity from strong-linked, non-superseded records of sources not in outage.</summary>
     public DateTimeOffset? LastStrongSeen { get; init; }
     /// <summary>Freshest-record disable signals per source.</summary>
@@ -73,67 +81,94 @@ public sealed record InactivitySettings
     /// <summary>Agent gap (10.2 case C): how long an active Windows device may be without Falcon or push agent.</summary>
     public TimeSpan AgentGapAfter { get; init; } = TimeSpan.FromDays(7);
     public IReadOnlySet<string> InUseStatuses { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "in use", "in gebrauch", "active", "aktiv" };
-    public IReadOnlySet<string> InactiveStatuses { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "archived", "inactive", "inaktiv", "disposed", "ausgemustert" };
+    /// <summary>Stored away or switched off, but still known to sources (no fresh data expected).</summary>
+    public IReadOnlySet<string> InactiveStatuses { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "inactive", "inaktiv" };
+    /// <summary>Gone for good: expected in no source. Checked before <see cref="InactiveStatuses"/>, so a status listed in both counts as retired.</summary>
+    public IReadOnlySet<string> RetiredStatuses { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "archived", "archiviert", "retired", "disposed", "ausgemustert" };
 }
 
 public static class AlertRules
 {
+    /// <summary>Which of the three groups the TOPdesk status belongs to. An unlisted status (for example "in stock") is not checked.</summary>
+    public static TopdeskState StatusOf(string? status, InactivitySettings s) =>
+        status is null ? TopdeskState.Active
+        : s.RetiredStatuses.Contains(status) ? TopdeskState.Retired
+        : s.InactiveStatuses.Contains(status) ? TopdeskState.Inactive
+        : s.InUseStatuses.Contains(status) ? TopdeskState.Active
+        : TopdeskState.Other;
+
+    public static TimeSpan ThresholdFor(DeviceActivity d, InactivitySettings s) =>
+        d.IsMobile ? s.Mobile
+        : d.Template == TemplateKind.Server ? (d.ServerType == ServerType.Virtual ? s.VirtualServer : s.BareMetalServer)
+        : s.Computer;
+
+    private static (SourceKind Source, DisableSignal? Signal) HardDisable(DeviceActivity d, DateTimeOffset now) =>
+        d.DisableSignals.Where(x => x.Source != SourceKind.ActiveDirectory || d.ExpectedAdJoined).OrderBy(x => x.Signal.Since ?? now).FirstOrDefault();
+
+    /// <summary>
+    /// What the sources show, independent of the TOPdesk status: no source knows the device, sources know it but have
+    /// no fresh data (or report it as disabled), or it is active.
+    /// </summary>
+    public static SeenState Seen(DeviceActivity d, DateTimeOffset now, InactivitySettings s)
+    {
+        if (d.LinkedSources.Count == 0 && d.LastSeenBySource.Count == 0 && d.LastStrongSeen is null) return SeenState.NoSource;
+        if (HardDisable(d, now).Signal is not null) return SeenState.Inactive;
+        // A device that sources know but that none of them has reported as active (a VM that was never powered on
+        // while TopFeed watched, or a device known only by Splashtop or by name) is measured from when it was linked.
+        var reference = d.LastStrongSeen ?? d.FirstLinkedAt;
+        return reference is { } r && now - r > ThresholdFor(d, s) ? SeenState.Inactive : SeenState.Active;
+    }
+
     public static IEnumerable<AlertCandidate> Evaluate(DeviceActivity d, DateTimeOffset now, InactivitySettings s)
     {
         if (d.IgnoreDynamicSync || d.IsVdiNonPersistent) yield break;
         if (d.SuppressAlertsUntil is { } until && DateOnly.FromDateTime(now.UtcDateTime) <= until) yield break;
 
-        var inUse = d.TopdeskStatus is null || s.InUseStatuses.Contains(d.TopdeskStatus);
-        var inactiveInTopdesk = d.TopdeskStatus is not null && s.InactiveStatuses.Contains(d.TopdeskStatus);
+        var topdesk = StatusOf(d.TopdeskStatus, s);
+        var seen = Seen(d, now, s);
+        var inUse = topdesk == TopdeskState.Active;
+        var disable = HardDisable(d, now);
+        var listed = d.LinkedSources.Count > 0 ? string.Join(", ", d.LinkedSources.Order()) : string.Join(", ", d.LastSeenBySource.Keys.Order());
 
-        // Hard disable signals (containment is never one; adapters do not emit it).
-        var disable = d.DisableSignals
-            .Where(x => x.Source != SourceKind.ActiveDirectory || d.ExpectedAdJoined)
-            .OrderBy(x => x.Signal.Since ?? now)
-            .FirstOrDefault();
-
-        // 10.1 inactivity
-        if (inUse)
+        // Status "active" in TOPdesk, but the sources have no fresh data (10.1).
+        if (inUse && seen == SeenState.Inactive)
         {
-            var threshold = d.IsMobile ? s.Mobile
-                : d.Template == TemplateKind.Server ? (d.ServerType == ServerType.Virtual ? s.VirtualServer : s.BareMetalServer)
-                : s.Computer;
-            // A device that sources know but that none of them has reported as active (a VM that was never powered on
-            // while TopFeed watched, or a device known only by Splashtop or by name) is measured from when it was linked.
-            var reference = d.LastStrongSeen ?? (d.LinkedSources.Count > 0 ? d.FirstLinkedAt : null);
+            var threshold = ThresholdFor(d, s);
+            var reference = d.LastStrongSeen ?? d.FirstLinkedAt;
             var silent = reference is null ? (TimeSpan?)null : now - reference.Value;
+            const string advice = "Set the status in TOPdesk to inactive, or check the device.";
             if (disable.Signal is not null)
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: disabled in {disable.Source}",
-                    $"{disable.Signal.Reason} since {disable.Signal.Since:yyyy-MM-dd}. Check for retirement.", d.DeviceId);
+                    $"{disable.Signal.Reason} since {disable.Signal.Since:yyyy-MM-dd}. {advice}", d.DeviceId);
             }
-            else if (silent > threshold && d.LastStrongSeen is not null)
+            else if (d.LastStrongSeen is not null)
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
-                    $"{d.Name}: no activity for {(int)silent.Value.TotalDays} days",
-                    $"Last seen {d.LastStrongSeen:yyyy-MM-dd}. Threshold {(int)threshold.TotalDays} days. Check for retirement.", d.DeviceId);
+                    $"{d.Name}: no activity for {(int)silent!.Value.TotalDays} days",
+                    $"Last seen {d.LastStrongSeen:yyyy-MM-dd}. Threshold {(int)threshold.TotalDays} days. {advice}", d.DeviceId);
             }
-            else if (silent > threshold)
+            else
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
-                    $"{d.Name}: no activity reported for {(int)silent.Value.TotalDays} days",
-                    $"Known to {string.Join(", ", d.LinkedSources.Order())} since {reference:yyyy-MM-dd}, but none of them has reported the device as active "
+                    $"{d.Name}: no activity reported for {(int)silent!.Value.TotalDays} days",
+                    $"Known to {listed} since {reference:yyyy-MM-dd}, but none of them has reported the device as active "
                     + "(for example a powered-off VM, or a device known only to Splashtop or only by name). "
-                    + $"Threshold {(int)threshold.TotalDays} days. Check for retirement.", d.DeviceId);
+                    + $"Threshold {(int)threshold.TotalDays} days. {advice}", d.DeviceId);
             }
+        }
 
-            // 10.2 case A: in TOPdesk, no source knows it, for longer than the configured wait. A device that sources know
-            // but have not seen for a long time is DeviceInactive, not TopdeskOnly (avoids double alerts).
-            var orphanSince = d.LastSourceContact ?? d.KnownSince;
-            if (d.LinkedSources.Count == 0 && orphanSince is { } o && now - o > s.TopdeskOnlyAfter)
-            {
-                yield return new AlertCandidate(AlertType.TopdeskOnly, $"topdesk_only:{d.DeviceId}",
-                    $"{d.Name}: in TOPdesk but in no source",
-                    (d.LastSourceContact is null ? $"No source has reported it since TopFeed has known it ({o:yyyy-MM-dd})."
-                        : $"No source has reported it since {o:yyyy-MM-dd}.")
-                    + " Retire the asset or set the ignore flag in TOPdesk.", d.DeviceId);
-            }
+        // Status "active" or "inactive" in TOPdesk, but no source knows the device, for longer than the configured wait
+        // (10.2 case A). By definition such a device is retired.
+        var orphanSince = d.LastSourceContact ?? d.KnownSince;
+        if (topdesk is TopdeskState.Active or TopdeskState.Inactive && seen == SeenState.NoSource && orphanSince is { } o && now - o > s.TopdeskOnlyAfter)
+        {
+            yield return new AlertCandidate(AlertType.TopdeskOnly, $"topdesk_only:{d.DeviceId}",
+                $"{d.Name}: {(inUse ? "in use" : "inactive")} in TOPdesk but in no source",
+                (d.LastSourceContact is null ? $"No source has reported it since TopFeed has known it ({o:yyyy-MM-dd})."
+                    : $"No source has reported it since {o:yyyy-MM-dd}.")
+                + $" TOPdesk status: {d.TopdeskStatus ?? "(none)"}. Set the status to retired (or archive the asset), or set the ignore flag in TOPdesk.", d.DeviceId);
         }
 
         // 10.2 case C: agent gap. A Windows computer or server that another source (Intune, AD, vCenter, Splashtop) saw
@@ -159,24 +194,37 @@ public static class AlertRules
             }
         }
 
-        // 10.2 case B: ghost device
-        var disabledLongEnough = disable.Signal?.Since is { } since && now - since >= s.GhostDisableHeld;
-        if (inactiveInTopdesk || disabledLongEnough)
+        // 10.2 case B: the status says inactive or retired, but the sources disagree.
+        // Fresh data: any source saw the device in the last 7 days, and after TopFeed noticed the status change.
+        var fresh = d.LastSeenBySource
+            .Where(x => now - x.Value <= TimeSpan.FromDays(7) && (d.TopdeskStatusChangedAt is not { } changed || x.Value > changed))
+            .OrderBy(x => x.Key).ToList();
+        if (topdesk is TopdeskState.Inactive or TopdeskState.Retired && fresh.Count > 0)
         {
-            var reference = disable.Signal?.Since ?? DateTimeOffset.MinValue;
-            foreach (var tool in new[] { SourceKind.Splashtop, SourceKind.CrowdStrike })
-            {
-                if (d.LastSeenBySource.TryGetValue(tool, out var seen) && now - seen <= TimeSpan.FromDays(7)
-                    && (inactiveInTopdesk || seen - reference >= s.GhostActivityAfterDisable))
-                {
-                    yield return new AlertCandidate(AlertType.GhostDevice, $"ghost:{d.DeviceId}:{tool}",
-                        $"Ghost device {d.Name}: still active in {tool}",
-                        inactiveInTopdesk
-                            ? $"Inactive in TOPdesk ({d.TopdeskStatus}) but {tool} saw it on {seen:yyyy-MM-dd}. Clean up agent and licence."
-                            : $"Disabled in {disable.Source} since {reference:yyyy-MM-dd} but {tool} saw it on {seen:yyyy-MM-dd}.",
-                        d.DeviceId);
-                }
-            }
+            yield return new AlertCandidate(AlertType.GhostDevice, $"ghost:{d.DeviceId}",
+                $"{d.Name}: {(topdesk == TopdeskState.Retired ? "retired" : "inactive")} in TOPdesk but still active",
+                $"TOPdesk status: {d.TopdeskStatus}. Still seen by {string.Join(", ", fresh.Select(x => $"{x.Key} ({x.Value:yyyy-MM-dd})"))}. "
+                + "Is the device really out of use? Set the status back to in use, or remove the device from these systems (agent, licence).", d.DeviceId);
+        }
+        else if (topdesk == TopdeskState.Retired && seen != SeenState.NoSource)
+        {
+            // Retired means: in no source. Records that linger (an old AD computer account, an Intune object) should be cleaned up.
+            yield return new AlertCandidate(AlertType.GhostDevice, $"ghost:{d.DeviceId}",
+                $"{d.Name}: retired in TOPdesk but still listed in {listed}",
+                $"TOPdesk status: {d.TopdeskStatus}. No fresh data, but the device still exists in {listed}. "
+                + "Remove it there, or set the status to inactive if it is only stored away.", d.DeviceId);
+        }
+        else if (inUse && disable.Signal?.Since is { } since && now - since >= s.GhostDisableHeld)
+        {
+            // Disabled in a source for a while, but a remote tool still sees the device.
+            var tools = new[] { SourceKind.Splashtop, SourceKind.CrowdStrike }
+                .Where(t => d.LastSeenBySource.TryGetValue(t, out var at) && now - at <= TimeSpan.FromDays(7) && at - since >= s.GhostActivityAfterDisable)
+                .ToList();
+            if (tools.Count > 0)
+                yield return new AlertCandidate(AlertType.GhostDevice, $"ghost:{d.DeviceId}",
+                    $"{d.Name}: disabled in {disable.Source} but still active in {string.Join(", ", tools)}",
+                    $"Disabled in {disable.Source} since {since:yyyy-MM-dd}, but {string.Join(" and ", tools.Select(t => $"{t} saw it on {d.LastSeenBySource[t]:yyyy-MM-dd}"))}.",
+                    d.DeviceId);
         }
     }
 

@@ -68,7 +68,8 @@ In one sentence per building block:
 | **Merging** | Picks one value per field from the linked records, by source priority or by freshness. |
 | **Write-back** | Compares the merged values with TOPdesk and updates only the fields that differ. |
 | **Software** | Builds a list of installed software per device and maintains one TOPdesk software asset per product and version. |
-| **Alerts** | Flags unknown devices, conflicts, inactive or retired but still active devices, and failures. |
+| **Sources list** | Optionally writes a grid to each hardware asset that lists the systems the device is in, with details and links. |
+| **Alerts** | Flags unknown devices, conflicts, failures, and every device whose TOPdesk status (in use, inactive, retired) does not fit what the sources show. |
 | **Notifications** | Send alerts as e-mail or TOPdesk incident, either at once or as a daily digest. |
 | **Dry run** | A switch in front of every write. In dry run the planned change is stored and shown, nothing is sent. |
 

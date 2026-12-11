@@ -1,6 +1,8 @@
 using TopFeed.Core.Matching;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Sync;
+using TopFeed.Infrastructure.Topdesk;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Integration.Tests;
@@ -47,5 +49,35 @@ public sealed class OrphanTests
         }
         var stored = await p.QueryAsync(db => db.SourceRecords.SingleAsync(r => r.IntegrationId == "vc-extra"));
         Assert.Equal(seen.ToUnixTimeSeconds(), stored.LastSeenAt!.Value.ToUnixTimeSeconds());
+    }
+
+    [Fact]
+    public async Task Sources_grid_is_written_once_and_device_state_is_stored()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, await settings.MappingAsync() with { SourcesGridFieldId = FakeTopdeskClient.SourcesGridField }, "test");
+        await p.RunAsync();
+
+        var device = await p.QueryAsync(db => db.Devices.Where(d => d.SourcesGridHash != null && !d.TopdeskArchived)
+            .OrderByDescending(d => db.SourceRecords.Count(r => r.DeviceId == d.Id && !r.IsDeleted)).FirstAsync());
+        var grid = p.Topdesk.GetGrid(device.TopdeskAssetId, FakeTopdeskClient.SourcesGridField);
+        var linked = await p.QueryAsync(db => db.SourceRecords.CountAsync(r => r.DeviceId == device.Id && !r.IsDeleted && r.SupersededBy == null));
+        Assert.Equal(linked, grid.Count);
+        Assert.True(grid.Count >= 2);
+        Assert.All(grid, row => Assert.False(string.IsNullOrEmpty(row["source"])));
+        Assert.Contains(grid, row => row["source"] == "Intune" && row["url"]!.Contains(row["record_id"]!));
+
+        // A second run changes nothing: no further grid writes.
+        var written = await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskSourcesGrid"));
+        Assert.True(written > 0);
+        await p.RunAsync();
+        Assert.Equal(written, await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskSourcesGrid")));
+
+        // What the sources show is stored on the device: the demo fleet has a silent device and one in no source.
+        var states = await p.QueryAsync(db => db.Devices.GroupBy(d => d.ActivityState).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N));
+        Assert.True(states.GetValueOrDefault("inactive") > 0);
+        Assert.True(states.GetValueOrDefault("orphan") > 0);
+        Assert.True(states.GetValueOrDefault("active") > 100);
     }
 }

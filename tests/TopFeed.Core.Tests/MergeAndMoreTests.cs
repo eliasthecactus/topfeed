@@ -356,6 +356,55 @@ public class AlertTests
         Assert.Equal(expected, a.Any(x => x.Type == AlertType.TopdeskOnly));
     }
 
+    // TOPdesk status against what the sources show. "none" = no alert.
+    [Theory]
+    [InlineData("in use", "active", "none")]
+    [InlineData("in use", "stale", "DeviceInactive")]
+    [InlineData("in use", "nosource", "TopdeskOnly")]
+    [InlineData("inactive", "active", "GhostDevice")]
+    [InlineData("inactive", "stale", "none")]
+    [InlineData("inactive", "nosource", "TopdeskOnly")]
+    [InlineData("retired", "active", "GhostDevice")]
+    [InlineData("retired", "stale", "GhostDevice")]
+    [InlineData("retired", "nosource", "none")]
+    [InlineData("archived", "stale", "GhostDevice")]
+    [InlineData("in stock", "active", "none")]
+    [InlineData("in stock", "nosource", "none")]
+    public void Status_must_fit_what_the_sources_show(string status, string seen, string expected)
+    {
+        var last = seen == "active" ? Now.AddDays(-1) : Now.AddDays(-200);
+        var d = new DeviceActivity
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-7", TopdeskStatus = status, KnownSince = Now.AddDays(-400),
+            LastStrongSeen = seen == "nosource" ? null : last, FirstLinkedAt = seen == "nosource" ? null : Now.AddDays(-300),
+            LastSourceContact = seen == "nosource" ? Now.AddDays(-90) : Now,
+            LinkedSources = seen == "nosource" ? new HashSet<SourceKind>() : new HashSet<SourceKind> { SourceKind.Intune },
+            LastSeenBySource = seen == "nosource" ? new Dictionary<SourceKind, DateTimeOffset>() : new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = last },
+        };
+        var types = AlertRules.Evaluate(d, Now, S).Select(a => a.Type.ToString()).ToList();
+        if (expected == "none") Assert.Empty(types); else Assert.Equal([expected], types);
+        Assert.Equal(seen switch { "active" => SeenState.Active, "stale" => SeenState.Inactive, _ => SeenState.NoSource }, AlertRules.Seen(d, Now, S));
+    }
+
+    [Fact]
+    public void Data_from_before_the_status_change_is_not_fresh()
+    {
+        DeviceActivity Device(DateTimeOffset seen) => new()
+        {
+            DeviceId = Guid.NewGuid(), Name = "NB-8", TopdeskStatus = "inactive", TopdeskStatusChangedAt = Now.AddDays(-2),
+            LastStrongSeen = seen, LinkedSources = new HashSet<SourceKind> { SourceKind.Intune },
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = seen },
+        };
+        Assert.Empty(AlertRules.Evaluate(Device(Now.AddDays(-3)), Now, S));
+        var a = Assert.Single(AlertRules.Evaluate(Device(Now.AddDays(-1)), Now, S));
+        Assert.Equal(AlertType.GhostDevice, a.Type);
+        Assert.Contains("Intune", a.Details);
+    }
+
+    [Fact]
+    public void A_status_listed_as_inactive_and_retired_counts_as_retired() =>
+        Assert.Equal(TopdeskState.Retired, AlertRules.StatusOf("disposed", S with { InactiveStatuses = new HashSet<string> { "disposed" } }));
+
     [Fact]
     public void New_device_gets_grace_period_before_agent_gap() =>
         Assert.DoesNotContain(AlertRules.Evaluate(new DeviceActivity
@@ -376,4 +425,36 @@ public class AlertTests
 
     [Fact]
     public void Circuit_breaker() => Assert.True(AlertRules.ExceedsCircuitBreaker(60, 5000));
+}
+
+public class SourcesGridTests
+{
+    [Fact]
+    public void Rows_carry_details_and_links_and_the_hash_follows_the_content()
+    {
+        var intune = new SourceRecord { Source = SourceKind.Intune, RecordId = "11111111-2222-3333-4444-555555555555", Ids = new Identifiers { Hostname = "NB-1" } };
+        var falcon = new SourceRecord { Source = SourceKind.CrowdStrike, RecordId = "abc123", Ids = new Identifiers { Hostname = "nb-1" } };
+        var ad = new SourceRecord
+        {
+            Source = SourceKind.ActiveDirectory, RecordId = "guid-1", Ids = new Identifiers { Hostname = "nb-1.corp.example.ch" },
+            Fields = new Dictionary<string, FieldValue> { [FieldKeys.OuPath] = new("Clients/Notebooks", Now), [FieldKeys.Domain] = new("corp.example.ch", Now) },
+        };
+        var rows = TopFeed.Core.Reconciliation.SourcesGridBuilder.Order(
+        [
+            TopFeed.Core.Reconciliation.SourcesGridBuilder.Row(intune, "Intune", null, false, Now),
+            TopFeed.Core.Reconciliation.SourcesGridBuilder.Row(falcon, "Falcon EU", "https://api.eu-1.crowdstrike.com", false, Now),
+            TopFeed.Core.Reconciliation.SourcesGridBuilder.Row(ad, "AD", null, true, Now),
+        ]);
+        Assert.Equal(["Active Directory", "CrowdStrike Falcon", "Intune"], rows.Select(r => r.Source));
+        Assert.Equal("by name", rows[0].Link);
+        Assert.Equal("Domain: corp.example.ch, OU: Clients/Notebooks", rows[0].Details);
+        Assert.Null(rows[0].Url);
+        Assert.Equal("https://falcon.eu-1.crowdstrike.com/hosts/hosts/host/abc123", rows[1].Url);
+        Assert.EndsWith("/mdmDeviceId/11111111-2222-3333-4444-555555555555", rows[2].Url);
+
+        var hash = TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("sources", rows);
+        Assert.Equal(hash, TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("sources", rows));
+        Assert.NotEqual(hash, TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("sources", rows.Take(2).ToList()));
+        Assert.NotEqual(hash, TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("other_field", rows));
+    }
 }

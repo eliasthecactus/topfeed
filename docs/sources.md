@@ -21,7 +21,7 @@ What the columns mean:
 - **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory and Splashtop know a device only by name and by their own object ID.
 - **Can form an unknown device**: every source does. A record without a TOPdesk asset appears on the Unknown devices page. Active Directory and Splashtop records join the group of a hardware record with the same hostname; two hardware records are never grouped by name alone.
 - **Supplies field values**: the source takes part in [merging](merging.md). Splashtop never supplies a field value.
-- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used for the "retired device still active" and "missing security agent" checks. A device known only to Splashtop raises "Inactive device" once its threshold has passed since it was linked.
+- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used for the "inactive or retired device still seen" and "missing security agent" checks. A device known only to Splashtop raises "Inactive device" once its threshold has passed since it was linked.
 - **Link by name only**: see below.
 
 ## Strong and weak links
@@ -133,7 +133,7 @@ Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFil
 | Identifiers for matching | Splashtop ID and hostname. |
 | Last seen | Now if the computer is online, otherwise the last-online time. |
 | Disabled | Not available. |
-| Role | Splashtop supplies no field values and does not count for activity. It is used as evidence that a device is still reachable, mainly for the "retired device still active" alert. |
+| Role | Splashtop supplies no field values and does not count for activity. It is used as evidence that a device is still reachable, mainly for the "inactive or retired device still seen" alert. |
 
 Settings: `baseUrl` (default `https://webapi.splashtop.com`), `teamId`, `pathTemplate` (default `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}`), `pageSize` (default 100), `apiToken`, `csvPath`.
 

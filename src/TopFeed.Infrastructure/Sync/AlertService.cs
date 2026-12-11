@@ -29,6 +29,7 @@ public static class AlertService
         var lastContact = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null)
             .GroupBy(r => r.DeviceId!.Value).Select(g => new { Id = g.Key, At = g.Max(r => r.LastReceivedAt) })
             .ToDictionaryAsync(x => x.Id, x => x.At, ct);
+        var stateChanges = new Dictionary<string, List<Guid>>();
         foreach (var d in devices)
         {
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
@@ -56,6 +57,7 @@ public static class AlertService
                 IgnoreDynamicSync = d.IgnoreDynamicSync,
                 SuppressAlertsUntil = d.SuppressAlertsUntil,
                 TopdeskStatus = d.TopdeskArchived ? "archived" : d.TopdeskStatus,
+                TopdeskStatusChangedAt = d.TopdeskStatusChangedAt,
                 LastStrongSeen = d.LastStrongSeenAt,
                 DisableSignals = signals,
                 ExpectedAdJoined = expectedAdJoined,
@@ -71,6 +73,8 @@ public static class AlertService
                 LastSourceContact = lastContact.TryGetValue(d.Id, out var lc) ? lc : null,
             };
             candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity));
+            var state = AlertRules.Seen(activity, now, inactivity) switch { SeenState.NoSource => "orphan", SeenState.Inactive => "inactive", _ => "active" };
+            if (state != d.ActivityState) (stateChanges.TryGetValue(state, out var ids) ? ids : stateChanges[state] = []).Add(d.Id);
 
             // Security posture (spec 5.3): agent-reported encryption vs. Intune. Same exclusions as the device rules.
             var alertsSuppressed = d.IgnoreDynamicSync || d.SuppressAlertsUntil is { } until && DateOnly.FromDateTime(now.UtcDateTime) <= until;
@@ -92,6 +96,10 @@ public static class AlertService
                         $"TOPdesk has '{c.TopdeskValue ?? "(empty)"}', TopFeed last wrote '{c.LastPushed ?? "(empty)"}' and would now write '{c.Desired}'. "
                         + "The field is skipped. Clear it in TOPdesk or set the field to 'TopFeed owns' to let TopFeed write it again.", d.Id));
         }
+
+        // What the sources show (active, inactive, no source) is kept on the device for the inventory.
+        foreach (var (state, ids) in stateChanges)
+            await db.Devices.Where(x => ids.Contains(x.Id)).ExecuteUpdateAsync(u => u.SetProperty(x => x.ActivityState, state), ct);
 
         // Unknown devices (clusters) with grace period: seen ≥ N days, active within 7 days
         var clusters = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync(ct);

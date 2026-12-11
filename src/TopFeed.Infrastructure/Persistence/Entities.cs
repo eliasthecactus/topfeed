@@ -40,6 +40,10 @@ public sealed class DeviceEntity
     public string TemplateKind { get; set; } = "Computer";
     public string? TopdeskStatus { get; set; }
     public bool TopdeskArchived { get; set; }
+    /// <summary>When TopFeed noticed a change of the TOPdesk status or the archived flag.</summary>
+    public DateTimeOffset? TopdeskStatusChangedAt { get; set; }
+    /// <summary>Hash of the sources grid last written to TOPdesk.</summary>
+    public string? SourcesGridHash { get; set; }
     public bool IgnoreDynamicSync { get; set; }
     public DateOnly? SuppressAlertsUntil { get; set; }
     public string TopdeskFieldsJson { get; set; } = "{}";

@@ -150,10 +150,14 @@
             <SectionCard Title="TOPdesk statuses meaning &quot;in use&quot;" Description="Assets with one of these statuses are expected to report. Inactivity alerts are raised only for them.">
                 <StringListEditor Items="_v.InUseStatuses" ReadOnly="!IsAdmin" ItemLabel="status" Placeholder="e.g. In use" OnChange="Changed" EmptyText="No statuses." />
             </SectionCard>
-            <SectionCard Title="TOPdesk statuses meaning &quot;inactive&quot;" Description="Assets with one of these statuses are retired or in stock. A report from them raises an alert.">
-                <StringListEditor Items="_v.InactiveStatuses" ReadOnly="!IsAdmin" ItemLabel="status" Placeholder="e.g. Archived" OnChange="Changed" EmptyText="No statuses." />
+            <SectionCard Title="TOPdesk statuses meaning &quot;inactive&quot;" Description="The device still exists in at least one source but is not in use, so no fresh data is expected. Fresh data from a source raises an alert.">
+                <StringListEditor Items="_v.InactiveStatuses" ReadOnly="!IsAdmin" ItemLabel="status" Placeholder="e.g. Inactive" OnChange="Changed" EmptyText="No statuses." />
+            </SectionCard>
+            <SectionCard Title="TOPdesk statuses meaning &quot;retired&quot;" Description="The device is gone and expected in no source. An archived asset always counts as retired. A source that still lists the device raises an alert.">
+                <StringListEditor Items="_v.RetiredStatuses" ReadOnly="!IsAdmin" ItemLabel="status" Placeholder="e.g. Disposed" OnChange="Changed" EmptyText="No statuses." />
             </SectionCard>
         </div>
+        <FluentMessageBar Intent="MessageBarIntent.Info">A status that is in none of the three lists (for example "in stock") is not checked. A status listed as both inactive and retired counts as retired.</FluentMessageBar>
     </FluentTab>
 
     <FluentTab Id="other" Header="Relations & software" IconStart="@(new Icons.Regular.Size20.Server())">
@@ -265,6 +269,7 @@
         public int UnknownDeviceGraceDays { get; set; }
         public List<string> InUseStatuses { get; set; } = [];
         public List<string> InactiveStatuses { get; set; } = [];
+        public List<string> RetiredStatuses { get; set; } = [];
         public RelationTarget RelationTarget { get; set; }
         public int PlacementStableHours { get; set; }
         public int PushOnlySoftwareMinDevices { get; set; }
@@ -315,6 +320,7 @@
             UnknownDeviceGraceDays = r.UnknownDeviceGraceDays,
             InUseStatuses = r.InUseStatuses.ToList(),
             InactiveStatuses = r.InactiveStatuses.ToList(),
+            RetiredStatuses = r.RetiredStatuses.ToList(),
             RelationTarget = r.RelationTarget,
             PlacementStableHours = r.PlacementStableHours,
             PushOnlySoftwareMinDevices = r.PushOnlySoftwareMinDevices,
@@ -396,6 +402,7 @@
             UnknownDeviceGraceDays = v.UnknownDeviceGraceDays,
             InUseStatuses = v.InUseStatuses.ToList(),
             InactiveStatuses = v.InactiveStatuses.ToList(),
+            RetiredStatuses = v.RetiredStatuses.ToList(),
             RelationTarget = v.RelationTarget,
             PlacementStableHours = v.PlacementStableHours,
             PushOnlySoftwareMinDevices = v.PushOnlySoftwareMinDevices,

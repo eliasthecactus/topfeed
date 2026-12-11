@@ -10,9 +10,9 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | **Matching conflict** | An open conflict exists on the Candidates and conflicts page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
 | **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. | Yes | Support | Digest |
 | **Hostname match without evidence** | A "possible match" by hostname is open and the record was active within the last 14 days. | Yes | Asset managers | Digest |
-| **Inactive device** | An asset in an in-use status has not been seen for longer than its threshold, or a source reports it as disabled. A device that sources know but none of them reports as active (a VM that stays powered off, a device known only to Splashtop or only by name) is measured from the day its records were first linked. | Yes | Asset managers | Digest |
-| **Only in TOPdesk** | An asset in an in-use status has no linked source record at all, for longer than "TOPdesk only days" (30 by default). The days count from the last record any source delivered for it, or from when TopFeed first read the asset. | Yes | Asset managers | Digest |
-| **Retired device still active** | The asset is archived or inactive in TOPdesk, or a source has reported it as disabled for at least 14 days, and Splashtop or CrowdStrike has still seen the device within the last 7 days (for the disabled case: at least 7 days after it was disabled). One alert per tool. | Yes | Security | Digest |
+| **Inactive device** | The status in TOPdesk says in use, but the sources show the device as inactive: not seen for longer than its threshold, or reported as disabled. A device that sources know but none of them reports as active (a VM that stays powered off, a device known only to Splashtop or only by name) is measured from the day its records were first linked. | Yes | Asset managers | Digest |
+| **Only in TOPdesk** | The status says in use or inactive, but no source has a record of the device, for longer than "TOPdesk only days" (30 by default). The days count from the last record any source delivered, or from when TopFeed first read the asset. By definition such a device is retired. | Yes | Asset managers | Digest |
+| **Inactive or retired device still seen** | The status says inactive or retired, but the sources disagree: a source saw the device within the last 7 days and after the status was changed, or the asset is retired and a source still lists it. Also raised when a source has reported the device as disabled for at least 14 days and Splashtop or CrowdStrike still saw it at least 7 days after that. One alert per device, naming the sources. | Yes | Security | Digest |
 | **Missing security agent** | A Windows device was seen by another source (Intune, Active Directory, vCenter or Splashtop) within the last 7 days, but neither CrowdStrike nor the push agent has seen it for more than 7 days. Mobile devices are excluded. | **No** | Security | Digest |
 | **Security settings differ** | The push agent and Intune disagree about disk encryption: the agent reports the OS volume as protected or not, and Intune's "is encrypted" says the opposite. | Yes | Security | Digest |
 | **Sync failure** | An integration failed three times in a row. TOPdesk counts too: a run whose TOPdesk read fails is a failure of the TOPdesk integration. | Yes | Administrators | Immediate |
@@ -37,12 +37,41 @@ An **alert** is a finding that a person should look at. A **notification** is th
 
 A disable signal from a source (disabled in Active Directory, retired or wiped in Intune, hidden in Falcon) raises the alert without waiting for the threshold. A disabled Active Directory account only counts for devices that are expected to be domain joined.
 
-### Which TOPdesk statuses count
+### Status in TOPdesk and what the sources show
 
-| Meaning | Statuses (default, case-insensitive) |
+TopFeed never changes the status of a hardware asset. It compares the status with what the sources show and raises an alert when the two do not fit.
+
+TopFeed sorts the TOPdesk statuses into three groups. You set the lists under Rules, Inactivity.
+
+| Group | Meaning | Statuses (default, case-insensitive) |
+| --- | --- | --- |
+| In use | The device is expected to report. | `in use`, `in gebrauch`, `active`, `aktiv`, and assets without a status |
+| Inactive | The device still exists in at least one source, but is not in use. No fresh data is expected. | `inactive`, `inaktiv` |
+| Retired | The device is gone and expected in no source. | `archived`, `archiviert`, `retired`, `disposed`, `ausgemustert`, and every archived asset |
+
+A status in none of the lists, for example "in stock", is not checked. A status listed as both inactive and retired counts as retired.
+
+What the sources show is one of three states. The Devices page shows it in the "Activity" column.
+
+| State | Meaning |
 | --- | --- |
-| In use | `in use`, `in gebrauch`, `active`, `aktiv`, and assets without a status |
-| Inactive | `archived`, `inactive`, `inaktiv`, `disposed`, `ausgemustert` |
+| Active | At least one source has fresh data: seen within the inactivity threshold. |
+| Inactive | The device is in at least one source, but there is no fresh data, or a source reports it as disabled. |
+| No source | No source has a record of the device. |
+
+The alert that results:
+
+| Status in TOPdesk | Sources: active | Sources: inactive | Sources: no source |
+| --- | --- | --- | --- |
+| In use | no alert | Inactive device | Only in TOPdesk (after 30 days) |
+| Inactive | Inactive or retired device still seen | no alert | Only in TOPdesk (after 30 days): set the status to retired |
+| Retired | Inactive or retired device still seen | Inactive or retired device still seen: a source still lists it | no alert |
+| Other (for example in stock) | no alert | no alert | no alert |
+
+!!! example "Someone sets a device to inactive, but it keeps reporting"
+    `NB-1042` is set to "inactive" in TOPdesk on 03.11.2026. On 05.11.2026 Intune and CrowdStrike still see it. The next run raises "Inactive or retired device still seen: inactive in TOPdesk but still active", naming Intune and CrowdStrike with their dates. The alert closes by itself when the status is set back to in use, or when no source has seen the device for 7 days.
+
+Data from before the status change does not count as fresh. TopFeed notes the time at which it noticed the change, and only sightings after that time raise the alert. For assets whose status has not changed since TopFeed first read them, every sighting within the last 7 days counts.
 
 ### Devices without alerts
 
@@ -126,7 +155,7 @@ A recipient group is a named list of e-mail addresses. Four groups exist by defa
 | --- | --- |
 | Support | Unknown device, Matching conflict, Hardware changed |
 | Asset managers | Hostname match without evidence, Inactive device, Only in TOPdesk, Manual edit in TOPdesk |
-| Security | Retired device still active, Missing security agent, Security settings differ |
+| Security | Inactive or retired device still seen, Missing security agent, Security settings differ |
 | Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval, Certificate expires |
 
 You can add groups and move alert types between them. An e-mail to an empty group is recorded as a failed action with the reason "recipient group is empty".
@@ -135,7 +164,7 @@ You can add groups and move alert types between them. An e-mail to an empty grou
 
 | Mode | Behaviour |
 | --- | --- |
-| **Immediate** | One message per alert, in the run that created it. If the alert stays open, a reminder follows: Matching conflict after 7 days, Retired device still active after 30 days, Sync failure after 24 hours, Certificate expires after 7 days. |
+| **Immediate** | One message per alert, in the run that created it. If the alert stays open, a reminder follows: Matching conflict after 7 days, Inactive or retired device still seen after 30 days, Sync failure after 24 hours, Certificate expires after 7 days. |
 | **Daily digest** | One message per recipient group per day, sent in the first run after the digest hour (hour 7, that is 07:00 local time in the time zone Europe/Zurich, configurable from 0 to 23). It lists the new alerts per type (at most 25 per type) and the number of open alerts by age: under 7 days, 7 to 30 days, 30 days and more. |
 
 There is a daily digest only. A weekly digest is planned.

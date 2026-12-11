@@ -219,7 +219,8 @@ Edited on the **Rules** page.
 | Only in TOPdesk | 30 days |
 | Unknown device grace period | 3 days |
 | Statuses that mean "in use" | `in use`, `in gebrauch`, `active`, `aktiv` |
-| Statuses that mean "inactive" | `archived`, `inactive`, `inaktiv`, `disposed`, `ausgemustert` |
+| Statuses that mean "inactive" | `inactive`, `inaktiv` |
+| Statuses that mean "retired" | `archived`, `archiviert`, `retired`, `disposed`, `ausgemustert` |
 
 ### Relations and software
 
@@ -252,11 +253,27 @@ Edited on the **TOPdesk mapping** page.
 | Mute alerts until (date) | `suppress_alerts_until` |
 | Serial number | `serial` |
 | Hostname | `hostname` |
+| Sources (data grid, optional) | empty: not written |
 | Software: product name | `product` |
 | Software: version | `version` |
 | Software: publisher | `publisher` |
 | Software: installed on (data grid) | `installed_on` |
 | Software: status for unused software | `unused` |
+
+The **Sources** grid lists the systems a device is in, one row per linked record. It is off until you choose a grid field. Create a data grid field on your hardware templates with these column IDs:
+
+| Column ID | Content |
+| --- | --- |
+| `source` | Push agent, Intune, CrowdStrike Falcon, vCenter, Active Directory or Splashtop |
+| `integration` | Name of the integration in TopFeed |
+| `record_id` | ID of the record in that system |
+| `name` | Name of the device as that system reports it |
+| `link` | `by identifier` or `by name` (a link by name only) |
+| `since` | Date TopFeed first received the record |
+| `details` | Active Directory: domain and OU. vCenter: VM name, host and cluster. Intune: join type and management state. Also a disable reason, if any. |
+| `url` | Intune: the device page. CrowdStrike: the host page of the console for your API region. vCenter: the vSphere client. Empty for the others. |
+
+The grid is written only when its rows change. The last-seen date is left out on purpose, because it would cause one write per device per day. The grid has its own dry run switch, "Update the list of sources on assets". For assets that are archived or excluded from sync, nothing is written.
 
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
 

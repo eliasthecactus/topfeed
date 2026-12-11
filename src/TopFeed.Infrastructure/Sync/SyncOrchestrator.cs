@@ -177,7 +177,10 @@ public sealed class SyncOrchestrator(
             }
             var outage = configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.Smtp))
                 .Where(c => IsInOutage(db, c, now)).Select(c => c.SourceKind).ToHashSet();
-            var ctx = new ProcessContext(topdesk, actions, mapping, rules, outage, configs.ToDictionary(c => c.Id, c => c.DryRun), now);
+            var ctx = new ProcessContext(topdesk, actions, mapping, rules, outage, configs.ToDictionary(c => c.Id, c => c.DryRun), now)
+            {
+                Integrations = configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
+            };
             var processed = await new DeviceProcessor().ProcessDirtyAsync(db, ctx, ct);
             summary.Add($"Devices merged: {processed}");
 

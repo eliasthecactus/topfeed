@@ -40,6 +40,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     private int _nextAssetNumber;
     private int _nextIncidentNumber;
 
+    public const string SourcesGridField = "topfeed_sources";
     public IReadOnlyList<TopdeskTemplate> Templates { get; } = BuildTemplates();
 
     public FakeTopdeskClient(FakeFleet fleet, TimeProvider? timeProvider = null)
@@ -315,6 +316,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T("os", "Operating system"), T("os_version", "OS version"), T("primary_user", "Primary user"),
             T("ignore_dynamic_sync", "TopFeed: ignore dynamic sync", "boolean"),
             T("suppress_alerts_until", "TopFeed: suppress alerts until", "date"),
+            T(SourcesGridField, "TopFeed: sources", "grid"),
         ];
         TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number")];
         return

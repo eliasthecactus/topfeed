@@ -141,7 +141,7 @@ Path `/topdesk-mapping`. Three tabs.
 
 - **Field mapping**: per hardware template, which TopFeed value goes to which TOPdesk field, what happens when the field was changed in TOPdesk, and value translations for dropdown fields.
 - **Templates**: which TOPdesk template is used for computers, servers, phones, tablets and software.
-- **Special fields**: exclude from sync, mute alerts until, serial number, hostname, and the software fields.
+- **Special fields**: exclude from sync, mute alerts until, serial number, hostname, the optional sources grid, and the software fields.
 
 **Reload fields from TOPdesk** reads the templates and their fields so that you can pick them from lists. If TOPdesk cannot be reached you can still type field IDs by hand.
 

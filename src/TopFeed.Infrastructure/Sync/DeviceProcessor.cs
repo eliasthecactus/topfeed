@@ -54,6 +54,7 @@ public static class TopdeskReader
             {
                 d.Dirty = true;
                 d.DirtyReason = "TOPdesk asset changed";
+                if (d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
                 changed++;
             }
             d.TopdeskName = a.Name;
@@ -86,7 +87,11 @@ public sealed record ProcessContext(
     RulesConfig Rules,
     IReadOnlySet<SourceKind> SourcesInOutage,
     IReadOnlyDictionary<string, bool> IntegrationDryRun,
-    DateTimeOffset Now);
+    DateTimeOffset Now)
+{
+    /// <summary>Name and base URL per integration ID, for the sources grid.</summary>
+    public IReadOnlyDictionary<string, (string Name, string? BaseUrl)> Integrations { get; init; } = new Dictionary<string, (string, string?)>();
+}
 
 /// <summary>Merges dirty devices and reconciles their fields, software and hypervisor relation with TOPdesk.</summary>
 public sealed class DeviceProcessor
@@ -136,7 +141,8 @@ public sealed class DeviceProcessor
                 .Where(p => p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable)
                 .Where(p => SourceCapabilities.For(p.Record.Source).CountsForActivity)
                 .Select(p => p.Entity.LastSeenAt).Max();
-            d.ActivityState = recs.Count == 0 ? "orphan" : "active";
+            // "inactive" is set by the alert step, which knows the thresholds; here only "no source" changes.
+            d.ActivityState = recs.Count == 0 ? "orphan" : d.ActivityState == "orphan" ? "active" : d.ActivityState;
 
             var causing = parsed.Select(p => p.Entity.IntegrationId).Distinct().ToList();
             if (d.IgnoreDynamicSync || d.TopdeskArchived) d.ManualConflictsJson = null;
@@ -144,6 +150,7 @@ public sealed class DeviceProcessor
             {
                 await ReconcileFieldsAsync(db, d, merged, causing, ctx, ct);
                 await ReconcileRelationAsync(db, d, parsed.Select(p => (p.Entity, p.Record)).ToList(), ctx, ct);
+                await ReconcileSourcesGridAsync(d, parsed.Select(p => (p.Entity, p.Record)).ToList(), causing, ctx, ct);
             }
             await UpdateSoftwareAsync(db, d, parsed, mergePolicy, softwareRules, ctx.Now, ct);
             d.Dirty = false;
@@ -206,6 +213,31 @@ public sealed class DeviceProcessor
             current[c.TopdeskFieldId] = c.NewValue;
         }
         d.TopdeskFieldsJson = Json.Write(current);
+    }
+
+    /// <summary>
+    /// The grid on the asset that lists the systems the device is known to. Written only when the rows change, and only
+    /// when a grid field is configured.
+    /// </summary>
+    private static async Task ReconcileSourcesGridAsync(DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs,
+        IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
+    {
+        var fieldId = ctx.Mapping.SourcesGridFieldId;
+        if (string.IsNullOrWhiteSpace(fieldId)) return;
+        var rows = SourcesGridBuilder.Order(recs.Where(r => r.Entity.SupersededBy is null).Select(r =>
+        {
+            var info = ctx.Integrations.TryGetValue(r.Entity.IntegrationId, out var i) ? i : (Name: r.Entity.IntegrationId, BaseUrl: null);
+            return SourcesGridBuilder.Row(r.Record, info.Name, info.BaseUrl, r.Entity.IsWeakLink, r.Entity.FirstSeenAt);
+        }));
+        var hash = SourcesGridBuilder.Hash(fieldId, rows);
+        // Nothing written yet and nothing to write: leave the asset alone.
+        if (hash == d.SourcesGridHash || (rows.Count == 0 && d.SourcesGridHash is null)) return;
+        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+                WriteKind.TopdeskSourcesGrid, d.TopdeskAssetId,
+                rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
+                null, Json.Write(rows), "the list of sources changed", d.Id, causing),
+            () => ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct));
+        if (ok) d.SourcesGridHash = hash; // only when really written
     }
 
     /// <summary>Hypervisor (parent) → VM (child) link from vCenter placement, debounced (spec 16.3).</summary>

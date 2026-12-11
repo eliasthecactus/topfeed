@@ -146,6 +146,7 @@
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", TemplateKind.Computer, () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
             @SpecialField("Serial number", "Used to find the asset for a device.", TemplateKind.Computer, () => _v.Special.SerialFieldId, v => _v.Special.SerialFieldId = v)
             @SpecialField("Hostname", "Used to find the asset for a device.", TemplateKind.Computer, () => _v.Special.HostnameFieldId, v => _v.Special.HostnameFieldId = v)
+            @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", TemplateKind.Computer, () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
             @SpecialField("Product name", null, TemplateKind.Software, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
@@ -182,6 +183,7 @@
         public string SuppressAlertsFieldId { get; set; } = "";
         public string SerialFieldId { get; set; } = "";
         public string HostnameFieldId { get; set; } = "";
+        public string SourcesGridFieldId { get; set; } = "";
         public string SoftwareProductFieldId { get; set; } = "";
         public string SoftwareVersionFieldId { get; set; } = "";
         public string SoftwarePublisherFieldId { get; set; } = "";
@@ -223,7 +225,7 @@
             }).ToList()),
             Special = new Special
             {
-                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SerialFieldId = m.SerialFieldId, HostnameFieldId = m.HostnameFieldId,
+                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SerialFieldId = m.SerialFieldId, HostnameFieldId = m.HostnameFieldId, SourcesGridFieldId = m.SourcesGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus,
             },
@@ -239,7 +241,7 @@
 
     private void Changed() => StateHasChanged();
 
-    private RenderFragment SpecialField(string label, string? help, TemplateKind template, Func<string> get, Action<string> set) => __builder =>
+    private RenderFragment SpecialField(string label, string? help, TemplateKind template, Func<string> get, Action<string> set, bool optional = false) => __builder =>
     {
         var fields = _templateFields.GetValueOrDefault(template);
         <div class="tf-setting">
@@ -250,7 +252,7 @@
             <div class="tf-setting-control">
                 @if (fields is { Count: > 0 })
                 {
-                    <FluentSelect TOption="TopdeskTemplateField" TValue="string" Items="WithCurrent(fields, get())" OptionText="f => FieldLabel(f)" OptionValue="f => f?.Id"
+                    <FluentSelect TOption="TopdeskTemplateField" TValue="string" Items="@(optional ? [NoField, .. WithCurrent(fields, get())] : WithCurrent(fields, get()))" OptionText="f => FieldLabel(f)" OptionValue="f => f?.Id"
                                   Value="@get()" ValueChanged="v => { set(v ?? string.Empty); Changed(); }" Disabled="!IsAdmin" Width="280px" AriaLabel="@label" />
                 }
                 else
@@ -264,7 +266,9 @@
     private static IEnumerable<TopdeskTemplateField> WithCurrent(IReadOnlyList<TopdeskTemplateField> fields, string? current) =>
         string.IsNullOrEmpty(current) || fields.Any(f => f.Id == current) ? fields : [.. fields, new TopdeskTemplateField(current, $"{current} (not in template)", "", [])];
 
-    private static string FieldLabel(TopdeskTemplateField? f) => f is null ? "" : f.Name == f.Id || f.Name.EndsWith("(not in template)") ? f.Name : $"{f.Name} ({f.Id})";
+    private static readonly TopdeskTemplateField NoField = new("", "Not written", "", []);
+
+    private static string FieldLabel(TopdeskTemplateField? f) => f is null ? "" : f.Id.Length == 0 ? f.Name : f.Name == f.Id || f.Name.EndsWith("(not in template)") ? f.Name : $"{f.Name} ({f.Id})";
 
     private TopdeskTemplate? ResolveTemplate(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
         : _tdTemplates.FirstOrDefault(x => x.Id == reference) ?? _tdTemplates.FirstOrDefault(x => string.Equals(x.Name, reference, StringComparison.OrdinalIgnoreCase));
@@ -346,7 +350,7 @@
             Fields = v.Fields.ToDictionary(kv => kv.Key, kv => kv.Value.Select(r => new FieldMapping(r.FieldKey, r.TopdeskFieldId.Trim(), r.Ownership,
                 r.Options.Count == 0 ? null : r.Options.ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase))).ToList()),
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(), SerialFieldId = v.Special.SerialFieldId.Trim(),
-            HostnameFieldId = v.Special.HostnameFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
+            HostnameFieldId = v.Special.HostnameFieldId.Trim(), SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(),
         };
         await Settings.SetAsync(SettingKeys.TopdeskMapping, updated, UserName);

@@ -134,6 +134,14 @@ Not hardware assets. A device that is not in TOPdesk becomes an unknown device, 
 
 It does not delete assets. Hardware assets are not archived by TopFeed. A software asset without devices for 90 days is set to the configured "unused" status.
 
+### Someone set a device to inactive, but it is still running. What happens?
+
+TopFeed does not change the status back. As soon as a source reports the device after the status change, the alert "Inactive or retired device still seen" is raised and names the sources and dates. It closes by itself when the status is set back to in use, or when no source has seen the device for 7 days. See [Status in TOPdesk and what the sources show](alerts.md#status-in-topdesk-and-what-the-sources-show).
+
+### When is a device inactive and when is it retired?
+
+**Inactive**: the device is still in at least one source, but there is no fresh data. **Retired**: the device is in no source. TopFeed raises an alert when the TOPdesk status says something else, for example "in use" for a device no source knows, or "retired" for a device that Active Directory still lists.
+
 ### How do I keep TopFeed away from one asset?
 
 Set the "exclude from sync" field on the asset in TOPdesk. TopFeed then never writes to it and raises no alerts for it. To silence alerts only for a while, set the "mute alerts until" date.

@@ -78,6 +78,7 @@ public sealed record RulesConfig
     public int TopdeskOnlyDays { get; init; } = 30;
     public List<string> InUseStatuses { get; init; } = new InactivitySettings().InUseStatuses.ToList();
     public List<string> InactiveStatuses { get; init; } = new InactivitySettings().InactiveStatuses.ToList();
+    public List<string> RetiredStatuses { get; init; } = new InactivitySettings().RetiredStatuses.ToList();
 
     public RelationTarget RelationTarget { get; init; } = RelationTarget.Host;
     public int PlacementStableHours { get; init; } = 24;
@@ -126,6 +127,7 @@ public sealed record RulesConfig
         TopdeskOnlyAfter = TimeSpan.FromDays(TopdeskOnlyDays),
         InUseStatuses = InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase),
         InactiveStatuses = InactiveStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase),
+        RetiredStatuses = RetiredStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase),
     };
 
     public SoftwareRules ToSoftwareRules() => new()
@@ -161,6 +163,8 @@ public sealed record TopdeskMappingConfig
     public string SoftwareVersionFieldId { get; init; } = "version";
     public string SoftwarePublisherFieldId { get; init; } = "publisher";
     public string SoftwareGridFieldId { get; init; } = "installed_on";
+    /// <summary>Grid field on hardware assets that lists the sources a device is in. Empty: the grid is not written.</summary>
+    public string SourcesGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
 
     /// <summary>TOPdesk field id for a merged field key on a template; falls back to the Computer template, then the key itself.</summary>
