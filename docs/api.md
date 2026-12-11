@@ -145,7 +145,10 @@ No API key is needed or used.
       "package_family_name": null,
       "architecture": "x64"
     }
-  ]
+  ],
+  "custom_values": {
+    "risk_score": "42"
+  }
 }
 ```
 
@@ -160,6 +163,7 @@ No API key is needed or used.
 | `security.*` | Each value at most 4'000 characters as JSON |
 | `network_adapters` | At most 32, each with at most 16 `ips` |
 | `software` | At most 5'000 |
+| `custom_values` | Optional. At most 50 entries; names of 1 to 40 lower-case letters, digits or underscores; values text, a number, true or false, at most 1'000 characters. Stored as custom fields (`custom_` plus the name), see [Custom fields](fields.md). |
 
 **Responses**
 

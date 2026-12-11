@@ -102,6 +102,8 @@ public sealed class SourceRecordEntity
     public string? SmbiosUuid { get; set; }
     /// <summary>The normalized <c>SourceRecord</c> as JSON.</summary>
     public string NormalizedJson { get; set; } = "{}";
+    /// <summary>The fields as the source sent them, when value rules changed any (null otherwise). <see cref="NormalizedJson"/> holds the result.</summary>
+    public string? RawFieldsJson { get; set; }
     public string ContentHash { get; set; } = "";
     public string IdentityHistoryJson { get; set; } = "[]";
 

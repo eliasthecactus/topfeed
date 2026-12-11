@@ -292,7 +292,7 @@
     protected override async Task LoadAsync()
     {
         var r = await Settings.RulesAsync();
-        var keys = Display.AllFieldKeys.Concat(r.FieldPriorities.Keys).Concat(r.FieldModes.Keys).Distinct(StringComparer.Ordinal)
+        var keys = Display.AllFieldKeysWithCustom.Concat(r.FieldPriorities.Keys).Concat(r.FieldModes.Keys).Distinct(StringComparer.Ordinal)
             .OrderBy(Display.Field, StringComparer.OrdinalIgnoreCase).ToList();
         _v = new Vm
         {

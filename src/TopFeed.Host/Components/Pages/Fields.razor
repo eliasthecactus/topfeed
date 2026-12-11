@@ -1,0 +1,554 @@
+@page "/fields"
+@inherits AppPage
+@using TopFeed.Core.Transformation
+@inject SettingsStore Settings
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+<PageTitle>Fields · TopFeed</PageTitle>
+
+<PageHeader Title="Fields" Description="Your own fields, and rules that clean up or split the values the sources send before TopFeed merges them." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (_v is null)
+{
+    <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
+    return;
+}
+
+<FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
+    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
+        <SectionCard Description="A custom field holds a value per device, like the built-in fields. It is filled by a value rule (on the Value rules tab) or by a script of the push agent, and you can map it to a TOPdesk field on the TOPdesk mapping page, use it in assignment rules and in the source priority.">
+            @if (_v.Fields.Count == 0)
+            {
+                <EmptyState Title="No custom fields" Text="Add one, or take over a value the push agents already send (below)." />
+            }
+            else
+            {
+                <table class="tf-table tf-table-compact">
+                    <thead><tr><th style="width:28%">Name</th><th style="width:24%">Key</th><th>Description</th><th style="width:110px">Records</th><th style="width:44px"></th></tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < _v.Fields.Count; i++)
+                        {
+                            var index = i;
+                            var f = _v.Fields[i];
+                            var nameError = string.IsNullOrWhiteSpace(f.Name) ? "Enter a name." : null;
+                            var keyError = KeyError(f);
+                            <tr @key="f">
+                                <td>
+                                    <FluentTextInput Value="@f.Name" ValueChanged="v => SetName(f, v)" Immediate="true" ImmediateDelay="200" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Name"
+                                                     Placeholder="For example Risk score" Message="@nameError" MessageState="@(nameError is null ? null : MessageState.Error)" />
+                                </td>
+                                <td>
+                                    @if (f.Saved)
+                                    {
+                                        <span class="tf-mono">@f.Key</span>
+                                    }
+                                    else
+                                    {
+                                        <FluentTextInput Value="@f.Key" ValueChanged="v => { f.Key = (v ?? string.Empty).Trim(); f.KeyEdited = true; Changed(); }" Immediate="true" ImmediateDelay="200"
+                                                         ReadOnly="!IsAdmin" Width="100%" AriaLabel="Key" Placeholder="risk_score"
+                                                         Message="@(keyError ?? "The name scripts use. It cannot be changed after saving.")" MessageState="@(keyError is null ? null : MessageState.Error)" />
+                                    }
+                                </td>
+                                <td><FluentTextInput @bind-Value="f.Description" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Description" /></td>
+                                <td class="tf-muted">@(_uses.FirstOrDefault(u => u.Key == f.Key)?.Records.ToString() ?? "0") from agents</td>
+                                <td>
+                                    @if (IsAdmin)
+                                    {
+                                        <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove field" OnClick="() => RemoveField(index)" />
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @if (IsAdmin)
+            {
+                <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { _v.Fields.Add(new FieldRow()); Changed(); }">Add field</FluentButton>
+            }
+        </SectionCard>
+
+        @{ var unknown = _uses.Where(u => _v.Fields.All(f => f.Key != u.Key)).ToList(); }
+        <SectionCard Title="@($"Values agents send without a field ({unknown.Count})")" Description="The push agent runs the scripts in its custom.d folder and sends the lines they print as name=value. These names have no custom field yet. Their values are stored and shown on the device page under the name, but you can map them to TOPdesk and use them in rules only once you add the field.">
+            @if (unknown.Count == 0)
+            {
+                <p class="tf-help">No agent sends a value without a field.</p>
+            }
+            else
+            {
+                <table class="tf-table tf-table-compact">
+                    <thead><tr><th>Name</th><th>Records</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var u in unknown)
+                        {
+                            <tr>
+                                <td class="tf-mono">@u.Key</td>
+                                <td>@u.Records</td>
+                                <td style="text-align:right">
+                                    @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" OnClick="() => Adopt(u.Key)">Add as field</FluentButton> }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            <h3>Example</h3>
+            <p class="tf-help">Windows: a PowerShell script in %ProgramData%\TopFeed\custom.d, for example risk.ps1. Linux: an executable script in /etc/topfeed/custom.d that belongs to root. Each line "name=value" becomes the custom field with that key.</p>
+            <pre class="tf-pre">$risk = (Get-ItemProperty 'HKLM:\SOFTWARE\Vendor\Agent' -ErrorAction SilentlyContinue).RiskScore
+if ($risk) { "risk_score=$risk" }</pre>
+        </SectionCard>
+    </FluentTab>
+
+    <FluentTab Id="rules" Header="@($"Value rules ({_v.Rules.Count})")" IconStart="@(new Icons.Regular.Size20.Wand())">
+        <SectionCard Description="A value rule changes a value a source sends, before TopFeed matches and merges the records. The rules run from top to bottom, each on the result of the ones before. The record keeps the value as the source sent it; the device page shows both. Saving recalculates all records; the devices are merged again in the next sync run.">
+            @for (var i = 0; i < _v.Rules.Count; i++)
+            {
+                var index = i;
+                var rule = _v.Rules[i];
+                var errors = ValueRuleEngine.Validate(rule.ToRule());
+                <div class="tf-candidate @(rule.Enabled ? null : "tf-row-off")" @key="rule">
+                    <div class="tf-candidate-head">
+                        <strong>Rule @(index + 1)</strong>
+                        <FluentTextInput @bind-Value="rule.Name" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Rule name" Placeholder="Name, for example Split Windows version" />
+                        <FluentSwitch Label="On" @bind-Value="rule.Enabled" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                        <FluentSpacer />
+                        @if (IsAdmin)
+                        {
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move up" Disabled="index == 0" OnClick="() => Move(_v.Rules, index, -1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowDown())" Title="Move down" Disabled="index == _v.Rules.Count - 1" OnClick="() => Move(_v.Rules, index, 1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove rule" OnClick="() => { _v.Rules.RemoveAt(index); Changed(); }" />
+                        }
+                    </div>
+                    <div class="tf-row">
+                        <FluentSelect TOption="Opt" TValue="string" Label="Source" Items="_sourceOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                      @bind-Value="rule.Source" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" />
+                        <FluentSelect TOption="string" TValue="string" Label="Reads" Items="AllKeys()" OptionText="k => FieldName(k)" @bind-Value="rule.Field" @bind-Value:after="Changed"
+                                      Disabled="!IsAdmin" Width="220px" />
+                        <FluentSelect TOption="Opt" TValue="string" Label="Writes to" Items="TargetOptions()" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                      @bind-Value="rule.Target" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" />
+                    </div>
+
+                    @if (rule.Conditions.Count > 0)
+                    {
+                        <table class="tf-table tf-table-compact tf-mt-s">
+                            <tbody>
+                                @for (var j = 0; j < rule.Conditions.Count; j++)
+                                {
+                                    var cIndex = j;
+                                    var c = rule.Conditions[j];
+                                    var cError = TemplateRuleEngine.Validate(c.ToCondition());
+                                    <tr @key="c">
+                                        <td style="width:60px" class="tf-muted">@(cIndex == 0 ? "Only if" : "and")</td>
+                                        <td style="width:26%">
+                                            <FluentSelect TOption="string" TValue="string" Items="AllKeys()" OptionText="k => FieldName(k)" @bind-Value="c.Field" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test" />
+                                        </td>
+                                        <td style="width:22%">
+                                            <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison" />
+                                        </td>
+                                        <td>
+                                            @if (TemplateRuleEngine.NeedsValue(c.Operator))
+                                            {
+                                                <FluentTextInput @bind-Value="c.Value" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Value"
+                                                                 Message="@cError" MessageState="@(cError is null ? null : MessageState.Error)" />
+                                            }
+                                        </td>
+                                        <td style="width:44px">
+                                            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove condition" OnClick="() => { rule.Conditions.RemoveAt(cIndex); Changed(); }" /> }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+
+                    <div class="tf-label tf-mt-s">Steps</div>
+                    @for (var s = 0; s < rule.Steps.Count; s++)
+                    {
+                        var sIndex = s;
+                        var step = rule.Steps[s];
+                        <div class="tf-step" @key="step">
+                            <span class="tf-muted tf-step-no">@(sIndex + 1)</span>
+                            <FluentSelect TOption="ValueStepKind" TValue="ValueStepKind" Items="_stepKinds" OptionText="k => StepText(k)" @bind-Value="step.Kind" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" AriaLabel="Step" />
+                            <div class="tf-step-body">
+                                @switch (step.Kind)
+                                {
+                                    case ValueStepKind.Extract:
+                                        <FluentTextInput @bind-Value="step.Pattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Pattern"
+                                                         Placeholder="^(\d+)\s*\((\d+)\)" Message="Regular expression. Group 1 (the first brackets) becomes the value; without brackets the whole match." />
+                                        @for (var g = 0; g < step.Groups.Count; g++)
+                                        {
+                                            var gIndex = g;
+                                            var group = step.Groups[g];
+                                            <div class="tf-row tf-mt-s">
+                                                <span class="tf-muted">Group</span>
+                                                <FluentTextInput Value="@group.Group.ToString()" ValueChanged="v => { group.Group = int.TryParse(v, out var n) ? n : 0; Changed(); }" ReadOnly="!IsAdmin" Width="70px" AriaLabel="Group number" />
+                                                <span class="tf-muted">goes to</span>
+                                                <FluentSelect TOption="Opt" TValue="string" Items="WritableOptions()" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="group.Field" @bind-Value:after="Changed"
+                                                              Disabled="!IsAdmin" Width="220px" AriaLabel="Field for this group" Placeholder="Choose a field" />
+                                                @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove" OnClick="() => { step.Groups.RemoveAt(gIndex); Changed(); }" /> }
+                                            </div>
+                                        }
+                                        @if (IsAdmin)
+                                        {
+                                            <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { step.Groups.Add(new GroupRow { Group = step.Groups.Count + 2 }); Changed(); }">Write another group to a field</FluentButton>
+                                        }
+                                        break;
+                                    case ValueStepKind.Replace:
+                                        <div class="tf-row">
+                                            <FluentTextInput Label="Find" @bind-Value="step.Pattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" />
+                                            <FluentTextInput Label="Replace with" @bind-Value="step.With" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" Placeholder="(empty: remove)" />
+                                            <FluentSwitch Label="Regular expression" @bind-Value="step.IsRegex" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                                        </div>
+                                        break;
+                                    case ValueStepKind.Before or ValueStepKind.After:
+                                        <FluentTextInput @bind-Value="step.Pattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="200px" AriaLabel="Separator"
+                                                         Placeholder="@(step.Kind == ValueStepKind.Before ? "." : "\\")"
+                                                         Message="@(step.Kind == ValueStepKind.Before ? "Keeps the text before the first occurrence." : "Keeps the text after the last occurrence.")" />
+                                        break;
+                                    case ValueStepKind.Map:
+                                        <PairListEditor Items="step.Map" KeyLabel="Value" ValueLabel="Becomes" AddLabel="Add entry" EmptyText="No entries yet." ReadOnly="!IsAdmin" OnChange="Changed" />
+                                        <FluentTextInput Label="Anything else becomes" @bind-Value="step.Otherwise" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" Placeholder="(empty: keep the value)" />
+                                        break;
+                                    case ValueStepKind.Combine:
+                                        <FluentTextInput @bind-Value="step.With" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Text"
+                                                         Placeholder="{manufacturer} {model}" Message="Text with placeholders: {value} is the current value, {model}, {os_version}, {custom_risk_score} and so on are other values of the record." />
+                                        break;
+                                    case ValueStepKind.Default:
+                                        <FluentTextInput @bind-Value="step.With" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" AriaLabel="Value if empty" Placeholder="unknown" />
+                                        break;
+                                    default:
+                                        <span class="tf-muted">@StepHelp(step.Kind)</span>
+                                        break;
+                                }
+                            </div>
+                            @if (IsAdmin)
+                            {
+                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move up" Disabled="sIndex == 0" OnClick="() => Move(rule.Steps, sIndex, -1)" />
+                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove step" OnClick="() => { rule.Steps.RemoveAt(sIndex); Changed(); }" />
+                            }
+                        </div>
+                    }
+                    @if (IsAdmin)
+                    {
+                        <div class="tf-row">
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { rule.Steps.Add(new StepRow()); Changed(); }">Add step</FluentButton>
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Filter())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }">Add condition</FluentButton>
+                        </div>
+                    }
+
+                    <div class="tf-row tf-mt-s">
+                        <FluentTextInput Label="Try a value" @bind-Value="rule.Sample" Immediate="true" ImmediateDelay="200" Width="240px" Placeholder="11 (26200)" />
+                        @if (!string.IsNullOrEmpty(rule.Sample))
+                        {
+                            <span class="tf-muted">@SampleResult(rule)</span>
+                        }
+                    </div>
+                    @foreach (var e in errors)
+                    {
+                        <p class="tf-help tf-danger">@e</p>
+                    }
+                </div>
+            }
+            @if (_v.Rules.Count == 0)
+            {
+                <EmptyState Title="No value rules" Text="TopFeed uses the values as the sources send them." />
+            }
+            <div class="tf-row tf-mt-s">
+                @if (IsAdmin)
+                {
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRule">Add rule</FluentButton>
+                }
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Beaker())" Loading="_previewing" Disabled="@(_previewing || !RulesValid)" OnClick="Preview"
+                              Title="Runs the rules on this page, saved or not, on the stored records. Nothing is changed.">Try the rules</FluentButton>
+            </div>
+            @if (_preview is { } p)
+            {
+                <h3>Result on the stored records</h3>
+                <p>
+                    The rules would change @p.RecordsChanged of @p.RecordsChecked records@(p.RecordsChecked >= ValueRuleService.PreviewRecords ? " (the most recently received ones)" : "").
+                    @for (var i = 0; i < p.ChangedPerRule.Count && i < _v.Rules.Count; i++)
+                    {
+                        <span class="tf-muted">Rule @(i + 1): @p.ChangedPerRule[i]. </span>
+                    }
+                </p>
+                @if (p.Samples.Count > 0)
+                {
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Source</th><th>Hostname</th><th>Rule</th><th>Field</th><th>Before</th><th>After</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in p.Samples)
+                            {
+                                <tr>
+                                    <td>@Display.Source(Enum.TryParse<SourceKind>(row.Source, out var sk) ? sk : SourceKind.PushAgent)</td>
+                                    <td>@row.Hostname</td>
+                                    <td>@(string.IsNullOrWhiteSpace(row.RuleName) ? "-" : row.RuleName)</td>
+                                    <td>@FieldName(row.Field)</td>
+                                    <td class="tf-wrap">@(row.Before ?? "(empty)")</td>
+                                    <td class="tf-wrap">@(row.After ?? "(empty)")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            }
+        </SectionCard>
+    </FluentTab>
+</FluentTabs>
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
+
+@code {
+    private sealed class FieldRow
+    {
+        public string Key { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Description { get; set; } = "";
+        public bool Saved { get; set; }
+        public bool KeyEdited { get; set; }
+    }
+
+    private sealed class CondRow
+    {
+        public string Field { get; set; } = TopFeed.Core.Model.FieldKeys.OsName;
+        public ConditionOperator Operator { get; set; } = ConditionOperator.Contains;
+        public string Value { get; set; } = "";
+        public RuleCondition ToCondition() => new() { Field = Field, Operator = Operator, Value = Value };
+    }
+
+    private sealed class GroupRow
+    {
+        public int Group { get; set; } = 2;
+        public string Field { get; set; } = "";
+    }
+
+    private sealed class StepRow
+    {
+        public ValueStepKind Kind { get; set; } = ValueStepKind.Extract;
+        public string Pattern { get; set; } = "";
+        public string With { get; set; } = "";
+        public bool IsRegex { get; set; }
+        public List<GroupRow> Groups { get; set; } = [];
+        public List<PairListEditor.Pair> Map { get; set; } = [];
+        public string Otherwise { get; set; } = "";
+
+        public ValueStep ToStep() => new()
+        {
+            Kind = Kind, Pattern = Pattern, With = With, IsRegex = IsRegex, Otherwise = Otherwise,
+            Groups = Kind == ValueStepKind.Extract ? Groups.Select(g => new GroupTarget { Group = g.Group, Field = g.Field }).ToList() : [],
+            Map = Kind == ValueStepKind.Map ? Map.Select(m => new MapEntry { From = m.Key, To = m.Value }).ToList() : [],
+        };
+    }
+
+    private sealed class RuleRow
+    {
+        public string Name { get; set; } = "";
+        public bool Enabled { get; set; } = true;
+        public string Source { get; set; } = "";
+        public string Field { get; set; } = TopFeed.Core.Model.FieldKeys.OsVersion;
+        public string? Target { get; set; } = "";
+        public List<CondRow> Conditions { get; set; } = [];
+        public List<StepRow> Steps { get; set; } = [];
+        /// <summary>Only for trying the rule on this page; not saved.</summary>
+        [System.Text.Json.Serialization.JsonIgnore] public string? Sample { get; set; }
+
+        public ValueRule ToRule() => new()
+        {
+            Name = Name.Trim(), Enabled = Enabled, Field = Field, Target = Target == Field ? "" : Target ?? "",
+            Source = Enum.TryParse<SourceKind>(Source, out var s) ? s : null,
+            Conditions = Conditions.Select(c => c.ToCondition()).ToList(),
+            Steps = Steps.Select(x => x.ToStep()).ToList(),
+        };
+    }
+
+    private sealed class Vm
+    {
+        public List<FieldRow> Fields { get; set; } = [];
+        public List<RuleRow> Rules { get; set; } = [];
+    }
+
+    private Vm? _v;
+    private string _snapshot = "";
+    private string _tab = "custom";
+    private IReadOnlyList<CustomKeyUse> _uses = [];
+    private ValuePreview? _preview;
+    private bool _previewing;
+
+    private static readonly ConditionOperator[] _operators = Enum.GetValues<ConditionOperator>();
+    private static readonly ValueStepKind[] _stepKinds = Enum.GetValues<ValueStepKind>();
+    private static readonly List<Opt> _sourceOptions =
+        [new("", "All sources"), .. Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s)))];
+
+    private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
+    private bool RulesValid => _v is not null && _v.Rules.All(r => ValueRuleEngine.Validate(r.ToRule()).Count == 0);
+    private bool CanSave => _v is not null && RulesValid
+        && _v.Fields.All(f => !string.IsNullOrWhiteSpace(f.Name) && KeyError(f) is null);
+
+    protected override async Task LoadAsync()
+    {
+        var cfg = await Settings.FieldsAsync();
+        _v = new Vm
+        {
+            Fields = cfg.CustomFields.Select(f => new FieldRow { Key = f.Key, Name = f.Name, Description = f.Description ?? "", Saved = true, KeyEdited = true }).ToList(),
+            Rules = cfg.ValueRules.Select(r => new RuleRow
+            {
+                Name = r.Name, Enabled = r.Enabled, Source = r.Source?.ToString() ?? "", Field = r.Field, Target = r.Target,
+                Conditions = r.Conditions.Select(c => new CondRow { Field = c.Field, Operator = c.Operator, Value = c.Value }).ToList(),
+                Steps = r.Steps.Select(s => new StepRow
+                {
+                    Kind = s.Kind, Pattern = s.Pattern, With = s.With, IsRegex = s.IsRegex, Otherwise = s.Otherwise,
+                    Groups = s.Groups.Select(g => new GroupRow { Group = g.Group, Field = g.Field }).ToList(),
+                    Map = s.Map.Select(m => new PairListEditor.Pair { Key = m.From, Value = m.To }).ToList(),
+                }).ToList(),
+            }).ToList(),
+        };
+        _snapshot = Json.Write(_v);
+        _preview = null;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _uses = await ValueRuleService.CustomKeysAsync(db, CancellationToken.None);
+    }
+
+    private void Changed() => StateHasChanged();
+
+    private string? KeyError(FieldRow f)
+    {
+        if (!CustomFields.IsValidKey(f.Key)) return "1 to 40 lower-case letters, digits or underscores.";
+        return _v!.Fields.Count(x => x.Key == f.Key) > 1 ? "Another field has this key." : null;
+    }
+
+    private void SetName(FieldRow f, string? name)
+    {
+        f.Name = name ?? "";
+        if (!f.Saved && !f.KeyEdited) f.Key = CustomFields.KeyFrom(f.Name);
+        Changed();
+    }
+
+    private void Adopt(string key)
+    {
+        var name = key.Replace('_', ' ');
+        _v!.Fields.Add(new FieldRow { Key = key, Name = char.ToUpperInvariant(name[0]) + name[1..], KeyEdited = true });
+        Changed();
+    }
+
+    private async Task RemoveField(int index)
+    {
+        var f = _v!.Fields[index];
+        if (f.Saved && !await ConfirmAsync("Remove field",
+                $"Remove {f.Name}? Values that agents send stay on the records. TOPdesk mappings and rules that use the field can no longer be chosen; check them on the TOPdesk mapping page.", "Remove", destructive: true))
+            return;
+        _v.Fields.RemoveAt(index);
+        Changed();
+    }
+
+    private void AddRule()
+    {
+        _v!.Rules.Add(new RuleRow { Steps = [new StepRow()] });
+        Changed();
+    }
+
+    private static void Move<T>(List<T> list, int index, int delta)
+    {
+        var target = index + delta;
+        if (target < 0 || target >= list.Count) return;
+        (list[index], list[target]) = (list[target], list[index]);
+    }
+
+    /// <summary>Built-in fields and the custom fields on this page (saved or not).</summary>
+    private List<string> AllKeys() => Display.AllFieldKeys
+        .Concat(_v!.Fields.Where(f => CustomFields.IsValidKey(f.Key)).Select(f => CustomFields.Prefix + f.Key))
+        .Distinct().OrderBy(FieldName, StringComparer.OrdinalIgnoreCase).ToList();
+
+    private List<Opt> WritableOptions() => AllKeys().Where(k => !ValueRuleEngine.ProtectedFields.Contains(k)).Select(k => new Opt(k, FieldName(k))).ToList();
+    private List<Opt> TargetOptions() => [new("", "The same field"), .. WritableOptions()];
+
+    private string FieldName(string? key)
+    {
+        if (key is not null && CustomFields.IsCustom(key) && _v?.Fields.FirstOrDefault(f => CustomFields.Prefix + f.Key == key) is { } f && !string.IsNullOrWhiteSpace(f.Name))
+            return f.Name;
+        return Display.Field(key);
+    }
+
+    private static string StepText(ValueStepKind k) => k switch
+    {
+        ValueStepKind.Extract => "Extract with a pattern",
+        ValueStepKind.Replace => "Replace",
+        ValueStepKind.Before => "Text before",
+        ValueStepKind.After => "Text after",
+        ValueStepKind.Map => "Translate (table)",
+        ValueStepKind.Combine => "Combine",
+        ValueStepKind.Upper => "Upper case",
+        ValueStepKind.Lower => "Lower case",
+        ValueStepKind.Title => "Capitalize words",
+        ValueStepKind.Trim => "Remove extra spaces",
+        ValueStepKind.Default => "Value if empty",
+        _ => k.ToString(),
+    };
+
+    private static string StepHelp(ValueStepKind k) => k switch
+    {
+        ValueStepKind.Upper => "LATITUDE 7440",
+        ValueStepKind.Lower => "latitude 7440",
+        ValueStepKind.Title => "Latitude 7440",
+        ValueStepKind.Trim => "Removes spaces at the start and end and double spaces.",
+        _ => "",
+    };
+
+    private static string OperatorText(ConditionOperator o) => o switch
+    {
+        ConditionOperator.Is => "is",
+        ConditionOperator.IsNot => "is not",
+        ConditionOperator.Contains => "contains",
+        ConditionOperator.NotContains => "does not contain",
+        ConditionOperator.StartsWith => "starts with",
+        ConditionOperator.Matches => "matches (regular expression)",
+        ConditionOperator.IsEmpty => "is empty",
+        ConditionOperator.IsNotEmpty => "is not empty",
+        _ => o.ToString(),
+    };
+
+    /// <summary>The rule alone (without its source and conditions) on the typed value.</summary>
+    private string SampleResult(RuleRow row)
+    {
+        var rule = row.ToRule() with { Source = null, Conditions = [], Enabled = true };
+        if (ValueRuleEngine.Validate(rule).Count > 0) return "Fix the rule first.";
+        var record = new SourceRecord
+        {
+            Source = SourceKind.PushAgent, RecordId = "sample",
+            Fields = new Dictionary<string, FieldValue> { [rule.Field] = new(row.Sample) },
+        };
+        var (_, changes) = ValueRuleEngine.Apply([rule], record);
+        if (changes.Count == 0) return "No change.";
+        return string.Join("; ", changes.Select(c => $"{FieldName(c.Field)}: {c.After ?? "(empty)"}"));
+    }
+
+    private FieldsConfig Build() => new()
+    {
+        CustomFields = _v!.Fields.Select(f => new CustomField { Key = f.Key, Name = f.Name.Trim(), Description = string.IsNullOrWhiteSpace(f.Description) ? null : f.Description.Trim() }).ToList(),
+        ValueRules = _v.Rules.Select(r => r.ToRule()).ToList(),
+    };
+
+    private async Task Preview()
+    {
+        _previewing = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _preview = await ValueRuleService.PreviewAsync(db, Build().ValueRules, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            await ToastError("Trying the rules failed: " + ex.Message);
+        }
+        finally
+        {
+            _previewing = false;
+        }
+    }
+
+    private Task Discard() => LoadAsync();
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        await Settings.SetAsync(SettingKeys.Fields, Build(), UserName);
+        await LoadAsync();
+    }, "Saved. The records were recalculated; the devices are merged again in the next sync run.");
+}

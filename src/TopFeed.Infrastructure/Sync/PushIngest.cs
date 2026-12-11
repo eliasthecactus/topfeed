@@ -1,4 +1,5 @@
 using TopFeed.Core.Normalization;
+using TopFeed.Core.Transformation;
 using System.ComponentModel.DataAnnotations;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
@@ -30,6 +31,8 @@ public sealed record PushPayload
     public bool SoftwareInventoryComplete { get; init; }
     public bool AllUserProfilesEnumerated { get; init; } = true;
     [MaxLength(5000)] public List<PushSoftware>? Software { get; init; }
+    /// <summary>Values of the admin's own scripts on the device (custom.d), stored as custom fields ("custom_" + key).</summary>
+    public Dictionary<string, System.Text.Json.JsonElement>? CustomValues { get; init; }
 }
 
 public sealed record PushOs([property: MaxLength(40)] string? Family, [property: MaxLength(200)] string? Name, [property: MaxLength(60)] string? Version, [property: MaxLength(60)] string? Build);
@@ -49,6 +52,7 @@ public static class PushIngest
     public const string IntegrationId = IntegrationRules.PushAgentId;
     private const int QueueBatchSize = 500;
     private const int MaxSecurityJsonLength = 4000;
+    public const int MaxCustomValues = 50;
 
     /// <summary>
     /// Validates the payload and every nested object and list item (DataAnnotations' Validator only checks top-level
@@ -91,8 +95,27 @@ public static class PushIngest
             Check(sw, $"Software[{i}].");
             if (string.IsNullOrWhiteSpace(sw.Name)) Add($"Software[{i}].Name", "is required");
         }
+        if (p.CustomValues is { } custom)
+        {
+            if (custom.Count > MaxCustomValues) Add("CustomValues", $"must not have more than {MaxCustomValues} entries");
+            foreach (var (key, value) in custom)
+            {
+                if (!CustomFields.IsValidKey(key)) Add($"CustomValues.{key}", "the name must be 1 to 40 lower-case letters, digits or underscores");
+                if (value.ValueKind is System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array)
+                    Add($"CustomValues.{key}", "must be text, a number, true or false");
+                else if (CustomText(value) is { Length: > CustomFields.MaxValueLength })
+                    Add($"CustomValues.{key}", $"must not exceed {CustomFields.MaxValueLength} characters");
+            }
+        }
         return errors.ToDictionary(e => e.Key, e => e.Value.ToArray());
     }
+
+    private static string? CustomText(System.Text.Json.JsonElement v) => v.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.String => v.GetString(),
+        System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => v.GetRawText(),
+        _ => null,
+    };
 
     /// <summary>Validates timing rules: no future timestamps (5 min skew), not older than 30 days.</summary>
     public static string? ValidateTiming(PushPayload p, DateTimeOffset now)
@@ -125,6 +148,8 @@ public static class PushIngest
         if (p.Vdi is not null) Put("vdi", p.Vdi);
         var ip = p.NetworkAdapters.SelectMany(a => a.Ips ?? []).FirstOrDefault();
         Put(FieldKeys.IpAddress, ip);
+        foreach (var (key, value) in p.CustomValues ?? [])
+            if (CustomFields.IsValidKey(key)) Put(CustomFields.Prefix + key, CustomText(value));
 
         return new SourceRecord
         {

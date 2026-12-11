@@ -38,6 +38,14 @@ public static class SettingKeys
     public const string Rules = "rules";
     public const string TopdeskMapping = "topdesk_mapping";
     public const string Notifications = "notifications";
+    public const string Fields = "fields";
+}
+
+/// <summary>Custom fields and value rules (Fields page).</summary>
+public sealed record FieldsConfig
+{
+    public List<TopFeed.Core.Transformation.CustomField> CustomFields { get; init; } = [];
+    public List<TopFeed.Core.Transformation.ValueRule> ValueRules { get; init; } = [];
 }
 
 /// <summary>Dry-run configuration as stored (spec 18).</summary>

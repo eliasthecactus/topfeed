@@ -118,6 +118,18 @@
     </FluentTabs>
 </SectionCard>
 
+<SectionCard Title="5. Own values (optional)" Description="The agent can send values that it does not collect itself, for example a risk score from the registry or the output of a command. They become custom fields that you can map to TOPdesk.">
+    <ol class="tf-help">
+        <li>Put a script into the custom.d folder of the installed agent: %ProgramData%\TopFeed\custom.d on Windows (*.ps1, *.cmd or *.bat), /etc/topfeed/custom.d on Linux and /Library/Application Support/TopFeed/custom.d on macOS (executable, owned by root and writable by root only).</li>
+        <li>The script prints one line per value: name=value. Names are lower-case letters, digits and underscores. Each script may run 60 seconds.</li>
+        <li>Check the output with the test command above (custom_values), then add the field on the <a href="fields">Fields</a> page, which also lists the names agents already send.</li>
+    </ol>
+    <pre class="tf-pre"># %ProgramData%\TopFeed\custom.d\risk.ps1
+$risk = (Get-ItemProperty 'HKLM:\SOFTWARE\Vendor\Agent' -ErrorAction SilentlyContinue).RiskScore
+if ($risk) { "risk_score=$risk" }</pre>
+    <p class="tf-help">The folder stays when the agent is updated, but is removed by uninstalling. Updating the script does not change your own scripts.</p>
+</SectionCard>
+
 @code {
     private static readonly List<Opt> _keyModes =
     [

@@ -26,7 +26,7 @@ Navigation:
 | Overview | Dashboard |
 | Inventory | Devices, Review, Software catalog |
 | Operations | Agent approvals, Alerts, Dry run, Sync runs |
-| Settings | Integrations, TOPdesk mapping, Rules, Notifications, Agent deployment, API keys, Certificates, Audit log |
+| Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Agent deployment, API keys, Certificates, Audit log |
 
 ## Dashboard
 
@@ -64,7 +64,7 @@ Path `/inventory/{id}`. The top shows the essentials: asset name, template, stat
 | Tab | Content |
 | --- | --- |
 | Properties | Every merged field with its value, the source that supplied it and the [reason](merging.md#the-reason-column). |
-| Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its raw values and the match evidence. Admins can **unlink** a record or **link** another one. |
+| Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its values and the match evidence; where value rules changed a value, also the value "as sent". Admins can **unlink** a record or **link** another one. |
 | Network | Adapters, MAC and IP addresses. |
 | Software | The effective software list with version and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |
@@ -152,13 +152,17 @@ Path `/topdesk-mapping`. Four tabs.
 
 Path `/rules`. Four tabs: **Source priority** (default order, per-field order and mode, staleness timeouts), **Matching** (thresholds, points, time windows, ignore lists, shared MAC addresses), **Inactivity** (thresholds and status lists), **Relations & software**. Every number shows its default. See the [configuration reference](configuration.md#rules).
 
+## Fields
+
+Path `/fields`. Two tabs: **Custom fields** (your own fields, and the values agents send without a field, with **Add as field**) and **Value rules** (rules that change the values of the sources before merging, with **Try a value** per rule and **Try the rules** on the stored records). See [Custom fields and value rules](fields.md).
+
 ## Notifications
 
 Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, digest), **Recipient groups**, **E-mail and incidents** (mail server, digest hour, incident category and operator group, test e-mail).
 
 ## Agent deployment
 
-Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), then copy the install command or download the script for Windows or for Linux and macOS. A banner shows how many devices wait for approval.
+Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), then copy the install command or download the script for Windows or for Linux and macOS. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
 
 ## API keys
 

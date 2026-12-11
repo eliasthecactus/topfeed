@@ -69,6 +69,7 @@ nav:
       - Sources: sources.md
       - Matching: matching.md
       - Merging: merging.md
+      - Custom fields and value rules: fields.md
       - Software inventory: software.md
       - Alerts and notifications: alerts.md
       - Dry run: dry-run.md

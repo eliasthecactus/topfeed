@@ -366,12 +366,32 @@
             }
             @if (r.Record is not null && r.Record.Fields.Count > 0)
             {
+                var raw = Json.TryRead<Dictionary<string, FieldValue>>(r.Entity.RawFieldsJson);
                 <h3>Reported values</h3>
+                @if (raw is not null)
+                {
+                    <p class="tf-help">Value rules on the Fields page changed some values. "As sent" is what the source reported.</p>
+                }
                 <table class="tf-table tf-table-compact">
+                    @if (raw is not null)
+                    {
+                        <thead><tr><th>Field</th><th>Value</th><th>As sent</th><th></th></tr></thead>
+                    }
                     <tbody>
-                        @foreach (var f in r.Record.Fields.OrderBy(f => Display.Field(f.Key)))
+                        @foreach (var key in r.Record.Fields.Keys.Union(raw?.Keys ?? Enumerable.Empty<string>()).OrderBy(k => Display.Field(k)))
                         {
-                            <tr><td style="width:200px">@Display.Field(f.Key)</td><td class="tf-wrap">@f.Value.Value</td><td class="tf-muted tf-small tf-nowrap">@Fmt.Ago(f.Value.SourceUpdatedAt)</td></tr>
+                            var value = r.Record.Fields.GetValueOrDefault(key);
+                            var sent = raw?.GetValueOrDefault(key);
+                            var changed = raw is not null && sent?.Value != value?.Value;
+                            <tr>
+                                <td style="width:200px">@Display.Field(key)</td>
+                                <td class="tf-wrap">@(value?.Value ?? "(empty)")</td>
+                                @if (raw is not null)
+                                {
+                                    <td class="tf-wrap">@(changed ? sent?.Value ?? "(not sent)" : "")</td>
+                                }
+                                <td class="tf-muted tf-small tf-nowrap">@Fmt.Ago((value ?? sent)?.SourceUpdatedAt)</td>
+                            </tr>
                         }
                     </tbody>
                 </table>

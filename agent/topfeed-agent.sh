@@ -26,6 +26,10 @@
 #                       The connection is still encrypted, but the server is not verified. Remembered by --install.
 #   --no-insecure       Verify the certificate again, also when the script or the installation has --insecure set.
 #   --help
+# Own values: put executable scripts into /etc/topfeed/custom.d (macOS: /Library/Application Support/TopFeed/custom.d),
+# owned by root and writable by root only. Each one prints lines "name=value", for example "risk_score=42"; names are
+# lower-case letters, digits and underscores. The agent runs them on every report as root (at most 60 seconds each)
+# and sends the values; TopFeed stores them as custom fields. --dry-run shows them under custom_values.
 # Environment variables TOPFEED_SERVER, TOPFEED_ENROLLMENT_KEY, TOPFEED_INTERVAL_HOURS, TOPFEED_DRY_RUN=1,
 # TOPFEED_NO_SOFTWARE=1 and TOPFEED_INSECURE=1 (or 0)
 # work as well (note: sudo drops the environment unless you use sudo -E).
@@ -42,7 +46,7 @@ CONFIGURED_INSECURE='__TOPFEED_INSECURE__'
 set -u
 umask 077
 
-AGENT_VERSION="1.1.0"
+AGENT_VERSION="1.2.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -55,7 +59,9 @@ else
     LOG_FILE="/var/log/topfeed-agent.log"
 fi
 CONFIG_FILE="/etc/topfeed/agent.conf"
-[ "$OS_KIND" = "Darwin" ] && CONFIG_FILE="$INSTALL_DIR/agent.conf"
+CUSTOM_DIR="/etc/topfeed/custom.d"
+[ "$OS_KIND" = "Darwin" ] && CONFIG_FILE="$INSTALL_DIR/agent.conf" && CUSTOM_DIR="$INSTALL_DIR/custom.d"
+CUSTOM_TIMEOUT=60
 AGENT_ID_FILE="$STATE_DIR/agent-id"
 SECRET_FILE="$STATE_DIR/agent-secret"
 # Without root the ID and secret are kept in the user's home so repeated runs report as the same agent.
@@ -390,6 +396,59 @@ mac_software() {
 # Payload
 # -----------------------------------------------------------------------------------------------------------------------
 
+# Own values from the scripts in $CUSTOM_DIR. They run as root, so the folder and each script must belong to root and
+# be writable by root only; anything else is skipped.
+custom_values() {
+    CUSTOM_JSON=null
+    [ -d "$CUSTOM_DIR" ] || return 0
+    if [ "$(id -u)" != "0" ]; then log WARN "The scripts in $CUSTOM_DIR run only when the agent runs as root."; return 0; fi
+    if [ -z "$(find "$CUSTOM_DIR" -maxdepth 0 -user root ! -perm -g+w ! -perm -o+w 2>/dev/null)" ]; then
+        log WARN "$CUSTOM_DIR must belong to root and must not be writable by group or others; its scripts were not run."
+        return 0
+    fi
+    local out f rc
+    out="$(mktemp)"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        if have timeout; then timeout "$CUSTOM_TIMEOUT" "$f" >> "$out" 2>/dev/null; else "$f" >> "$out" 2>/dev/null; fi
+        rc=$?
+        printf '\n' >> "$out"
+        [ "$rc" = 0 ] || log WARN "Own script $f ended with exit code $rc (124: stopped after ${CUSTOM_TIMEOUT}s)."
+    done <<EOF_CUSTOM
+$(find "$CUSTOM_DIR" -mindepth 1 -maxdepth 1 -type f -user root -perm -u+x ! -perm -g+w ! -perm -o+w 2>/dev/null | LC_ALL=C sort)
+EOF_CUSTOM
+    CUSTOM_JSON="$(LC_ALL=C awk '
+        function esc(v,   out, i, c, n) {
+            out = ""; n = length(v)
+            for (i = 1; i <= n; i++) {
+                c = substr(v, i, 1)
+                if (c == "\\") out = out "\\\\"
+                else if (c == "\"") out = out "\\\""
+                else if (c < " ") out = out " "
+                else out = out c
+            }
+            return "\"" out "\""
+        }
+        {
+            line = $0; sub(/\r$/, "", line)
+            if (line ~ /^[ \t]*#/) next
+            i = index(line, "="); if (i < 2) next
+            k = tolower(substr(line, 1, i - 1)); gsub(/^[ \t]+|[ \t]+$/, "", k)
+            v = substr(line, i + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
+            if (k !~ /^[a-z0-9_]+$/ || length(k) > 40) next
+            if (length(v) > 1000) v = substr(v, 1, 1000)
+            if (!(k in val)) { if (n >= 50) next; order[++n] = k }
+            val[k] = v
+        }
+        END {
+            if (n == 0) { printf "null"; exit }
+            printf "{"
+            for (i = 1; i <= n; i++) printf "%s\"%s\":%s", (i > 1 ? "," : ""), order[i], esc(val[order[i]])
+            printf "}"
+        }' "$out")"
+    rm -f "$out"
+}
+
 build_payload() {
     if [ "$OS_KIND" = "Darwin" ]; then mac_collect; else linux_collect; fi
 
@@ -422,6 +481,8 @@ build_payload() {
         rm -f "$tmp"
     fi
 
+    custom_values
+
     local now
     now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     cat <<JSON
@@ -434,7 +495,7 @@ build_payload() {
 "identity":{"entra_device_id":null,"ad_object_guid":null,"intune_device_id":null,"falcon_aid":$(js "$FALCON_AID"),"splashtop_id":null,"domain":$(js "$DOMAIN"),"last_user_upn":$(js "$LAST_USER")},
 "network_adapters":[$ADAPTERS_JSON],
 "software_inventory_complete":$SW_COMPLETE,"all_user_profiles_enumerated":true,
-"software":$SOFTWARE_JSON}
+"software":$SOFTWARE_JSON,"custom_values":$CUSTOM_JSON}
 JSON
 }
 

@@ -182,6 +182,17 @@ app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.IntegrationStore>().
 await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>().EnsureAsync();
 
+// Names of the custom fields for the pages; kept current when the Fields page is saved.
+{
+    var settingsStore = app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.SettingsStore>();
+    TopFeed.Host.Components.Shared.Display.SetCustomFields((await settingsStore.FieldsAsync()).CustomFields);
+    settingsStore.Changed += key =>
+    {
+        if (key == TopFeed.Infrastructure.Sync.SettingKeys.Fields)
+            TopFeed.Host.Components.Shared.Display.SetCustomFields(settingsStore.FieldsAsync().GetAwaiter().GetResult().CustomFields);
+    };
+}
+
 var localAdmin = app.Services.GetRequiredService<LocalAdminService>();
 var firstStartSetup = !devAuth && localAdminEnabled;
 if (firstStartSetup)

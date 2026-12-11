@@ -393,12 +393,13 @@
     }
 
     private static readonly TemplateKind[] _hardwareKinds = Enum.GetValues<TemplateKind>().Where(k => k != TemplateKind.Software).ToArray();
-    private static readonly List<string> _fieldKeys = Display.AllFieldKeys.ToList();
+    private readonly List<string> _fieldKeys = Display.AllFieldKeysWithCustom.ToList();
     private static readonly ConditionOperator[] _operators = Enum.GetValues<ConditionOperator>();
-    private static readonly List<string> _ruleFields =
+    private readonly List<string> _ruleFields =
     [
         RuleFields.Type, FieldKeys.ChassisType, FieldKeys.Model, FieldKeys.Manufacturer, FieldKeys.OsName, FieldKeys.IsVirtual,
         FieldKeys.DeviceType, FieldKeys.OuPath, FieldKeys.Domain, FieldKeys.Hostname, FieldKeys.ServerType, FieldKeys.ServerRole, RuleFields.Source,
+        .. Display.CustomFieldKeys,
     ];
 
     private Vm? _v;

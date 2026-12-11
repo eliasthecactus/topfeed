@@ -255,6 +255,8 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.IsVirtual, isVm)
                 .Set(FieldKeys.ChassisType, d.Kind switch { FakeKind.Notebook => "notebook", FakeKind.Desktop => "desktop", FakeKind.VirtualServer => "other", _ => "rack" })
                 .Set(FieldKeys.BitLocker, d.Kind is FakeKind.Notebook or FakeKind.Desktop ? "on" : null)
+                // What an own script in custom.d could send (see the Fields page).
+                .Set("custom_risk_score", d.Kind is FakeKind.Notebook or FakeKind.Desktop ? (d.Index * 37 % 100).ToString() : null)
                 .Build(),
             Adapters = adapters,
             Software = new SoftwareReport(d.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher)).ToList(), IsComplete: true),

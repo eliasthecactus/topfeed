@@ -30,6 +30,12 @@
       4. Downloaded script with the server (and optionally an enrollment key) written into the configuration block
          below (the admin UI offers such a download), then simply:  .\topfeed-agent.ps1 -Install
 
+    Own values: put PowerShell scripts (*.ps1) or batch files (*.cmd, *.bat) into %ProgramData%\TopFeed\custom.d.
+    Each one prints lines "name=value", for example "risk_score=42"; names are lower-case letters, digits and
+    underscores. The agent runs them on every report as SYSTEM (at most 60 seconds each) and sends the values;
+    TopFeed stores them as custom fields. The folder survives updates of the agent (not -Uninstall). -DryRun shows
+    the values under custom_values.
+
 .PARAMETER Server        Base URL of the TopFeed server, e.g. https://topfeed.example.ch
 .PARAMETER EnrollmentKey Optional enrollment key (tf_...): the device is approved without waiting for an admin. Alias -ApiKey.
 .PARAMETER Install       Install to %ProgramData%\TopFeed and register a scheduled task running as SYSTEM.
@@ -70,11 +76,13 @@ $ConfiguredInsecure = '__TOPFEED_INSECURE__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.1.0'
+$AgentVersion = '1.2.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
 $LogPath = Join-Path $InstallDir 'agent.log'
+$CustomDir = Join-Path $InstallDir 'custom.d'
+$CustomScriptTimeoutSeconds = 60
 $TaskName = 'TopFeed Agent'
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -414,6 +422,73 @@ function Get-SoftwareInfo {
     return @{ items = $unique; complete = $complete; all_profiles = $allProfiles }
 }
 
+# Own values from the scripts in custom.d. They run as SYSTEM, so the folder must be writable by SYSTEM and
+# Administrators only (the installation sets this); otherwise the scripts are not run.
+function Test-CustomDirSafe {
+    $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
+    foreach ($path in @($InstallDir, $CustomDir)) {
+        $acl = Get-Acl -Path $path
+        $owner = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($trusted -notcontains $owner) { return $false }
+        foreach ($rule in $acl.Access) {
+            if ($rule.AccessControlType -ne 'Allow' -or -not ($rule.FileSystemRights -band $write)) { continue }
+            $sid = try { $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+            if ($trusted -notcontains $sid) { return $false }
+        }
+    }
+    return $true
+}
+
+function Get-CustomValues {
+    if (-not (Test-Path $CustomDir)) { return $null }
+    if (-not (Test-Admin)) { Write-AgentLog "The scripts in $CustomDir run only when the agent runs as SYSTEM or administrator." 'WARN'; return $null }
+    if (-not (Invoke-Safely { Test-CustomDirSafe })) {
+        Write-AgentLog "$CustomDir (or $InstallDir) can be changed by other users than SYSTEM and Administrators; its scripts were not run. Run -Install again to reset the permissions." 'WARN'
+        return $null
+    }
+    $values = [ordered]@{}
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $scripts = Get-ChildItem -Path $CustomDir -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.bat' } | Sort-Object Name
+    foreach ($file in $scripts) {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        if ($file.Extension -eq '.ps1') {
+            $psi.FileName = $ps
+            $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$($file.FullName)`""
+        } else {
+            $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+            $psi.Arguments = "/d /c `"`"$($file.FullName)`"`""
+        }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        try {
+            $proc = [Diagnostics.Process]::Start($psi)
+            $out = $proc.StandardOutput.ReadToEndAsync()
+            $err = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit($CustomScriptTimeoutSeconds * 1000)) {
+                try { $proc.Kill() } catch { }
+                Write-AgentLog "Own script $($file.Name) took longer than $CustomScriptTimeoutSeconds seconds and was stopped." 'WARN'
+                continue
+            }
+            if ($proc.ExitCode -ne 0) { Write-AgentLog "Own script $($file.Name) ended with exit code $($proc.ExitCode): $($err.Result.Trim())" 'WARN' }
+            foreach ($line in ($out.Result -split "`r?`n")) {
+                if ($line -match '^\s*#' -or $line -notmatch '^\s*([A-Za-z0-9_]{1,40})\s*=(.*)$') { continue }
+                $name = $Matches[1].ToLowerInvariant()
+                $value = $Matches[2].Trim()
+                if ($value.Length -gt 1000) { $value = $value.Substring(0, 1000) }
+                if (-not $values.Contains($name) -and $values.Count -ge 50) { continue }
+                $values[$name] = $value
+            }
+        } catch {
+            Write-AgentLog "Own script $($file.Name) could not be run: $($_.Exception.Message)" 'WARN'
+        }
+    }
+    if ($values.Count -eq 0) { return $null }
+    return $values
+}
+
 function Get-Inventory([bool]$WithSoftware) {
     $cs = Get-Cim Win32_ComputerSystem
     $csp = Get-Cim Win32_ComputerSystemProduct
@@ -460,6 +535,7 @@ function Get-Inventory([bool]$WithSoftware) {
         software_inventory_complete = $false
         all_user_profiles_enumerated = $false
         software       = $null
+        custom_values  = Get-CustomValues
     }
     if ($WithSoftware) {
         $sw = Get-SoftwareInfo

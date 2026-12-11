@@ -3,6 +3,7 @@ using System.Text;
 using TopFeed.Core.Matching;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
+using TopFeed.Core.Transformation;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -37,14 +38,16 @@ public static class RecordStore
         MatchSettings settings, DateTimeOffset now, CancellationToken ct)
     {
         var existing = await db.SourceRecords.Where(r => r.IntegrationId == integrationId).ToDictionaryAsync(r => r.RecordId, ct);
+        var valueRules = await ValueRuleService.LoadRulesAsync(db, ct);
         int created = 0, changed = 0, missing = 0, deleted = 0;
         var seen = new HashSet<string>();
         var dirtyDevices = new HashSet<Guid>();
 
         foreach (var raw in incoming)
         {
-            var r = Enrich(raw with { IntegrationId = integrationId });
-            if (!seen.Add(r.RecordId)) continue;
+            var enriched = Enrich(raw with { IntegrationId = integrationId });
+            if (!seen.Add(enriched.RecordId)) continue;
+            var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
             var normalizedJson = Json.Write(r);
             var identityHash = Hash(IdentityPart(r));
             var contentHash = Hash(ContentPart(r));
@@ -85,6 +88,7 @@ public static class RecordStore
 
             e.ContentHash = $"{identityHash}|{contentHash}";
             e.NormalizedJson = normalizedJson;
+            e.RawFieldsJson = ruleChanges.Count == 0 ? null : Json.Write(enriched.Fields);
             e.Hostname = facts.Hostname;
             e.Serial = facts.Serial;
             e.Manufacturer = facts.Manufacturer;
@@ -143,6 +147,8 @@ public static class RecordStore
         await db.SaveChangesAsync(ct);
         return new UpsertStats(incoming.Count, created, changed, missing, deleted, guard);
     }
+
+    internal static string Hashes(SourceRecord r) => $"{Hash(IdentityPart(r))}|{Hash(ContentPart(r))}";
 
     private static string IdentityPart(SourceRecord r) => Json.Write(new
     {

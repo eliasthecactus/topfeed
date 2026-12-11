@@ -1110,6 +1110,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("ownership");
 
+                    b.Property<string>("RawFieldsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("raw_fields_json");
+
                     b.Property<string>("RecordId")
                         .IsRequired()
                         .HasColumnType("text")

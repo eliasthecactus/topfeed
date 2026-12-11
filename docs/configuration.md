@@ -317,12 +317,16 @@ Per hardware template, a list of rows. A new template starts with the fields of 
 
 | Column | Meaning |
 | --- | --- |
-| TopFeed value | The merged field, for example `model` |
+| TopFeed value | The merged field, for example `model`, or a [custom field](fields.md) |
 | TOPdesk field | The target field ID |
 | When changed in TOPdesk | "Respect manual edits" (default) or "TopFeed always wins" |
 | Value translation | For dropdown fields: TopFeed value to TOPdesk option ID |
 
 The defaults are listed under [Write-back](merging.md#write-back-and-manual-changes-in-topdesk).
+
+## Fields
+
+Edited on the **Fields** page: custom fields (key, name, description) and value rules. All settings and steps are described in [Custom fields and value rules](fields.md). Saving applies the rules again to all stored records at once.
 
 ## Notifications
 

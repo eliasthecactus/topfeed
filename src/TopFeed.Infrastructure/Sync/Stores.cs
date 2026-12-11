@@ -60,6 +60,12 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     /// </summary>
     private static async Task ApplyToExistingDataAsync(TopFeedDbContext db, string key, CancellationToken ct)
     {
+        if (key == SettingKeys.Fields)
+        {
+            var cfg = Json.TryRead<FieldsConfig>(await db.Settings.Where(s => s.Key == key).Select(s => s.ValueJson).FirstAsync(ct)) ?? new();
+            await ValueRuleService.ReapplyAsync(db, cfg.ValueRules, DateTimeOffset.UtcNow, ct);
+            return;
+        }
         if (key is not (SettingKeys.Rules or SettingKeys.TopdeskMapping)) return;
         await db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "settings changed"), ct);
         if (key == SettingKeys.Rules)
@@ -70,6 +76,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     public Task<DryRunConfig> DryRunAsync(CancellationToken ct = default) => GetAsync<DryRunConfig>(SettingKeys.DryRun, ct);
     public Task<RulesConfig> RulesAsync(CancellationToken ct = default) => GetAsync<RulesConfig>(SettingKeys.Rules, ct);
     public async Task<TopdeskMappingConfig> MappingAsync(CancellationToken ct = default) => (await GetAsync<TopdeskMappingConfig>(SettingKeys.TopdeskMapping, ct)).Upgraded();
+    public Task<FieldsConfig> FieldsAsync(CancellationToken ct = default) => GetAsync<FieldsConfig>(SettingKeys.Fields, ct);
     public Task<NotificationConfig> NotificationsAsync(CancellationToken ct = default) => GetAsync<NotificationConfig>(SettingKeys.Notifications, ct);
 }
 

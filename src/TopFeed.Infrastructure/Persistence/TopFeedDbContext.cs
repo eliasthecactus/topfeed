@@ -54,6 +54,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.Hostname);
             e.HasIndex(x => x.NeedsMatch).HasFilter("needs_match");
             e.Property(x => x.NormalizedJson).HasColumnType("jsonb");
+            e.Property(x => x.RawFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MatchEvidenceJson).HasColumnType("jsonb");
             e.Property(x => x.IdentityHistoryJson).HasColumnType("jsonb");
         });

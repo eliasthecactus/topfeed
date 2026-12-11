@@ -125,10 +125,30 @@ public static class Display
         .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!)
         .OrderBy(k => Field(k), StringComparer.OrdinalIgnoreCase).ToList();
 
+    private static IReadOnlyDictionary<string, string> _customNames = new Dictionary<string, string>();
+    private static IReadOnlyList<string> _customKeys = [];
+
+    /// <summary>Called at start and whenever the Fields page is saved.</summary>
+    public static void SetCustomFields(IEnumerable<TopFeed.Core.Transformation.CustomField> fields)
+    {
+        var list = fields.Where(f => !string.IsNullOrWhiteSpace(f.Key)).ToList();
+        _customNames = list.ToDictionary(f => f.FieldKey, f => string.IsNullOrWhiteSpace(f.Name) ? f.Key : f.Name, StringComparer.Ordinal);
+        _customKeys = list.Select(f => f.FieldKey).OrderBy(k => _customNames[k], StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The custom fields' keys (custom_...), sorted by name.</summary>
+    public static IReadOnlyList<string> CustomFieldKeys => _customKeys;
+
+    /// <summary>Built-in and custom fields, sorted by display name.</summary>
+    public static IReadOnlyList<string> AllFieldKeysWithCustom =>
+        AllFieldKeys.Concat(_customKeys).OrderBy(k => Field(k), StringComparer.OrdinalIgnoreCase).ToList();
+
     public static string Field(string? key)
     {
         if (string.IsNullOrEmpty(key)) return "-";
         if (FieldNames.TryGetValue(key, out var n)) return n;
+        if (_customNames.TryGetValue(key, out var c)) return c;
+        if (key.StartsWith(TopFeed.Core.Transformation.CustomFields.Prefix, StringComparison.Ordinal)) key = key[TopFeed.Core.Transformation.CustomFields.Prefix.Length..];
         var s = key.Replace('_', ' ');
         return char.ToUpperInvariant(s[0]) + s[1..];
     }

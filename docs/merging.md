@@ -2,6 +2,8 @@
 
 Once records are linked to a device, merging decides **which value each field gets**. The result, including the source and the reason, is shown on the device page under **Properties**, and every change is kept in the **History** tab.
 
+Before records are matched and merged, the [value rules](fields.md#value-rules) may have changed their values. Merging works with the result; the device page shows the value as sent next to it.
+
 ## Which records take part
 
 For each device, TopFeed takes **one record per source**: the freshest record of that source that is

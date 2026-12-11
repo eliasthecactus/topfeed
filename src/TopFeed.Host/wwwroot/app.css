@@ -701,3 +701,8 @@ fluent-drawer:has(.tf-nav) { --drawer-width: min(300px, 85vw); }
 .tf-plain-button:hover { background: var(--colorNeutralBackground1Hover); }
 a.tf-user { color: inherit; }
 a.tf-user:hover { text-decoration: underline !important; }
+
+/* Fields page: steps of a value rule */
+.tf-step { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--colorNeutralStroke3); }
+.tf-step-no { width: 18px; padding-top: 6px; text-align: right; }
+.tf-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
