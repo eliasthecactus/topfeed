@@ -119,7 +119,7 @@ A MAC address leads to a link when all of the following hold:
 2. it is known for exactly one device
 3. it was first seen on that device at least 14 days ago (the MAC stability period)
 
-A MAC address is marked **shared** automatically when it is seen on more than one device within 90 days, the typical case being a docking station or a network adapter that is passed around. Shared addresses are listed on the Candidates and conflicts page under "Shared MAC addresses", where you can clear or set the mark.
+A MAC address is marked **shared** automatically when it is seen on more than one device within 90 days, the typical case being a docking station or a network adapter that is passed around. Shared addresses are listed under **Rules > Matching**, "Shared MAC addresses", where you can clear or set the mark.
 
 ### Step 3: hostname with evidence
 
@@ -167,19 +167,19 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 All points, thresholds and time windows can be changed under **Rules > Matching**.
 
 !!! example "Hostname alone is not enough"
-    Intune reports a device named `NB-1042` without serial. An asset `NB-1042` exists. Model and user are unknown on both sides, and the asset was last seen 3 days ago. Score: 15 (both seen recently). That is below 40, so the record becomes a "Possible match" and waits on the Candidates and conflicts page. If Intune also reported the same model (a common one, 5 points), the same user (10) and the same OS build (5), the score would be 35 and still not enough. With the same domain and organisational unit (15) it reaches 50 and the record is linked.
+    Intune reports a device named `NB-1042` without serial. An asset `NB-1042` exists. Model and user are unknown on both sides, and the asset was last seen 3 days ago. Score: 15 (both seen recently). That is below 40, so the record becomes a "Possible match" and waits on the Review page. If Intune also reported the same model (a common one, 5 points), the same user (10) and the same OS build (5), the score would be 35 and still not enough. With the same domain and organisational unit (15) it reaches 50 and the record is linked.
 
 ## Candidates and conflicts
 
-Both wait for a decision on the **Candidates & conflicts** page.
+Both wait for a decision on the **Review** page, together with the unknown devices. A record that belongs to an unknown device is shown with that machine, so one decision covers all its records.
 
-| Kind | Meaning | Your options |
-| --- | --- | --- |
-| Possible match | One plausible asset, not enough evidence or a veto | **Accept**, link to another asset, or **None of these** |
-| Conflict | The evidence points to more than one asset, or contradicts an existing link | Link to the right asset, or **None of these** |
+| Kind | Shown as | Meaning | Your options |
+| --- | --- | --- | --- |
+| Possible match | Likely asset in TOPdesk | One plausible asset, not enough evidence or a veto | **Link to this asset**, link to another asset, or **None of these assets** |
+| Conflict | Points to several assets | The evidence points to more than one asset, or contradicts an existing link | Link to the right asset, or **None of these assets** |
 
-- **Accept** creates a manual link with confidence 100.
-- **None of these** dismisses the candidate. It is not raised again as long as the identifiers of the record stay the same.
+- **Link to this asset** creates a manual link with confidence 100 for every record of the machine.
+- **None of these assets** dismisses the candidate. It is not raised again as long as the identifiers of the record stay the same.
 - An open conflict raises a "Matching conflict" alert. An open possible match that has been active within 14 days raises "Hostname match without evidence".
 
 A record is also treated as **unstable** when it shows more than two different hostnames, serial numbers or UUIDs within 7 days. Unstable records keep their link but supply no field values until they settle.
@@ -191,7 +191,7 @@ Records that match no asset are grouped. Two records land in the same group when
 For an unknown device you can:
 
 - **link all its records** to an existing asset
-- **create an asset** in TOPdesk from the best record (push agent first, then vCenter, Intune, CrowdStrike). The template is suggested from the device class. Creation goes through the dry run gate.
+- **create an asset** in TOPdesk from the best record (push agent first, then vCenter, Intune, CrowdStrike). The template comes from the [assignment rules](configuration.md#assignment-rules), otherwise from the type TopFeed derives (computer, server, phone, tablet). Creation goes through the dry run gate.
 - **ignore the serial number**, if the group exists only because several machines report the same meaningless serial
 
 An unknown device that is still active after the grace period (3 days by default) raises an "Unknown device" alert. Once all records of a group are linked, the unknown device is closed.

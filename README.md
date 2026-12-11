@@ -38,7 +38,7 @@ flowchart LR
     Sources --> M[Match records to devices]
     M --> G[Merge fields and software]
     G --> T[(TOPdesk assets)]
-    M --> R[Candidates and unknown devices for review]
+    M --> R[Machines to review: likely matches, conflicts, unknown devices]
     G --> N[Alerts and notifications]
     T -. read current state .-> M
 ```

@@ -19,7 +19,7 @@ A source is an integration that delivers records. This page describes each sourc
 What the columns mean:
 
 - **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory and Splashtop know a device only by name and by their own object ID.
-- **Can form an unknown device**: every source does. A record without a TOPdesk asset appears on the Unknown devices page. Active Directory and Splashtop records join the group of a hardware record with the same hostname; two hardware records are never grouped by name alone.
+- **Can form an unknown device**: every source does. A record without a TOPdesk asset appears on the Review page. Active Directory and Splashtop records join the group of a hardware record with the same hostname; two hardware records are never grouped by name alone.
 - **Supplies field values**: the source takes part in [merging](merging.md). Splashtop never supplies a field value.
 - **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used for the "inactive or retired device still seen" and "missing security agent" checks. A device known only to Splashtop raises "Inactive device" once its threshold has passed since it was linked.
 - **Link by name only**: see below.
@@ -138,7 +138,7 @@ Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFil
 Settings: `baseUrl` (default `https://webapi.splashtop.com`), `teamId`, `pathTemplate` (default `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}`), `pageSize` (default 100), `apiToken`, `csvPath`.
 
 !!! warning "Unverified field names"
-    The field names in the Splashtop response are assumptions. The adapter accepts several spellings per field. Use "Test connection" and check the first records on the Unknown devices page under "Unlinked records" before you rely on this source.
+    The field names in the Splashtop response are assumptions. The adapter accepts several spellings per field. Use "Test connection" and check the first records on the Review page (or the device pages) before you rely on this source.
 
 ## vCenter
 

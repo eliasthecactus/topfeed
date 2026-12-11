@@ -18,7 +18,7 @@ flowchart TD
 
 - An **integration** is a configured connection with an ID, a type, an interval, an on/off switch, a dry run switch and a demo data switch.
 - A **source record** is what one integration knows about one device. It has a stable ID from the source (for example the Intune device ID), identifiers (serial, UUID, MAC addresses, hostname), content fields and a last-seen date.
-- A **device** exists once per TOPdesk hardware asset. TopFeed creates devices only from TOPdesk assets of the templates you mapped (Computer, Server, Phone, Tablet). Archived assets are read too, so that retired devices can be recognised.
+- A **device** exists once per TOPdesk hardware asset. TopFeed creates devices only from TOPdesk assets of the hardware templates you mapped (by default Computer, Server, Phone and Tablet; several templates per type are possible). Archived assets are read too, so that retired devices can be recognised.
 - A **link** connects a record to a device. Matching creates links. Admins can create and remove them by hand.
 
 ## One run, step by step
@@ -86,7 +86,7 @@ If an admin approved a push agent with the option "Create the TOPdesk asset in t
 For every device that changed since the last run, TopFeed:
 
 1. merges the field values from the linked records ([Merging](merging.md))
-2. classifies the device (template, server type, server role)
+2. classifies the device (type, server type, server role) and checks the [assignment rules](configuration.md#assignment-rules): a rule that puts the asset in another template raises a "Wrong template" alert
 3. updates the effective software list ([Software inventory](software.md))
 4. compares the merged values with the TOPdesk asset and plans an update for the fields that differ
 5. reconciles the relation between a virtual machine and its host or cluster

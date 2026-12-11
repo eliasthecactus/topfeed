@@ -69,7 +69,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
 
     public Task<DryRunConfig> DryRunAsync(CancellationToken ct = default) => GetAsync<DryRunConfig>(SettingKeys.DryRun, ct);
     public Task<RulesConfig> RulesAsync(CancellationToken ct = default) => GetAsync<RulesConfig>(SettingKeys.Rules, ct);
-    public Task<TopdeskMappingConfig> MappingAsync(CancellationToken ct = default) => GetAsync<TopdeskMappingConfig>(SettingKeys.TopdeskMapping, ct);
+    public async Task<TopdeskMappingConfig> MappingAsync(CancellationToken ct = default) => (await GetAsync<TopdeskMappingConfig>(SettingKeys.TopdeskMapping, ct)).Upgraded();
     public Task<NotificationConfig> NotificationsAsync(CancellationToken ct = default) => GetAsync<NotificationConfig>(SettingKeys.Notifications, ct);
 }
 

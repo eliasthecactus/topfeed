@@ -1,0 +1,74 @@
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+
+@* Shared MAC addresses: a matching setting that takes effect at once, so it has its own buttons instead of the save bar. *@
+<SectionCard Title="@($"Shared MAC addresses ({_macs.Count})")" Description="MAC addresses seen on more than one device in the last 90 days, for example docking stations or USB network adapters. They are not used to link records until you release them. This takes effect at once.">
+    @if (!Loaded)
+    {
+        <LoadingSkeleton Rows="3" />
+    }
+    else if (_macs.Count == 0)
+    {
+        <EmptyState Title="No shared MAC addresses" Text="No MAC address was seen on more than one device in the last 90 days." />
+    }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead><tr><th>MAC address</th><th>Seen on</th><th>Used for matching</th>@if (IsAdmin) { <th></th> }</tr></thead>
+                <tbody>
+                    @foreach (var m in _macs)
+                    {
+                        <tr>
+                            <td class="tf-mono">@m.Mac</td>
+                            <td>@foreach (var d in m.Devices) { <a href="@($"inventory/{d}")" class="tf-link-gap">@(_names.GetValueOrDefault(d) ?? "Unknown device")</a> }</td>
+                            <td>@(m.Cleared ? "Yes, released by an admin" : "No")</td>
+                            @if (IsAdmin)
+                            {
+                                <td class="tf-nowrap">
+                                    @if (m.Cleared) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => MacShared(m.Mac)">Stop using it</FluentButton> }
+                                    else { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => MacClear(m.Mac)">Use for matching</FluentButton> }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</SectionCard>
+
+@code {
+    private sealed record MacRow(string Mac, List<Guid> Devices, bool Cleared);
+    private List<MacRow> _macs = [];
+    private Dictionary<Guid, string> _names = [];
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var since = DateTimeOffset.UtcNow.AddDays(-90);
+        var rows = await db.MacEntries.AsNoTracking().Where(m => m.LastSeenAt >= since).ToListAsync();
+        _macs = rows.GroupBy(m => m.Mac).Where(g => g.Select(m => m.DeviceId).Distinct().Count() > 1)
+            .Select(g => new MacRow(g.Key, g.Select(m => m.DeviceId).Distinct().ToList(), g.All(m => m.ClearedShared))).OrderBy(m => m.Mac).ToList();
+        var ids = _macs.SelectMany(m => m.Devices).Distinct().ToList();
+        _names = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.TopdeskName);
+    }
+
+    private async Task MacClear(string mac)
+    {
+        if (!await ConfirmAsync("Use MAC address for matching", $"Use {mac} for matching again? Only do this if it now belongs to a single device.", "Use for matching")) return;
+        await AdminAsync(async () =>
+        {
+            var r = await Create<MatchResolutionService>().ClearSharedMacAsync(mac, UserName);
+            await Report(r.Ok, r.Message);
+            await LoadAsync();
+        });
+    }
+
+    private Task MacShared(string mac) => AdminAsync(async () =>
+    {
+        var r = await Create<MatchResolutionService>().MarkMacSharedAsync(mac, UserName);
+        await Report(r.Ok, r.Message);
+        await LoadAsync();
+    });
+}

@@ -122,7 +122,7 @@ The device's last-seen date is the newest last-seen date among its records that 
 
 ## Write-back and manual changes in TOPdesk
 
-After merging, the values are compared with the TOPdesk asset. The **TOPdesk mapping** page defines which merged field goes to which TOPdesk field, per template. Default mappings:
+After merging, the values are compared with the TOPdesk asset. The **TOPdesk mapping** page defines which merged field goes to which TOPdesk field, per template (each template you add has its own list). Default mappings:
 
 | Template | Fields |
 | --- | --- |
@@ -131,7 +131,7 @@ After merging, the values are compared with the TOPdesk asset. The **TOPdesk map
 | Server | plus `cpu`, `ram_mb`, `server_type`, `server_role` |
 | Phone, Tablet | no `hostname`, plus `primary_user` |
 
-For dropdown fields you can add a **value translation** that maps an TopFeed value to a TOPdesk option ID. If a value has no matching option, the field is skipped.
+For dropdown fields you can add a **value translation** that maps a TopFeed value to a TOPdesk option ID. If a value has no matching option, the field is skipped.
 
 ### Protection of manual changes
 

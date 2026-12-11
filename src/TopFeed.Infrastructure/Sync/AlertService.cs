@@ -91,6 +91,13 @@ public static class AlertService
                 && AlertRules.EvaluatePosture(d.Id, d.TopdeskName, Reported(SourceKind.PushAgent, FieldKeys.BitLocker), Reported(SourceKind.Intune, FieldKeys.IsEncrypted)) is { } posture)
                 candidates.Add(posture);
 
+            // Assignment rules put the device in another template. TopFeed never moves an asset, it only reports it.
+            if (!alertsSuppressed && !d.TopdeskArchived && mapping.Template(d.SuggestedTemplateKey) is { } should)
+                candidates.Add(new AlertCandidate(AlertType.WrongTemplate, $"template:{d.Id}:{should.Key}",
+                    $"{d.TopdeskName} belongs in the template {should.Name}",
+                    $"TOPdesk has it in {mapping.Template(d.TemplateKey)?.Name ?? d.TemplateKind}, but {d.SuggestedTemplateReason ?? "an assignment rule"} on the TOPdesk mapping page "
+                    + $"puts it in {should.Name}. TopFeed does not change templates: correct the asset in TOPdesk, or adjust the rule.", d.Id));
+
             // Manual change conflicts (spec 7.2): fields a human changed in TOPdesk that TopFeed would overwrite.
             if (!alertsSuppressed)
                 foreach (var c in Json.TryRead<List<Core.Reconciliation.ManualChangeConflict>>(d.ManualConflictsJson) ?? [])
@@ -113,7 +120,7 @@ public static class AlertService
         {
             candidates.Add(new AlertCandidate(AlertType.UnknownDevice, $"unknown:{c.ClusterKey}",
                 $"Unknown device {c.Hostname ?? c.Serial ?? c.ClusterKey}",
-                $"Not found in TOPdesk. Sources: {c.Sources}. Serial: {c.Serial ?? "-"}. Suggested template: {c.SuggestedTemplate}. Details: {c.DetailsJson}"));
+                $"Not found in TOPdesk. Sources: {c.Sources}. Serial: {c.Serial ?? "-"}. Suggested template: {MatchResolutionService.SuggestedTemplate(mapping, c.SuggestedTemplate)?.Name ?? "-"}. Details: {c.DetailsJson}"));
         }
 
         // Matching conflicts, hostname candidates, hardware changes
@@ -132,14 +139,14 @@ public static class AlertService
         }
         // Hardware change: open until the serial number in TOPdesk is the one the record reports (as the alert advises).
         var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.DeviceId != null && !r.IsDeleted)
-            .Join(db.Devices.AsNoTracking(), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TopdeskFieldsJson })
+            .Join(db.Devices.AsNoTracking(), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TemplateKey, d.TopdeskFieldsJson })
             .ToListAsync(ct);
         var serialBlocklist = rules.ToMatchSettings().SerialBlocklist;
         var settled = new List<Guid>();
         foreach (var h in hw)
         {
             var kind = Enum.TryParse<TemplateKind>(h.TemplateKind, out var k) ? k : TemplateKind.Computer;
-            var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(kind, FieldKeys.Serial));
+            var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(h.TemplateKey, kind, FieldKeys.Serial));
             var reported = SerialNormalizer.Normalize(h.Serial, serialBlocklist);
             if (reported is not null && SerialNormalizer.Normalize(tdSerial, serialBlocklist) == reported) { settled.Add(h.Id); continue; }
             candidates.Add(new AlertCandidate(AlertType.HardwareChange, $"hardware:{h.Source}:{h.RecordId}:{h.Serial}", $"Hardware change detected ({h.Source})",

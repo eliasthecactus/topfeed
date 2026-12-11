@@ -1,6 +1,6 @@
 @* A titled settings section with a short explanation. *@
 <section class="tf-section @Class">
-    @if (!string.IsNullOrEmpty(Title) || Actions is not null)
+    @if (!string.IsNullOrEmpty(Title) || !string.IsNullOrEmpty(Description) || Actions is not null)
     {
         <div class="tf-section-head">
             <div>

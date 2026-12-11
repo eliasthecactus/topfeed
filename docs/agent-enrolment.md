@@ -80,7 +80,7 @@ The **Agent approvals** page has four tabs: Waiting, Approved, Rejected, Revoked
 | --- | --- |
 | Existing asset | The held inventory was run through the matching steps and leads to one TOPdesk asset. The text names the asset and the method, for example "matched by serial number". |
 | New (not in TOPdesk yet) | No asset matches. After approval the device shows up as an unknown device, unless you tick "Create the TOPdesk asset in the next sync run". |
-| Needs review | Matching found only a hostname candidate, or a conflict. Decide on the Candidates and conflicts page after approval. |
+| Needs review | Matching found only a hostname candidate, or a conflict. Decide on the Review page after approval. |
 
 The preview is built from the held inventory, so it appears once the agent has delivered its first report.
 

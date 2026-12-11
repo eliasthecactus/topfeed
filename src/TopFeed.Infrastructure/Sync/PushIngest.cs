@@ -1,3 +1,4 @@
+using TopFeed.Core.Normalization;
 using System.ComponentModel.DataAnnotations;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
@@ -106,7 +107,7 @@ public static class PushIngest
         var f = new Dictionary<string, FieldValue>();
         void Put(string k, string? v) { if (!string.IsNullOrWhiteSpace(v)) f[k] = new FieldValue(v.Trim(), p.CollectedAt); }
         Put(FieldKeys.Model, p.Model);
-        Put(FieldKeys.ChassisType, p.ChassisType);
+        Put(FieldKeys.ChassisType, ChassisNormalizer.Normalize(p.ChassisType));
         Put(FieldKeys.OsFamily, p.Os?.Family);
         Put(FieldKeys.OsName, p.Os?.Name);
         Put(FieldKeys.OsVersion, p.Os?.Build ?? p.Os?.Version);

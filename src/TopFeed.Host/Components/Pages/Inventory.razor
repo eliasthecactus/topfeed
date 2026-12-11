@@ -2,11 +2,12 @@
 @inherits AppPage
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject NavigationManager Nav
+@inject SettingsStore Settings
 <PageTitle>Devices · TopFeed</PageTitle>
 
 <PageHeader Title="Devices" Description="All assets in TOPdesk with the sources that report them. Select a device to see its merged values and history.">
     <Actions>
-        <FluentAnchorButton Href="unknown-devices" IconStart="@(new Icons.Regular.Size20.QuestionCircle())">Unknown devices</FluentAnchorButton>
+        <FluentAnchorButton Href="review" IconStart="@(new Icons.Regular.Size20.QuestionCircle())">Review</FluentAnchorButton>
     </Actions>
 </PageHeader>
 
@@ -15,7 +16,11 @@
         <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Name, asset ID, hostname or serial">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
-        @Select("Template", _templateOptions, _template, v => _template = v)
+        @Select("Type", _templateOptions, _template, v => _template = v)
+        @if (_assetTemplateOptions.Count > 2)
+        {
+            @Select("Template", _assetTemplateOptions, _assetTemplate, v => _assetTemplate = v)
+        }
         @Select("Class", _classOptions, _class, v => _class = v)
         @Select("Activity", _activityOptions, _activity, v => _activity = v)
         @Select("Reported by", _sourceOptions, _source, v => _source = v)
@@ -46,7 +51,7 @@
                 </TemplateColumn>
                 <TemplateColumn Title="Asset ID" SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px"><span class="tf-ellipsis" title="@context.AssetId">@context.AssetId</span></TemplateColumn>
                 <TemplateColumn Title="Type" SortBy="@(GridSorting.Server<DeviceRow>())" Width="190px">
-                    @Display.Template(context.Template)
+                    @(context.TemplateKey is { } tk && _templateNames.TryGetValue(tk, out var tn) ? tn : Display.Template(context.Template))
                     <div class="tf-muted tf-small">@Kind(context)</div>
                 </TemplateColumn>
                 <TemplateColumn Title="TOPdesk status" SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px">@(context.Archived ? "Archived" : context.Status ?? "-")</TemplateColumn>
@@ -74,13 +79,17 @@
 @code {
     private sealed record SourceBadge(string Source, bool Weak);
     private sealed record DeviceRow(Guid Id, string Name, string AssetId, string Template, string Class, string ServerType, string ServerRole,
-        string? Status, bool Archived, bool Ignore, string Activity, DateTimeOffset? LastSeen, List<SourceBadge> Sources);
+        string? Status, bool Archived, bool Ignore, string Activity, DateTimeOffset? LastSeen, List<SourceBadge> Sources, string? TemplateKey);
 
     private FluentDataGrid<DeviceRow>? _grid;
     private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
     private GridItemsProvider<DeviceRow> _provider = default!;
     private readonly GridSort<DeviceRow> _byName = GridSort<DeviceRow>.ByAscending(d => d.Name);
     private readonly GridSort<DeviceRow> _bySeen = GridSort<DeviceRow>.ByDescending(d => d.LastSeen);
+    private string? _assetTemplate;
+    private List<Opt> _assetTemplateOptions = [];
+    private Dictionary<string, string> _templateNames = [];
+    private const string WrongTemplate = "!wrong";
     private string? _search, _template, _serverType, _serverRole, _class, _activity, _source, _missingSource, _coverage;
 
     private static readonly List<Opt> _templateOptions = [new("", "All"), .. Enum.GetValues<TemplateKind>().Where(t => t != TemplateKind.Software).Select(t => new Opt(t.ToString(), Display.Template(t)))];
@@ -91,9 +100,16 @@
     private static readonly List<Opt> _sourceOptions = [new("", "Any"), .. Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s)))];
     private static readonly List<Opt> _coverageOptions = [new("", "All"), new("linked", "With sources"), new("unlinked", "Only in TOPdesk")];
 
-    private bool HasFilters => new[] { _search, _template, _serverType, _serverRole, _class, _activity, _source, _missingSource, _coverage }.Any(s => !string.IsNullOrEmpty(s));
+    private bool HasFilters => new[] { _search, _template, _assetTemplate, _serverType, _serverRole, _class, _activity, _source, _missingSource, _coverage }.Any(s => !string.IsNullOrEmpty(s));
 
     protected override void OnInitialized() => _provider = LoadPage;
+
+    protected override async Task LoadAsync()
+    {
+        var mapping = await Settings.MappingAsync();
+        _templateNames = mapping.HardwareTemplates.ToDictionary(t => t.Key, t => t.Name);
+        _assetTemplateOptions = [new("", "All"), .. mapping.HardwareTemplates.Select(t => new Opt(t.Key, t.Name)), new(WrongTemplate, "In the wrong template")];
+    }
 
     private void OpenRow(FluentDataGridRow<DeviceRow> r)
     {
@@ -115,7 +131,7 @@
         if (_grid is not null) await _grid.RefreshDataAsync(true);
     }
 
-    private Task ClearFilters() => Filter(() => _search = _template = _serverType = _serverRole = _class = _activity = _source = _missingSource = _coverage = null);
+    private Task ClearFilters() => Filter(() => _search = _template = _assetTemplate = _serverType = _serverRole = _class = _activity = _source = _missingSource = _coverage = null);
 
     private async ValueTask<GridItemsProviderResult<DeviceRow>> LoadPage(GridItemsProviderRequest<DeviceRow> req)
     {
@@ -131,6 +147,8 @@
                              || db.SourceRecords.Any(r => r.DeviceId == d.Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper)));
         }
         if (_template is not null) q = q.Where(d => d.TemplateKind == _template);
+        if (_assetTemplate == WrongTemplate) q = q.Where(d => d.SuggestedTemplateKey != null);
+        else if (_assetTemplate is not null) q = q.Where(d => d.TemplateKey == _assetTemplate);
         if (_template == nameof(TemplateKind.Server) && _serverType is not null) q = q.Where(d => d.ServerType == _serverType);
         if (_template == nameof(TemplateKind.Server) && _serverRole is not null) q = q.Where(d => d.ServerRole == _serverRole);
         if (_class is not null) q = q.Where(d => d.DeviceClass == _class);
@@ -159,7 +177,7 @@
         var rows = page.Select(d => new DeviceRow(d.Id, d.TopdeskName, d.TopdeskAssetId, d.TemplateKind, d.DeviceClass, d.ServerType, d.ServerRole,
             d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.ActivityState, d.LastSeenAt,
             sources.Where(s => s.DeviceId == d.Id).GroupBy(s => s.Source).Select(g => new SourceBadge(g.Key, g.All(x => x.IsWeakLink)))
-                .OrderBy(b => Display.Source(b.Source)).ToList())).ToList();
+                .OrderBy(b => Display.Source(b.Source)).ToList(), d.TemplateKey)).ToList();
         return GridItemsProviderResult.From(rows, total);
     }
 }

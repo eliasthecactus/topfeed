@@ -19,6 +19,8 @@ public sealed record FakeTopdeskWrite(string Kind, string Target, IReadOnlyDicti
 public sealed class FakeTopdeskClient : ITopdeskClient
 {
     public const string ComputerTemplateId = "tpl-computer";
+    /// <summary>A second computer template without assets, for setups with Notebook and Desktop templates.</summary>
+    public const string NotebookTemplateId = "tpl-notebook";
     public const string ServerTemplateId = "tpl-server";
     public const string PhoneTemplateId = "tpl-phone";
     public const string TabletTemplateId = "tpl-tablet";
@@ -323,6 +325,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         return
         [
             new(ComputerTemplateId, "Computer", [.. common, .. hardware, T("form_factor", "Form factor", "dropdown", ("notebook", "Notebook"), ("desktop", "Desktop"))]),
+            new(NotebookTemplateId, "Notebook", [.. common, .. hardware, T("form_factor", "Form factor", "dropdown", ("notebook", "Notebook"), ("desktop", "Desktop"))]),
             new(ServerTemplateId, "Server", [.. common, .. hardware,
                 T("server_type", "Server type", "dropdown", ("virtual", "Virtual"), ("bare_metal", "Bare metal")),
                 T("server_role", "Server role", "dropdown", ("os", "Operating system"), ("hypervisor", "Hypervisor"))]),

@@ -25,17 +25,17 @@ public static class TopdeskReader
         return stored.Count == current.Count && current.All(kv => stored.TryGetValue(kv.Key, out var v) && v == kv.Value);
     }
 
-    public static async Task<(TopdeskReadStats Stats, Dictionary<TemplateKind, string> TemplateIds)> ReadAsync(
+    public static async Task<(TopdeskReadStats Stats, string? SoftwareTemplateId)> ReadAsync(
         TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct)
     {
         var templates = await client.GetTemplatesAsync(ct);
-        var ids = new Dictionary<TemplateKind, string>();
-        foreach (var (kind, reference) in mapping.Templates)
-        {
-            var t = templates.FirstOrDefault(x => x.Id == reference) ?? templates.FirstOrDefault(x => string.Equals(x.Name, reference, StringComparison.OrdinalIgnoreCase));
-            if (t is not null) ids[kind] = t.Id;
-        }
-        var hardware = ids.Where(kv => kv.Key != TemplateKind.Software).ToDictionary(kv => kv.Value, kv => kv.Key);
+        TopdeskTemplate? Resolve(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
+            : templates.FirstOrDefault(x => x.Id == reference) ?? templates.FirstOrDefault(x => string.Equals(x.Name, reference, StringComparison.OrdinalIgnoreCase));
+        // TOPdesk template ID → mapping template. Two mapping templates on the same TOPdesk template: the first wins.
+        var hardware = new Dictionary<string, AssetTemplate>();
+        foreach (var t in mapping.HardwareTemplates)
+            if (Resolve(t.Reference) is { } td) hardware.TryAdd(td.Id, t);
+        var softwareId = Resolve(mapping.SoftwareTemplate)?.Id;
 
         var existing = await db.Devices.ToDictionaryAsync(d => d.TopdeskAssetId, ct);
         int count = 0, created = 0, changed = 0;
@@ -59,7 +59,14 @@ public static class TopdeskReader
             }
             d.TopdeskName = a.Name;
             d.TopdeskTemplateId = a.TemplateId;
-            d.TemplateKind = (hardware.TryGetValue(a.TemplateId, out var k) ? k : TemplateKind.Computer).ToString();
+            var template = hardware.GetValueOrDefault(a.TemplateId);
+            if (d.TemplateKey != template?.Key)
+            {
+                d.Dirty = true;
+                d.DirtyReason ??= "template changed";
+            }
+            d.TemplateKind = (template?.Kind ?? TemplateKind.Computer).ToString();
+            d.TemplateKey = template?.Key;
             d.TopdeskStatus = a.Status;
             d.TopdeskArchived = a.Archived;
             d.TopdeskFieldsJson = fieldsJson;
@@ -73,7 +80,7 @@ public static class TopdeskReader
         // New assets may match previously unlinked records.
         if (created > 0 || changed > 0)
             await db.SourceRecords.Where(r => r.DeviceId == null && !r.IsDeleted).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
-        return (new TopdeskReadStats(count, created, changed), ids);
+        return (new TopdeskReadStats(count, created, changed), softwareId);
     }
 
     public static bool IsTrue(string? v) => v is not null && (v.Equals("true", StringComparison.OrdinalIgnoreCase) || v == "1"
@@ -125,6 +132,13 @@ public sealed class DeviceProcessor
                 fields[FieldKeys.ServerRole] = new(cls.ServerRole == ServerRole.Hypervisor ? "hypervisor" : "os", SourceKind.Topdesk, "classifier", ctx.Now, cls.Reason);
             }
             merged = merged with { Fields = fields };
+
+            // Assignment rules: only a rule that holds flags a device, never the fallback by type.
+            var sources = parsed.Where(p => p.Entity.SupersededBy is null).Select(p => p.Record.Source.ToString()).Distinct().ToList();
+            var choice = TemplateAssignment.ForDevice(ctx.Mapping, merged, sources, cls);
+            var wrong = choice is { ByRule: true, Template: { } target } && d.TemplateKey is not null && target.Key != d.TemplateKey;
+            d.SuggestedTemplateKey = wrong ? choice.Template!.Key : null;
+            d.SuggestedTemplateReason = wrong ? choice.Reason : null;
 
             WriteHistory(db, d, previous, fields, ctx.Now);
             d.MergedJson = Json.Write(fields);
@@ -182,7 +196,8 @@ public sealed class DeviceProcessor
     private static async Task ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, MergedDevice merged, IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
     {
         d.ManualConflictsJson = null;
-        if (!Enum.TryParse<TemplateKind>(d.TemplateKind, out var kind) || !ctx.Mapping.Fields.TryGetValue(kind, out var mappings)) return;
+        if (!Enum.TryParse<TemplateKind>(d.TemplateKind, out var kind) || ctx.Mapping.For(d.TemplateKey, kind) is not { } template) return;
+        var mappings = template.Fields;
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
         var pushed = await db.PushedState.Where(p => p.TopdeskAssetId == d.TopdeskAssetId).ToDictionaryAsync(p => p.FieldId, ct);
         var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);

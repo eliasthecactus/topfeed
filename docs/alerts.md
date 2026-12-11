@@ -7,7 +7,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | Alert (name in the UI) | Raised when | On by default | Recipient group | Delivery |
 | --- | --- | --- | --- | --- |
 | **Unknown device** | A group of records from any source has no TOPdesk asset, has existed longer than the grace period (3 days) and was active within the last 7 days (21 days for a group known only to Active Directory, because AD updates its logon date only every 9 to 14 days). | Yes | Support | Digest |
-| **Matching conflict** | An open conflict exists on the Candidates and conflicts page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
+| **Matching conflict** | An open conflict waits on the Review page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
 | **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. Resolves once the serial number in TOPdesk is the one the record reports. | Yes | Support | Digest |
 | **Hostname match without evidence** | A "possible match" by hostname is open and the record was active within the last 14 days. | Yes | Asset managers | Digest |
 | **Inactive device** | The status in TOPdesk says in use, but the sources show the device as inactive: not seen for longer than its threshold, or reported as disabled. A device that sources know but none of them reports as active (a VM that stays powered off, a device known only to Splashtop or only by name) is measured from the day its records were first linked. | Yes | Asset managers | Digest |
@@ -20,6 +20,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | **Manual edit in TOPdesk** | Someone changed a field in TOPdesk that TopFeed maintains, and the field is set to "Respect manual edits". | **No** | Asset managers | Digest |
 | **Push agent waiting for approval** | One or more push agents registered without an enrollment key and wait for an admin. One alert per batch. | Yes | Administrators | Immediate |
 | **Certificate expires** | The uploaded HTTPS certificate or an uploaded trusted CA certificate has less than 30 days left, or has expired. See [Certificate expiry](#certificate-expiry). | Yes | Administrators | Immediate |
+| **Wrong template** | An [assignment rule](configuration.md#assignment-rules) puts an asset in another TOPdesk template than the one it is in, for example a notebook in the Desktop template. TopFeed never moves assets; correct it in TOPdesk or adjust the rule. Not raised for archived assets. | Yes | Asset managers | Digest |
 
 !!! note "Details on three newer types"
     - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared. Both reports must be current: each source must have seen the device within its merge timeout (14 days by default, set under Rules), and weak links do not count.
@@ -157,7 +158,7 @@ A recipient group is a named list of e-mail addresses. Four groups exist by defa
 | Group | Default alert types |
 | --- | --- |
 | Support | Unknown device, Matching conflict, Hardware changed |
-| Asset managers | Hostname match without evidence, Inactive device, Only in TOPdesk, Manual edit in TOPdesk |
+| Asset managers | Hostname match without evidence, Inactive device, Only in TOPdesk, Manual edit in TOPdesk, Wrong template |
 | Security | Inactive or retired device still seen, Missing security agent, Security settings differ |
 | Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval, Certificate expires |
 

@@ -127,6 +127,7 @@ public class IntuneAdapterTests
             .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,joinType&$top=1", HttpStatusCode.BadRequest)
             .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,deviceType&$top=1", HttpStatusCode.BadRequest)
             .Json("GET", "/v1.0/deviceManagement/managedDevices?$select=id,managementState&$top=1", """{"value":[]}""")
+            .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,chassisType&$top=1", HttpStatusCode.BadRequest)
             .Json("GET", core + ",managementState", Page2);
         var adapter = new IntuneAdapter(new FakeHttpClientFactory(handler), new StaticCredentialFactory(), NullLogger<IntuneAdapter>.Instance);
 
@@ -136,7 +137,7 @@ public class IntuneAdapterTests
         var record = Assert.Single(result.Records);
         Assert.NotNull(record.Disabled);
         var warning = Assert.Single(result.Warnings);
-        Assert.Contains("joinType, deviceType", warning);
+        Assert.Contains("joinType, deviceType, chassisType", warning);
         Assert.DoesNotContain("managementState", warning);
     }
 

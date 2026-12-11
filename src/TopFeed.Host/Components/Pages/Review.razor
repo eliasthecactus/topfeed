@@ -1,0 +1,505 @@
+@page "/review"
+@page "/unknown-devices"
+@page "/mappings"
+@inherits AppPage
+@using TopFeed.Core.Matching
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+<PageTitle>Review · TopFeed</PageTitle>
+
+<PageHeader Title="Review" Description="Machines that a source reports but that TopFeed could not link to a TOPdesk asset on its own. Records that belong to the same machine are grouped. Link each machine to its asset, or create the asset in TOPdesk. Usually support creates the asset and the records link by themselves in the next sync.">
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+    </Actions>
+</PageHeader>
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<CommandBar>
+    <FluentSelect TOption="Opt" TValue="string" Label="Show" Items="StateOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@_state" ValueChanged="StateChanged" Width="260px" />
+    <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number, model or source">
+        <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+    </FluentTextInput>
+</CommandBar>
+<div class="tf-grid-card">
+    @if (!Loaded)
+    {
+        <LoadingSkeleton Rows="8" />
+    }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <FluentDataGrid TGridItem="ReviewRow" Items="Filtered" Pagination="_page" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                            OnRowClick="r => { if (r.Item is { } c) _ = Open(c); }" RowClass="@(_ => "tf-row-link")">
+                <ChildContent>
+                    <TemplateColumn Title="Machine" SortBy="_byHost">
+                        <strong>@(context.Hostname ?? "No hostname")</strong>
+                        <div class="tf-muted tf-small">Serial @(context.Serial ?? "-")</div>
+                    </TemplateColumn>
+                    <TemplateColumn Title="Model" SortBy="_byModel">@(context.Details?.Model ?? "-")</TemplateColumn>
+                    <TemplateColumn Title="State" SortBy="_byState">@StateText(context.State)</TemplateColumn>
+                    <TemplateColumn Title="Next step"><span class="tf-small">@NextStep(context)</span></TemplateColumn>
+                    <TemplateColumn Title="Reported by" SortBy="_bySources">@Display.Sources(context.Sources)</TemplateColumn>
+                    <TemplateColumn Title="First seen" SortBy="_byFirst">@Fmt.Date(context.FirstSeen)</TemplateColumn>
+                    <TemplateColumn Title="Last seen" SortBy="_byLast" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending">@Fmt.Ago(context.LastSeen)</TemplateColumn>
+                </ChildContent>
+                <EmptyContent>
+                    <EmptyState Title="Nothing to review" Text="@(_state == OutOfScope ? "No records are out of scope." : "Every machine a source reports is linked to a TOPdesk asset.")" Icon="@(new Icons.Regular.Size32.DocumentSearch())" />
+                </EmptyContent>
+            </FluentDataGrid>
+        </div>
+        <div class="tf-grid-footer">
+            <span>@(_state == OutOfScope ? "Records TopFeed leaves out on purpose, for example personal phones. Only the 1'000 most recent are listed." : "Select a machine to link it or create it in TOPdesk.")</span>
+            <FluentPaginator State="_page" />
+        </div>
+    }
+</div>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : _sel.Hostname ?? _sel.Serial ?? "Unknown machine")"
+           Subtitle="@(_sel is null ? null : $"{StateText(_sel.State)} · reported by {Display.Sources(_sel.Sources)} · last seen {Fmt.Ago(_sel.LastSeen)}")" Width="860px">
+    <ChildContent>
+        @if (_sel is { } s)
+        {
+            <dl class="tf-props">
+                <div><dt>Model</dt><dd>@(s.Details?.Model ?? "-")</dd></div>
+                <div><dt>Manufacturer</dt><dd>@(s.Details?.Manufacturer ?? "-")</dd></div>
+                <div><dt>Operating system</dt><dd>@(s.Details?.Os ?? "-")</dd></div>
+                <div><dt>User</dt><dd>@(s.Details?.User ?? "-")</dd></div>
+                <div><dt>Serial number</dt><dd>@(s.Serial ?? "-")</dd></div>
+                <div><dt>MAC addresses</dt><dd class="tf-mono">@(s.Details?.Macs is { Count: > 0 } m ? string.Join(", ", m) : "-")</dd></div>
+            </dl>
+            @foreach (var h in (s.Details?.Hints ?? []).Where(h => s.Candidates.All(c => c.Entity.Reason != h)))
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" Class="tf-mt-s">@h</FluentMessageBar>
+            }
+
+            @if (s.Candidates.Count > 0)
+            {
+                @* Several records of one machine often point to the same asset: each asset is listed once, with its best evidence. *@
+                var conflicting = s.Candidates.SelectMany(c => c.Data.ConflictingDevices).Distinct().ToList();
+                var scores = s.Candidates.SelectMany(c => c.Data.Candidates).GroupBy(x => x.DeviceId)
+                    .Select(g => g.OrderBy(x => x.Veto is null ? 0 : 1).ThenByDescending(x => x.Score).First()).OrderByDescending(x => x.Score).ToList();
+                <h3>@(conflicting.Count > 0 ? "Points to several assets" : "Likely asset in TOPdesk")</h3>
+                @foreach (var reason in s.Candidates.Select(c => c.Entity.Reason).Distinct())
+                {
+                    <p class="tf-help">@reason</p>
+                }
+                @foreach (var d in conflicting.Where(d => scores.All(x => x.DeviceId != d)))
+                {
+                    <div class="tf-candidate">
+                        <div class="tf-candidate-head">
+                            <a href="@($"inventory/{d}")"><strong>@Name(d)</strong></a>
+                            <FluentSpacer />
+                            @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, d)">Link to this asset</FluentButton> }
+                        </div>
+                    </div>
+                }
+                @foreach (var score in scores)
+                {
+                    <div class="tf-candidate">
+                        <div class="tf-candidate-head">
+                            <a href="@($"inventory/{score.DeviceId}")"><strong>@Name(score.DeviceId)</strong></a>
+                            <span class="tf-muted">Score @score.Score</span>
+                            @if (score.Veto is not null) { <span class="tf-danger tf-small">Ruled out: @score.Veto</span> }
+                            <FluentSpacer />
+                            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, score.DeviceId)">Link to this asset</FluentButton> }
+                        </div>
+                        <table class="tf-table tf-table-compact">
+                            <thead><tr><th>Evidence</th><th>Record</th><th>Asset</th><th>Points</th></tr></thead>
+                            <tbody>
+                                @foreach (var e in score.Evidence)
+                                {
+                                    <tr class="@(e.IsVeto ? "tf-danger" : null)"><td>@e.Attribute @(e.IsVeto ? "(rules out)" : "")</td><td class="tf-wrap">@e.RecordValue</td><td class="tf-wrap">@e.DeviceValue</td><td>@(e.Points > 0 ? "+" : "")@e.Points</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            }
+
+            <h3>Records</h3>
+            <table class="tf-table tf-table-compact">
+                <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th>Result</th><th>Linked to</th><th>Last seen</th>@if (IsAdmin) { <th></th> }</tr></thead>
+                <tbody>
+                    @foreach (var rec in _records)
+                    {
+                        <tr>
+                            <td>@Display.Source(rec.Source)<div class="tf-muted tf-small">@rec.IntegrationId</div></td>
+                            <td>@rec.Hostname</td>
+                            <td>@rec.Serial</td>
+                            <td>@Display.Outcome(rec.MatchOutcome)<div class="tf-muted tf-small">@rec.MatchReason</div></td>
+                            <td>@if (rec.DeviceId is { } cur) { <a href="@($"inventory/{cur}")">@Name(cur)</a> } else { <span class="tf-muted">Nothing</span> }</td>
+                            <td class="tf-nowrap">@Fmt.Ago(rec.LastSeenAt)</td>
+                            @if (IsAdmin)
+                            {
+                                <td><FluentButton Size="ButtonSize.Small" Disabled="@(_bindDevice is null || Busy)" Title="Link only this record to the asset chosen below" OnClick="() => Bind([rec.Id], _bindDevice!)">Link</FluentButton></td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            @if (IsAdmin)
+            {
+                <h3>@(s.Candidates.Count > 0 ? "It is another asset in TOPdesk" : "It already exists in TOPdesk")</h3>
+                <p class="tf-help">Pick the existing asset. All records of this machine are linked to it.</p>
+                <div class="tf-row">
+                    <FluentAutocomplete TOption="DeviceOption" TValue="string" Label="TOPdesk asset" Multiple="false" Width="380px" Placeholder="Search name or asset ID"
+                                        OnOptionsSearch="SearchDevices" OptionText="@(d => d?.Label)" @bind-SelectedItem="_bindDevice" />
+                    <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(_bindDevice is null || Busy)"
+                                  OnClick="() => Bind(_records.Select(x => x.Id).ToList(), _bindDevice!)">Link all records</FluentButton>
+                </div>
+
+                @if (s.ClusterId is not null)
+                {
+                    <h3>Create it in TOPdesk</h3>
+                    <p class="tf-help">
+                        Creates a new asset with these values. While dry run is on, this is only recorded as a planned change.
+                        @if (s.Details?.TemplateReason is { } why) { <span>Template proposed by @why.</span> }
+                    </p>
+                    @if (_templates.Count == 0)
+                    {
+                        <FluentMessageBar Intent="MessageBarIntent.Warning">No hardware template is set up. Add one on the TOPdesk mapping page.</FluentMessageBar>
+                    }
+                    else
+                    {
+                        <div class="tf-form-grid">
+                            <FluentSelect TOption="Opt" TValue="string" Label="Template" Items="_templates" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                          Value="@_newTemplate" ValueChanged="TemplateChanged" />
+                            <FluentTextInput Label="Asset name" @bind-Value="_newName" Required="true" Immediate="true"
+                                             Message="@(string.IsNullOrWhiteSpace(_newName) ? "A name is required." : null)" MessageState="@(string.IsNullOrWhiteSpace(_newName) ? MessageState.Error : null)" />
+                        </div>
+                        @if (_newFields.Count > 0)
+                        {
+                            <table class="tf-table tf-table-compact tf-mt-s">
+                                <thead><tr><th style="width:40%">Field</th><th>Value</th></tr></thead>
+                                <tbody>
+                                    @foreach (var f in _newFields)
+                                    {
+                                        <tr>
+                                            <td>@f.Label<div class="tf-muted tf-small">TOPdesk field @f.FieldId</div></td>
+                                            <td><FluentTextInput @bind-Value="f.Value" AriaLabel="@f.Label" Width="100%" /></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                    }
+                }
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && _sel is not null)
+        {
+            @if (_sel.Candidates.Count > 0)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Dismiss())" Disabled="Busy" OnClick="() => Dismiss(_sel)" Title="None of the assets is right; leave the records unlinked">None of these assets</FluentButton>
+            }
+            @if (_sel.Serial is { } serial && _sel.ClusterId is not null)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => MarkSerialShared(serial)" Title="Use when several machines report the same serial number">Ignore this serial number</FluentButton>
+            }
+            <FluentSpacer />
+            <FluentButton OnClick="() => _panelOpen = false">Close</FluentButton>
+            @if (_sel.ClusterId is not null && _templates.Count > 0)
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newTemplate))" Loading="Busy" OnClick="CreateAsset">Create asset</FluentButton>
+            }
+        }
+        else
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    private const string NeedsDecision = "open", PossibleMatch = "candidate", Conflict = "conflict", NotInTopdesk = "unknown", OutOfScope = "outofscope";
+
+    private sealed record ClusterDetails(string? Model, string? Manufacturer, string? Os, string? User, List<string>? Macs, List<string>? Hints, string? TemplateReason);
+    private sealed record CandidateData(List<Guid> ConflictingDevices, List<CandidateScore> Candidates, List<string> Hints);
+    private sealed record CandidateRow(MatchCandidateEntity Entity, SourceRecordEntity? Record, CandidateData Data);
+
+    /// <summary>One machine (an unknown cluster), or a single record that is not part of one (a conflict on a linked record, or out of scope).</summary>
+    private sealed record ReviewRow(Guid Id, Guid? ClusterId, Guid? RecordId, string? Hostname, string? Serial, string Sources, DateTimeOffset? FirstSeen, DateTimeOffset? LastSeen,
+        string State, string? SuggestedTemplate, ClusterDetails? Details, List<CandidateRow> Candidates);
+
+    public sealed record DeviceOption(Guid Id, string Label);
+    private sealed class FieldValueRow { public string FieldId { get; init; } = ""; public string Label { get; init; } = ""; public string? Value { get; set; } }
+
+    [SupplyParameterFromQuery(Name = "cluster")] public Guid? ClusterParam { get; set; }
+    [SupplyParameterFromQuery(Name = "state")] public string? StateParam { get; set; }
+
+    private readonly GridSort<ReviewRow> _byHost = GridSort<ReviewRow>.ByAscending(c => c.Hostname);
+    private readonly GridSort<ReviewRow> _byModel = GridSort<ReviewRow>.ByAscending(c => c.Details == null ? null : c.Details.Model);
+    private readonly GridSort<ReviewRow> _byState = GridSort<ReviewRow>.ByAscending(c => c.State);
+    private readonly GridSort<ReviewRow> _bySources = GridSort<ReviewRow>.ByAscending(c => c.Sources);
+    private readonly GridSort<ReviewRow> _byFirst = GridSort<ReviewRow>.ByAscending(c => c.FirstSeen);
+    private readonly GridSort<ReviewRow> _byLast = GridSort<ReviewRow>.ByAscending(c => c.LastSeen);
+    private readonly PaginationState _page = new() { ItemsPerPage = 25 };
+
+    private List<ReviewRow> _rows = [];
+    private List<ReviewRow> _outOfScope = [];
+    private int _outOfScopeCount;
+    private Dictionary<Guid, string> _names = [];
+    private string _state = NeedsDecision;
+    private string? _filter;
+    private bool _paramHandled;
+
+    private ReviewRow? _sel;
+    private bool _panelOpen;
+    private List<SourceRecordEntity> _records = [];
+    private DeviceOption? _bindDevice;
+    private TopdeskMappingConfig _mapping = new();
+    private List<Opt> _templates = [];
+    private string? _newTemplate, _newName;
+    private List<FieldValueRow> _newFields = [];
+
+    private List<Opt> StateOptions =>
+    [
+        new(NeedsDecision, $"Needs a decision ({_rows.Count})"),
+        new(PossibleMatch, $"Likely asset in TOPdesk ({_rows.Count(x => x.State == PossibleMatch)})"),
+        new(Conflict, $"Points to several assets ({_rows.Count(x => x.State == Conflict)})"),
+        new(NotInTopdesk, $"Not in TOPdesk ({_rows.Count(x => x.State == NotInTopdesk)})"),
+        new(OutOfScope, $"Out of scope ({_outOfScopeCount})"),
+    ];
+
+    private static string StateText(string state) => state switch
+    {
+        PossibleMatch => "Likely asset in TOPdesk",
+        Conflict => "Points to several assets",
+        NotInTopdesk => "Not in TOPdesk",
+        OutOfScope => "Out of scope",
+        _ => state,
+    };
+
+    private string NextStep(ReviewRow x)
+    {
+        if (x.State == OutOfScope) return x.Candidates.Count == 0 ? "Nothing to do" : "-";
+        var c = x.Candidates.FirstOrDefault();
+        if (c is not null && c.Data.ConflictingDevices.Count > 0)
+            return $"Choose one of {string.Join(", ", c.Data.ConflictingDevices.Take(3).Select(Name))}";
+        if (c?.Data.Candidates.OrderByDescending(s => s.Score).FirstOrDefault() is { } best) return $"Confirm {Name(best.DeviceId)} (score {best.Score})";
+        var t = MatchResolutionService.SuggestedTemplate(_mapping, x.SuggestedTemplate);
+        return t is null ? "Create in TOPdesk" : $"Create as {t.Name}";
+    }
+
+    private IQueryable<ReviewRow> Filtered => (_state switch
+    {
+        OutOfScope => _outOfScope,
+        NeedsDecision => _rows,
+        _ => _rows.Where(x => x.State == _state).ToList(),
+    }).Where(x => string.IsNullOrWhiteSpace(_filter)
+        || (x.Hostname?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (x.Serial?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (x.Details?.Model?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
+        || Display.Sources(x.Sources).Contains(_filter, StringComparison.OrdinalIgnoreCase)).AsQueryable();
+
+    protected override async Task LoadAsync()
+    {
+        if (!_paramHandled && StateParam is PossibleMatch or Conflict or NotInTopdesk or OutOfScope) _state = StateParam;
+        _mapping = await Settings.MappingAsync();
+        _templates = _mapping.HardwareTemplates.Select(t => new Opt(t.Key,
+            string.Equals(t.Name, Display.Template(t.Kind), StringComparison.OrdinalIgnoreCase) ? t.Name : $"{t.Name} ({Display.Template(t.Kind)})")).ToList();
+        await using var db = await DbFactory.CreateDbContextAsync();
+
+        var clusters = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync();
+        var clusterIds = clusters.Select(c => c.Id).ToHashSet();
+        var cands = await db.MatchCandidates.AsNoTracking().Where(m => m.Status == "open").OrderByDescending(m => m.CreatedAt).ToListAsync();
+        var recIds = cands.Select(c => c.SourceRecordEntityId).ToList();
+        var recs = await db.SourceRecords.AsNoTracking().Where(x => recIds.Contains(x.Id))
+            .Select(x => new SourceRecordEntity
+            {
+                Id = x.Id, Source = x.Source, IntegrationId = x.IntegrationId, RecordId = x.RecordId, Hostname = x.Hostname, Serial = x.Serial,
+                LastSeenAt = x.LastSeenAt, FirstSeenAt = x.FirstSeenAt, DeviceId = x.DeviceId, ClusterId = x.ClusterId,
+            }).ToDictionaryAsync(x => x.Id);
+        var candRows = cands.Select(c => new CandidateRow(c, recs.GetValueOrDefault(c.SourceRecordEntityId),
+            Json.TryRead<CandidateData>(c.CandidatesJson) ?? new CandidateData([], [], []))).ToList();
+
+        static string StateOf(List<CandidateRow> c) =>
+            c.Any(x => x.Entity.Outcome == "Conflict") ? Conflict : c.Count > 0 ? PossibleMatch : NotInTopdesk;
+
+        var byCluster = candRows.Where(c => c.Record?.ClusterId is { } id && clusterIds.Contains(id)).GroupBy(c => c.Record!.ClusterId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        var rows = clusters.Select(c =>
+        {
+            var list = byCluster.GetValueOrDefault(c.Id) ?? [];
+            return new ReviewRow(c.Id, c.Id, null, c.Hostname, c.Serial, c.Sources, c.FirstSeenAt, c.LastSeenAt, StateOf(list), c.SuggestedTemplate,
+                Json.TryRead<ClusterDetails>(c.DetailsJson), list);
+        }).ToList();
+        // Decisions on records outside an unknown machine, for example a linked record whose serial number now points elsewhere.
+        rows.AddRange(candRows.Where(c => c.Record is not null && !(c.Record.ClusterId is { } id && clusterIds.Contains(id))).Select(c =>
+            new ReviewRow(c.Entity.Id, null, c.Record!.Id, c.Record.Hostname ?? c.Record.RecordId, c.Record.Serial, c.Record.Source, c.Entity.CreatedAt, c.Record.LastSeenAt,
+                StateOf([c]), null, new ClusterDetails(null, null, null, null, null, c.Data.Hints, null), [c])));
+        _rows = rows;
+
+        _outOfScopeCount = await db.SourceRecords.CountAsync(x => x.DeviceId == null && !x.IsDeleted && x.MatchOutcome == "OutOfScope");
+        if (_state == OutOfScope) await LoadOutOfScope(db);
+
+        var ids = candRows.SelectMany(c => c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId)).Concat(c.Record?.DeviceId is { } d ? [d] : [])).Distinct().ToList();
+        _names = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.TopdeskName);
+
+        if (!_paramHandled && ClusterParam is { } cp && _rows.FirstOrDefault(x => x.ClusterId == cp) is { } pre) await Open(pre);
+        _paramHandled = true;
+    }
+
+    private async Task LoadOutOfScope(TopFeedDbContext db)
+    {
+        var list = await db.SourceRecords.AsNoTracking().Where(x => x.DeviceId == null && !x.IsDeleted && x.MatchOutcome == "OutOfScope")
+            .OrderByDescending(x => x.LastSeenAt).Take(1000)
+            .Select(x => new { x.Id, x.Hostname, x.RecordId, x.Serial, x.Source, x.FirstSeenAt, x.LastSeenAt, x.MatchReason }).ToListAsync();
+        _outOfScope = list.Select(x => new ReviewRow(x.Id, null, x.Id, x.Hostname ?? x.RecordId, x.Serial, x.Source, x.FirstSeenAt, x.LastSeenAt, OutOfScope, null,
+            new ClusterDetails(null, null, null, null, null, x.MatchReason is null ? null : [x.MatchReason], null), [])).ToList();
+    }
+
+    private async Task StateChanged(string? value)
+    {
+        _state = string.IsNullOrEmpty(value) ? NeedsDecision : value;
+        if (_state == OutOfScope)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await LoadOutOfScope(db);
+        }
+        await _page.SetCurrentPageIndexAsync(0);
+    }
+
+    private async Task Refresh()
+    {
+        await LoadAsync();
+        await ToastInfo("List updated.");
+    }
+
+    private string Name(Guid id) => _names.GetValueOrDefault(id) ?? "Unknown asset";
+
+    private async Task Open(ReviewRow row)
+    {
+        _sel = row;
+        _bindDevice = null;
+        _newFields = [];
+        _newName = null;
+        _newTemplate = null;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var q = row.ClusterId is { } cid
+            ? db.SourceRecords.AsNoTracking().Where(x => x.ClusterId == cid && !x.IsDeleted)
+            : db.SourceRecords.AsNoTracking().Where(x => x.Id == row.RecordId);
+        _records = await q.Select(x => new SourceRecordEntity
+        {
+            Id = x.Id, Source = x.Source, IntegrationId = x.IntegrationId, RecordId = x.RecordId, Hostname = x.Hostname, Serial = x.Serial,
+            MatchOutcome = x.MatchOutcome, MatchReason = x.MatchReason, LastSeenAt = x.LastSeenAt, DeviceId = x.DeviceId,
+        }).ToListAsync();
+        var linked = _records.Select(x => x.DeviceId).OfType<Guid>().Where(id => !_names.ContainsKey(id)).ToList();
+        foreach (var d in await db.Devices.AsNoTracking().Where(d => linked.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync())
+            _names[d.Id] = d.TopdeskName;
+
+        if (IsAdmin && row.ClusterId is { } clusterId)
+        {
+            var (name, template, fields) = await Create<MatchResolutionService>().ProposeAssetAsync(clusterId);
+            _newName = name;
+            _newTemplate = template?.Key;
+            FillFields(template, fields);
+        }
+        _panelOpen = true;
+        StateHasChanged();
+    }
+
+    private async Task TemplateChanged(string? key)
+    {
+        if (_sel?.ClusterId is not { } clusterId) return;
+        _newTemplate = key;
+        var edited = _newFields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).ToDictionary(f => f.FieldId, f => f.Value);
+        var proposed = await Create<MatchResolutionService>().ProposeFieldsAsync(clusterId, key);
+        // Values typed for a field that the new template also has are kept.
+        foreach (var id in proposed.Keys.ToList())
+            if (edited.TryGetValue(id, out var v)) proposed[id] = v;
+        FillFields(_mapping.Template(key), proposed);
+    }
+
+    private void FillFields(AssetTemplate? template, IReadOnlyDictionary<string, string?> values)
+    {
+        var map = template?.Fields ?? [];
+        var labels = map.GroupBy(m => m.TopdeskFieldId).ToDictionary(g => g.Key, g => Display.Field(g.First().FieldKey));
+        var ids = map.Select(m => m.TopdeskFieldId).Concat(values.Keys).Distinct();
+        _newFields = ids.Select(id => new FieldValueRow { FieldId = id, Label = labels.GetValueOrDefault(id) ?? id, Value = values.GetValueOrDefault(id) }).ToList();
+    }
+
+    private async Task SearchDevices(OptionsSearchEventArgs<DeviceOption> e)
+    {
+        var s = e.Text?.Trim();
+        if (string.IsNullOrEmpty(s) || s.Length < 2) { e.Items = []; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var like = $"%{s}%";
+        var list = await db.Devices.AsNoTracking().Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s)
+            .OrderBy(d => d.TopdeskName).Take(20).Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.TemplateKind, d.TopdeskStatus, d.TopdeskArchived }).ToListAsync();
+        e.Items = list.Select(d => new DeviceOption(d.Id,
+            $"{d.TopdeskName} ({_mapping.Template(d.TemplateKey)?.Name ?? Display.Template(d.TemplateKind)}, {(d.TopdeskArchived ? "archived" : d.TopdeskStatus)})"));
+    }
+
+    private Task LinkTo(ReviewRow row, Guid deviceId)
+    {
+        _names.TryGetValue(deviceId, out var name);
+        return Bind(_records.Select(x => x.Id).ToList(), new DeviceOption(deviceId, name ?? "the asset"));
+    }
+
+    private async Task Bind(List<Guid> recordIds, DeviceOption target)
+    {
+        if (recordIds.Count == 0) return;
+        var what = recordIds.Count == 1 ? "this record" : $"all {recordIds.Count} records";
+        if (!await ConfirmAsync("Link to asset", $"Link {what} to {target.Label}? The decision is recorded in the audit log.", "Link")) return;
+        await AdminAsync(async () =>
+        {
+            var svc = Create<MatchResolutionService>();
+            var failed = new List<string>();
+            foreach (var id in recordIds)
+            {
+                var res = await svc.BindAsync(id, target.Id, UserName);
+                if (!res.Ok) failed.Add(res.Message);
+            }
+            await Report(failed.Count == 0, failed.Count == 0 ? $"Linked {what} to {target.Label}." : string.Join(" ", failed));
+            _panelOpen = false;
+            await LoadAsync();
+        });
+    }
+
+    private async Task Dismiss(ReviewRow row)
+    {
+        if (!await ConfirmAsync("None of these assets", "Leave the records unlinked and close this decision? It can show up again if the evidence changes.", "Close decision", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            var svc = Create<MatchResolutionService>();
+            var failed = new List<string>();
+            foreach (var c in row.Candidates)
+            {
+                var res = await svc.DismissCandidateAsync(c.Entity.Id, UserName);
+                if (!res.Ok) failed.Add(res.Message);
+            }
+            await Report(failed.Count == 0, failed.Count == 0 ? "Decision closed." : string.Join(" ", failed));
+            _panelOpen = false;
+            await LoadAsync();
+        });
+    }
+
+    private async Task CreateAsset()
+    {
+        if (_sel?.ClusterId is not { } clusterId || string.IsNullOrWhiteSpace(_newName) || _mapping.Template(_newTemplate) is not { } template) return;
+        if (!await ConfirmAsync("Create TOPdesk asset", $"Create the {template.Name} asset \"{_newName}\" in TOPdesk? While dry run is on, this is only recorded as a planned change.", "Create")) return;
+        await AdminAsync(async () =>
+        {
+            var fields = _newFields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).ToDictionary(f => f.FieldId, f => f.Value);
+            var res = await Create<MatchResolutionService>().CreateAssetForClusterAsync(clusterId, template.Key, _newName, fields, UserName);
+            await Report(res.Ok, res.Message);
+            if (res.Ok) _panelOpen = false;
+            await LoadAsync();
+        });
+    }
+
+    private async Task MarkSerialShared(string serial)
+    {
+        if (!await ConfirmAsync("Ignore serial number", $"Use this when several machines report the serial number {serial}. It will no longer be used to link records. You can undo this under Rules › Matching.", "Ignore serial number", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            var res = await Create<MatchResolutionService>().MarkSerialSharedAsync(serial, UserName);
+            await Report(res.Ok, res.Message);
+            await LoadAsync();
+        });
+    }
+}

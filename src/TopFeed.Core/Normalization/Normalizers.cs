@@ -270,3 +270,28 @@ public static class ModelNormalizer
         return compact.Length == 0 || compact is "SYSTEMPRODUCTNAME" or "TOBEFILLEDBYOEM" ? null : compact;
     }
 }
+
+/// <summary>
+/// Brings chassis types to one vocabulary: notebook, desktop, tablet, phone, server, virtual. The push agent
+/// reports these already; CrowdStrike reports SMBIOS names ("Laptop", "Mini Tower") and Intune its own values
+/// ("laptop", "worksWorkstation"). Unknown values are kept in lower case; "unknown" and "other" are dropped.
+/// </summary>
+public static class ChassisNormalizer
+{
+    public static string? Normalize(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var v = raw.Trim().ToLowerInvariant();
+        if (v is "unknown" or "other" or "mobileunknown" or "mobileother" or "n/a" or "none") return null;
+        if (v.Contains("virtual")) return "virtual";
+        if (v.Contains("tablet") || v == "detachable") return v == "detachable" ? "notebook" : "tablet";
+        if (v.Contains("phone")) return "phone";
+        if (v.Contains("server") || v.Contains("rack") || v.Contains("blade") || v.Contains("multi-system")) return "server";
+        if (v.Contains("laptop") || v.Contains("notebook") || v.Contains("portable") || v.Contains("convertible")
+            || v.Contains("hand held") || v.Contains("handheld")) return "notebook";
+        if (v.Contains("desktop") || v.Contains("tower") || v.Contains("all in one") || v.Contains("all-in-one") || v.Contains("mini pc")
+            || v.Contains("stick pc") || v.Contains("space-saving") || v.Contains("lunch box") || v.Contains("pizza box")
+            || v.Contains("sealed-case") || v.Contains("workstation")) return "desktop";
+        return v;
+    }
+}

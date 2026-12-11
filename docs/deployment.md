@@ -28,7 +28,7 @@ Both images:
 
 - Docker Engine 24 or later. For the compose files, Docker Compose v2.24 or later.
 - 2 vCPU, 4 GB RAM, 20 GB disk as a starting point
-- Outbound HTTPS to TOPdesk and to the sources you use, LDAPS to your domain controllers, SMTP to your mail server. With Entra ID sign-in, also HTTPS to `login.microsoftonline.com` (the server loads the sign-in metadata and keys from there).
+- Outbound HTTPS to TOPdesk and to the sources you use, LDAPS (636) or LDAP with StartTLS (389) to your domain controllers, SMTP to your mail server. With Entra ID sign-in, also HTTPS to `login.microsoftonline.com` (the server loads the sign-in metadata and keys from there).
 - No other internet access. The image ships everything the server and the web UI need (no CDN, no web fonts, no update checks), so it runs in an air-gapped network once those connections are open.
 - A DNS name for the server. A TLS certificate from a certificate authority your devices trust, before you roll out agents (see [Certificates](#certificates)).
 
@@ -357,7 +357,7 @@ Logs go to the container's standard output (`docker compose logs topfeed`). Set 
 1. Choose the administrator password (see [First start](#first-start-the-administrator)). The dashboard shows the "Dry run" pill.
 2. **Certificates**: install a certificate your devices trust, and add your company certificate authority if your internal systems use one.
 3. **Integrations**: add TOPdesk first, then the sources. Use "Test connection".
-4. **TOPdesk mapping**: choose the templates and map the fields.
+4. **TOPdesk mapping**: choose the templates, add [assignment rules](configuration.md#assignment-rules) if you have several templates of one type (for example Notebook and Desktop), and map the fields.
 5. **Notifications**: mail server and recipient groups.
-6. Run a sync and review [Candidates and conflicts](matching.md#candidates-and-conflicts), Unknown devices and the planned changes.
+6. Run a sync and check the [Review](ui.md#review) page and the planned changes.
 7. Follow [Going live](dry-run.md#going-live).

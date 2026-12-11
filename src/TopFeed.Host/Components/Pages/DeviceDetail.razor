@@ -22,7 +22,7 @@
     return;
 }
 
-<PageHeader Title="@_d.TopdeskName" Description="@($"{Display.Template(_d.TemplateKind)} · {KindText}")">
+<PageHeader Title="@_d.TopdeskName" Description="@($"{_templateName} · {KindText}")">
     <Breadcrumb><a href="inventory">Devices</a> <span aria-hidden="true">›</span> @_d.TopdeskName</Breadcrumb>
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
@@ -38,10 +38,18 @@
     </ChildContent>
 </PageHeader>
 
+@if (_suggestedTemplate is not null)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Wrong template" Class="tf-block">
+        TOPdesk has this asset in @_templateName, but @(_d.SuggestedTemplateReason ?? "an assignment rule") on the TOPdesk mapping page puts it in @_suggestedTemplate. TopFeed does not change templates: correct the asset in TOPdesk, or adjust the rule.
+    </FluentMessageBar>
+}
+
 <SectionCard Title="Essentials">
     <dl class="tf-props">
         @Prop("TOPdesk asset ID", _d.TopdeskAssetId)
         @Prop("TOPdesk status", _d.TopdeskStatus)
+        @Prop("TOPdesk template", _templateName)
         @Prop("Device class", Display.DeviceClass(_d.DeviceClass))
         @if (_d.TemplateKind == nameof(TemplateKind.Server)) { @Prop("Server", $"{Display.ServerType(_d.ServerType)} · {Display.ServerRole(_d.ServerRole)}") }
         @Prop("Last seen", _d.LastSeenAt is null ? "Never" : $"{Fmt.Ago(_d.LastSeenAt)} ({Fmt.Time(_d.LastSeenAt)})")
@@ -390,6 +398,8 @@
 </SidePanel>
 
 @code {
+    private string _templateName = "";
+    private string? _suggestedTemplate;
     private readonly GridSort<SoftwareRow> _swBySource = GridSort<SoftwareRow>.ByAscending(s => s.Source);
     private readonly GridSort<SoftwareRow> _swByTopdesk = GridSort<SoftwareRow>.ByDescending(s => s.TopdeskAssetId != null);
     private readonly GridSort<DeviceFieldHistoryEntity> _hWhen = GridSort<DeviceFieldHistoryEntity>.ByDescending(h => h.At);
@@ -457,8 +467,11 @@
         var merged = Json.TryRead<Dictionary<string, MergedField>>(_d.MergedJson) ?? [];
         var td = Json.TryRead<Dictionary<string, string?>>(_d.TopdeskFieldsJson) ?? [];
         var pushed = await db.PushedState.AsNoTracking().Where(p => p.TopdeskAssetId == _d.TopdeskAssetId).ToDictionaryAsync(p => p.FieldId);
-        var fieldMap = Enum.TryParse<TemplateKind>(_d.TemplateKind, out var kind) && mapping.Fields.TryGetValue(kind, out var fm)
-            ? fm.ToDictionary(m => m.FieldKey, m => m.TopdeskFieldId) : [];
+        var kind = Enum.TryParse<TemplateKind>(_d.TemplateKind, out var k) ? k : TemplateKind.Computer;
+        var template = mapping.For(_d.TemplateKey, kind);
+        _templateName = template?.Name ?? Display.Template(_d.TemplateKind);
+        _suggestedTemplate = mapping.Template(_d.SuggestedTemplateKey)?.Name;
+        var fieldMap = template?.Fields.GroupBy(m => m.FieldKey).ToDictionary(g => g.Key, g => g.First().TopdeskFieldId) ?? [];
         _fields = merged.OrderBy(kv => Display.Field(kv.Key)).Select(kv =>
         {
             var tdId = fieldMap.GetValueOrDefault(kv.Key);

@@ -106,8 +106,8 @@ public sealed class SyncOrchestrator(
 
             // 1. TOPdesk read. A failure counts for the TOPdesk integration like for any source (SyncFailure alert).
             TopdeskReadStats tdStats;
-            Dictionary<TemplateKind, string> templateIds;
-            try { (tdStats, templateIds) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct); }
+            string? softwareTemplateId;
+            try { (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 topdeskError = ex.Message;
@@ -196,7 +196,7 @@ public sealed class SyncOrchestrator(
             // 5. Software
             var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
-            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, templateIds, bySource, now, ct);
+            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
 
             // 6. Alerts + notifications
@@ -277,7 +277,8 @@ public sealed class SyncOrchestrator(
             try
             {
                 var (name, template, fields) = await resolution.ProposeAssetAsync(clusterId, ct);
-                var r = await resolution.CreateAssetForClusterAsync(clusterId, template, name, fields, $"agent approval by {e.DecidedBy}", ct);
+                if (template is null) { log.LogWarning("No hardware template is mapped, so no TOPdesk asset is created for agent {Agent}", e.AgentId); continue; }
+                var r = await resolution.CreateAssetForClusterAsync(clusterId, template.Key, name, fields, $"agent approval by {e.DecidedBy}", ct);
                 if (!r.Ok) { log.LogWarning("Creating the TOPdesk asset for agent {Agent} failed: {Message}", e.AgentId, r.Message); continue; }
                 if (r.Message.StartsWith("Dry run", StringComparison.Ordinal)) e.AssetPlannedAt = now; else e.AssetCreated = true;
                 count++;

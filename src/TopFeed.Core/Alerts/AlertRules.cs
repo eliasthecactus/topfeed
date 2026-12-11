@@ -22,6 +22,8 @@ public enum AlertType
     AgentApprovalPending,
     /// <summary>An uploaded server certificate or trusted CA certificate expires soon or has expired.</summary>
     CertificateExpiry,
+    /// <summary>An assignment rule says the device belongs in another TOPdesk template than the one it is in.</summary>
+    WrongTemplate,
 }
 
 /// <summary>The three groups of TOPdesk statuses TopFeed checks. Other statuses (for example "in stock") are left alone.</summary>

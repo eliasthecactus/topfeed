@@ -155,20 +155,38 @@ public sealed class MatchResolutionService(
         return new(true, "Serial added to the blocklist; affected records are re-matched in the next run.");
     }
 
-    /// <summary>Fields proposed for a new TOPdesk asset of an unknown cluster (TOPdesk field ID → value).</summary>
-    public async Task<(string Name, TemplateKind Template, Dictionary<string, string?> Fields)> ProposeAssetAsync(Guid clusterId, CancellationToken ct = default)
+    /// <summary>Template and fields proposed for a new TOPdesk asset of an unknown cluster (TOPdesk field ID → value).</summary>
+    public async Task<(string Name, AssetTemplate? Template, Dictionary<string, string?> Fields)> ProposeAssetAsync(Guid clusterId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct)
                 ?? throw new InvalidOperationException("Unknown device not found.");
         var mapping = await settings.MappingAsync(ct);
-        var template = ParseTemplate(c.SuggestedTemplate);
-        var records = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == clusterId && !r.IsDeleted).ToListAsync(ct);
+        var template = SuggestedTemplate(mapping, c.SuggestedTemplate);
+        var fields = await ProposeFieldsAsync(db, c, mapping, template, ct);
+        var name = (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
+        return (name, template, fields);
+    }
+
+    /// <summary>Fields for a new asset in another template, from the records of the unknown device.</summary>
+    public async Task<Dictionary<string, string?>> ProposeFieldsAsync(Guid clusterId, string? templateKey, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct)
+                ?? throw new InvalidOperationException("Unknown device not found.");
+        var mapping = await settings.MappingAsync(ct);
+        return await ProposeFieldsAsync(db, c, mapping, mapping.Template(templateKey), ct);
+    }
+
+    private static async Task<Dictionary<string, string?>> ProposeFieldsAsync(TopFeedDbContext db, UnknownClusterEntity c, TopdeskMappingConfig mapping,
+        AssetTemplate? template, CancellationToken ct)
+    {
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == c.Id && !r.IsDeleted).ToListAsync(ct);
         var parsed = records.Select(r => Json.Read<SourceRecord>(r.NormalizedJson)).ToList();
         string? First(string key) => parsed.Select(p => p.Field(key)).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
         var fields = new Dictionary<string, string?>();
-        foreach (var m in mapping.Fields.GetValueOrDefault(template) ?? [])
+        foreach (var m in template?.Fields ?? [])
         {
             var v = m.FieldKey switch
             {
@@ -179,10 +197,19 @@ public sealed class MatchResolutionService(
             if (!string.IsNullOrWhiteSpace(v)) fields[m.TopdeskFieldId] = v;
         }
         // Serial number and hostname are what later finds the asset again, so they are written even if not in the mapping.
-        if (c.Serial is not null) fields.TryAdd(mapping.FieldId(template, FieldKeys.Serial), c.Serial);
-        if (c.Hostname is not null && template is not (TemplateKind.Phone or TemplateKind.Tablet)) fields.TryAdd(mapping.FieldId(template, FieldKeys.Hostname), c.Hostname);
-        var name = (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
-        return (name, template, fields);
+        var kind = template?.Kind ?? TemplateKind.Computer;
+        if (c.Serial is not null) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Serial), c.Serial);
+        if (c.Hostname is not null && kind is not (TemplateKind.Phone or TemplateKind.Tablet)) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Hostname), c.Hostname);
+        return fields;
+    }
+
+    /// <summary>The template stored as suggestion. Unknown devices from 0.2 hold a type ("Server (Virtual, Os)") instead of a key.</summary>
+    public static AssetTemplate? SuggestedTemplate(TopdeskMappingConfig mapping, string? suggested)
+    {
+        if (mapping.Template(suggested) is { } t) return t;
+        var head = suggested?.Split(' ', '(')[0];
+        var kind = Enum.TryParse<TemplateKind>(head, true, out var k) && k != TemplateKind.Software ? k : TemplateKind.Computer;
+        return mapping.FirstOfKind(kind) ?? mapping.HardwareTemplates.FirstOrDefault();
     }
 
     /// <summary>
@@ -190,11 +217,10 @@ public sealed class MatchResolutionService(
     /// <see cref="WriteKind.TopdeskAssetCreate"/>, caused by the cluster's integrations): in dry run it is only planned.
     /// When executed, the cluster's records are re-matched in the next run and link to the new asset by serial or hostname.
     /// </summary>
-    public async Task<ResolutionResult> CreateAssetForClusterAsync(Guid clusterId, TemplateKind template, string name,
+    public async Task<ResolutionResult> CreateAssetForClusterAsync(Guid clusterId, string templateKey, string name,
         IReadOnlyDictionary<string, string?> fields, string user, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(name)) return new(false, "Name is required.");
-        if (template == TemplateKind.Software) return new(false, "Software is not a hardware template.");
         var configs = await integrations.GetConfigsAsync(ct);
         var tdCfg = configs.Active(IntegrationType.Topdesk);
         if (tdCfg is null) return new(false, "No enabled TOPdesk integration.");
@@ -203,8 +229,8 @@ public sealed class MatchResolutionService(
         var dry = dryCfg.ToSettings(configs.Where(c => c.DryRun).Select(c => c.Id));
         var client = topdeskFactory.Create(tdCfg);
 
-        var templateRef = mapping.Templates.GetValueOrDefault(template);
-        if (templateRef is null) return new(false, $"No TOPdesk template mapped for {template}.");
+        if (mapping.Template(templateKey) is not { } template) return new(false, "This template is not on the TOPdesk mapping page.");
+        var templateRef = template.Reference;
         var templates = await client.GetTemplatesAsync(ct);
         var t = templates.FirstOrDefault(x => x.Id == templateRef) ?? templates.FirstOrDefault(x => string.Equals(x.Name, templateRef, StringComparison.OrdinalIgnoreCase));
         if (t is null) return new(false, $"TOPdesk template '{templateRef}' not found.");
@@ -222,8 +248,8 @@ public sealed class MatchResolutionService(
         var payload = fields.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
         string? createdId = null;
         var executed = await actions.RunAsync(new PlannedAction(
-                WriteKind.TopdeskAssetCreate, $"new {template} asset",
-                $"Create {template} asset {name} for unknown device {cluster.Hostname ?? cluster.Serial ?? cluster.ClusterKey}",
+                WriteKind.TopdeskAssetCreate, $"new {template.Name} asset",
+                $"Create {template.Name} asset {name} for unknown device {cluster.Hostname ?? cluster.Serial ?? cluster.ClusterKey}",
                 null, Json.Write(new { template = t.Name, name, fields = payload }), $"manual action by {user}", null, causing),
             async () => createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, ct));
 
@@ -233,7 +259,7 @@ public sealed class MatchResolutionService(
         if (executed)
             await db.SourceRecords.Where(r => r.ClusterId == clusterId).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
         Audit(db, user, $"cluster:{cluster.ClusterKey}", "unknown device",
-            executed ? $"TOPdesk asset {createdId} created ({template}, {name})" : actions.Failed > 0 ? "create asset failed" : $"create asset planned (dry run): {template}, {name}", now);
+            executed ? $"TOPdesk asset {createdId} created ({template.Name}, {name})" : actions.Failed > 0 ? "create asset failed" : $"create asset planned (dry run): {template.Name}, {name}", now);
         await db.SaveChangesAsync(ct);
         if (actions.Failed > 0)
         {
@@ -243,13 +269,6 @@ public sealed class MatchResolutionService(
         return executed
             ? new(true, $"TOPdesk asset created ({createdId}). The records link to it in the next run.")
             : new(true, "Dry run: the asset creation was recorded as a planned action, nothing was written to TOPdesk.");
-    }
-
-    public static TemplateKind ParseTemplate(string? suggested)
-    {
-        if (string.IsNullOrWhiteSpace(suggested)) return TemplateKind.Computer;
-        var head = suggested.Split(' ', '(')[0];
-        return Enum.TryParse<TemplateKind>(head, true, out var k) && k != TemplateKind.Software ? k : TemplateKind.Computer;
     }
 
     private static string Describe(SourceRecordEntity r) =>

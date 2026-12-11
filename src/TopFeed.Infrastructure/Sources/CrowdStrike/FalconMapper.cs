@@ -1,3 +1,4 @@
+using TopFeed.Core.Normalization;
 using System.Text.Json;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Sources.Common;
@@ -35,7 +36,7 @@ public static class FalconMapper
             .Set(FieldKeys.Domain, d.Str("machine_domain"))
             .Set(FieldKeys.OuPath, ou.Count == 0 ? null : string.Join(',', ou.Select(o => "ou=" + o)).ToLowerInvariant())
             .Set(FieldKeys.IpAddress, ip)
-            .Set(FieldKeys.ChassisType, d.Str("chassis_type_desc"))
+            .Set(FieldKeys.ChassisType, ChassisNormalizer.Normalize(d.Str("chassis_type_desc")))
             .Set("product_type", d.Str("product_type_desc"));
 
         return new SourceRecord

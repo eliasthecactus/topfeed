@@ -24,8 +24,7 @@ Navigation:
 | Section | Pages |
 | --- | --- |
 | Overview | Dashboard |
-| Inventory | Devices, Unknown devices |
-| Matching | Candidates & conflicts, Software catalog |
+| Inventory | Devices, Review, Software catalog |
 | Operations | Agent approvals, Alerts, Dry run, Sync runs |
 | Settings | Integrations, TOPdesk mapping, Rules, Notifications, Agent deployment, API keys, Certificates, Audit log |
 
@@ -33,7 +32,7 @@ Navigation:
 
 Path `/`. The starting point.
 
-- Counters: Devices, Unknown devices, Open candidates, Open alerts, Planned changes. Each leads to its page.
+- Counters: Devices, Unknown devices, Open candidates, Open alerts, Planned changes. Each leads to its page; the unknown devices and candidates lead to the Review page.
 - **Integration health**: per integration the last successful read, the record count and the last error.
 - **Recent runs** with status.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
@@ -47,7 +46,8 @@ Filters:
 | Filter | Use |
 | --- | --- |
 | Search | Name, hostname, serial number |
-| Template | Computer, Server, Phone, Tablet |
+| Type | Computer, Server, Phone, Tablet |
+| Template | One of the hardware templates, or "In the wrong template" for assets an assignment rule puts in another template. Shown when there is more than one template. |
 | Class | Physical, virtual, server, mobile |
 | Activity | Active, Inactive (no fresh data within the inactivity threshold, or a source reports the device as disabled), No source. Set by the alert step of each sync run, see [limitations](status.md#behaviour-you-might-not-expect). |
 | Reported by | Devices that a chosen source knows |
@@ -71,25 +71,27 @@ Path `/inventory/{id}`. The top shows the essentials: asset name, template, stat
 | History | Field changes over time with old value, new value and source. |
 | Alerts | Alerts of this device. |
 
-## Unknown devices
+## Review
 
-Path `/unknown-devices`. Two tabs.
+Path `/review`. Machines that a source reports but that TopFeed could not link to a TOPdesk asset on its own. Records that belong to the same machine are grouped into one row. The **Show** filter selects:
 
-**Unknown devices.** Groups of records that belong together and have no asset. Opening one shows its records and offers:
+| Show | Meaning |
+| --- | --- |
+| Needs a decision | All of the following three (default) |
+| Likely asset in TOPdesk | A possible match that needs confirmation, for example a hostname match without supporting evidence |
+| Points to several assets | A conflict: the identifiers point to more than one asset |
+| Not in TOPdesk | No asset matches. Support usually creates it, and the records link by themselves in the next sync. |
+| Out of scope | Records TopFeed leaves out on purpose, for example personal phones. Nothing to do. |
 
-- **Link all records** to an existing asset
-- **Create asset** in TOPdesk (respects dry run)
+Opening a machine shows its values, its records and, for a possible match or a conflict, the assets with the evidence and points. Actions:
+
+- **Link to this asset** for one of the proposed assets: all records of the machine are linked to it
+- **Link all records** to an asset you search for, or **Link** a single record
+- **Create asset** in TOPdesk with the template the [assignment rules](configuration.md#assignment-rules) choose (respects dry run). The template can be changed; values typed for fields that the other template also has are kept.
+- **None of these assets**: closes the decision and leaves the records unlinked
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 
-**Unlinked records.** Single records without a link, with their match result.
-
-## Candidates & conflicts
-
-Path `/mappings`. Two tabs.
-
-**Open decisions.** Possible matches and conflicts. Each entry shows the record, the proposed assets and the evidence with points. Actions: **Accept** the proposal, **Link** to another asset, or **None of these**. See [Matching](matching.md#candidates-and-conflicts).
-
-**Shared MAC addresses.** MAC addresses seen on more than one device, which are not used for matching. You can clear the mark, or mark an address as shared yourself.
+The old addresses `/unknown-devices` and `/mappings` open this page. See [Matching](matching.md#candidates-and-conflicts).
 
 ## Software catalog
 
@@ -137,17 +139,18 @@ Switching "Dry run" off asks for confirmation. See the [configuration reference]
 
 ## TOPdesk mapping
 
-Path `/topdesk-mapping`. Three tabs.
+Path `/topdesk-mapping`. Four tabs.
 
-- **Field mapping**: per hardware template, which TopFeed value goes to which TOPdesk field, what happens when the field was changed in TOPdesk, and value translations for dropdown fields.
-- **Templates**: which TOPdesk template is used for computers, servers, phones, tablets and software.
+- **Templates**: the hardware templates TopFeed reads (several per type are possible, for example Notebook and Desktop) and the software template.
+- **Assignment rules**: which template a device belongs in, with **Try the rules**. See [Assignment rules](configuration.md#assignment-rules).
+- **Field mapping**: per hardware template, which TopFeed value goes to which TOPdesk field, what happens when the field was changed in TOPdesk, and value translations for dropdown fields. **Copy fields** takes the fields of another template.
 - **Special fields**: exclude from sync, mute alerts until, serial number, hostname, the optional sources grid, and the software fields.
 
 **Reload fields from TOPdesk** reads the templates and their fields so that you can pick them from lists. If TOPdesk cannot be reached you can still type field IDs by hand.
 
 ## Rules
 
-Path `/rules`. Four tabs: **Source priority** (default order, per-field order and mode, staleness timeouts), **Matching** (thresholds, points, time windows, ignore lists), **Inactivity** (thresholds and status lists), **Relations & software**. Every number shows its default. See the [configuration reference](configuration.md#rules).
+Path `/rules`. Four tabs: **Source priority** (default order, per-field order and mode, staleness timeouts), **Matching** (thresholds, points, time windows, ignore lists, shared MAC addresses), **Inactivity** (thresholds and status lists), **Relations & software**. Every number shows its default. See the [configuration reference](configuration.md#rules).
 
 ## Notifications
 

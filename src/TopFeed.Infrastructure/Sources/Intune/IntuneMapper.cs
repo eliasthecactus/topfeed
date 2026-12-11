@@ -1,3 +1,4 @@
+using TopFeed.Core.Normalization;
 using System.Text.Json;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Sources.Common;
@@ -16,7 +17,7 @@ public static class IntuneMapper
     ];
 
     /// <summary>Properties whose availability on v1.0 is not verified; dropped automatically if Graph rejects the $select.</summary>
-    public static readonly string[] SelectOptional = ["joinType", "deviceType", "managementState"];
+    public static readonly string[] SelectOptional = ["joinType", "deviceType", "managementState", "chassisType"];
 
     private static readonly HashSet<string> DisableStates = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -47,6 +48,7 @@ public static class IntuneMapper
             .Set(FieldKeys.ComplianceState, d.Str("complianceState"))
             .Set(FieldKeys.IsEncrypted, d.Bool("isEncrypted"))
             .Set(FieldKeys.DeviceType, d.Str("deviceType"))
+            .Set(FieldKeys.ChassisType, ChassisNormalizer.Normalize(d.Str("chassisType")))
             .Set("join_type", d.Str("joinType"))
             .Set("management_state", managementState);
 

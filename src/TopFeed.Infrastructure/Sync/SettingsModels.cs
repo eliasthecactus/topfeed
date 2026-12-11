@@ -141,19 +141,39 @@ public sealed record RulesConfig
     };
 }
 
+/// <summary>
+/// A TOPdesk hardware template TopFeed reads and writes. Several templates may share a type, for example "Notebook"
+/// and "Desktop" as <see cref="TemplateKind.Computer"/>. The type decides thresholds and server handling; the
+/// template decides the fields.
+/// </summary>
+public sealed record AssetTemplate
+{
+    /// <summary>Stable key, kept when the template is renamed. Devices and rules refer to it.</summary>
+    public string Key { get; init; } = "";
+    /// <summary>Name shown in TopFeed.</summary>
+    public string Name { get; init; } = "";
+    public TemplateKind Kind { get; init; } = TemplateKind.Computer;
+    /// <summary>TOPdesk template ID or name.</summary>
+    public string Reference { get; init; } = "";
+    public List<FieldMapping> Fields { get; init; } = [];
+}
+
+/// <summary>Which template a device belongs in, and why.</summary>
+public sealed record TemplateChoice(AssetTemplate? Template, string Reason, bool ByRule);
+
 /// <summary>TOPdesk templates and field mapping (spec 16.1, "TOPdesk mapping" page). Templates are referenced by ID or name.</summary>
 public sealed record TopdeskMappingConfig
 {
-    public Dictionary<TemplateKind, string> Templates { get; init; } = new()
-    {
-        [TemplateKind.Computer] = "Computer",
-        [TemplateKind.Server] = "Server",
-        [TemplateKind.Phone] = "Phone",
-        [TemplateKind.Tablet] = "Tablet",
-        [TemplateKind.Software] = "Software",
-    };
+    public List<AssetTemplate> HardwareTemplates { get; init; } = DefaultTemplates();
+    /// <summary>TOPdesk template ID or name for software assets. Empty: software is not written.</summary>
+    public string SoftwareTemplate { get; init; } = "Software";
+    /// <summary>Assignment rules in order. The first rule whose conditions hold decides the template.</summary>
+    public List<TemplateRule> TemplateRules { get; init; } = [];
 
-    public Dictionary<TemplateKind, List<FieldMapping>> Fields { get; init; } = DefaultFields();
+    /// <summary>Up to 0.2: one template per type. Read once by <see cref="Upgraded"/>, never written again.</summary>
+    public Dictionary<TemplateKind, string>? Templates { get; init; }
+    /// <summary>Up to 0.2: fields per type. See <see cref="Templates"/>.</summary>
+    public Dictionary<TemplateKind, List<FieldMapping>>? Fields { get; init; }
 
     public string IgnoreFieldId { get; init; } = "ignore_dynamic_sync";
     public string SuppressAlertsFieldId { get; init; } = "suppress_alerts_until";
@@ -165,13 +185,67 @@ public sealed record TopdeskMappingConfig
     public string SourcesGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
 
-    /// <summary>TOPdesk field id for a merged field key on a template; falls back to the Computer template, then the key itself.</summary>
-    public string FieldId(TemplateKind kind, string fieldKey) =>
-        (Fields.GetValueOrDefault(kind) ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
-        ?? (Fields.GetValueOrDefault(TemplateKind.Computer) ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
+    /// <summary>Turns a mapping stored by 0.2 or older (one template per type) into the list of templates.</summary>
+    public TopdeskMappingConfig Upgraded()
+    {
+        if (Templates is null) return this;
+        var hardware = new List<AssetTemplate>();
+        foreach (var kind in Enum.GetValues<TemplateKind>().Where(k => k != TemplateKind.Software))
+        {
+            var reference = Templates.GetValueOrDefault(kind);
+            if (string.IsNullOrWhiteSpace(reference)) continue;
+            hardware.Add(new AssetTemplate
+            {
+                Key = kind.ToString().ToLowerInvariant(), Name = kind.ToString(), Kind = kind, Reference = reference,
+                Fields = Fields?.GetValueOrDefault(kind) ?? [],
+            });
+        }
+        return this with
+        {
+            HardwareTemplates = hardware,
+            SoftwareTemplate = Templates.GetValueOrDefault(TemplateKind.Software) ?? "",
+            Templates = null,
+            Fields = null,
+        };
+    }
+
+    public AssetTemplate? Template(string? key) => string.IsNullOrEmpty(key) ? null : HardwareTemplates.FirstOrDefault(t => t.Key == key);
+
+    /// <summary>The first template of a type: used where only the type is known.</summary>
+    public AssetTemplate? FirstOfKind(TemplateKind kind) => HardwareTemplates.FirstOrDefault(t => t.Kind == kind);
+
+    /// <summary>The device's template, or the first one of its type when the key is unknown (devices read before 0.3).</summary>
+    public AssetTemplate? For(string? key, TemplateKind kind) => Template(key) ?? FirstOfKind(kind);
+
+    /// <summary>TOPdesk field id for a merged field key on a template; falls back to the first Computer template, then the key itself.</summary>
+    public string FieldId(string? templateKey, TemplateKind kind, string fieldKey) =>
+        (For(templateKey, kind)?.Fields ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
+        ?? (FirstOfKind(TemplateKind.Computer)?.Fields ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
         ?? fieldKey;
 
-    private static Dictionary<TemplateKind, List<FieldMapping>> DefaultFields()
+    public string FieldId(TemplateKind kind, string fieldKey) => FieldId(null, kind, fieldKey);
+
+    /// <summary>
+    /// The template a device belongs in: the first assignment rule that holds, otherwise the first template of the
+    /// type TopFeed derives from the data, otherwise the first template.
+    /// </summary>
+    /// <param name="values">All values of a field (merged value of a device, or the values of all records of an unknown device).</param>
+    public TemplateChoice Choose(Func<string, IReadOnlyList<string>> values, Classification cls)
+    {
+        IReadOnlyList<string> All(string key) => key switch
+        {
+            RuleFields.Type => [cls.Template.ToString().ToLowerInvariant()],
+            FieldKeys.ServerType when cls.Template == TemplateKind.Server && values(key).Count == 0 =>
+                [cls.ServerType == ServerType.Virtual ? "virtual" : "bare_metal"],
+            _ => values(key),
+        };
+        if (TemplateRuleEngine.FirstMatch(TemplateRules, All, k => Template(k) is not null) is { } m)
+            return new(Template(m.Rule.Template), $"assignment rule {m.Index + 1}", true);
+        var t = FirstOfKind(cls.Template) ?? HardwareTemplates.FirstOrDefault();
+        return new(t, $"its type, {cls.Template.ToString().ToLowerInvariant()} ({cls.Reason})", false);
+    }
+
+    private static List<AssetTemplate> DefaultTemplates()
     {
         static FieldMapping M(string key, string id) => new(key, id);
         List<FieldMapping> common =
@@ -179,13 +253,15 @@ public sealed record TopdeskMappingConfig
             M(FieldKeys.Serial, "serial"), M(FieldKeys.Hostname, "hostname"), M(FieldKeys.Model, "model"), M(FieldKeys.Manufacturer, "manufacturer"),
             M(FieldKeys.OsName, "os"), M(FieldKeys.OsVersion, "os_version"),
         ];
-        return new()
-        {
-            [TemplateKind.Computer] = [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ChassisType, "form_factor"), M(FieldKeys.PrimaryUser, "primary_user")],
-            [TemplateKind.Server] = [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ServerType, "server_type"), M(FieldKeys.ServerRole, "server_role")],
-            [TemplateKind.Phone] = [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")],
-            [TemplateKind.Tablet] = [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")],
-        };
+        static AssetTemplate T(TemplateKind kind, List<FieldMapping> fields) =>
+            new() { Key = kind.ToString().ToLowerInvariant(), Name = kind.ToString(), Kind = kind, Reference = kind.ToString(), Fields = fields };
+        return
+        [
+            T(TemplateKind.Computer, [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ChassisType, "form_factor"), M(FieldKeys.PrimaryUser, "primary_user")]),
+            T(TemplateKind.Server, [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ServerType, "server_type"), M(FieldKeys.ServerRole, "server_role")]),
+            T(TemplateKind.Phone, [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")]),
+            T(TemplateKind.Tablet, [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")]),
+        ];
     }
 }
 
@@ -215,6 +291,7 @@ public sealed record NotificationConfig
         [AlertType.ManualChangeConflict] = new() { RecipientGroup = "asset_manager", Enabled = false },
         [AlertType.AgentApprovalPending] = new() { RecipientGroup = "admins", Digest = false },
         [AlertType.CertificateExpiry] = new() { RecipientGroup = "admins", Digest = false },
+        [AlertType.WrongTemplate] = new() { RecipientGroup = "asset_manager" },
     };
 
     public Dictionary<string, List<string>> RecipientGroups { get; init; } = new()

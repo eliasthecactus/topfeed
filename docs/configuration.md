@@ -239,13 +239,45 @@ Edited on the **TOPdesk mapping** page.
 
 ### Templates
 
-| Kind | Default template (name or ID) |
+TopFeed reads the assets of every hardware template in the list. Each entry has a name in TopFeed, a type and the TOPdesk template (name or ID). Several entries can share a type, for example **Notebook** and **Desktop**, both of type Computer. The type decides the inactivity threshold and how servers are handled; the template decides the fields.
+
+| Name | Type | Default TOPdesk template |
+| --- | --- | --- |
+| Computer | Computer | `Computer` |
+| Server | Server | `Server` |
+| Phone | Phone | `Phone` |
+| Tablet | Tablet | `Tablet` |
+
+Software assets use one more template, by default `Software`. Leave it empty to write no software.
+
+A mapping saved by TopFeed 0.2 (one template per type) is converted on first read: each type becomes one entry with its fields. Nothing has to be done.
+
+### Assignment rules
+
+Assignment rules decide which template a device belongs in. They are checked from top to bottom, and the first rule whose conditions all hold decides. Without a matching rule a device goes in the first template of its type. There are no rules by default.
+
+A condition tests one value of the device:
+
+| Value | Examples |
 | --- | --- |
-| Computer | `Computer` |
-| Server | `Server` |
-| Phone | `Phone` |
-| Tablet | `Tablet` |
-| Software | `Software` |
+| Type (TopFeed) | computer, server, phone, tablet: what TopFeed derives from the data |
+| Form factor (chassis type) | notebook, desktop, tablet, server, virtual |
+| Model, Manufacturer, Operating system | `ThinkPad`, `Lenovo`, `Windows 11` |
+| Virtual | yes or no |
+| Device type (Intune), OU path, Domain, Hostname | `Clients/Notebooks`, `NB-` |
+| Server type, Server role | virtual or bare metal; os or hypervisor |
+| Reported by | a source, for example Intune |
+
+Comparisons: is, is not, contains, does not contain, starts with, matches (regular expression), is empty, is not empty. They ignore upper and lower case. For an unknown device a condition holds when one of its records has the value.
+
+The form factor (chassis type) is reported by the push agent, CrowdStrike and Intune. TopFeed brings them to one vocabulary: notebook, desktop, tablet, phone, server, virtual. "Laptop" (CrowdStrike, Intune) becomes notebook, "Mini Tower" becomes desktop.
+
+The rules are used in two places:
+
+- **New assets**: the template proposed on the Review page, and the one used when an approved push agent creates its asset.
+- **Existing assets**: when a rule puts an asset in another template than the one it is in, the device page says so and a **Wrong template** alert is raised. TopFeed never moves an asset to another template.
+
+**Try the rules** runs the rules on the page, saved or not, on the current data and lists the assets that are in another template. Nothing is changed.
 
 ### Special fields
 
@@ -281,7 +313,7 @@ These field IDs are defaults in the code. Your TOPdesk templates will have their
 
 ### Field mapping
 
-Per hardware template, a list of rows:
+Per hardware template, a list of rows. A new template starts with the fields of the first Computer template; **Copy fields** takes them from another template.
 
 | Column | Meaning |
 | --- | --- |

@@ -156,7 +156,7 @@ It comes from Active Directory or Splashtop, which know a device only by name, a
 
 ### Why was a record not linked although the hostname matches?
 
-Hostname is the last step and needs supporting evidence. Open the candidate on the Candidates and conflicts page: it lists the points and any veto, for example a different serial number on the asset. See [Matching](matching.md#step-3-hostname-with-evidence).
+Hostname is the last step and needs supporting evidence. Open the machine on the Review page: it lists the points and any veto, for example a different serial number on the asset. See [Matching](matching.md#step-3-hostname-with-evidence).
 
 ### A source is down. What happens to my data?
 
@@ -185,6 +185,16 @@ The administrator password can only be chosen in the first 5 minutes after TopFe
 ### The browser warns about the certificate
 
 A fresh installation uses a self-signed certificate. That is expected. On the **Certificates** page, create a signing request and have it signed by your certificate authority, or upload an existing certificate. See [Deployment](deployment.md#certificates). Push agents refuse a self-signed certificate, so do this before the rollout. For a test they can skip the check, see [Push agent](agent.md#untrusted-server-certificate).
+
+### The Active Directory test fails
+
+The message names the cause. The usual ones:
+
+- **Port 389 does not speak LDAPS**: LDAPS uses port 636. For port 389 choose StartTLS, or no encryption.
+- **Issued by an authority TopFeed does not trust**: upload your company root CA under Certificates, see below.
+- **Issued to other names**: enter the domain controller's DNS name, not its IP address or short name.
+- **Only accepts encrypted sign-ins**: the domain controller requires LDAP signing, so unencrypted LDAP is refused. Use LDAPS or StartTLS.
+- **User name or password is wrong, account locked out, disabled or expired**: Active Directory reports the reason, and TopFeed shows it.
 
 ### A connection test fails with a certificate error
 

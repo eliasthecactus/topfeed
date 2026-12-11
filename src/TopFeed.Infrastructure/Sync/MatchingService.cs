@@ -206,7 +206,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var merged = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? new();
             string? M(string k) => merged.TryGetValue(k, out var f) ? f.Value : null;
             var kind = Enum.TryParse<TemplateKind>(d.TemplateKind, out var tk) ? tk : TemplateKind.Computer;
-            string? Td(string key) => tdFields.GetValueOrDefault(mapping.FieldId(kind, key));
+            string? Td(string key) => tdFields.GetValueOrDefault(mapping.FieldId(d.TemplateKey, kind, key));
 
             var serials = new List<(string?, string)>();
             var tdSerial = SerialNormalizer.Normalize(Td(FieldKeys.Serial), settings.SerialBlocklist);
@@ -341,7 +341,14 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var cls = DeviceClassifier.Classify(best.Record);
             existing.Hostname = members.Select(m => m.Entity.Hostname).FirstOrDefault(h => h is not null);
             existing.Serial = members.Select(m => m.Entity.Serial).FirstOrDefault(s => s is not null);
-            existing.SuggestedTemplate = cls.Template == TemplateKind.Server ? $"Server ({cls.ServerType}, {cls.ServerRole})" : cls.Template.ToString();
+            // All records of the machine count for the assignment rules, the best one first.
+            var ordered = members.OrderBy(m => m.Entity == best.Entity ? 0 : 1).ToList();
+            IReadOnlyList<string> Values(string field) => field == RuleFields.Source
+                ? ordered.Select(m => m.Record.Source.ToString()).Distinct().ToList()
+                : ordered.Select(m => field == FieldKeys.Manufacturer ? m.Record.Ids.Manufacturer ?? m.Record.Field(field) : m.Record.Field(field))
+                    .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var choice = mapping.Choose(Values, cls);
+            existing.SuggestedTemplate = choice.Template?.Key;
             existing.Sources = string.Join(", ", members.Select(m => m.Entity.Source).Distinct().Order());
             existing.LastSeenAt = members.Max(m => m.Entity.LastSeenAt ?? m.Entity.LastReceivedAt);
             existing.DetailsJson = Json.Write(new
@@ -351,6 +358,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 Macs = members.SelectMany(m => m.Record.Adapters.Select(a => a.Mac)).Distinct(),
                 Records = members.Select(m => new { m.Entity.Source, m.Entity.RecordId, m.Entity.MatchReason }),
                 Hints = members.Select(m => m.Entity.MatchReason).Where(x => x is not null).Distinct(),
+                TemplateReason = choice.Reason,
             });
             foreach (var m in members) m.Entity.ClusterId = existing.Id;
             touched.Add(existing.Id);

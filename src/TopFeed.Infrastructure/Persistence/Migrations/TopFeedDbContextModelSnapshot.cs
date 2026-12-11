@@ -376,9 +376,21 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("sources_grid_hash");
 
+                    b.Property<string>("SuggestedTemplateKey")
+                        .HasColumnType("text")
+                        .HasColumnName("suggested_template_key");
+
+                    b.Property<string>("SuggestedTemplateReason")
+                        .HasColumnType("text")
+                        .HasColumnName("suggested_template_reason");
+
                     b.Property<DateOnly?>("SuppressAlertsUntil")
                         .HasColumnType("date")
                         .HasColumnName("suppress_alerts_until");
+
+                    b.Property<string>("TemplateKey")
+                        .HasColumnType("text")
+                        .HasColumnName("template_key");
 
                     b.Property<string>("TemplateKind")
                         .IsRequired()

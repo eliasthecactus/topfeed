@@ -39,7 +39,7 @@ public class FakeTopdeskClientTests
         }
 
         var templates = await fake.GetTemplatesAsync(CancellationToken.None);
-        Assert.Equal(["Computer", "Server", "Phone", "Tablet", "Software"], templates.Select(t => t.Name));
+        Assert.Equal(["Computer", "Notebook", "Server", "Phone", "Tablet", "Software"], templates.Select(t => t.Name));
         var sw = templates.Single(t => t.Name == "Software");
         Assert.Equal("grid", sw.Fields.Single(f => f.Id == FakeTopdeskClient.InstalledOnGridField).Type);
     }

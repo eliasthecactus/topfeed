@@ -5,9 +5,10 @@
 @inject SettingsStore Settings
 @inject IntegrationStore Integrations
 @inject ITopdeskClientFactory TopdeskFactory
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>TOPdesk mapping · TopFeed</PageTitle>
 
-<PageHeader Title="TOPdesk mapping" Description="Which TOPdesk asset template each kind of device uses, and which TOPdesk field receives each value.">
+<PageHeader Title="TOPdesk mapping" Description="Which TOPdesk asset templates TopFeed uses, which template a device belongs in, and which TOPdesk field receives each value.">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.CloudArrowDown())" Loading="_loadingTemplates" Disabled="_loadingTemplates" OnClick="() => LoadTemplates(true)">Reload fields from TOPdesk</FluentButton>
     </Actions>
@@ -17,7 +18,7 @@
 @if (_templateError is not null)
 {
     <FluentMessageBar Intent="MessageBarIntent.Warning" Title="TOPdesk fields not available" Class="tf-block">
-        @_templateError You can still type field IDs by hand.
+        @_templateError You can still type template names and field IDs by hand.
     </FluentMessageBar>
 }
 
@@ -28,15 +29,211 @@
 }
 
 <FluentTabs Class="tf-tabs">
+    <FluentTab Header="@($"Templates ({_v.Templates.Count})")" IconStart="@(new Icons.Regular.Size20.AppsList())">
+        <SectionCard Title="Hardware templates" Description="TopFeed reads the assets of every template listed here. Several templates can share a type, for example Notebook and Desktop as Computer. The type decides the inactivity threshold and how servers are handled; the template decides the fields.">
+            <div class="tf-grid-scroll">
+                <table class="tf-table tf-mapping-table">
+                    <thead><tr><th style="width:24%">Name in TopFeed</th><th style="width:18%">Type</th><th style="width:30%">TOPdesk template</th><th>Status</th><th style="width:44px"></th></tr></thead>
+                    <tbody>
+                        @foreach (var t in _v.Templates)
+                        {
+                            var row = t;
+                            var nameError = TemplateNameError(row);
+                            var refError = TemplateReferenceError(row);
+                            <tr @key="row.Key">
+                                <td>
+                                    <FluentTextInput @bind-Value="row.Name" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Name in TopFeed" Placeholder="For example Notebook"
+                                                     Message="@nameError" MessageState="@(nameError is null ? null : MessageState.Error)" />
+                                </td>
+                                <td>
+                                    <FluentSelect TOption="TemplateKind" TValue="TemplateKind" Items="_hardwareKinds" OptionText="k => Display.Template(k)" @bind-Value="row.Kind" @bind-Value:after="Changed"
+                                                  Disabled="!IsAdmin" Width="100%" AriaLabel="Type" />
+                                </td>
+                                <td>
+                                    @if (_tdTemplates.Count > 0)
+                                    {
+                                        <FluentSelect TOption="Opt" TValue="string" Items="TemplateOptions(row.Reference, allowEmpty: false)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                                      Value="@(ResolveTemplate(row.Reference)?.Id ?? row.Reference)" ValueChanged="v => ReferenceChanged(row, v)" Disabled="!IsAdmin" Width="100%" AriaLabel="TOPdesk template"
+                                                      Placeholder="Choose a template" Message="@refError" MessageState="@(refError is null ? null : MessageState.Error)" />
+                                    }
+                                    else
+                                    {
+                                        <FluentTextInput Value="@row.Reference" ValueChanged="v => ReferenceChanged(row, v)" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="TOPdesk template"
+                                                         Placeholder="Template name or ID" Message="@refError" MessageState="@(refError is null ? null : MessageState.Error)" />
+                                    }
+                                </td>
+                                <td class="tf-help">@TemplateHelp(row.Reference)</td>
+                                <td>
+                                    @if (IsAdmin)
+                                    {
+                                        <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove template"
+                                                      OnClick="() => RemoveTemplate(row)" />
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_v.Templates.Count == 0) { <EmptyState Title="No hardware templates" Text="TopFeed reads no hardware assets from TOPdesk." /> }
+            @if (IsAdmin)
+            {
+                <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddTemplate">Add template</FluentButton>
+            }
+        </SectionCard>
+
+        <SectionCard Title="Software" Description="The TOPdesk template for software assets.">
+            <div class="tf-setting">
+                <div class="tf-setting-label">
+                    <span class="tf-label">Software template</span>
+                    <div class="tf-help">@(string.IsNullOrWhiteSpace(_v.SoftwareTemplate) ? "Not used: no software is written to TOPdesk." : TemplateHelp(_v.SoftwareTemplate))</div>
+                </div>
+                <div class="tf-setting-control">
+                    @if (_tdTemplates.Count > 0)
+                    {
+                        <FluentSelect TOption="Opt" TValue="string" Items="TemplateOptions(_v.SoftwareTemplate, allowEmpty: true)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                      Value="@(ResolveTemplate(_v.SoftwareTemplate)?.Id ?? _v.SoftwareTemplate)" ValueChanged="v => { _v.SoftwareTemplate = v ?? string.Empty; RefreshTemplateFields(); Changed(); }"
+                                      Disabled="!IsAdmin" Width="280px" AriaLabel="Software template" />
+                    }
+                    else
+                    {
+                        <FluentTextInput @bind-Value="_v.SoftwareTemplate" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Software template" Placeholder="Template name or ID" />
+                    }
+                </div>
+            </div>
+        </SectionCard>
+    </FluentTab>
+
+    <FluentTab Header="@($"Assignment rules ({_v.Rules.Count})")" IconStart="@(new Icons.Regular.Size20.BranchFork())">
+        <SectionCard Description="Which template a device belongs in. The rules are checked from top to bottom and the first rule whose conditions all hold decides. Without a matching rule a device goes in the first template of its type. The rules choose the template for new assets, and raise a &quot;Wrong template&quot; alert when an asset is in another template. TopFeed never moves an asset to another template.">
+            @for (var i = 0; i < _v.Rules.Count; i++)
+            {
+                var index = i;
+                var rule = _v.Rules[i];
+                var templateError = string.IsNullOrEmpty(rule.Template) ? "Choose a template." : _v.Templates.Any(t => t.Key == rule.Template) ? null : "This template was removed.";
+                <div class="tf-candidate" @key="rule">
+                    <div class="tf-candidate-head">
+                        <strong>Rule @(index + 1)</strong>
+                        <FluentSpacer />
+                        @if (IsAdmin)
+                        {
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move up" Disabled="index == 0" OnClick="() => MoveRule(index, -1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowDown())" Title="Move down" Disabled="index == _v.Rules.Count - 1" OnClick="() => MoveRule(index, 1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove rule" OnClick="() => { _v.Rules.RemoveAt(index); Changed(); }" />
+                        }
+                    </div>
+                    <table class="tf-table tf-table-compact">
+                        <tbody>
+                            @for (var j = 0; j < rule.Conditions.Count; j++)
+                            {
+                                var cIndex = j;
+                                var c = rule.Conditions[j];
+                                var error = TemplateRuleEngine.Validate(c.ToCondition());
+                                <tr @key="c">
+                                    <td style="width:60px" class="tf-muted">@(cIndex == 0 ? "When" : "and")</td>
+                                    <td style="width:24%">
+                                        <FluentSelect TOption="string" TValue="string" Items="_ruleFields" OptionText="k => RuleFieldText(k)" @bind-Value="c.Field" @bind-Value:after="Changed"
+                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test" />
+                                    </td>
+                                    <td style="width:20%">
+                                        <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed"
+                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison" />
+                                    </td>
+                                    <td>
+                                        @if (!TemplateRuleEngine.NeedsValue(c.Operator))
+                                        {
+                                            <span></span>
+                                        }
+                                        else if (ValueOptions(c.Field) is { } options && c.Operator is ConditionOperator.Is or ConditionOperator.IsNot)
+                                        {
+                                            <FluentSelect TOption="Opt" TValue="string" Items="WithCurrent(options, c.Value)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                                          @bind-Value="c.Value" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Value" Placeholder="Choose a value"
+                                                          Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
+                                        }
+                                        else
+                                        {
+                                            <FluentTextInput @bind-Value="c.Value" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Value" Placeholder="@ValueHint(c.Field, c.Operator)"
+                                                             Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
+                                        }
+                                    </td>
+                                    <td style="width:44px">
+                                        @if (IsAdmin)
+                                        {
+                                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove condition"
+                                                          OnClick="() => { rule.Conditions.RemoveAt(cIndex); Changed(); }" />
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (rule.Conditions.Count == 0) { <p class="tf-help tf-danger">A rule needs at least one condition.</p> }
+                    <div class="tf-row tf-mt-s">
+                        @if (IsAdmin)
+                        {
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }">Add condition</FluentButton>
+                        }
+                        <FluentSpacer />
+                        <span class="tf-muted">Then the template is</span>
+                        <FluentSelect TOption="Opt" TValue="string" Items="RuleTemplateOptions(rule.Template)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                      @bind-Value="rule.Template" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="240px" AriaLabel="Template" Placeholder="Choose a template"
+                                      Message="@templateError" MessageState="@(templateError is null ? null : MessageState.Error)" />
+                    </div>
+                </div>
+            }
+            @if (_v.Rules.Count == 0)
+            {
+                <EmptyState Title="No assignment rules" Text="Every device goes in the first template of its type (computer, server, phone or tablet)." />
+            }
+            <div class="tf-row tf-mt-s">
+                @if (IsAdmin)
+                {
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRule">Add rule</FluentButton>
+                }
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Beaker())" Loading="_previewing" Disabled="@(_previewing || !RulesValid)" OnClick="Preview"
+                              Title="Runs the rules on this page, saved or not, on the current data. Nothing is changed.">Try the rules</FluentButton>
+            </div>
+            @if (_preview is { } p)
+            {
+                <h3>Result on the current data</h3>
+                <p>
+                    A rule holds for @p.MatchedByRule of @p.Devices assets in TOPdesk; the others go by their type.
+                    @(p.WrongTemplate.Count == 0 ? "No asset is in another template than the rules say." : $"{p.WrongTemplate.Count} assets are in another template than the rules say.")
+                </p>
+                @if (p.WrongTemplate.Count > 0)
+                {
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Asset</th><th>In TOPdesk</th><th>Rules say</th><th>Why</th></tr></thead>
+                        <tbody>
+                            @foreach (var w in p.WrongTemplate.Take(50))
+                            {
+                                <tr><td><a href="@($"inventory/{w.DeviceId}")">@w.Name</a></td><td>@w.Current</td><td>@w.Suggested</td><td class="tf-muted">@w.Reason</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (p.WrongTemplate.Count > 50) { <p class="tf-help">And @(p.WrongTemplate.Count - 50) more.</p> }
+                }
+                @if (p.UnknownBySuggestion.Count > 0)
+                {
+                    <p class="tf-mt-s">Unknown devices would be created as: @string.Join(", ", p.UnknownBySuggestion.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} ({kv.Value})")).</p>
+                }
+            }
+        </SectionCard>
+    </FluentTab>
+
     <FluentTab Header="Field mapping" IconStart="@(new Icons.Regular.Size20.TableSimple())">
         <SectionCard Description="&quot;Respect manual edits&quot; leaves a field alone when someone changed it in TOPdesk since TopFeed last wrote it. &quot;TopFeed always wins&quot; overwrites it in every sync.">
+            @if (_v.Templates.Count == 0)
+            {
+                <EmptyState Title="No hardware templates" Text="Add a template on the Templates tab first." />
+            }
             <FluentTabs Size="TabsSize.Small">
-                @foreach (var k in _hardwareKinds)
+                @foreach (var t in _v.Templates)
                 {
-                    var kind = k;
-                    var rows = _v.Fields[kind];
-                    var tdFields = _templateFields.GetValueOrDefault(kind);
-                    <FluentTab Header="@($"{Display.Template(kind)} ({rows.Count})")">
+                    var template = t;
+                    var rows = template.Fields;
+                    var tdFields = _templateFields.GetValueOrDefault(template.Key);
+                    <FluentTab Header="@($"{(string.IsNullOrWhiteSpace(template.Name) ? "New template" : template.Name)} ({rows.Count})")" @key="template.Key">
                         <div class="tf-grid-scroll tf-mt-s">
                             <table class="tf-table tf-mapping-table">
                                 <thead>
@@ -87,7 +284,7 @@
                                             var options = tdFields?.FirstOrDefault(f => f.Id == row.TopdeskFieldId)?.Options;
                                             <tr class="tf-subrow">
                                                 <td colspan="5">
-                                                    <p class="tf-help">For dropdown fields: translate an TopFeed value into the TOPdesk option. Leave empty for text fields.</p>
+                                                    <p class="tf-help">For dropdown fields: translate a TopFeed value into the TOPdesk option. Leave empty for text fields.</p>
                                                     <PairListEditor Items="row.Options" KeyLabel="TopFeed value" ValueLabel="TOPdesk option ID" AddLabel="Add translation" ReadOnly="!IsAdmin" OnChange="Changed"
                                                                     EmptyText="No translations. The value is written as it is." />
                                                     @if (options is { Count: > 0 })
@@ -104,7 +301,16 @@
                         @if (rows.Count == 0) { <EmptyState Title="No fields mapped" Text="Nothing is written to this template yet." /> }
                         @if (IsAdmin)
                         {
-                            <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => AddRow(kind)">Add field</FluentButton>
+                            <div class="tf-row tf-mt-s">
+                                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => AddRow(template)">Add field</FluentButton>
+                                @if (_v.Templates.Count > 1)
+                                {
+                                    <FluentSpacer />
+                                    <FluentSelect TOption="Opt" TValue="string" Items="CopySources(template)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                                  @bind-Value="_copyFrom" Width="220px" AriaLabel="Copy fields from" Placeholder="Copy fields from" />
+                                    <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" Disabled="@string.IsNullOrEmpty(_copyFrom)" OnClick="() => CopyFields(template)">Copy fields</FluentButton>
+                                }
+                            </div>
                         }
                     </FluentTab>
                 }
@@ -112,45 +318,17 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Templates" IconStart="@(new Icons.Regular.Size20.AppsList())">
-        <SectionCard Description="The TOPdesk asset template used for each kind of device. Choose from the templates in TOPdesk, or enter the template name or ID.">
-            @foreach (var k in Enum.GetValues<TemplateKind>())
-            {
-                var kind = k;
-                <div class="tf-setting">
-                    <div class="tf-setting-label">
-                        <span class="tf-label">@Display.Template(kind)</span>
-                        <div class="tf-help">@TemplateHelp(_v.Templates.GetValueOrDefault(kind))</div>
-                    </div>
-                    <div class="tf-setting-control">
-                        @if (_tdTemplates.Count > 0)
-                        {
-                            <FluentSelect TOption="Opt" TValue="string" Items="TemplateOptions(_v.Templates.GetValueOrDefault(kind))" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                          Value="@(ResolveTemplate(_v.Templates.GetValueOrDefault(kind))?.Id ?? _v.Templates.GetValueOrDefault(kind) ?? "")"
-                                          ValueChanged="v => { _v.Templates[kind] = v ?? string.Empty; RefreshTemplateFields(); Changed(); }" Disabled="!IsAdmin" Width="280px" AriaLabel="@Display.Template(kind)" />
-                        }
-                        else
-                        {
-                            <FluentTextInput Value="@_v.Templates.GetValueOrDefault(kind)" ValueChanged="v => { _v.Templates[kind] = v ?? string.Empty; Changed(); }" Immediate="true" ReadOnly="!IsAdmin" Width="280px"
-                                             AriaLabel="@Display.Template(kind)" Placeholder="Template name or ID" />
-                        }
-                    </div>
-                </div>
-            }
-        </SectionCard>
-    </FluentTab>
-
     <FluentTab Header="Special fields" IconStart="@(new Icons.Regular.Size20.Options())">
         <SectionCard Title="Hardware assets" Description="Fields TopFeed reads or writes on every hardware template.">
-            @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", TemplateKind.Computer, () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
-            @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", TemplateKind.Computer, () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
-            @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", TemplateKind.Computer, () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
+            @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", HardwareFields(), () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
+            @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", HardwareFields(), () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
+            @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", HardwareFields(), () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
-            @SpecialField("Product name", null, TemplateKind.Software, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
-            @SpecialField("Version", null, TemplateKind.Software, () => _v.Special.SoftwareVersionFieldId, v => _v.Special.SoftwareVersionFieldId = v)
-            @SpecialField("Publisher", null, TemplateKind.Software, () => _v.Special.SoftwarePublisherFieldId, v => _v.Special.SoftwarePublisherFieldId = v)
-            @SpecialField("Installed on", "The list of devices that have this version installed.", TemplateKind.Software, () => _v.Special.SoftwareGridFieldId, v => _v.Special.SoftwareGridFieldId = v)
+            @SpecialField("Product name", null, _softwareFields, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
+            @SpecialField("Version", null, _softwareFields, () => _v.Special.SoftwareVersionFieldId, v => _v.Special.SoftwareVersionFieldId = v)
+            @SpecialField("Publisher", null, _softwareFields, () => _v.Special.SoftwarePublisherFieldId, v => _v.Special.SoftwarePublisherFieldId = v)
+            @SpecialField("Installed on", "The list of devices that have this version installed.", _softwareFields, () => _v.Special.SoftwareGridFieldId, v => _v.Special.SoftwareGridFieldId = v)
             <div class="tf-setting">
                 <div class="tf-setting-label">
                     <span class="tf-label">Status for unused software</span>
@@ -175,6 +353,26 @@
         public List<PairListEditor.Pair> Options { get; set; } = [];
         [System.Text.Json.Serialization.JsonIgnore] public bool ShowOptions { get; set; }
     }
+    private sealed class TemplateRow
+    {
+        public string Key { get; set; } = "";
+        public string Name { get; set; } = "";
+        public TemplateKind Kind { get; set; } = TemplateKind.Computer;
+        public string Reference { get; set; } = "";
+        public List<Row> Fields { get; set; } = [];
+    }
+    private sealed class CondRow
+    {
+        public string Field { get; set; } = FieldKeys.ChassisType;
+        public ConditionOperator Operator { get; set; } = ConditionOperator.Is;
+        public string Value { get; set; } = "";
+        public RuleCondition ToCondition() => new() { Field = Field, Operator = Operator, Value = TemplateRuleEngine.NeedsValue(Operator) ? Value.Trim() : "" };
+    }
+    private sealed class RuleRow
+    {
+        public string Template { get; set; } = "";
+        public List<CondRow> Conditions { get; set; } = [];
+    }
     private sealed class Special
     {
         public string IgnoreFieldId { get; set; } = "";
@@ -188,37 +386,53 @@
     }
     private sealed class Vm
     {
-        public Dictionary<TemplateKind, string> Templates { get; set; } = [];
-        public Dictionary<TemplateKind, List<Row>> Fields { get; set; } = [];
+        public List<TemplateRow> Templates { get; set; } = [];
+        public string SoftwareTemplate { get; set; } = "";
+        public List<RuleRow> Rules { get; set; } = [];
         public Special Special { get; set; } = new();
     }
 
     private static readonly TemplateKind[] _hardwareKinds = Enum.GetValues<TemplateKind>().Where(k => k != TemplateKind.Software).ToArray();
     private static readonly List<string> _fieldKeys = Display.AllFieldKeys.ToList();
+    private static readonly ConditionOperator[] _operators = Enum.GetValues<ConditionOperator>();
+    private static readonly List<string> _ruleFields =
+    [
+        RuleFields.Type, FieldKeys.ChassisType, FieldKeys.Model, FieldKeys.Manufacturer, FieldKeys.OsName, FieldKeys.IsVirtual,
+        FieldKeys.DeviceType, FieldKeys.OuPath, FieldKeys.Domain, FieldKeys.Hostname, FieldKeys.ServerType, FieldKeys.ServerRole, RuleFields.Source,
+    ];
 
     private Vm? _v;
     private string _snapshot = "";
     private List<TopdeskTemplate> _tdTemplates = [];
-    private Dictionary<TemplateKind, IReadOnlyList<TopdeskTemplateField>> _templateFields = [];
-    private bool _loadingTemplates;
-    private string? _templateError;
+    private Dictionary<string, IReadOnlyList<TopdeskTemplateField>> _templateFields = [];
+    private IReadOnlyList<TopdeskTemplateField>? _softwareFields;
+    private bool _loadingTemplates, _previewing;
+    private string? _templateError, _copyFrom;
+    private TemplatePreview? _preview;
 
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
-    private bool CanSave => _v is not null && _v.Fields.Values.All(rows =>
-        rows.All(r => !string.IsNullOrWhiteSpace(r.FieldKey) && !string.IsNullOrWhiteSpace(r.TopdeskFieldId) && PairListEditor.IsValid(r.Options))
-        && rows.GroupBy(r => r.FieldKey).All(g => g.Count() == 1));
+    private bool RulesValid => _v is not null && _v.Rules.All(r => r.Conditions.Count > 0 && _v.Templates.Any(t => t.Key == r.Template)
+        && r.Conditions.All(c => TemplateRuleEngine.Validate(c.ToCondition()) is null));
+    private bool CanSave => _v is not null && RulesValid
+        && _v.Templates.All(t => TemplateNameError(t) is null && TemplateReferenceError(t) is null)
+        && _v.Templates.All(t => t.Fields.All(r => !string.IsNullOrWhiteSpace(r.FieldKey) && !string.IsNullOrWhiteSpace(r.TopdeskFieldId) && PairListEditor.IsValid(r.Options))
+                                 && t.Fields.GroupBy(r => r.FieldKey).All(g => g.Count() == 1));
 
     protected override async Task LoadAsync()
     {
         var m = await Settings.MappingAsync();
         _v = new Vm
         {
-            Templates = Enum.GetValues<TemplateKind>().ToDictionary(k => k, k => m.Templates.GetValueOrDefault(k) ?? ""),
-            Fields = _hardwareKinds.ToDictionary(k => k, k => (m.Fields.GetValueOrDefault(k) ?? []).Select(f => new Row
+            Templates = m.HardwareTemplates.Select(t => new TemplateRow
             {
-                FieldKey = f.FieldKey, TopdeskFieldId = f.TopdeskFieldId, Ownership = f.Ownership,
-                Options = f.DropdownOptions?.Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList() ?? [],
-            }).ToList()),
+                Key = t.Key, Name = t.Name, Kind = t.Kind, Reference = t.Reference, Fields = ToRows(t.Fields),
+            }).ToList(),
+            SoftwareTemplate = m.SoftwareTemplate,
+            Rules = m.TemplateRules.Select(r => new RuleRow
+            {
+                Template = r.Template,
+                Conditions = r.Conditions.Select(c => new CondRow { Field = c.Field, Operator = c.Operator, Value = c.Value }).ToList(),
+            }).ToList(),
             Special = new Special
             {
                 IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId,
@@ -227,8 +441,15 @@
             },
         };
         _snapshot = Json.Write(_v);
+        _preview = null;
         RefreshTemplateFields();
     }
+
+    private static List<Row> ToRows(IEnumerable<FieldMapping> fields) => fields.Select(f => new Row
+    {
+        FieldKey = f.FieldKey, TopdeskFieldId = f.TopdeskFieldId, Ownership = f.Ownership,
+        Options = f.DropdownOptions?.Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList() ?? [],
+    }).ToList();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -237,9 +458,8 @@
 
     private void Changed() => StateHasChanged();
 
-    private RenderFragment SpecialField(string label, string? help, TemplateKind template, Func<string> get, Action<string> set, bool optional = false) => __builder =>
+    private RenderFragment SpecialField(string label, string? help, IReadOnlyList<TopdeskTemplateField>? fields, Func<string> get, Action<string> set, bool optional = false) => __builder =>
     {
-        var fields = _templateFields.GetValueOrDefault(template);
         <div class="tf-setting">
             <div class="tf-setting-label">
                 <span class="tf-label">@label</span>
@@ -259,8 +479,15 @@
         </div>
     };
 
+    /// <summary>Fields of all hardware templates: the special fields must exist on each of them.</summary>
+    private IReadOnlyList<TopdeskTemplateField> HardwareFields() =>
+        _templateFields.Values.SelectMany(f => f).GroupBy(f => f.Id).Select(g => g.First()).OrderBy(f => f.Name).ToList();
+
     private static IEnumerable<TopdeskTemplateField> WithCurrent(IReadOnlyList<TopdeskTemplateField> fields, string? current) =>
         string.IsNullOrEmpty(current) || fields.Any(f => f.Id == current) ? fields : [.. fields, new TopdeskTemplateField(current, $"{current} (not in template)", "", [])];
+
+    private static IEnumerable<Opt> WithCurrent(IReadOnlyList<Opt> options, string? current) =>
+        string.IsNullOrEmpty(current) || options.Any(o => string.Equals(o.Value, current, StringComparison.OrdinalIgnoreCase)) ? options : [.. options, new Opt(current, current)];
 
     private static readonly TopdeskTemplateField NoField = new("", "Not written", "", []);
 
@@ -269,29 +496,50 @@
     private TopdeskTemplate? ResolveTemplate(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
         : _tdTemplates.FirstOrDefault(x => x.Id == reference) ?? _tdTemplates.FirstOrDefault(x => string.Equals(x.Name, reference, StringComparison.OrdinalIgnoreCase));
 
-    private List<Opt> TemplateOptions(string? current)
+    private List<Opt> TemplateOptions(string? current, bool allowEmpty)
     {
         var list = _tdTemplates.Select(t => new Opt(t.Id, t.Name)).ToList();
         if (!string.IsNullOrWhiteSpace(current) && ResolveTemplate(current) is null) list.Add(new Opt(current, $"{current} (not found)"));
-        return [new("", "Not used"), .. list];
+        return allowEmpty ? [new("", "Not used"), .. list] : list;
     }
 
     private string TemplateHelp(string? reference)
     {
-        if (string.IsNullOrWhiteSpace(reference)) return "Not used.";
+        if (string.IsNullOrWhiteSpace(reference)) return "Not set.";
         if (_tdTemplates.Count == 0) return "Load the fields from TOPdesk to check this template.";
         var t = ResolveTemplate(reference);
         return t is null ? "Not found in TOPdesk." : $"Found in TOPdesk: {t.Fields.Count} fields.";
+    }
+
+    private string? TemplateNameError(TemplateRow t) =>
+        string.IsNullOrWhiteSpace(t.Name) ? "A name is required."
+        : _v!.Templates.Count(x => string.Equals(x.Name.Trim(), t.Name.Trim(), StringComparison.OrdinalIgnoreCase)) > 1 ? "Two templates have this name." : null;
+
+    private string? TemplateReferenceError(TemplateRow t)
+    {
+        if (string.IsNullOrWhiteSpace(t.Reference)) return "Choose a TOPdesk template.";
+        string Id(string r) => ResolveTemplate(r)?.Id ?? r.Trim();
+        return _v!.Templates.Count(x => !string.IsNullOrWhiteSpace(x.Reference) && string.Equals(Id(x.Reference), Id(t.Reference), StringComparison.OrdinalIgnoreCase)) > 1
+            ? "Another row uses this TOPdesk template." : null;
+    }
+
+    private void ReferenceChanged(TemplateRow row, string? value)
+    {
+        row.Reference = value ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(row.Name) && ResolveTemplate(row.Reference) is { } t) row.Name = t.Name;
+        RefreshTemplateFields();
+        Changed();
     }
 
     private void RefreshTemplateFields()
     {
         _templateFields = [];
         if (_v is null) return;
-        foreach (var (kind, reference) in _v.Templates)
+        foreach (var t in _v.Templates)
         {
-            if (ResolveTemplate(reference) is { } t) _templateFields[kind] = t.Fields;
+            if (ResolveTemplate(t.Reference) is { } td) _templateFields[t.Key] = td.Fields;
         }
+        _softwareFields = ResolveTemplate(_v.SoftwareTemplate)?.Fields;
     }
 
     private async Task LoadTemplates(bool manual)
@@ -323,11 +571,164 @@
         }
     }
 
-    private void AddRow(TemplateKind kind)
+    private void AddTemplate()
     {
-        var used = _v!.Fields[kind].Select(r => r.FieldKey).ToHashSet();
-        _v.Fields[kind].Add(new Row { FieldKey = _fieldKeys.FirstOrDefault(k => !used.Contains(k)) ?? _fieldKeys[0] });
+        // A new template starts with the fields of the first computer template, which is what most templates need.
+        var source = _v!.Templates.FirstOrDefault(t => t.Kind == TemplateKind.Computer) ?? _v.Templates.FirstOrDefault();
+        _v.Templates.Add(new TemplateRow
+        {
+            Key = "t" + Guid.NewGuid().ToString("N")[..10],
+            Kind = TemplateKind.Computer,
+            Fields = source is null ? [] : CopyRows(source.Fields),
+        });
         Changed();
+    }
+
+    private async Task RemoveTemplate(TemplateRow row)
+    {
+        var used = _v!.Rules.Count(r => r.Template == row.Key);
+        var name = string.IsNullOrWhiteSpace(row.Name) ? "this template" : $"the template {row.Name}";
+        var text = $"Remove {name}? TopFeed stops reading its assets from TOPdesk after saving." + (used > 0 ? $" {used} assignment rule(s) point to it and are removed as well." : "");
+        if (!await ConfirmAsync("Remove template", text, "Remove", destructive: true)) return;
+        _v.Templates.Remove(row);
+        _v.Rules.RemoveAll(r => r.Template == row.Key);
+        RefreshTemplateFields();
+        Changed();
+    }
+
+    private static List<Row> CopyRows(IEnumerable<Row> rows) => rows.Select(r => new Row
+    {
+        FieldKey = r.FieldKey, TopdeskFieldId = r.TopdeskFieldId, Ownership = r.Ownership,
+        Options = r.Options.Select(o => new PairListEditor.Pair { Key = o.Key, Value = o.Value }).ToList(),
+    }).ToList();
+
+    private List<Opt> CopySources(TemplateRow target) =>
+        _v!.Templates.Where(t => t != target).Select(t => new Opt(t.Key, string.IsNullOrWhiteSpace(t.Name) ? "New template" : t.Name)).ToList();
+
+    private async Task CopyFields(TemplateRow target)
+    {
+        if (_v!.Templates.FirstOrDefault(t => t.Key == _copyFrom) is not { } source) return;
+        if (target.Fields.Count > 0
+            && !await ConfirmAsync("Copy fields", $"Replace the {target.Fields.Count} fields of {target.Name} with the fields of {source.Name}?", "Replace")) return;
+        target.Fields = CopyRows(source.Fields);
+        _copyFrom = null;
+        Changed();
+    }
+
+    private void AddRow(TemplateRow template)
+    {
+        var used = template.Fields.Select(r => r.FieldKey).ToHashSet();
+        template.Fields.Add(new Row { FieldKey = _fieldKeys.FirstOrDefault(k => !used.Contains(k)) ?? _fieldKeys[0] });
+        Changed();
+    }
+
+    private void AddRule()
+    {
+        _v!.Rules.Add(new RuleRow { Template = _v.Templates.FirstOrDefault()?.Key ?? "", Conditions = [new CondRow()] });
+        Changed();
+    }
+
+    private void MoveRule(int index, int by)
+    {
+        var to = index + by;
+        if (to < 0 || to >= _v!.Rules.Count) return;
+        (_v.Rules[index], _v.Rules[to]) = (_v.Rules[to], _v.Rules[index]);
+        Changed();
+    }
+
+    private List<Opt> RuleTemplateOptions(string? current)
+    {
+        var list = _v!.Templates.Select(t => new Opt(t.Key, string.IsNullOrWhiteSpace(t.Name) ? "New template" : t.Name)).ToList();
+        if (!string.IsNullOrEmpty(current) && list.All(o => o.Value != current)) list.Add(new Opt(current, "Removed template"));
+        return list;
+    }
+
+    private static string RuleFieldText(string? key) => key switch
+    {
+        RuleFields.Type => "Type (TopFeed)",
+        RuleFields.Source => "Reported by",
+        _ => Display.Field(key),
+    };
+
+    private static string OperatorText(ConditionOperator o) => o switch
+    {
+        ConditionOperator.Is => "is",
+        ConditionOperator.IsNot => "is not",
+        ConditionOperator.Contains => "contains",
+        ConditionOperator.NotContains => "does not contain",
+        ConditionOperator.StartsWith => "starts with",
+        ConditionOperator.Matches => "matches (regular expression)",
+        ConditionOperator.IsEmpty => "is empty",
+        ConditionOperator.IsNotEmpty => "is not empty",
+        _ => o.ToString(),
+    };
+
+    private static readonly List<Opt> _typeOptions = [new("computer", "Computer"), new("server", "Server"), new("phone", "Phone"), new("tablet", "Tablet")];
+    private static readonly List<Opt> _sourceValueOptions = Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s))).ToList();
+    private static readonly List<Opt> _chassisOptions = [new("notebook", "Notebook"), new("desktop", "Desktop"), new("tablet", "Tablet"), new("server", "Server"), new("virtual", "Virtual machine")];
+    private static readonly List<Opt> _boolOptions = [new("true", "Yes"), new("false", "No")];
+    private static readonly List<Opt> _serverTypeOptions = [new("virtual", "Virtual"), new("bare_metal", "Bare metal")];
+
+    /// <summary>Fixed values of a field, offered as a list for "is" and "is not".</summary>
+    private static List<Opt>? ValueOptions(string? field) => field switch
+    {
+        RuleFields.Type => _typeOptions,
+        RuleFields.Source => _sourceValueOptions,
+        FieldKeys.ChassisType => _chassisOptions,
+        FieldKeys.IsVirtual => _boolOptions,
+        FieldKeys.ServerType => _serverTypeOptions,
+        _ => null,
+    };
+
+    private static string ValueHint(string? field, ConditionOperator op) => op == ConditionOperator.Matches ? "For example ^(Latitude|ThinkPad)" : field switch
+    {
+        FieldKeys.Model => "For example ThinkPad",
+        FieldKeys.Manufacturer => "For example Lenovo",
+        FieldKeys.OsName => "For example Windows 11",
+        FieldKeys.OuPath => "For example Clients/Notebooks",
+        FieldKeys.Hostname => "For example NB-",
+        FieldKeys.ChassisType => "notebook, desktop, tablet, server or virtual",
+        _ => "Value",
+    };
+
+    private TopdeskMappingConfig Build(TopdeskMappingConfig current)
+    {
+        var v = _v!;
+        return current with
+        {
+            HardwareTemplates = v.Templates.Select(t => new AssetTemplate
+            {
+                Key = t.Key, Name = t.Name.Trim(), Kind = t.Kind, Reference = t.Reference.Trim(),
+                Fields = t.Fields.Select(r => new FieldMapping(r.FieldKey, r.TopdeskFieldId.Trim(), r.Ownership,
+                    r.Options.Count == 0 ? null : r.Options.ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase))).ToList(),
+            }).ToList(),
+            SoftwareTemplate = v.SoftwareTemplate.Trim(),
+            TemplateRules = v.Rules.Select(r => new TemplateRule { Template = r.Template, Conditions = r.Conditions.Select(c => c.ToCondition()).ToList() }).ToList(),
+            Templates = null,
+            Fields = null,
+            IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
+            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
+            SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(),
+        };
+    }
+
+    private async Task Preview()
+    {
+        _previewing = true;
+        try
+        {
+            var mapping = Build(await Settings.MappingAsync());
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _preview = await TemplateAssignment.PreviewAsync(db, mapping, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            await ToastError("Trying the rules failed: " + ex.Message);
+        }
+        finally
+        {
+            _previewing = false;
+        }
     }
 
     private async Task Discard()
@@ -338,18 +739,7 @@
 
     private Task Save() => AdminAsync(async () =>
     {
-        var v = _v!;
-        var current = await Settings.MappingAsync();
-        var updated = current with
-        {
-            Templates = v.Templates.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim()),
-            Fields = v.Fields.ToDictionary(kv => kv.Key, kv => kv.Value.Select(r => new FieldMapping(r.FieldKey, r.TopdeskFieldId.Trim(), r.Ownership,
-                r.Options.Count == 0 ? null : r.Options.ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase))).ToList()),
-            IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
-            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
-            SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(),
-        };
-        await Settings.SetAsync(SettingKeys.TopdeskMapping, updated, UserName);
+        await Settings.SetAsync(SettingKeys.TopdeskMapping, Build(await Settings.MappingAsync()), UserName);
         await LoadAsync();
     }, "Mapping saved. It applies from the next sync run.");
 }

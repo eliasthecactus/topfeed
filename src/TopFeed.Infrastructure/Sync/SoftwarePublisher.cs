@@ -16,10 +16,10 @@ public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, 
 public static class SoftwarePublisher
 {
     public static async Task<SoftwareStats> PublishAsync(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
-        TopdeskMappingConfig mapping, RulesConfig rules, IReadOnlyDictionary<TemplateKind, string> templateIds,
+        TopdeskMappingConfig mapping, RulesConfig rules, string? softwareTemplate,
         IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct)
     {
-        if (!templateIds.TryGetValue(TemplateKind.Software, out var softwareTemplate)) return new(0, 0, 0, 0);
+        if (softwareTemplate is null) return new(0, 0, 0, 0);
 
         var products = await db.SoftwareProducts.ToDictionaryAsync(p => p.Id, ct);
         var versions = await db.SoftwareVersions.ToListAsync(ct);

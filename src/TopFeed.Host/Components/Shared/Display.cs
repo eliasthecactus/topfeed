@@ -260,6 +260,7 @@ public static class Display
         Core.Alerts.AlertType.ManualChangeConflict => "Manual edit in TOPdesk",
         Core.Alerts.AlertType.AgentApprovalPending => "Push agent waiting for approval",
         Core.Alerts.AlertType.CertificateExpiry => "Certificate expires",
+        Core.Alerts.AlertType.WrongTemplate => "Wrong template",
         _ => t.ToString(),
     };
 
@@ -282,6 +283,7 @@ public static class Display
         Core.Alerts.AlertType.ManualChangeConflict => "Someone edited a field in TOPdesk that TopFeed also maintains.",
         Core.Alerts.AlertType.AgentApprovalPending => "A push agent registered without an enrollment key and waits for an admin to approve it.",
         Core.Alerts.AlertType.CertificateExpiry => "An uploaded server certificate or trusted CA certificate expires within 30 days or has expired.",
+        Core.Alerts.AlertType.WrongTemplate => "An assignment rule on the TOPdesk mapping page says an asset belongs in another template than the one it is in.",
         _ => "",
     };
 

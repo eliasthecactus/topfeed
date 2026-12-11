@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Integration.Tests;
 
+[Collection("pipeline")]
 public sealed class OrphanTests
 {
     private static SourceRecord Named(SourceKind source, string id, string host, DateTimeOffset? lastSeen) =>
