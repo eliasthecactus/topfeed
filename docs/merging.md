@@ -11,7 +11,7 @@ For each device, TopFeed takes **one record per source**: the freshest record of
 - not unstable
 - from a source that supplies field values (all sources except Splashtop)
 
-Everything else is ignored for field values.
+Everything else is ignored for field values, with one exception: a record **linked by name only** (Active Directory) fills the fields that none of these records has, for example the OU path. The reason then reads "only source (linked by name)". The hostname is never taken from such a record, and these values are not used as matching evidence, since they would only confirm the name link they came from.
 
 ## Stale sources
 

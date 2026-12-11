@@ -152,12 +152,13 @@ else
         var ids = runs.Select(r => (Guid?)r.Id).ToList();
         var counts = await db.PlannedActions.Where(p => ids.Contains(p.RunId)).GroupBy(p => p.RunId).Select(g => new { g.Key, N = g.Count() }).ToListAsync();
         int C(Guid id) => counts.FirstOrDefault(c => c.Key == id)?.N ?? 0;
-        _runOptions = [new("", "All runs"), .. runs.Where(r => C(r.Id) > 0 || r.Id == RunParam)
-            .Select(r => new Opt(r.Id.ToString(), $"{Fmt.Time(r.StartedAt)} · {Display.Job(r.Job)} · {Fmt.Number(C(r.Id))} changes"))];
+        // Every run is listed, also one that planned nothing, so the newest run is always the first entry.
+        _runOptions = [new("", "All runs"), .. runs
+            .Select(r => new Opt(r.Id.ToString(), $"{Fmt.Time(r.StartedAt)} · {Display.Job(r.Job)} · {(C(r.Id) == 0 ? "no changes" : C(r.Id) == 1 ? "1 change" : $"{Fmt.Number(C(r.Id))} changes")}"))];
         if (!_runInitialized)
         {
             _runInitialized = true;
-            _run = RunParam ?? runs.FirstOrDefault(r => C(r.Id) > 0)?.Id;
+            _run = RunParam ?? runs.FirstOrDefault()?.Id;
         }
         await LoadSummary();
     }

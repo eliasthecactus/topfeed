@@ -81,7 +81,9 @@ public sealed record MergePolicy
 /// <summary>A record that is linked to a device and eligible for mastering.</summary>
 public sealed record LinkedRecord(SourceRecord Record, bool IsSuperseded = false, bool IsIdentityUnstable = false, bool IsWeakLink = false);
 
-public sealed record MergedField(string Value, SourceKind Source, string RecordId, DateTimeOffset? SourceUpdatedAt, string Reason);
+/// <param name="ByName">The value comes from a record linked by name only (Active Directory). It is written to TOPdesk,
+/// but never used as matching evidence, because the name link is what it would confirm.</param>
+public sealed record MergedField(string Value, SourceKind Source, string RecordId, DateTimeOffset? SourceUpdatedAt, string Reason, bool ByName = false);
 
 public sealed record MergedDevice(IReadOnlyDictionary<string, MergedField> Fields, DateTimeOffset? LastSeen)
 {
@@ -168,6 +170,30 @@ public sealed class FieldMerger(MergePolicy policy)
                 winner.Record.RecordId,
                 winner.Value.SourceUpdatedAt ?? winner.Record.LastSeen,
                 reason);
+        }
+
+        // A source linked by name only (Active Directory) fills the fields that no source linked by an identifier has,
+        // for example the OU. It never overrides such a source, since a name can be reused by another machine.
+        var byName = records
+            .Where(r => r.IsWeakLink && !r.IsSuperseded && !r.IsIdentityUnstable)
+            .Where(r => Matching.SourceCapabilities.For(r.Record.Source).MastersFields)
+            .Where(r => eligible.All(e => e.Source != r.Record.Source))
+            .GroupBy(r => r.Record.Source)
+            .Select(g => g.OrderByDescending(r => r.Record.LastSeen ?? DateTimeOffset.MinValue).First().Record)
+            .ToList();
+        // The hostname is what the name link rests on, so it is not taken from there.
+        foreach (var key in byName.SelectMany(r => r.Fields.Keys).Distinct(StringComparer.Ordinal)
+                     .Where(k => !result.ContainsKey(k) && k != Model.FieldKeys.Hostname))
+        {
+            var fp = policy.For(key);
+            var best = byName
+                .Select(r => (Record: r, Value: r.Fields.GetValueOrDefault(key)))
+                .Where(c => c.Value?.Value is not null && !policy.IsSentinel(key, c.Value.Value))
+                .OrderBy(c => fp.Rank(c.Record.Source))
+                .FirstOrDefault();
+            if (best.Record is null) continue;
+            result[key] = new MergedField(best.Value!.Value!.Trim(), best.Record.Source, best.Record.RecordId,
+                best.Value.SourceUpdatedAt ?? best.Record.LastSeen, "only source (linked by name)", ByName: true);
         }
 
         var lastSeen = records

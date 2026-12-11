@@ -32,7 +32,7 @@ A **weak** link ("Linked by name only") is granted only to the two sources that 
 
 - shows the record on the device page
 - lets the source's "disabled" signal and last-seen date be used by alert rules that look at that source
-- does **not** supply field values
+- fills only fields that no strongly linked source has, for example the OU path of an asset that only Active Directory reports, or that no other source reports the OU for. It never overrides a strongly linked source, never supplies the hostname, and such values are not used as matching evidence. Splashtop supplies no field values at all.
 - does **not** count for the device's last-seen date
 - does not take part in the superseded logic
 

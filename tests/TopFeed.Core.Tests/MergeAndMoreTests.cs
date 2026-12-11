@@ -89,6 +89,24 @@ public class MergeTests
         ], Now);
         Assert.Equal("Good", m.Get(FieldKeys.Model));
     }
+
+    [Fact]
+    public void A_record_linked_by_name_fills_only_fields_no_other_source_has()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.ActiveDirectory, "ad", b => b.F(FieldKeys.Model, "AD model").F(FieldKeys.OuPath, "Clients/Notebooks").F(FieldKeys.Hostname, "nb-1.corp")), IsWeakLink: true),
+            new(Rec(SourceKind.Splashtop, "st", b => b.F(FieldKeys.Domain, "corp")), IsWeakLink: true),
+            new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.Model, "Good"))),
+        ], Now);
+
+        Assert.Equal("Good", m.Get(FieldKeys.Model));
+        var ou = m.Fields[FieldKeys.OuPath];
+        Assert.Equal(("Clients/Notebooks", SourceKind.ActiveDirectory, true), (ou.Value, ou.Source, ou.ByName));
+        Assert.False(m.Fields[FieldKeys.Model].ByName);
+        Assert.Null(m.Get(FieldKeys.Hostname));
+        // Splashtop never supplies field values, not even by name.
+        Assert.Null(m.Get(FieldKeys.Domain));
+    }
 }
 
 public class SoftwareTests

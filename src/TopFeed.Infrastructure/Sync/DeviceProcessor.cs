@@ -126,10 +126,13 @@ public sealed class DeviceProcessor
             // Classification (spec 16.2) becomes part of the merged state.
             var fields = new Dictionary<string, MergedField>(merged.Fields);
             var cls = DeviceClassifier.Classify(merged);
-            if (d.TemplateKind == nameof(TemplateKind.Server) || cls.Template == TemplateKind.Server)
+            // An asset in a server template that no source reports gets no guessed server type.
+            if (cls.Template == TemplateKind.Server || d.TemplateKind == nameof(TemplateKind.Server) && recs.Count > 0)
             {
-                fields[FieldKeys.ServerType] = new(cls.ServerType == ServerType.Virtual ? "virtual" : "bare_metal", SourceKind.Topdesk, "classifier", ctx.Now, cls.Reason);
-                fields[FieldKeys.ServerRole] = new(cls.ServerRole == ServerRole.Hypervisor ? "hypervisor" : "os", SourceKind.Topdesk, "classifier", ctx.Now, cls.Reason);
+                // In a server template although the data look like a client: no sign of a VM or hypervisor, so bare metal.
+                var why = cls.Template == TemplateKind.Server ? cls.Reason : "server template, no sign of a virtual machine or hypervisor";
+                fields[FieldKeys.ServerType] = new(cls.ServerType == ServerType.Virtual ? "virtual" : "bare_metal", SourceKind.Topdesk, "classifier", ctx.Now, why);
+                fields[FieldKeys.ServerRole] = new(cls.ServerRole == ServerRole.Hypervisor ? "hypervisor" : "os", SourceKind.Topdesk, "classifier", ctx.Now, why);
             }
             merged = merged with { Fields = fields };
 

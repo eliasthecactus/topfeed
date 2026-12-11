@@ -118,7 +118,7 @@ Path `/dry-run`.
 - The global switch. Turning it off asks for confirmation with a "Go live" button.
 - "Keep in dry run when live": one switch per kind of change.
 - The list of integrations that are in dry run.
-- The list of planned, executed and failed changes with filters, a before and after view and **Export CSV**.
+- The list of planned, executed and failed changes with filters, a before and after view and **Export CSV**. The page opens with the newest sync run; runs that planned nothing are listed as "no changes".
 
 See [Dry run](dry-run.md).
 

@@ -204,7 +204,8 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         {
             var tdFields = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
             var merged = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? new();
-            string? M(string k) => merged.TryGetValue(k, out var f) ? f.Value : null;
+            // Values from a name-only link (Active Directory) would confirm the very link they came from.
+            string? M(string k) => merged.TryGetValue(k, out var f) && !f.ByName ? f.Value : null;
             var kind = Enum.TryParse<TemplateKind>(d.TemplateKind, out var tk) ? tk : TemplateKind.Computer;
             string? Td(string key) => tdFields.GetValueOrDefault(mapping.FieldId(d.TemplateKey, kind, key));
 
