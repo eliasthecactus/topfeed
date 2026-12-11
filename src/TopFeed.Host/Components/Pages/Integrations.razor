@@ -154,6 +154,12 @@
                                              Placeholder="@(_secretSet.Contains(desc.Key) ? "Saved. Type to replace it" : desc.Placeholder)"
                                              Message="@(desc.Help ?? (_secretSet.Contains(desc.Key) ? "Stored encrypted. Leave empty to keep it." : null))" />
                         }
+                        else if (desc.Options is { Count: > 0 } opts)
+                        {
+                            <FluentSelect TOption="SettingOption" TValue="string" Label="@desc.Label" Items="opts" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                          Value="@(_settings.GetValueOrDefault(desc.Key) is { Length: > 0 } sv ? sv : opts[0].Value)" ValueChanged="v => _settings[desc.Key] = v ?? opts[0].Value"
+                                          Disabled="!IsAdmin" Message="@desc.Help" Width="100%" />
+                        }
                         else
                         {
                             <FluentTextInput Label="@desc.Label" Value="@_settings.GetValueOrDefault(desc.Key)" ValueChanged="v => _settings[desc.Key] = v ?? string.Empty"

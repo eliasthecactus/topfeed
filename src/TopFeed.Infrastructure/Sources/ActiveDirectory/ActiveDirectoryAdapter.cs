@@ -7,7 +7,10 @@ using Novell.Directory.Ldap;
 
 namespace TopFeed.Infrastructure.Sources.ActiveDirectory;
 
-/// <summary>Active Directory computers via LDAPS simple bind and paged search (full read each run, no USN delta).</summary>
+/// <summary>
+/// Active Directory computers via simple bind and paged search (full read each run, no USN delta). The connection is
+/// LDAPS (default), StartTLS or, if an administrator chooses it, unencrypted LDAP. Read only: bind and search, nothing else.
+/// </summary>
 public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logger, TrustedCaStore? trustedCas = null) : ISourceAdapter
 {
     public const string DefaultFilter = "(objectCategory=computer)";
@@ -17,8 +20,15 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
 
     public IReadOnlyList<SettingDescriptor> Settings { get; } =
     [
-        new("server", "Domain controller (LDAPS)", Placeholder: "dc01.corp.example.ch"),
-        new("port", "Port", Required: false, Placeholder: "636"),
+        new("server", "Domain controller", Placeholder: "dc01.corp.example.ch",
+            Help: "DNS name of the domain controller. With LDAPS or StartTLS it must be a name in its certificate, not an IP address."),
+        new("security", "Connection security", Required: false, Options:
+        [
+            new("ldaps", "LDAPS (encrypted, port 636)"),
+            new("starttls", "StartTLS (encrypted, port 389)"),
+            new("none", "None (port 389, password in clear text)"),
+        ], Help: "Without encryption the bind password and all data cross the network in clear text. Domain controllers that require LDAP signing refuse it."),
+        new("port", "Port", Required: false, Placeholder: "636 with LDAPS, 389 otherwise"),
         new("baseDn", "Search base", Placeholder: "DC=corp,DC=example,DC=ch"),
         new("filter", "LDAP filter", Required: false, Placeholder: DefaultFilter),
         new("bindDn", "Bind DN or UPN", Placeholder: "svc-topfeed@corp.example.ch"),
@@ -28,39 +38,77 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
     {
         var integrationId = config.IntegrationIdOrKind();
-        using var conn = await ConnectAsync(config, ct).ConfigureAwait(false);
-        var options = new SearchOptions(config.RequiredSetting("baseDn"), LdapConnection.ScopeSub, config.Setting("filter") ?? DefaultFilter, AdMapper.Attributes);
-        // Paged search throws on any failed page, so a partial result is never returned as complete.
-        var entries = await conn.SearchUsingSimplePagingAsync(options, PageSize, ct).ConfigureAwait(false);
-        var records = entries.Select(e => AdMapper.Map(integrationId, ToComputer(e))).OfType<SourceRecord>().ToList();
-        logger.LogInformation("AD {Integration}: {Count} computer objects", config.Name, records.Count);
-        return SourceFetchResult.Complete(records);
+        var target = AdTarget.From(config);
+        var tls = new TlsProbe();
+        if (target.Security == LdapSecurity.None)
+            logger.LogWarning("AD {Integration}: unencrypted LDAP, the bind password crosses the network in clear text", config.Name);
+        try
+        {
+            using var conn = await ConnectAsync(config, target, tls, ct).ConfigureAwait(false);
+            var options = new SearchOptions(config.RequiredSetting("baseDn"), LdapConnection.ScopeSub, config.Setting("filter") ?? DefaultFilter, AdMapper.Attributes);
+            // Paged search throws on any failed page, so a partial result is never returned as complete.
+            var entries = await AdStep.RunAsync(AdStage.Search, () => conn.SearchUsingSimplePagingAsync(options, PageSize, ct)).ConfigureAwait(false);
+            var records = entries.Select(e => AdMapper.Map(integrationId, ToComputer(e))).OfType<SourceRecord>().ToList();
+            logger.LogInformation("AD {Integration}: {Count} computer objects", config.Name, records.Count);
+            return SourceFetchResult.Complete(records);
+        }
+        catch (AdStepException ex)
+        {
+            throw new SourceApiException("AD: " + AdErrors.Describe(ex, tls, target, config.Setting("baseDn")));
+        }
     }
 
     public async Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct)
     {
+        var tls = new TlsProbe();
+        AdTarget target;
+        try { target = AdTarget.From(config); }
+        catch (InvalidOperationException ex) { return new ConnectionTestResult(false, "AD: " + ex.Message); }
         try
         {
-            using var conn = await ConnectAsync(config, ct).ConfigureAwait(false);
-            return new ConnectionTestResult(true, "LDAPS bind successful.");
+            using var conn = await ConnectAsync(config, target, tls, ct).ConfigureAwait(false);
+            // The search base is checked too, so a typo there shows up now and not in the first sync run.
+            var baseDn = config.RequiredSetting("baseDn");
+            await AdStep.RunAsync(AdStage.Search, async () =>
+            {
+                var result = await conn.SearchAsync(baseDn, LdapConnection.ScopeBase, "(objectClass=*)", ["1.1"], false, ct).ConfigureAwait(false);
+                while (await result.HasMoreAsync(ct).ConfigureAwait(false)) await result.NextAsync(ct).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
+            var how = target.Security switch
+            {
+                LdapSecurity.StartTls => "over StartTLS",
+                LdapSecurity.None => "without encryption. The password crosses the network in clear text: use LDAPS or StartTLS where possible",
+                _ => "over LDAPS",
+            };
+            return new ConnectionTestResult(true, $"Signed in to {target.Host}:{target.Port} {how}. The search base exists.");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (AdStepException ex)
         {
-            return new ConnectionTestResult(false, "AD: " + SafeError.Describe(ex));
+            return new ConnectionTestResult(false, "AD: " + AdErrors.Describe(ex, tls, target, config.Setting("baseDn")));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new ConnectionTestResult(false, "AD: " + ex.Message);
         }
     }
 
-    private async Task<LdapConnection> ConnectAsync(IntegrationConfig config, CancellationToken ct)
+    private async Task<LdapConnection> ConnectAsync(IntegrationConfig config, AdTarget target, TlsProbe tls, CancellationToken ct)
     {
+        var bindDn = config.RequiredSetting("bindDn");
+        var password = config.RequiredSecret("password");
         // The chain is validated by the platform; CA certificates uploaded in the admin UI are accepted in addition.
-        // There is no trust-all option.
-        var options = new LdapConnectionOptions().UseSsl();
-        if (trustedCas is not null) options.ConfigureRemoteCertificateValidationCallback(trustedCas.Validate);
+        // There is no trust-all option. The probe keeps the reason when a certificate is rejected.
+        var options = new LdapConnectionOptions();
+        if (target.Security == LdapSecurity.Ldaps) options.UseSsl();
+        options.ConfigureRemoteCertificateValidationCallback(tls.Wrap(trustedCas is null ? null : trustedCas.Validate));
         var conn = new LdapConnection(options);
         try
         {
-            await conn.ConnectAsync(config.RequiredSetting("server"), config.Int("port", 636), ct).ConfigureAwait(false);
-            await conn.BindAsync(LdapConnection.LdapV3, config.RequiredSetting("bindDn"), config.RequiredSecret("password"), ct).ConfigureAwait(false);
+            await AdStep.RunAsync(AdStage.Connect, async () => { await conn.ConnectAsync(target.Host, target.Port, ct).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+            if (target.Security == LdapSecurity.StartTls)
+                await AdStep.RunAsync(AdStage.StartTls, async () => { await conn.StartTlsAsync(ct).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+            await AdStep.RunAsync(AdStage.Bind, async () => { await conn.BindAsync(LdapConnection.LdapV3, bindDn, password, ct).ConfigureAwait(false); return true; }).ConfigureAwait(false);
             return conn;
         }
         catch

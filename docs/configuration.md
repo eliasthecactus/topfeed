@@ -114,8 +114,9 @@ Type-specific settings:
 
     | Setting | Default | Meaning |
     | --- | --- | --- |
-    | `server` | | Domain controller, reached by LDAPS |
-    | `port` | 636 | |
+    | `server` | | DNS name of the domain controller. With LDAPS or StartTLS it must be a name in its certificate. |
+    | `security` | `ldaps` | Connection security: `ldaps` (encrypted, port 636), `starttls` (encrypted, port 389) or `none` (port 389, the bind password and all data in clear text) |
+    | `port` | 636 with LDAPS, 389 otherwise | |
     | `baseDn` | | Search base |
     | `filter` | `(objectCategory=computer)` | LDAP filter |
     | `bindDn` | | Account for the bind |

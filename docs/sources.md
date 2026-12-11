@@ -84,7 +84,7 @@ Details: [Push agent](agent.md) and [Enrolment and approval](agent-enrolment.md)
 
 | | |
 | --- | --- |
-| Connection | LDAPS (port 636 by default) with simple bind. |
+| Connection | Simple bind over LDAPS (port 636, default), StartTLS (port 389) or, if you choose it, unencrypted LDAP (port 389). Without encryption the bind password crosses the network in clear text, and domain controllers that require LDAP signing refuse the bind. Only bind and search are used: TopFeed never writes to Active Directory. |
 | What is read | Computer accounts below the base DN, in pages of 1'000, with the filter `(objectCategory=computer)` unless you set another one. Attributes: `objectGUID`, `cn`, `dNSHostName`, `operatingSystem`, `operatingSystemVersion`, `lastLogonTimestamp`, `pwdLastSet`, `userAccountControl`, `distinguishedName`, `whenChanged`. |
 | Record ID | `objectGUID` |
 | Identifiers for matching | The object GUID (same ID space as the Entra device ID for hybrid joined devices) and the hostname. No serial, no MAC. |

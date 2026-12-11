@@ -60,7 +60,11 @@ public static class IntegrationRules
 }
 
 /// <summary>Describes a setting or secret an integration type needs, so the admin UI can render the form.</summary>
-public sealed record SettingDescriptor(string Key, string Label, bool IsSecret = false, bool Required = true, string? Placeholder = null, string? Help = null);
+/// <param name="Options">A fixed choice instead of free text; the first option is the default.</param>
+public sealed record SettingDescriptor(string Key, string Label, bool IsSecret = false, bool Required = true, string? Placeholder = null, string? Help = null,
+    IReadOnlyList<SettingOption>? Options = null);
+
+public sealed record SettingOption(string Value, string Text);
 
 /// <summary>Result of a full pull. <see cref="IsComplete"/> must be false if any page failed (deletion guard).</summary>
 public sealed record SourceFetchResult(IReadOnlyList<SourceRecord> Records, bool IsComplete, IReadOnlyList<string> Warnings)
