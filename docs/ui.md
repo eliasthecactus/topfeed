@@ -49,7 +49,7 @@ Filters:
 | Search | Name, hostname, serial number |
 | Template | Computer, Server, Phone, Tablet |
 | Class | Physical, virtual, server, mobile |
-| Activity | Active (has at least one record), Inactive (not set by the current code, see [limitations](status.md#behaviour-you-might-not-expect)), No source |
+| Activity | Active, Inactive (no fresh data within the inactivity threshold, or a source reports the device as disabled), No source. Set by the alert step of each sync run, see [limitations](status.md#behaviour-you-might-not-expect). |
 | Reported by | Devices that a chosen source knows |
 | Not reported by | Devices that a chosen source does not know, for example "not reported by CrowdStrike" |
 | Coverage | "With sources" or "Only in TOPdesk" |
@@ -129,7 +129,7 @@ Path `/runs`. Every run with start, duration, trigger, status and counters. Open
 Path `/integrations`. A table of all integrations with three switches each: **On**, **Dry run**, **Demo data**.
 
 - **Add** or edit an integration in the side panel. The fields depend on the type. Secrets are write-only.
-- **Test connection** checks the credentials without storing data. Not available for the push agent and the mail server.
+- **Test connection** checks the credentials without storing data. Not available for the push agent.
 - **Sync now** starts a manual run that reads only this integration.
 - **Delete** removes the integration. Records it already delivered stay in the database.
 

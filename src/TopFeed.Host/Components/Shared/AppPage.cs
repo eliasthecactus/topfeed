@@ -17,6 +17,10 @@ public abstract class AppPage : ComponentBase
     [Inject] protected IDialogService Dialogs { get; set; } = default!;
     [Inject] protected IServiceProvider Services { get; set; } = default!;
     [Inject] protected ILogger<AppPage> Log { get; set; } = default!;
+    [Inject] private IConfiguration Config { get; set; } = default!;
+
+    /// <summary>Minutes between scheduled sync runs (Scheduler:IntervalMinutes).</summary>
+    protected int SchedulerMinutes => Math.Max(1, Config.GetValue("Scheduler:IntervalMinutes", 15));
 
     protected bool IsAdmin { get; private set; }
     protected string UserName { get; private set; } = "unknown";

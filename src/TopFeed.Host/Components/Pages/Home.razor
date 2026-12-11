@@ -75,13 +75,13 @@
                 <ul class="tf-health">
                     @foreach (var i in _integrations)
                     {
-                        var h = Fmt.Health(i);
+                        var h = Fmt.Health(i, SchedulerMinutes);
                         <li>
                             <a class="tf-health-name" href="@($"integrations?edit={Uri.EscapeDataString(i.Id)}")">@i.Name</a>
                             <span class="tf-muted tf-small">@Display.Integration(i.Type)</span>
                             <span class="tf-health-badges">
                                 <StatusBadge Status="@h" Text="@Display.Health(h)" />
-                                @if (i.DryRun) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" /> }
+                                @if (i.DryRun && i.Type != nameof(IntegrationType.Topdesk)) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" /> }
                                 @if (i.UseFake) { <StatusBadge Text="Demo data" Color="BadgeColor.Informative" Appearance="BadgeAppearance.Outline" /> }
                             </span>
                             <span class="tf-muted tf-small tf-nowrap" title="@Fmt.Time(i.LastSuccessAt)">@(i.LastSuccessAt is null ? "Never synced" : "Last sync " + Fmt.Ago(i.LastSuccessAt))</span>

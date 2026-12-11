@@ -23,10 +23,10 @@ public static class SourcesServiceCollectionExtensions
 
         // vCenter: no cookie container (SOAP session cookie is handled per call, never shared between instances) and
         // no retry/circuit breaking on 503, which guest/identity returns for every VM without VMware Tools.
-        services.AddHttpClient(SourceHttpClients.VCenter)
+        services.AddHttpClient(SourceHttpClients.VCenter, NoClientTimeout)
             .ConfigurePrimaryHttpMessageHandler(sp => sp.GetService<TrustedCaStore>()?.CreateHandler(useCookies: false) ?? new SocketsHttpHandler { UseCookies = false })
             .AddStandardResilienceHandler(o => ConfigureVCenter(o));
-        services.AddHttpClient(SourceHttpClients.VCenterInsecure)
+        services.AddHttpClient(SourceHttpClients.VCenterInsecure, NoClientTimeout)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 UseCookies = false,
@@ -36,9 +36,9 @@ public static class SourcesServiceCollectionExtensions
             .AddStandardResilienceHandler(o => ConfigureVCenter(o));
 
         // Graph: report ZIP downloads can be large, so attempts get more time than the default 10 s.
-        services.AddHttpClient(SourceHttpClients.Graph).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
-        services.AddHttpClient(SourceHttpClients.CrowdStrike).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
-        services.AddHttpClient(SourceHttpClients.Splashtop).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler();
+        services.AddHttpClient(SourceHttpClients.Graph, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
+        services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
+        services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler();
 
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
@@ -56,6 +56,12 @@ public static class SourcesServiceCollectionExtensions
     /// AddTopFeedInfrastructure; without it (sources used on their own) only the system store counts.
     /// </summary>
     private static HttpMessageHandler TrustedHandler(IServiceProvider sp) => sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler();
+
+    /// <summary>
+    /// The resilience handler owns all timeouts. HttpClient's own 100 s default would fire first and surface as an
+    /// OperationCanceledException, which callers treat as "shutting down" instead of as a failed source.
+    /// </summary>
+    private static void NoClientTimeout(HttpClient c) => c.Timeout = Timeout.InfiniteTimeSpan;
 
     private static void ConfigureLong(HttpStandardResilienceOptions o)
     {

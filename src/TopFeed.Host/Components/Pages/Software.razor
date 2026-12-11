@@ -42,7 +42,7 @@
                         <EmptyContent><EmptyState Title="No products" Text="No software matches the filter, or no device has reported software yet." /></EmptyContent>
                     </FluentDataGrid>
                 </div>
-                <div class="tf-grid-footer"><span>Version detail and tracking are saved immediately and apply from the next sync.</span><FluentPaginator State="_page" /></div>
+                <div class="tf-grid-footer"><span>Version detail and tracking are saved immediately and apply from the next sync. A product that is no longer tracked gets no more updates; its assets already in TOPdesk stay as they are.</span><FluentPaginator State="_page" /></div>
             }
         </div>
     </FluentTab>
@@ -54,7 +54,7 @@
         }
         else
         {
-            <SectionCard Title="Product names" Description="Merge different spellings into one product. When a reported title matches the left column exactly, it is stored under the name on the right.">
+            <SectionCard Title="Product names" Description="Merge different spellings into one product. When a reported title matches the left column (case is ignored), it is stored under the name on the right.">
                 <PairListEditor Items="_v.Aliases" KeyLabel="Reported title" ValueLabel="Product name" AddLabel="Add product name" ReadOnly="!IsAdmin" OnChange="Changed"
                                 EmptyText="No custom product names. The built-in rules still apply." />
             </SectionCard>
@@ -62,7 +62,7 @@
                 <PairListEditor Items="_v.Publishers" KeyLabel="Publisher contains" ValueLabel="Publisher name" AddLabel="Add publisher name" ReadOnly="!IsAdmin" OnChange="Changed"
                                 EmptyText="No custom publisher names." />
             </SectionCard>
-            <SectionCard Title="Excluded software" Description="Titles matching one of these patterns (regular expressions) are never written to TOPdesk. Runtimes, redistributables, drivers and Windows updates are always excluded.">
+            <SectionCard Title="Excluded software" Description="Titles matching one of these patterns (regular expressions, case is ignored) are left out entirely and never written to TOPdesk. Runtimes, redistributables, drivers and Windows updates are always excluded.">
                 <StringListEditor Items="_v.Exclusions" ReadOnly="!IsAdmin" ItemLabel="pattern" Placeholder="e.g. ^Microsoft Visual C\+\+" Monospace="true" Validate="ValidateRegex" OnChange="Changed"
                                   EmptyText="No extra exclusions." />
             </SectionCard>

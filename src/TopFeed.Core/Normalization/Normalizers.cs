@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 using TopFeed.Core.Model;
@@ -162,7 +161,7 @@ public static class UuidNormalizer
 
 public enum MacRejectReason
 {
-    None, Invalid, Zero, Broadcast, Multicast, LocallyAdministered, ExcludedAdapterType, BlockedOui, UnclassifiedSource,
+    None, Invalid, Zero, Broadcast, Multicast, LocallyAdministered, ExcludedAdapterType, BlockedOui,
 }
 
 public static class MacAddressNormalizer
@@ -184,9 +183,6 @@ public static class MacAddressNormalizer
         if (hex.Length != 12) return null;
         return string.Join(':', Enumerable.Range(0, 6).Select(i => hex.Substring(i * 2, 2)));
     }
-
-    public static PhysicalAddress? ToPhysical(string normalized) =>
-        PhysicalAddress.TryParse(normalized.Replace(':', '-'), out var pa) ? pa : null;
 
     /// <summary>
     /// Record-side matchability check (spec 5.2 step 2). Index-side stability (seen on one device for 14 days,

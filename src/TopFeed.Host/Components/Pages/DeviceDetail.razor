@@ -322,7 +322,7 @@
                 @Prop("Manufacturer", r.Entity.Manufacturer)
                 @Prop("Hardware ID (SMBIOS)", r.Entity.SmbiosUuid)
                 @Prop("Ownership", r.Entity.Ownership)
-                @Prop("Matched by", $"{Display.Method(r.Entity.MatchMethod)}{(r.Entity.MatchConfidence is { } conf ? $" (score {conf})" : "")}")
+                @Prop("Matched by", $"{Display.Method(r.Entity.MatchMethod)}{(r.Entity.MatchConfidence is { } conf ? $" (confidence {conf})" : "")}")
                 @Prop("Linked", $"{Fmt.Time(r.Entity.BoundAt)} by {r.Entity.BoundBy ?? "automatic matching"}")
                 @Prop("Last confirmed", Fmt.Time(r.Entity.LastValidatedAt))
                 @Prop("First seen", Fmt.Time(r.Entity.FirstSeenAt))
@@ -573,7 +573,7 @@
 
     private async Task Unbind(SourceRecordEntity r)
     {
-        if (!await ConfirmAsync("Unlink record", $"Unlink the {Display.Source(r.Source)} record {r.Hostname ?? r.RecordId} from {_d!.TopdeskName}? It will be matched again in the next sync. The change is recorded in the audit log.", "Unlink", destructive: true)) return;
+        if (!await ConfirmAsync("Unlink record", $"Unlink the {Display.Source(r.Source)} record {r.Hostname ?? r.RecordId} from {_d!.TopdeskName}? It stays unlinked until its serial number, hardware ID or MAC address changes, or until you link it again. The change is recorded in the audit log.", "Unlink", destructive: true)) return;
         await AdminAsync(async () =>
         {
             var res = await Create<MatchResolutionService>().UnbindAsync(r.Id, UserName);

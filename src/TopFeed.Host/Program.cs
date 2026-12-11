@@ -152,15 +152,24 @@ builder.Services.AddRequestDecompression();
 var forwarded = builder.Configuration.GetSection("ForwardedHeaders");
 if (forwarded.GetValue("Enabled", false))
 {
+    // With both lists empty ASP.NET Core trusts every sender, so any client could fake its IP address and get around
+    // the rate limits and the sign-in lockout. Refuse to start instead.
+    var proxies = (forwarded.GetSection("KnownProxies").Get<string[]>() ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+    var networks = (forwarded.GetSection("KnownNetworks").Get<string[]>() ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+    if (proxies.Count == 0 && networks.Count == 0)
+        throw new InvalidOperationException("ForwardedHeaders:Enabled is true, but no proxy is trusted. Set ForwardedHeaders__KnownNetworks__0 "
+                                            + "(CIDR of the proxy network) or ForwardedHeaders__KnownProxies__0 (proxy IP address).");
+    var proxyAddresses = proxies.Select(p => System.Net.IPAddress.TryParse(p.Trim(), out var ip) ? ip
+        : throw new InvalidOperationException($"ForwardedHeaders:KnownProxies: '{p}' is not an IP address.")).ToList();
+    var proxyNetworks = networks.Select(n => System.Net.IPNetwork.TryParse(n.Trim(), out var net) ? net
+        : throw new InvalidOperationException($"ForwardedHeaders:KnownNetworks: '{n}' is not a network in CIDR notation (e.g. 172.30.50.0/24).")).ToList();
     builder.Services.Configure<ForwardedHeadersOptions>(o =>
     {
         o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
         o.KnownIPNetworks.Clear();
         o.KnownProxies.Clear();
-        foreach (var proxy in forwarded.GetSection("KnownProxies").Get<string[]>() ?? [])
-            o.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
-        foreach (var net in forwarded.GetSection("KnownNetworks").Get<string[]>() ?? [])
-            o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(net));
+        foreach (var ip in proxyAddresses) o.KnownProxies.Add(ip);
+        foreach (var net in proxyNetworks) o.KnownIPNetworks.Add(net);
     });
 }
 
@@ -169,6 +178,7 @@ builder.Services.AddFluentUIComponents();
 
 var app = builder.Build();
 
+app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.IntegrationStore>().FakeAllowed = !app.Environment.IsProduction();
 await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>().EnsureAsync();
 

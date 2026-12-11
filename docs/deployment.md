@@ -28,7 +28,8 @@ Both images:
 
 - Docker Engine 24 or later. For the compose files, Docker Compose v2.24 or later.
 - 2 vCPU, 4 GB RAM, 20 GB disk as a starting point
-- Outbound HTTPS to TOPdesk and to the sources you use, LDAPS to your domain controllers, SMTP to your mail server
+- Outbound HTTPS to TOPdesk and to the sources you use, LDAPS to your domain controllers, SMTP to your mail server. With Entra ID sign-in, also HTTPS to `login.microsoftonline.com` (the server loads the sign-in metadata and keys from there).
+- No other internet access. The image ships everything the server and the web UI need (no CDN, no web fonts, no update checks), so it runs in an air-gapped network once those connections are open.
 - A DNS name for the server. A TLS certificate from a certificate authority your devices trust, before you roll out agents (see [Certificates](#certificates)).
 
 ## Quick start: one container

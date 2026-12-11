@@ -188,7 +188,7 @@ A fresh installation uses a self-signed certificate. That is expected. On the **
 
 ### A connection test fails with a certificate error
 
-The system TopFeed connects to (TOPdesk, vCenter, a domain controller, the mail server) probably uses a certificate from your company certificate authority, or a proxy inspects TLS. A container does not know that authority. Upload its root certificate on the **Certificates** page under "Trusted certificate authorities" and test again. If the error is about the name, the address in the integration does not match the names in that system's certificate. An uploaded authority does not change that.
+The system TopFeed connects to (TOPdesk, vCenter, a domain controller, the mail server under Notifications) probably uses a certificate from your company certificate authority, or a proxy inspects TLS. A container does not know that authority. Upload its root certificate on the **Certificates** page under "Trusted certificate authorities" and test again. If the error is about the name, the address in the integration does not match the names in that system's certificate. An uploaded authority does not change that.
 
 ### Do I need a reverse proxy?
 

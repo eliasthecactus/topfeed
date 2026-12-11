@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TopFeed.Host.Security;
+using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 using Microsoft.EntityFrameworkCore;
@@ -134,13 +135,14 @@ public static class Endpoints
             }
         }).AllowAnonymous();
 
-        api.MapGet("/health", async (HttpRequest req, ApiKeyService keys, IDbContextFactory<TopFeedDbContext> dbf, SyncOrchestrator orch, CancellationToken ct) =>
+        api.MapGet("/health", async (HttpRequest req, ApiKeyService keys, IDbContextFactory<TopFeedDbContext> dbf, SyncOrchestrator orch, IConfiguration config, CancellationToken ct) =>
         {
             await using var db = await dbf.CreateDbContextAsync(ct);
             var integrations = await db.Integrations.AsNoTracking().Where(i => i.Enabled).ToListAsync(ct);
             var now = DateTimeOffset.UtcNow;
-            var degraded = integrations.Any(i => i.LastSuccessAt is null || now - i.LastSuccessAt > TimeSpan.FromMinutes(i.IntervalMinutes * 2));
-            var status = integrations.Any(i => i.ConsecutiveFailures >= 3) ? "Unhealthy" : degraded ? "Degraded" : "Healthy";
+            var scheduler = config.GetValue("Scheduler:IntervalMinutes", 15);
+            var states = integrations.Select(i => IntegrationHealth.Of(i, scheduler, now)).ToList();
+            var status = states.Contains("Unhealthy") ? "Unhealthy" : states.Contains("Degraded") ? "Degraded" : "Healthy";
             if (!await keys.ValidateAsync(req.Headers["X-API-Key"], "monitoring", ct)) return Results.Ok(new { status });
 
             var lastRun = await db.SyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).FirstOrDefaultAsync(ct);
@@ -160,6 +162,6 @@ public static class Endpoints
         // Admin API
         var admin = api.MapGroup("/admin").RequireAuthorization(Policies.Admin);
         admin.MapPost("/run", async (SyncOrchestrator orch, string? integration, CancellationToken ct) =>
-            Results.Ok(await orch.RunAsync("manual", integration, ct)));
+            Results.Ok(await orch.RunAsync("manual (API)", integration, ct)));
     }
 }

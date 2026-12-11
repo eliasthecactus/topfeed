@@ -8,7 +8,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | --- | --- | --- | --- | --- |
 | **Unknown device** | A group of records from any source has no TOPdesk asset, has existed longer than the grace period (3 days) and was active within the last 7 days (21 days for a group known only to Active Directory, because AD updates its logon date only every 9 to 14 days). | Yes | Support | Digest |
 | **Matching conflict** | An open conflict exists on the Candidates and conflicts page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
-| **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. | Yes | Support | Digest |
+| **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. Resolves once the serial number in TOPdesk is the one the record reports. | Yes | Support | Digest |
 | **Hostname match without evidence** | A "possible match" by hostname is open and the record was active within the last 14 days. | Yes | Asset managers | Digest |
 | **Inactive device** | The status in TOPdesk says in use, but the sources show the device as inactive: not seen for longer than its threshold, or reported as disabled. A device that sources know but none of them reports as active (a VM that stays powered off, a device known only to Splashtop or only by name) is measured from the day its records were first linked. | Yes | Asset managers | Digest |
 | **Only in TOPdesk** | The status says in use or inactive, but no source has a record of the device, for longer than "TOPdesk only days" (30 by default). The days count from the last record any source delivered, or from when TopFeed first read the asset. By definition such a device is retired. | Yes | Asset managers | Digest |
@@ -105,6 +105,7 @@ stateDiagram-v2
     Open --> Resolved: condition gone, or admin resolves
     Acknowledged --> Resolved: condition gone, or admin resolves
     Muted --> Open: mute period over, condition still there
+    Muted --> Resolved: condition gone
     Resolved --> Open: condition returns
     Resolved --> [*]
 ```
@@ -122,7 +123,7 @@ The first time an alert type is evaluated, all its findings are flagged as **bas
 
 - are shown on the Alerts page like any other alert
 - are **not** sent as immediate notifications and are not part of the daily digest
-- are sent once as a **baseline report** per recipient group (e-mail only, subject "Baseline report (one-time cleanup list)")
+- are sent once as a **baseline report** per recipient group and channel (subject "Baseline report (one-time cleanup list)"). Types whose channel is Off are left out.
 
 Everything found later is a normal alert. "Push agent waiting for approval" and "Certificate expires" are never baseline.
 
@@ -149,6 +150,8 @@ Per alert type you choose:
 
 ### Recipient groups
 
+A group without addresses gets nothing. The run summary then names the group, so a missing address is visible on the Sync runs page.
+
 A recipient group is a named list of e-mail addresses. Four groups exist by default and are empty until you fill them:
 
 | Group | Default alert types |
@@ -165,7 +168,7 @@ You can add groups and move alert types between them. An e-mail to an empty grou
 | Mode | Behaviour |
 | --- | --- |
 | **Immediate** | One message per alert, in the run that created it. If the alert stays open, a reminder follows: Matching conflict after 7 days, Inactive or retired device still seen after 30 days, Sync failure after 24 hours, Certificate expires after 7 days. |
-| **Daily digest** | One message per recipient group per day, sent in the first run after the digest hour (hour 7, that is 07:00 local time in the time zone Europe/Zurich, configurable from 0 to 23). It lists the new alerts per type (at most 25 per type) and the number of open alerts by age: under 7 days, 7 to 30 days, 30 days and more. |
+| **Daily digest** | One message per recipient group per day, sent in the first run after the digest hour (hour 7, that is 07:00 local time, configurable from 0 to 23; the time zone comes from the `TZ` variable, default Europe/Zurich). It lists the new alerts per type (at most 25 per type) and the number of open alerts by age: under 7 days, 7 to 30 days, 30 days and more. |
 
 There is a daily digest only. A weekly digest is planned.
 
@@ -175,7 +178,7 @@ E-mail goes through your SMTP server. Settings: server, port (587 by default), s
 
 ### TOPdesk incident
 
-An incident is created through the TOPdesk incident API with a short description of at most 80 characters, the alert text as the request, and the category and operator group from the settings.
+An incident is created through the TOPdesk incident API with a short description of at most 80 characters, the alert text as the request, and the category, operator group and caller from the settings. The caller is the e-mail address of a TOPdesk person. Without it the incident has the caller name "TopFeed" and no linked person. The incident number is stored with the alert.
 
 !!! warning "Unverified"
     How TOPdesk resolves the category and operator group by name, and the maximum request length, are unverified assumptions. See [Status and known limitations](status.md#topdesk-api-assumptions).

@@ -39,11 +39,11 @@ else
             }
             @if (_global) { <p class="tf-help tf-mt-s">Dry run is on, so nothing is written whatever is set here. Choose now what stays planned-only, then switch dry run off: the choice applies from the first live run.</p> }
         </SectionCard>
-        <SectionCard Title="Integrations in dry run" Description="An integration in dry run only plans changes caused by its own data.">
+        <SectionCard Title="Sources in dry run" Description="A source in dry run only plans changes caused by its own data, software included.">
             <Actions><FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Transparent">Change</FluentAnchorButton></Actions>
             <ChildContent>
                 <ul class="tf-plain-list">
-                    @foreach (var i in _integrations)
+                    @foreach (var i in _integrations.Where(i => i.Type != nameof(IntegrationType.Topdesk)))
                     {
                         <li>
                             <span>@i.Name</span>

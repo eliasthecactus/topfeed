@@ -17,6 +17,10 @@
 </head>
 <body>
     <Routes @rendermode="InteractiveServer" />
+    @* Fluent UI loads IMask (number inputs) from unpkg.com unless window.IMask already exists.
+       TopFeed must run without internet access, so it ships its own copy. If you add a FluentSortableList,
+       ship SortableJS the same way (window.Sortable). *@
+    <script src="lib/imask/imask.min.js"></script>
     <script src="_framework/blazor.web.js"></script>
     <script>
         window.topFeed = {

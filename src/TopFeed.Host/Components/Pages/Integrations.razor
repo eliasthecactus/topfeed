@@ -41,18 +41,28 @@
                     @foreach (var i in _list)
                     {
                         var e = i;
-                        var h = Fmt.Health(e);
+                        var h = Fmt.Health(e, SchedulerMinutes);
+                        var known = Enum.TryParse<IntegrationType>(e.Type, out var et);
                         <tr>
                             <td>
                                 <a href="@($"integrations?edit={Uri.EscapeDataString(e.Id)}")" @onclick="() => Edit(e)" @onclick:preventDefault="true"><strong>@e.Name</strong></a>
-                                <div class="tf-muted tf-small">@Display.Integration(e.Type) · every @e.IntervalMinutes min</div>
+                                <div class="tf-muted tf-small">@Display.Integration(e.Type) · @(known && !IntegrationRules.HasOwnInterval(et) ? "every sync run" : $"every {e.IntervalMinutes} min")</div>
                             </td>
                             <td>
                                 <StatusBadge Status="@h" Text="@Display.Health(h)" />
                                 @if (!string.IsNullOrEmpty(e.LastError)) { <div class="tf-danger tf-small" title="@e.LastError">@Fmt.Short(e.LastError, 80)</div> }
                             </td>
                             <td><FluentSwitch Value="e.Enabled" ValueChanged="v => Toggle(e, x => x.Enabled = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} on")" /></td>
-                            <td><FluentSwitch Value="e.DryRun" ValueChanged="v => Toggle(e, x => x.DryRun = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} dry run")" /></td>
+                            <td>
+                                @if (HasOwnDryRun(e.Type))
+                                {
+                                    <FluentSwitch Value="e.DryRun" ValueChanged="v => Toggle(e, x => x.DryRun = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} dry run")" />
+                                }
+                                else
+                                {
+                                    <span class="tf-muted" title="TOPdesk is the target. Use the global or per-kind dry run switches on the Dry run page.">–</span>
+                                }
+                            </td>
                             <td><FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" /></td>
                             <td>
                                 <span title="@Fmt.Time(e.LastRunAt)">@(e.LastRunAt is null ? "Never" : Fmt.Ago(e.LastRunAt))</span>
@@ -65,10 +75,7 @@
                                     {
                                         <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.PlugConnected())" Title="Test connection" Disabled="Busy" OnClick="() => TestStored(e)" />
                                     }
-                                    @if (e.Type != nameof(IntegrationType.Smtp))
-                                    {
-                                        <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Sync this integration now" Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="() => RunNow(e)" />
-                                    }
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Sync this integration now" Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="() => RunNow(e)" />
                                 }
                                 <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Edit())" Title="@(IsAdmin ? "Edit" : "View")" OnClick="() => Edit(e)" />
                             </td>
@@ -89,21 +96,37 @@
             <div class="tf-form-grid">
                 @if (_isNew)
                 {
-                    <FluentSelect TOption="IntegrationType" TValue="IntegrationType" Label="Type" Items="Enum.GetValues<IntegrationType>()" OptionText="t => Display.Integration(t)"
+                    <FluentSelect TOption="IntegrationType" TValue="IntegrationType" Label="Type" Items="AvailableTypes" OptionText="t => Display.Integration(t)"
                                   Value="_type" ValueChanged="TypeChanged" />
-                    <FluentTextInput Label="ID" @bind-Value="_form.Id" Immediate="true" Placeholder="e.g. intune-main"
-                                     Message="@(IdError ?? "Lowercase letters, digits and dashes. Cannot be changed later.")" MessageState="@(IdError is null ? null : MessageState.Error)" />
+                    <FluentTextInput Label="ID" @bind-Value="_form.Id" Immediate="true" Placeholder="e.g. intune-main" ReadOnly="@(_type == IntegrationType.PushAgent)"
+                                     Message="@(IdError ?? (_type == IntegrationType.PushAgent ? "Fixed: agent data is always stored under this ID." : "Lowercase letters, digits and dashes. Cannot be changed later."))" MessageState="@(IdError is null ? null : MessageState.Error)" />
                 }
                 <FluentTextInput Label="Name" @bind-Value="_form.Name" Immediate="true" ReadOnly="!IsAdmin" Required="true"
                                  Message="@(string.IsNullOrWhiteSpace(_form.Name) ? "A name is required." : null)" MessageState="@(string.IsNullOrWhiteSpace(_form.Name) ? MessageState.Error : null)" />
-                <div>
-                    <FluentNumberInput TValue="int" Label="Sync every (minutes)" @bind-Value="_form.IntervalMinutes" Min="5" Max="10080" ReadOnly="!IsAdmin" Width="160px" />
-                    <div class="tf-field-help">At least 5 minutes.</div>
-                </div>
+                @if (IntegrationRules.HasOwnInterval(_type))
+                {
+                    <div>
+                        <FluentNumberInput TValue="int" Label="Sync every (minutes)" @bind-Value="_form.IntervalMinutes" Min="5" Max="10080" ReadOnly="!IsAdmin" Width="160px" />
+                        <div class="tf-field-help">At least 5 minutes. Sources are read at the next scheduled run after that, every @SchedulerMinutes minutes.</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="tf-field-help">@(_type == IntegrationType.Topdesk ? "TOPdesk is read" : "Agent data is processed") in every sync run (every @SchedulerMinutes minutes).</div>
+                }
             </div>
             <p class="tf-help tf-mt-s">@Display.IntegrationHelp(_type)</p>
             <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_form.Enabled" Disabled="!IsAdmin" /></div>
-            <div class="tf-switch-row"><FluentSwitch Label="Dry run (only plan changes caused by this source)" @bind-Value="_form.DryRun" Disabled="!IsAdmin" /></div>
+            @if (HasOwnDryRun(_type.ToString()))
+            {
+                <div class="tf-switch-row"><FluentSwitch Label="Dry run (only plan changes caused by this source)" @bind-Value="_form.DryRun" Disabled="!IsAdmin" /></div>
+            }
+            @if (_secretsUnreadable)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Stored secrets cannot be read" Class="tf-mt-s">
+                    The encryption keys changed (for example a database restored without its key volume). Enter the secrets again and save.
+                </FluentMessageBar>
+            }
             <div class="tf-switch-row"><FluentSwitch Label="Use demo data instead of the real system" @bind-Value="_form.UseFake" Disabled="@(!IsAdmin || (Env.IsProduction() && !_form.UseFake))" /></div>
 
             <h3>Connection</h3>
@@ -113,12 +136,10 @@
                     @(_type switch
                     {
                         IntegrationType.PushAgent => "Push agents need no key: they register themselves and wait for approval under Agent approvals. An optional enrollment key (Agent deployment) approves them at once.",
-                        IntegrationType.Smtp => "Mail server settings are on the Notifications page.",
                         _ => "This type has no connection settings.",
                     })
                 </p>
                 @if (_type == IntegrationType.PushAgent) { <FluentAnchorButton Href="agent">Agent deployment</FluentAnchorButton> }
-                @if (_type == IntegrationType.Smtp) { <FluentAnchorButton Href="notifications">Notifications</FluentAnchorButton> }
             }
             else
             {
@@ -192,6 +213,15 @@
     private HashSet<string> _secretSet = [];
     private ConnectionTestResult? _testResult;
 
+    private bool _secretsUnreadable;
+
+    /// <summary>Types that can be added: TOPdesk and the push agent only once.</summary>
+    private IEnumerable<IntegrationType> AvailableTypes => Enum.GetValues<IntegrationType>()
+        .Where(t => !IntegrationRules.IsSingleInstance(t) || _list.All(i => i.Type != t.ToString()));
+
+    /// <summary>TOPdesk is the target, not a source: its own dry run switch would hold back nothing.</summary>
+    private static bool HasOwnDryRun(string type) => type != nameof(IntegrationType.Topdesk);
+
     private string? IdError => !_isNew || _form is null || string.IsNullOrEmpty(_form.Id) ? null
         : !Regex.IsMatch(_form.Id, "^[a-z0-9][a-z0-9-]{1,40}$") ? "2 to 41 characters: lowercase letters, digits and dashes."
         : _list.Any(i => i.Id == _form.Id) ? "This ID is already used." : null;
@@ -207,26 +237,21 @@
     }
 
     private bool FakeAllowed(IntegrationEntity e) => !Env.IsProduction() || e.UseFake;
-    private static bool CanTest(string type) => type is not (nameof(IntegrationType.PushAgent) or nameof(IntegrationType.Smtp));
+    private static bool CanTest(string type) => type != nameof(IntegrationType.PushAgent);
 
     private IReadOnlyList<SettingDescriptor> DescriptorsFor(IntegrationType t) => t switch
     {
         IntegrationType.Topdesk => TopdeskClientFactory.Settings,
-        IntegrationType.PushAgent or IntegrationType.Smtp => [],
+        IntegrationType.PushAgent => [],
         _ => Adapters.SettingsFor(t),
     };
 
     private void New()
     {
         _isNew = true;
-        _type = IntegrationType.ActiveDirectory;
-        _form = new IntegrationEntity { Id = "", Type = _type.ToString(), Name = "", Enabled = false, DryRun = true, IntervalMinutes = 60 };
-        _settings = [];
-        _newSecrets = [];
-        _secretSet = [];
-        _testResult = null;
-        _descriptors = DescriptorsFor(_type);
-        _extraSettings = [];
+        _form = new IntegrationEntity { Id = "", Type = "", Name = "", Enabled = false, DryRun = true, IntervalMinutes = 60 };
+        _secretsUnreadable = false;
+        TypeChanged(AvailableTypes.Contains(IntegrationType.ActiveDirectory) ? IntegrationType.ActiveDirectory : AvailableTypes.First());
         _panelOpen = true;
     }
 
@@ -234,12 +259,28 @@
     {
         _type = t;
         _descriptors = DescriptorsFor(t);
+        // Values typed for the previous type would be stored as unused settings.
+        _settings = [];
+        _newSecrets = [];
+        _secretSet = [];
+        _extraSettings = [];
+        _testResult = null;
+        if (_form is not null && _isNew)
+        {
+            if (t == IntegrationType.PushAgent) _form.Id = IntegrationRules.PushAgentId;
+            else if (_form.Id == IntegrationRules.PushAgentId) _form.Id = "";
+        }
     }
 
     private async Task Edit(IntegrationEntity e)
     {
+        if (!Enum.TryParse<IntegrationType>(e.Type, out var type))
+        {
+            await ToastWarning($"{e.Name} has the type '{e.Type}', which this version does not know. Delete it.");
+            return;
+        }
         _isNew = false;
-        _type = Enum.Parse<IntegrationType>(e.Type);
+        _type = type;
         _form = new IntegrationEntity
         {
             Id = e.Id, Type = e.Type, Name = e.Name, Enabled = e.Enabled, DryRun = e.DryRun, UseFake = e.UseFake, IntervalMinutes = e.IntervalMinutes, SettingsJson = e.SettingsJson,
@@ -252,6 +293,7 @@
         // Only the names of stored secrets are used; values never leave the server or reach a form field.
         var cfg = await Store.GetConfigAsync(e.Id);
         _secretSet = cfg?.Secrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).Select(kv => kv.Key).ToHashSet() ?? [];
+        _secretsUnreadable = cfg?.SecretsUnreadable ?? false;
         _panelOpen = true;
         StateHasChanged();
     }
@@ -262,7 +304,7 @@
         if (string.IsNullOrWhiteSpace(_form.Name)) return "A name is required.";
         if (_isNew && string.IsNullOrEmpty(_form.Id)) return "An ID is required.";
         if (IdError is { } idErr) return idErr;
-        if (_form.IntervalMinutes < 5) return "The interval must be at least 5 minutes.";
+        if (IntegrationRules.HasOwnInterval(_type) && _form.IntervalMinutes < 5) return "The interval must be at least 5 minutes.";
         if (_form.Enabled && !_form.UseFake)
         {
             var missing = _descriptors.Where(d => d.Required && (d.IsSecret

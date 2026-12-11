@@ -24,8 +24,11 @@ public sealed class SyncOrchestrator(
     INotificationDispatcher notifier,
     MatchResolutionService resolution,
     AgentEnrollmentService enrollments,
-    ILogger<SyncOrchestrator> log)
+    ILogger<SyncOrchestrator> log,
+    Microsoft.Extensions.Configuration.IConfiguration? config = null)
 {
+    private int SchedulerMinutes => Math.Max(1, int.TryParse(config?["Scheduler:IntervalMinutes"], out var m) ? m : 15);
+
     private static readonly SemaphoreSlim Gate = new(1, 1);
     public const string RemergeStateKey = "daily_remerge_state";
     private sealed record RemergeState(DateTimeOffset? LastRemerge);
@@ -81,12 +84,17 @@ public sealed class SyncOrchestrator(
             return new RunResult(Guid.Empty, "skipped", dry.Global, "no enabled TOPdesk integration is configured yet");
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        // This instance holds the sync lock, so a run still marked as running was cut off (TopFeed stopped mid-run).
+        await db.SyncRuns.Where(r => r.Status == "running").ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.Status, "failed")
+            .SetProperty(r => r.Error, "Interrupted: TopFeed stopped during the run.")
+            .SetProperty(r => r.FinishedAt, now), ct);
         var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = trigger, IntegrationId = onlyIntegrationId, StartedAt = now, DryRun = dry.Global };
         db.SyncRuns.Add(run);
         await db.SaveChangesAsync(ct);
         var actions = new ActionDispatcher(db, dry, run.Id);
         var summary = new List<string>();
-        var topdeskCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.Topdesk && c.Enabled);
+        var topdeskCfg = configs.Active(IntegrationType.Topdesk);
         ITopdeskClient? topdesk = null;
         string? topdeskError = null;
         var alertsDone = false;
@@ -100,7 +108,7 @@ public sealed class SyncOrchestrator(
             TopdeskReadStats tdStats;
             Dictionary<TemplateKind, string> templateIds;
             try { (tdStats, templateIds) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 topdeskError = ex.Message;
                 throw;
@@ -113,7 +121,7 @@ public sealed class SyncOrchestrator(
             var lastRuns = await db.Integrations.AsNoTracking().ToDictionaryAsync(i => i.Id, i => i.LastRunAt, ct);
             bool Due(IntegrationConfig c) => trigger != "scheduled" || onlyIntegrationId is not null
                 || lastRuns.GetValueOrDefault(c.Id) is not { } last || now - last >= TimeSpan.FromMinutes(Math.Max(1, c.IntervalMinutes - 1));
-            foreach (var cfg in configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent or IntegrationType.Smtp)))
+            foreach (var cfg in configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent)))
             {
                 if (onlyIntegrationId is not null && cfg.Id != onlyIntegrationId) continue;
                 if (!Due(cfg)) continue;
@@ -128,7 +136,7 @@ public sealed class SyncOrchestrator(
                     summary.Add($"{cfg.Name}: {stats.Returned} records ({stats.New} new, {stats.Changed} changed, {stats.Deleted} deleted" +
                                 (stats.DeletionGuardTriggered ? ", deletion guard active" : "") + ")");
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     log.LogWarning(ex, "Integration {Integration} failed", cfg.Name);
                     await MarkIntegrationAsync(db, cfg.Id, ex.Message, null, now, ct);
@@ -137,7 +145,7 @@ public sealed class SyncOrchestrator(
             }
 
             // 2b. Push agent queue
-            var pushCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.PushAgent && c.Enabled);
+            var pushCfg = configs.Active(IntegrationType.PushAgent);
             if (pushCfg is not null)
             {
                 var pushed = await PushIngest.ProcessQueueAsync(db, matchSettings, now, ct);
@@ -175,9 +183,10 @@ public sealed class SyncOrchestrator(
                 await db.SaveChangesAsync(ct);
                 summary.Add($"Daily re-merge: {marked} device(s) marked");
             }
-            var outage = configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.Smtp))
-                .Where(c => IsInOutage(db, c, now)).Select(c => c.SourceKind).ToHashSet();
-            var ctx = new ProcessContext(topdesk, actions, mapping, rules, outage, configs.ToDictionary(c => c.Id, c => c.DryRun), now)
+            // Per integration: with two vCenters, one being down must not freeze the data of the other.
+            var outage = configs.Where(c => c.Enabled && c.Type != IntegrationType.Topdesk)
+                .Where(c => IsInOutage(db, c, now)).Select(c => c.Id).ToHashSet();
+            var ctx = new ProcessContext(topdesk, actions, mapping, rules, outage, now)
             {
                 Integrations = configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
             };
@@ -185,11 +194,13 @@ public sealed class SyncOrchestrator(
             summary.Add($"Devices merged: {processed}");
 
             // 5. Software
-            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, templateIds, now, ct);
+            var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
+            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, templateIds, bySource, now, ct);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
 
             // 6. Alerts + notifications
-            var alerts = await AlertService.EvaluateAsync(db, rules, notifications, now, ct);
+            var alerts = await AlertService.EvaluateAsync(db, rules, notifications, mapping, now, ct);
             summary.Add($"Alerts: {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved" +
                         (alerts.SuppressedByCircuitBreaker.Count > 0 ? $", circuit breaker: {string.Join(",", alerts.SuppressedByCircuitBreaker)}" : ""));
             var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
@@ -199,7 +210,7 @@ public sealed class SyncOrchestrator(
             summary.Add($"Actions: {actions.Executed} executed, {actions.Planned} planned (dry run), {actions.Failed} failed");
             run.Status = actions.Failed > 0 ? "partial" : "ok";
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogError(ex, "Sync run failed");
             run.Status = "failed";
@@ -226,7 +237,7 @@ public sealed class SyncOrchestrator(
                 }
                 if (alertsDone) return;
                 var recoveryActions = new ActionDispatcher(recovery, dry, run.Id);
-                var alerts = await AlertService.EvaluateAsync(recovery, rules, notifications, now, CancellationToken.None);
+                var alerts = await AlertService.EvaluateAsync(recovery, rules, notifications, mapping, now, CancellationToken.None);
                 summary.Add($"Alerts (after the failure): {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved");
                 if (topdesk is not null)
                 {
@@ -241,12 +252,13 @@ public sealed class SyncOrchestrator(
         }
     }
 
-    private static bool IsInOutage(TopFeedDbContext db, IntegrationConfig c, DateTimeOffset now)
+    private bool IsInOutage(TopFeedDbContext db, IntegrationConfig c, DateTimeOffset now)
     {
         var e = db.Integrations.Local.FirstOrDefault(i => i.Id == c.Id) ?? db.Integrations.AsNoTracking().FirstOrDefault(i => i.Id == c.Id);
         if (e?.LastSuccessAt is null) return c.Type != IntegrationType.PushAgent;
         if (c.Type == IntegrationType.PushAgent) return false; // push agents report individually
-        return now - e.LastSuccessAt.Value > TimeSpan.FromMinutes(c.IntervalMinutes * 2);
+        // A source is read at the first scheduled run after its interval, so it is late after twice the larger of both.
+        return now - e.LastSuccessAt.Value > TimeSpan.FromMinutes(2 * Math.Max(c.IntervalMinutes, SchedulerMinutes));
     }
 
     private async Task<int> CreateAssetsForApprovedAgentsAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
@@ -270,7 +282,7 @@ public sealed class SyncOrchestrator(
                 if (r.Message.StartsWith("Dry run", StringComparison.Ordinal)) e.AssetPlannedAt = now; else e.AssetCreated = true;
                 count++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogWarning(ex, "Creating the TOPdesk asset for agent {Agent} failed", e.AgentId);
             }

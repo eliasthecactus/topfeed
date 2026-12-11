@@ -150,7 +150,7 @@ Check before you push, as the pipeline does:
 ~/.venvs/topfeed-docs/bin/mkdocs build --strict --site-dir /tmp/topfeed-site
 ```
 
-The virtual environment and the build output are kept outside the repository here, because `.gitignore` does not list `.venv` or `site/`. If you build without `--site-dir`, the output goes to `site/` in the repository. Do not commit that folder.
+The virtual environment and the build output are kept outside the repository here. `.gitignore` lists `.venv/` and `site/`, so a build without `--site-dir` (output in `site/`) does not end up in a commit either.
 
 The workflow `.github/workflows/docs.yml` builds the site with `--strict` and deploys it to GitHub Pages on every push to `main` that touches `docs/`, `mkdocs.yml` or the workflow itself. It can also be started by hand. In the repository settings, GitHub Pages must be set to the source "GitHub Actions".
 

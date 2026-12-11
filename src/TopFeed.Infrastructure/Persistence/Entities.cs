@@ -148,7 +148,6 @@ public sealed class SoftwareProductEntity
     public string DisplayName { get; set; } = "";
     public string? Publisher { get; set; }
     public bool Excluded { get; set; }
-    public string Granularity { get; set; } = "Full";
     public DateTimeOffset CreatedAt { get; set; }
 }
 

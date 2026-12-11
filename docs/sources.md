@@ -44,8 +44,8 @@ Each integration has an interval in minutes (minimum 5, maximum 10'080). The dem
 
 | Integration ID | Type | Interval (minutes) |
 | --- | --- | --- |
-| `topdesk` | TOPdesk | 15 |
-| `push-agent` | Push agent | 60 (not used for reading, data arrives by push) |
+| `topdesk` | TOPdesk | every sync run (15) |
+| `push-agent` | Push agent | every sync run (data arrives by push) |
 | `ad` | Active Directory | 240 |
 | `intune` | Intune | 60 |
 | `crowdstrike` | CrowdStrike | 60 |
@@ -56,9 +56,9 @@ You can add several integrations of the same type, for example a second vCenter 
 
 ## Outage
 
-A pull source counts as **in outage** when it is enabled and its last successful read is older than twice its interval, or when it has never succeeded. During an outage:
+A pull integration counts as **in outage** when it is enabled and its last successful read is older than twice its interval (or twice the scheduler interval, if that is longer), or when it has never succeeded. The outage applies to that integration only: with two vCenters, one failing does not freeze the records of the other. During an outage:
 
-- the source's records keep their values and are not treated as stale (see [outage freeze](merging.md#source-outage))
+- the integration's records keep their values and are not treated as stale (see [outage freeze](merging.md#source-outage))
 - nothing is deleted
 - after three failed reads in a row a "Sync failure" alert is raised
 

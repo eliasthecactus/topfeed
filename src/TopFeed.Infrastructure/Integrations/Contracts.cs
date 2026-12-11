@@ -2,7 +2,7 @@ using TopFeed.Core.Model;
 
 namespace TopFeed.Infrastructure.Integrations;
 
-public enum IntegrationType { PushAgent, ActiveDirectory, Intune, CrowdStrike, Splashtop, VCenter, Topdesk, Smtp }
+public enum IntegrationType { PushAgent, ActiveDirectory, Intune, CrowdStrike, Splashtop, VCenter, Topdesk }
 
 /// <summary>
 /// One configured integration instance (several vCenters are several instances). Stored in the database and edited in
@@ -21,11 +21,15 @@ public sealed record IntegrationConfig
     public int IntervalMinutes { get; init; } = 60;
     public IReadOnlyDictionary<string, string> Settings { get; init; } = new Dictionary<string, string>();
     public IReadOnlyDictionary<string, string> Secrets { get; init; } = new Dictionary<string, string>();
+    /// <summary>Stored secrets exist but cannot be decrypted (Data Protection keys changed). They must be entered again.</summary>
+    public bool SecretsUnreadable { get; init; }
 
     public string? Setting(string key) => Settings.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
     public string RequiredSetting(string key) => Setting(key) ?? throw new InvalidOperationException($"Integration '{Name}': setting '{key}' is missing.");
     public string RequiredSecret(string key) =>
-        Secrets.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v) ? v : throw new InvalidOperationException($"Integration '{Name}': secret '{key}' is missing.");
+        Secrets.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v) ? v : throw new InvalidOperationException(SecretsUnreadable
+            ? $"Integration '{Name}': the stored secrets cannot be decrypted (the encryption keys changed). Enter them again."
+            : $"Integration '{Name}': secret '{key}' is missing.");
     public SourceKind SourceKind => Type switch
     {
         IntegrationType.PushAgent => SourceKind.PushAgent,
@@ -36,6 +40,23 @@ public sealed record IntegrationConfig
         IntegrationType.VCenter => SourceKind.VCenter,
         _ => SourceKind.Topdesk,
     };
+}
+
+/// <summary>Rules for integration types that may exist only once.</summary>
+public static class IntegrationRules
+{
+    /// <summary>Agent data is always stored under this ID, so the push agent integration must use it.</summary>
+    public const string PushAgentId = "push-agent";
+
+    /// <summary>TOPdesk is the one target and the push agent is one endpoint: a second instance would be ignored.</summary>
+    public static bool IsSingleInstance(IntegrationType t) => t is IntegrationType.Topdesk or IntegrationType.PushAgent;
+
+    /// <summary>TOPdesk is read and the agent queue processed in every run, so their interval is the scheduler's.</summary>
+    public static bool HasOwnInterval(IntegrationType t) => !IsSingleInstance(t);
+
+    /// <summary>The enabled instance of a single-instance type (the oldest ID wins if old data has more than one).</summary>
+    public static IntegrationConfig? Active(this IEnumerable<IntegrationConfig> configs, IntegrationType type) =>
+        configs.Where(c => c.Type == type && c.Enabled).OrderBy(c => c.Id == PushAgentId ? 0 : 1).ThenBy(c => c.Id, StringComparer.Ordinal).FirstOrDefault();
 }
 
 /// <summary>Describes a setting or secret an integration type needs, so the admin UI can render the form.</summary>
@@ -63,4 +84,21 @@ public interface ISourceAdapterFactory
 {
     ISourceAdapter Get(IntegrationConfig config);
     IReadOnlyList<SettingDescriptor> SettingsFor(IntegrationType type);
+}
+
+/// <summary>Health of an integration, the same in the admin UI and in /api/v1/health.</summary>
+public static class IntegrationHealth
+{
+    /// <summary>
+    /// Healthy, Degraded, Unhealthy or Disabled. A source is read at the first scheduler tick after its interval, so it
+    /// counts as late after twice the larger of the two; TOPdesk and the push agent are handled in every run.
+    /// </summary>
+    public static string Of(Persistence.IntegrationEntity i, int schedulerMinutes, DateTimeOffset now)
+    {
+        if (!i.Enabled) return "Disabled";
+        if (i.ConsecutiveFailures >= 3) return "Unhealthy";
+        var own = Enum.TryParse<IntegrationType>(i.Type, out var t) && IntegrationRules.HasOwnInterval(t) ? i.IntervalMinutes : 0;
+        var expected = TimeSpan.FromMinutes(2 * Math.Max(own, Math.Max(1, schedulerMinutes)));
+        return i.LastSuccessAt is null || now - i.LastSuccessAt > expected || i.LastError is not null ? "Degraded" : "Healthy";
+    }
 }

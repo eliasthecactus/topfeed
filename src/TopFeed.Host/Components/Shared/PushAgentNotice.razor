@@ -1,0 +1,17 @@
+@* Warns when agents can report but nothing processes their data: that only happens with an enabled push agent integration. *@
+@inject IntegrationStore Store
+
+@if (_missing)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Agent data is not processed" Class="tf-block">
+        Agents can register and report, but their data stays in the queue until a push agent integration exists and is on.
+        <a href="integrations">Add or switch it on under Integrations</a>
+    </FluentMessageBar>
+}
+
+@code {
+    private bool _missing;
+
+    protected override async Task OnInitializedAsync() =>
+        _missing = !(await Store.ListAsync()).Any(i => i.Type == nameof(IntegrationType.PushAgent) && i.Enabled);
+}

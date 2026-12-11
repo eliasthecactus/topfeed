@@ -72,8 +72,6 @@ public sealed class LocalAdminService
         return _exists = await ReadAsync(ct) is not null;
     }
 
-    public async Task<string?> UsernameAsync(CancellationToken ct = default) => (await ReadAsync(ct))?.Username;
-
     /// <summary>
     /// Value stored in the session cookie at sign-in. It changes with the password and when the account is removed
     /// or created again, so older sessions stop working (<see cref="IsSessionValidAsync"/>).

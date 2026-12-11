@@ -27,7 +27,7 @@ The spec (sections 12 to 14) defines the security and rollout requirements this 
 - Linux host (VM) with Docker Engine 24+ and the Compose plugin v2.24+ (`docker compose version`).
 - 2 vCPU, 4 GB RAM, 20 GB disk for the database and 14 days of backups (5'000 devices).
 - A DNS name for the service, e.g. `topfeed.example.ch`, and a TLS certificate from a certificate authority the devices trust. The application starts with a self-signed certificate; you replace it in the admin UI (section 4).
-- Egress from the host to TOPdesk, `login.microsoftonline.com` and Graph, the Falcon region host, Splashtop, the domain controllers on 636 (LDAPS), vCenter and the SMTP relay (spec 12.4).
+- Egress from the host only to the systems you connect: TOPdesk, `login.microsoftonline.com` and Graph (Intune, and Entra ID sign-in), the Falcon region host, Splashtop, the domain controllers on 636 (LDAPS), vCenter and the SMTP relay (spec 12.4). Nothing else: the image ships all files the server and the web UI need (no CDN, web fonts or update checks), so it runs in an air-gapped network.
 - Network path from the managed devices to the ingest endpoint (VPN or published, spec 15.2 question 5).
 - Optional: an Entra ID app registration as a second way to sign in (section 5).
 
@@ -89,7 +89,8 @@ All application settings are environment variables in `.env` (passed to the cont
 | Variable | Default | Needed | Meaning |
 |---|---|---|---|
 | `TOPFEED_IMAGE` | `ghcr.io/eliasthecactus/topfeed:latest` | | Image; set a fixed version for upgrades and rollback |
-| `TOPFEED_HTTPS_PORT` | `443` | | Host port for HTTPS; also passed to the app as `Tls__PublicPort`. Move it off 443 when the Caddy profile is used |
+| `TOPFEED_HTTPS_PORT` | `443` | | Host port for HTTPS; also passed to the app as `Tls__PublicPort` unless `TOPFEED_PUBLIC_HTTPS_PORT` is set. Move it off 443 when the Caddy profile is used |
+| `TOPFEED_PUBLIC_HTTPS_PORT` | `TOPFEED_HTTPS_PORT` | with Caddy | HTTPS port users see (443 with Caddy); passed to the app as `Tls__PublicPort` |
 | `TOPFEED_HTTPS_BIND` | `0.0.0.0` | | Host interface for the HTTPS port |
 | `TOPFEED_BIND` | `127.0.0.1` | | Host interface for the plain HTTP port; keep it on localhost |
 | `TOPFEED_HTTP_PORT` | `8080` | | Host port for plain HTTP (health checks, a proxy on the host) |
@@ -118,7 +119,7 @@ All application settings are environment variables in `.env` (passed to the cont
 | `LocalAdmin__Username` | `admin` | | User name for the administrator created from the configuration |
 | `Tls__Enabled` | `true` outside Development | | Built-in HTTPS. `false` = plain HTTP only, behind your own TLS proxy |
 | `Tls__HttpsPort` / `Tls__HttpPort` | `8443` / `8080` | | Listener ports inside the container |
-| `Tls__PublicPort` | set by Compose from `TOPFEED_HTTPS_PORT` | | HTTPS port clients use; target of the redirect from plain HTTP |
+| `Tls__PublicPort` | set by Compose from `TOPFEED_PUBLIC_HTTPS_PORT`, else `TOPFEED_HTTPS_PORT` | | HTTPS port clients use; target of the redirect from plain HTTP |
 | `Tls__Hostnames` | empty | recommended | Names for the self-signed certificate, comma-separated |
 | `AzureAd__Instance` | `https://login.microsoftonline.com/` | | Entra authority host |
 | `AzureAd__TenantId` | empty | with Entra ID | Directory (tenant) ID |
@@ -325,7 +326,7 @@ Alert on: `/health/ready` not 200 for 5 minutes; `/api/v1/health` status not `He
 - [ ] Data Protection key ring protected by certificate; PFX stored in the vault.
 - [ ] Backup service running; first manual backup done; **restore tested** into a scratch database; `BACKUP_DIR` copied off-host.
 - [ ] Monitoring on `/health/ready` and `/api/v1/health` with a monitoring key; backup freshness monitored.
-- [ ] Egress allow-list per spec 12.4; source credentials least privilege per spec 12.2 (read-only, TOPdesk dedicated operator).
+- [ ] Egress allowed only to the connected systems (spec 12.4); no general internet access needed. Source credentials least privilege per spec 12.2 (read-only, TOPdesk dedicated operator).
 - [ ] **Global dry run stays on** and every integration stays in dry run until the phase 0 exit criterion is met (matching samples labelled, blocklists tuned, planned actions reviewed on the Dry run page). Switch to live per integration and write type only in phase 1 (spec 14).
 - [ ] M0 spike items confirmed (assumed APIs marked `Unverified` in the code, spec 15.2).
 - [ ] Only one app container runs; host patching and Docker image updates (`docker compose pull db backup caddy`) scheduled.

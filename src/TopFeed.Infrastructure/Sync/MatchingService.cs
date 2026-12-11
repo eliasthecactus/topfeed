@@ -58,7 +58,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 e.NeedsMatch = pass < 2 && result.Outcome is MatchOutcome.Unmatched or MatchOutcome.Candidate;
             }
             await MarkSupersededAsync(db, ct);
-            await SeedMacsAsync(db, now, ct);
+            await SeedMacsAsync(db, settings.MacOuiBlocklist, now, ct);
             await db.SaveChangesAsync(ct);
             if (newLinks == 0) break;
         }
@@ -160,7 +160,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     }
 
     /// <summary>MACs from classifying sources (push agent onboard adapters, vCenter vNICs) seed the MAC index.</summary>
-    private static async Task SeedMacsAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
+    private static async Task SeedMacsAsync(TopFeedDbContext db, IReadOnlySet<string> ouiBlocklist, DateTimeOffset now, CancellationToken ct)
     {
         await db.SaveChangesAsync(ct);
         var linked = await db.SourceRecords.AsNoTracking()
@@ -173,7 +173,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             foreach (var a in rec.Adapters)
             {
                 if (!MacAddressNormalizer.CanSeedIndex(a, rec.Source)) continue;
-                if (MacAddressNormalizer.CheckRecordSide(a, rec.Source) != MacRejectReason.None) continue;
+                if (MacAddressNormalizer.CheckRecordSide(a, rec.Source, ouiBlocklist) != MacRejectReason.None) continue;
                 var mac = MacAddressNormalizer.Normalize(a.Mac)!;
                 if (existing.TryGetValue((mac, l.DeviceId!.Value), out var m)) m.LastSeenAt = now;
                 else
@@ -184,6 +184,10 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 }
             }
         }
+        // A prefix added to the blocklist later also removes the MACs already in the index (VMware vNICs stay, as above).
+        foreach (var stale in existing.Values.Where(m => m.Mac.Replace(":", "") is { Length: >= 6 } hex
+                     && ouiBlocklist.Contains(hex[..6]) && !MacAddressNormalizer.VmwareOuis.Contains(hex[..6])))
+            db.MacEntries.Remove(stale);
     }
 
     public async Task<MatchIndex> BuildIndexAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
@@ -319,8 +323,19 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var existing = clusters.FirstOrDefault(c => members.Any(m => m.Entity.ClusterId == c.Id)) ?? clusters.FirstOrDefault(c => c.ClusterKey == key);
             if (existing is null)
             {
-                existing = new UnknownClusterEntity { Id = Guid.CreateVersion7(), ClusterKey = key, FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt) };
-                db.UnknownClusters.Add(existing);
+                // The same group was an unknown device before and got resolved (asset created, record linked, record gone).
+                // Its key is unique, so reopen that row instead of inserting a second one with the same key.
+                existing = await db.UnknownClusters.FirstOrDefaultAsync(c => c.ClusterKey == key && c.Resolved, ct);
+                if (existing is not null)
+                {
+                    existing.Resolved = false;
+                    existing.FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt);
+                }
+                else
+                {
+                    existing = new UnknownClusterEntity { Id = Guid.CreateVersion7(), ClusterKey = key, FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt) };
+                    db.UnknownClusters.Add(existing);
+                }
                 clusters.Add(existing);
             }
             var cls = DeviceClassifier.Classify(best.Record);

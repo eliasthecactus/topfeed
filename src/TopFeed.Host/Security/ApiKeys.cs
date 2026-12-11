@@ -7,7 +7,7 @@ namespace TopFeed.Host.Security;
 
 /// <summary>
 /// API keys. Scope "ingest": enrollment key, a push agent that presents it at enrolment is approved without an admin
-/// (mass rollout via Intune/GPO). Scope "monitoring": details of /api/v1/health. Format: am_&lt;prefix&gt;_&lt;secret&gt;.
+/// (mass rollout via Intune/GPO). Scope "monitoring": details of /api/v1/health. Format: tf_&lt;prefix&gt;_&lt;secret&gt;.
 /// Only a SHA-256 hash is stored. Agents send inventory with their own per-device credential, never with these keys.
 /// </summary>
 public sealed class ApiKeyService(IDbContextFactory<TopFeedDbContext> dbFactory)

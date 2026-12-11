@@ -16,7 +16,8 @@ public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, 
 public static class SoftwarePublisher
 {
     public static async Task<SoftwareStats> PublishAsync(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
-        TopdeskMappingConfig mapping, RulesConfig rules, IReadOnlyDictionary<TemplateKind, string> templateIds, DateTimeOffset now, CancellationToken ct)
+        TopdeskMappingConfig mapping, RulesConfig rules, IReadOnlyDictionary<TemplateKind, string> templateIds,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct)
     {
         if (!templateIds.TryGetValue(TemplateKind.Software, out var softwareTemplate)) return new(0, 0, 0, 0);
 
@@ -47,6 +48,9 @@ public static class SoftwarePublisher
                 .ToList();
             v.InstallCount = rows.Count;
             var name = $"{product.DisplayName} {v.Version}";
+            // The integrations whose data this version comes from: a source in dry run holds back its software writes too.
+            var causing = v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Concat(rows.Select(r => r.Source)).Distinct()
+                .SelectMany(src => integrationsBySource.GetValueOrDefault(src) ?? []).Distinct().ToList();
 
             if (rows.Count == 0)
             {
@@ -55,7 +59,7 @@ public static class SoftwarePublisher
                 {
                     var assetId = v.TopdeskAssetId;
                     if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetStatus, assetId, $"Set {name} to '{mapping.SoftwareUnusedStatus}'",
-                            v.Status, mapping.SoftwareUnusedStatus, $"no installations for {rules.SoftwareUnusedAfterDays} days"),
+                            v.Status, mapping.SoftwareUnusedStatus, $"no installations for {rules.SoftwareUnusedAfterDays} days", CausingIntegrations: causing),
                             () => client.SetStatusAsync(assetId, mapping.SoftwareUnusedStatus, ct)))
                     {
                         v.Status = "unused";
@@ -84,7 +88,7 @@ public static class SoftwarePublisher
                 };
                 string? newId = null;
                 if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetCreate, name, $"Create software asset {name}", null,
-                        Json.Write(fields), $"{rows.Count} device(s)"),
+                        Json.Write(fields), $"{rows.Count} device(s)", CausingIntegrations: causing),
                         async () => newId = await client.CreateAssetAsync(softwareTemplate, Sanitize(name, 250)!, fields, ct)))
                 {
                     v.TopdeskAssetId = newId;
@@ -100,7 +104,8 @@ public static class SoftwarePublisher
             }).ToList();
             var target = v.TopdeskAssetId ?? name;
             if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
-                    string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed"),
+                    string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
+                    CausingIntegrations: causing),
                     () => v.TopdeskAssetId is null ? Task.CompletedTask : client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct)))
             {
                 v.GridHash = hash; // only when really written (dry run never marks state as pushed)

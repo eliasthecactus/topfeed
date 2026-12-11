@@ -77,18 +77,18 @@
         <SectionCard Title="Hostname matching" Description="When serial number and MAC address do not decide, TopFeed scores the evidence for a hostname match. A record is linked when the best device reaches the threshold and leads the runner-up clearly.">
             <NumberSetting Label="Link threshold" Help="Minimum score to link a record to a device automatically." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.MatchThreshold" @bind-Value:after="Changed" Default="_ds.MatchThreshold" />
-            <NumberSetting Label="Weak link threshold" Help="Scores from here up to the link threshold create a weak link that is shown for review." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Weak link threshold" Help="Only for sources that know a device by name alone (Active Directory without a hardware ID, Splashtop): if exactly one device has the hostname and the score reaches this value, the record gets a weak link. A weak link updates the last-seen time of that source and helps find ghost devices, but its values are not merged. For other sources such a score makes a candidate for review." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.WeakLinkThreshold" @bind-Value:after="Changed" Default="_ds.WeakLinkThreshold" />
             <NumberSetting Label="Required lead" Help="How far the best device must be ahead of the second best. Otherwise the record becomes a candidate for manual review." Unit="points" Min="0" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.RequiredLead" @bind-Value:after="Changed" Default="_ds.RequiredLead" />
         </SectionCard>
 
         <SectionCard Title="Evidence weights" Description="Points added when a record and a device agree, or subtracted when they clearly disagree.">
-            <NumberSetting Label="Same domain / OU" Help="Both are in the same domain or organisational unit." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Same domain and OU" Help="Both are in the same domain and the same organisational unit." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.DomainOu" @bind-Value:after="Changed" Default="_ds.DomainOu" />
-            <NumberSetting Label="Same model (exact)" Help="Points for an exact model match." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Same model, rare" Help="Most points for the same model. A model few devices share gets close to this value; the more devices have it, the fewer points, down to the value below." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.ModelMax" @bind-Value:after="Changed" Default="_ds.ModelMax" />
-            <NumberSetting Label="Similar model" Help="Points when only the model family or manufacturer matches." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Same model, common" Help="Fewest points for the same model, when many devices share it. A different manufacturer is never a match: it rules the device out." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.ModelMin" @bind-Value:after="Changed" Default="_ds.ModelMin" />
             <NumberSetting Label="Same hardware" Help="CPU, memory and disk size agree." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.HardwareFingerprint" @bind-Value:after="Changed" Default="_ds.HardwareFingerprint" />
@@ -98,7 +98,7 @@
                            @bind-Value="_v.Scoring.User" @bind-Value:after="Changed" Default="_ds.User" />
             <NumberSetting Label="Same IP address" Help="Both reported the same IP address at about the same time (see time window below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.SameIp" @bind-Value:after="Changed" Default="_ds.SameIp" />
-            <NumberSetting Label="Seamless hand-over" Help="The record starts reporting right after the device stopped, without overlap." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Both recently active" Help="The device and the record both reported within the hand-over window (see time windows below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.TemporalContinuity" @bind-Value:after="Changed" Default="_ds.TemporalContinuity" />
             <NumberSetting Label="Different model" Help="Penalty when the models clearly differ. Use a negative number." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.ModelMismatchPenalty" @bind-Value:after="Changed" Default="_ds.ModelMismatchPenalty" />
@@ -107,7 +107,7 @@
         </SectionCard>
 
         <SectionCard Title="Time windows">
-            <NumberSetting Label="Hand-over window" Help="How close together the old device's last report and the record's first report must be to count as a hand-over." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Hand-over window" Help="For 'Both recently active': how many days ago the device and the record may have reported last." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin"
                            @bind-Value="_v.ContinuityDays" @bind-Value:after="Changed" Default="(int)_ds.ContinuityWindow.TotalDays" />
             <NumberSetting Label="Maximum gap" Help="A longer silence between two devices with the same name means they are different machines." Unit="days" Min="0" Max="365" ReadOnly="!IsAdmin"
                            @bind-Value="_v.HandoverGapDays" @bind-Value:after="Changed" Default="(int)_ds.HandoverGap.TotalDays" />
@@ -165,7 +165,7 @@
             <div class="tf-setting">
                 <div class="tf-setting-label">
                     <span class="tf-label">Link virtual machines to</span>
-                    <div class="tf-help">Which TOPdesk asset a virtual machine is linked to: the physical host it runs on, or the cluster.</div>
+                    <div class="tf-help">"Hypervisor host" links a virtual machine to the asset of the physical host it runs on. "No link" creates no relation. A cluster is not an asset in TOPdesk: to see it, map the field "Cluster" under TOPdesk mapping.</div>
                 </div>
                 <div class="tf-setting-control">
                     <FluentSelect TOption="RelationTarget" TValue="RelationTarget" Items="Enum.GetValues<RelationTarget>()" OptionText="t => Display.RelationTarget(t)"

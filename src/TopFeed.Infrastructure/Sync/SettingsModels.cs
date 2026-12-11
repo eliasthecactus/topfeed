@@ -157,8 +157,6 @@ public sealed record TopdeskMappingConfig
 
     public string IgnoreFieldId { get; init; } = "ignore_dynamic_sync";
     public string SuppressAlertsFieldId { get; init; } = "suppress_alerts_until";
-    public string SerialFieldId { get; init; } = "serial";
-    public string HostnameFieldId { get; init; } = "hostname";
     public string SoftwareProductFieldId { get; init; } = "product";
     public string SoftwareVersionFieldId { get; init; } = "version";
     public string SoftwarePublisherFieldId { get; init; } = "publisher";
@@ -234,4 +232,51 @@ public sealed record NotificationConfig
     public int DigestHourLocal { get; init; } = 7;
     public string? IncidentCategory { get; init; }
     public string? IncidentOperatorGroup { get; init; }
+    /// <summary>E-mail address of the TOPdesk person used as caller of incidents. Empty: TOPdesk's dynamic name "TopFeed".</summary>
+    public string? IncidentCallerEmail { get; init; }
+
+    private static readonly NotificationConfig Defaults = new();
+
+    /// <summary>
+    /// The settings of an alert type. A type missing from a saved configuration (added in a later version) uses its
+    /// built-in default, everywhere: the Notifications page, alert evaluation and sending.
+    /// </summary>
+    public AlertTypeConfig TypeConfig(AlertType type) =>
+        Types.TryGetValue(type, out var c) ? c : Defaults.Types.GetValueOrDefault(type) ?? new AlertTypeConfig();
+}
+
+/// <summary>
+/// Local time of the installation: the TZ variable of the container (default Europe/Zurich). Used for the digest hour
+/// and for "mute until" dates.
+/// </summary>
+public static class LocalTime
+{
+    public static TimeZoneInfo Zone { get; } = Find(Environment.GetEnvironmentVariable("TZ"));
+
+    public static DateOnly Today(DateTimeOffset now) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, Zone).DateTime);
+
+    /// <summary>
+    /// A date field from TOPdesk. TOPdesk sends dates as a timestamp ("2026-12-25T00:00:00.000+0100", or local midnight
+    /// in UTC), so it is converted to local time before the date is taken; a plain "yyyy-MM-dd" is used as it is.
+    /// </summary>
+    public static DateOnly? ParseDate(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var v = value.Trim();
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (v.Contains('T') && DateTimeOffset.TryParse(v, inv, System.Globalization.DateTimeStyles.AssumeUniversal, out var ts))
+            return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(ts, Zone).DateTime);
+        return v.Length >= 10 && DateOnly.TryParseExact(v[..10], "yyyy-MM-dd", inv, System.Globalization.DateTimeStyles.None, out var d) ? d : null;
+    }
+
+    private static TimeZoneInfo Find(string? id)
+    {
+        foreach (var candidate in new[] { id, "Europe/Zurich" })
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            try { return TimeZoneInfo.FindSystemTimeZoneById(candidate); }
+            catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { }
+        }
+        return TimeZoneInfo.Utc;
+    }
 }

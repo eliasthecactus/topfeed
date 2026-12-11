@@ -49,7 +49,7 @@
             <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
         </FluentDataGrid>
     </div>
-    <div class="tf-grid-footer"><span>Resolved and acknowledged alerts reopen when the problem is detected again. Muted alerts reopen when the mute ends.</span><FluentPaginator State="_pagination" /></div>
+    <div class="tf-grid-footer"><span>Alerts are resolved when the problem is gone, and resolved alerts reopen when it comes back. Acknowledged alerts stay acknowledged while the problem lasts. Muted alerts reopen when the mute ends.</span><FluentPaginator State="_pagination" /></div>
 </div>
 
 <SidePanel @bind-Open="_panelOpen" Title="@(_sel?.Title)" Subtitle="@(_sel is null ? null : Display.AlertType(_sel.Type))" Width="680px">

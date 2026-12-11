@@ -110,7 +110,7 @@
         </SectionCard>
 
         <SectionCard Title="Daily digest">
-            <NumberSetting Label="Send digest at" Help="Local time of day when the daily digest is sent." Unit="o'clock" Min="0" Max="23" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Send digest at" Help="@($"Hour of the day, in the time zone {LocalTime.Zone.Id} (the TZ variable of the container).")" Unit="o'clock" Min="0" Max="23" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Smtp.DigestHour" @bind-Value:after="Changed" Default="new NotificationConfig().DigestHourLocal" />
         </SectionCard>
 
@@ -118,6 +118,12 @@
             <div class="tf-form-grid">
                 <FluentTextInput Label="Category" @bind-Value="_v.Smtp.IncidentCategory" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. Hardware" />
                 <FluentTextInput Label="Operator group" @bind-Value="_v.Smtp.IncidentOperatorGroup" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. IT Support" />
+                <div>
+                    <FluentTextInput Label="Caller (e-mail of a TOPdesk person)" @bind-Value="_v.Smtp.IncidentCallerEmail" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. it-assets@example.ch"
+                                     Message="@(string.IsNullOrWhiteSpace(_v.Smtp.IncidentCallerEmail) || MailAddress.TryCreate(_v.Smtp.IncidentCallerEmail, out _) ? null : "Not a valid e-mail address.")"
+                                     MessageState="@(string.IsNullOrWhiteSpace(_v.Smtp.IncidentCallerEmail) || MailAddress.TryCreate(_v.Smtp.IncidentCallerEmail, out _) ? null : MessageState.Error)" />
+                    <div class="tf-field-help">Empty: the incident has the caller name "TopFeed" without a linked person.</div>
+                </div>
             </div>
         </SectionCard>
 
@@ -141,7 +147,7 @@
     private sealed class SmtpVm
     {
         public string Host { get; set; } = ""; public int Port { get; set; } public bool StartTls { get; set; } public string? Username { get; set; } public string From { get; set; } = "";
-        public int DigestHour { get; set; } public string? IncidentCategory { get; set; } public string? IncidentOperatorGroup { get; set; }
+        public int DigestHour { get; set; } public string? IncidentCategory { get; set; } public string? IncidentOperatorGroup { get; set; } public string? IncidentCallerEmail { get; set; }
     }
     private sealed class Vm
     {
@@ -160,7 +166,8 @@
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
     private bool CanSave => _v is not null
         && _v.Groups.SelectMany(g => g.Addresses).All(a => ValidateEmail(a) is null)
-        && (string.IsNullOrWhiteSpace(_v.Smtp.From) || MailAddress.TryCreate(_v.Smtp.From, out _));
+        && (string.IsNullOrWhiteSpace(_v.Smtp.From) || MailAddress.TryCreate(_v.Smtp.From, out _))
+        && (string.IsNullOrWhiteSpace(_v.Smtp.IncidentCallerEmail) || MailAddress.TryCreate(_v.Smtp.IncidentCallerEmail, out _));
 
     private string? NewGroupError => string.IsNullOrWhiteSpace(_newGroup) ? null
         : _v!.Groups.Any(g => g.Name == GroupKey(_newGroup) || Display.RecipientGroup(g.Name).Equals(_newGroup.Trim(), StringComparison.OrdinalIgnoreCase)) ? "A group with this name exists." : null;
@@ -172,14 +179,14 @@
         {
             Types = Enum.GetValues<AlertType>().Select(t =>
             {
-                var c = cfg.Types.GetValueOrDefault(t) ?? new AlertTypeConfig();
+                var c = cfg.TypeConfig(t);
                 return new TypeRow { Type = t, Enabled = c.Enabled, Channel = c.Channel, RecipientGroup = c.RecipientGroup, Digest = c.Digest };
             }).ToList(),
             Groups = cfg.RecipientGroups.Select(kv => new GroupRow { Name = kv.Key, Addresses = kv.Value.ToList() }).ToList(),
             Smtp = new SmtpVm
             {
                 Host = cfg.SmtpHost, Port = cfg.SmtpPort, StartTls = cfg.SmtpStartTls, Username = cfg.SmtpUsername, From = cfg.SmtpFrom,
-                DigestHour = cfg.DigestHourLocal, IncidentCategory = cfg.IncidentCategory, IncidentOperatorGroup = cfg.IncidentOperatorGroup,
+                DigestHour = cfg.DigestHourLocal, IncidentCategory = cfg.IncidentCategory, IncidentOperatorGroup = cfg.IncidentOperatorGroup, IncidentCallerEmail = cfg.IncidentCallerEmail,
             },
         };
         _passwordSet = !string.IsNullOrEmpty(cfg.SmtpPasswordProtected);
@@ -226,6 +233,7 @@
             SmtpFrom = s.From.Trim(), DigestHourLocal = Math.Clamp(s.DigestHour, 0, 23),
             IncidentCategory = string.IsNullOrWhiteSpace(s.IncidentCategory) ? null : s.IncidentCategory.Trim(),
             IncidentOperatorGroup = string.IsNullOrWhiteSpace(s.IncidentOperatorGroup) ? null : s.IncidentOperatorGroup.Trim(),
+            IncidentCallerEmail = string.IsNullOrWhiteSpace(s.IncidentCallerEmail) ? null : s.IncidentCallerEmail.Trim(),
         };
         await Create<AdminActionsService>().SaveNotificationsAsync(updated, string.IsNullOrEmpty(v.NewPassword) ? null : v.NewPassword, v.ClearPassword, UserName);
         await LoadAsync();

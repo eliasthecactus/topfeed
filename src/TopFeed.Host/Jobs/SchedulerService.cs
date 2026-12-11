@@ -27,7 +27,7 @@ public sealed class SchedulerService(SyncOrchestrator orchestrator, IConfigurati
                 if (result.Status == "skipped") log.LogInformation("Scheduled run skipped: {Reason}", result.Summary);
                 else log.LogInformation("Scheduled run {Status} (dry run: {Dry})", result.Status, result.DryRun);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 log.LogError(ex, "Scheduled run failed");
             }

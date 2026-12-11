@@ -64,7 +64,6 @@ public static class Display
         IntegrationType.Splashtop => "Splashtop",
         IntegrationType.VCenter => "vCenter",
         IntegrationType.Topdesk => "TOPdesk",
-        IntegrationType.Smtp => "E-mail (SMTP)",
         _ => t.ToString(),
     };
 
@@ -80,7 +79,6 @@ public static class Display
         IntegrationType.Splashtop => "Reads computers from the Splashtop API (activity only).",
         IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
         IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
-        IntegrationType.Smtp => "Mail server for notifications. Configure it under Notifications.",
         _ => "",
     };
 
@@ -144,13 +142,6 @@ public static class Display
         _ => m.ToString(),
     };
 
-    public static string ModeHelp(MasteringMode m) => m switch
-    {
-        MasteringMode.Priority => "The first source in the list that has a current value wins. Use for stable facts like model or serial number.",
-        MasteringMode.Freshest => "The most recently reported value wins, whatever the source. Use for values that change often, like IP address.",
-        _ => "",
-    };
-
     // ---------- Templates, classes, ownership ----------
 
     public static string Template(TemplateKind t) => t switch
@@ -172,7 +163,6 @@ public static class Display
         nameof(Core.Model.DeviceClass.Virtual) => "Virtual machine",
         nameof(Core.Model.DeviceClass.Server) => "Server",
         nameof(Core.Model.DeviceClass.VdiPersistent) => "Persistent VDI",
-        nameof(Core.Model.DeviceClass.VdiNonPersistent) => "Non-persistent VDI",
         nameof(Core.Model.DeviceClass.Mobile) => "Mobile",
         null or "" or nameof(Core.Model.DeviceClass.Unknown) => "Unknown",
         _ => c,
@@ -210,13 +200,6 @@ public static class Display
         _ => o.ToString(),
     };
 
-    public static string OwnershipHelp(FieldOwnership o) => o switch
-    {
-        FieldOwnership.RespectManual => "If someone changed the field in TOPdesk since the last sync, TopFeed leaves it alone and reports a conflict.",
-        FieldOwnership.TopFeedOwns => "TopFeed overwrites the field on every sync, even after manual edits in TOPdesk.",
-        _ => "",
-    };
-
     public static string Granularity(VersionGranularity g) => g switch
     {
         VersionGranularity.Full => "Every version (1.2.3.4)",
@@ -228,7 +211,7 @@ public static class Display
     public static string RelationTarget(RelationTarget t) => t switch
     {
         Core.Relations.RelationTarget.Host => "Hypervisor host",
-        Core.Relations.RelationTarget.Cluster => "Cluster",
+        Core.Relations.RelationTarget.Cluster => "No link",
         _ => t.ToString(),
     };
 
@@ -373,7 +356,7 @@ public static class Display
     {
         null or "" => "-",
         "manual (UI)" => "Started manually",
-        "manual (API)" => "Started by API",
+        "manual (API)" or "manual" => "Started by API",
         "scheduled" or "schedule" => "Scheduled",
         _ => Sentence(job),
     };
@@ -386,10 +369,11 @@ public static class Display
         "alert" => "Alerts",
         "binding" => "Device links",
         "notifications" => "Notifications",
-        "smtp_test" => "Test e-mail",
         "software" => "Software",
         "agent" => "Agent deployment",
-        "dry_run" => "Dry run",
+        "trusted_ca" => "Trusted certificates",
+        "server_certificate" => "Server certificate",
+        "local_admin" => "Local administrator",
         null or "" => "-",
         _ => Sentence(a.Replace('_', ' ')),
     };

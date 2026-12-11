@@ -14,7 +14,7 @@ public enum SourceKind
 
 public enum Ownership { Unknown, Corporate, Personal }
 
-public enum DeviceClass { Unknown, Physical, Virtual, Server, VdiPersistent, VdiNonPersistent, Mobile }
+public enum DeviceClass { Unknown, Physical, Virtual, Server, VdiPersistent, Mobile }
 
 public enum ServerType { Unknown, Virtual, BareMetal }
 

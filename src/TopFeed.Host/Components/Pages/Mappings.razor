@@ -167,7 +167,6 @@
     private readonly GridSort<CandidateRow> _byKind = GridSort<CandidateRow>.ByAscending(c => c.Entity.Outcome);
     private readonly GridSort<CandidateRow> _byRecord = GridSort<CandidateRow>.ByAscending(c => c.Record == null ? null : c.Record.Hostname ?? c.Record.RecordId);
     private readonly GridSort<CandidateRow> _byReason = GridSort<CandidateRow>.ByAscending(c => c.Entity.Reason);
-    [SupplyParameterFromQuery(Name = "cluster")] public Guid? ClusterParam { get; set; }
 
     private sealed record CandidateData(List<Guid> ConflictingDevices, List<CandidateScore> Candidates, List<string> Hints);
     private sealed record CandidateRow(MatchCandidateEntity Entity, SourceRecordEntity? Record, CandidateData Data);
@@ -190,12 +189,6 @@
         || (r.Record?.Hostname?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
         || (r.Record?.Serial?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
         || (r.Entity.Reason?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false))).AsQueryable();
-
-    protected override void OnInitialized()
-    {
-        // The unknown-device view moved to its own page.
-        if (ClusterParam is { } c) Nav.NavigateTo($"unknown-devices?cluster={c}", replace: true);
-    }
 
     protected override async Task LoadAsync()
     {

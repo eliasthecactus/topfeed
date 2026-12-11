@@ -78,7 +78,7 @@ public sealed class AdminActionsService(
             await AuditAsync("notifications", "smtp_test", null, $"test mail sent to {recipient}", user, ct);
             return (true, "Test mail sent.");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return (false, "Sending failed: " + ex.Message);
         }

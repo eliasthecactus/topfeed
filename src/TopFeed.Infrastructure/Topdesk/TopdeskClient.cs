@@ -373,9 +373,6 @@ public sealed class TopdeskClient : ITopdeskClient
             await SendAsync(HttpMethod.Delete, AssetApi + "assetLinks/" + Uri.EscapeDataString(link.LinkId), null, ct, allowNotFound: true).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<string>> GetLinkedChildrenAsync(string parentId, CancellationToken ct) =>
-        (await GetLinksAsync(parentId, ct).ConfigureAwait(false)).Select(l => l.ChildId).Distinct().ToList();
-
     /// <summary>
     /// Child links of an asset. Unverified: confirm in M0 TOPdesk spike. Assumed: <c>GET /assetmgmt/assetLinks?sourceId=</c>
     /// returns an array (or dataSet) of {id, targetId|assetId, type}; only type "child" counts.

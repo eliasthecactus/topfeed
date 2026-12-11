@@ -1,6 +1,7 @@
 using TopFeed.Core.Alerts;
 using TopFeed.Core.Classification;
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,7 +15,8 @@ public sealed record AlertStats(int Open, int New, int Resolved, IReadOnlyList<A
 /// </summary>
 public static class AlertService
 {
-    public static async Task<AlertStats> EvaluateAsync(TopFeedDbContext db, RulesConfig rules, NotificationConfig notifications, DateTimeOffset now, CancellationToken ct)
+    public static async Task<AlertStats> EvaluateAsync(TopFeedDbContext db, RulesConfig rules, NotificationConfig notifications, TopdeskMappingConfig mapping,
+        DateTimeOffset now, CancellationToken ct)
     {
         var candidates = new List<AlertCandidate>();
         var inactivity = rules.ToInactivity();
@@ -24,7 +26,8 @@ public static class AlertService
         var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
         var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
             .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, r.NormalizedJson }).ToListAsync(ct);
-        var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        // Records of a source this version no longer knows are left out instead of stopping the alert step.
+        var byDevice = records.Where(r => Enum.TryParse<SourceKind>(r.Source, out _)).GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
         // Last delivery per device, deleted records included: tells how long a device has been in no source.
         var lastContact = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null)
             .GroupBy(r => r.DeviceId!.Value).Select(g => new { Id = g.Key, At = g.Max(r => r.LastReceivedAt) })
@@ -72,12 +75,12 @@ public static class AlertService
                 FirstLinkedAt = recs.Count == 0 ? null : recs.Min(r => r.FirstSeenAt),
                 LastSourceContact = lastContact.TryGetValue(d.Id, out var lc) ? lc : null,
             };
-            candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity));
+            candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity, LocalTime.Today(now)));
             var state = AlertRules.Seen(activity, now, inactivity) switch { SeenState.NoSource => "orphan", SeenState.Inactive => "inactive", _ => "active" };
             if (state != d.ActivityState) (stateChanges.TryGetValue(state, out var ids) ? ids : stateChanges[state] = []).Add(d.Id);
 
             // Security posture (spec 5.3): agent-reported encryption vs. Intune. Same exclusions as the device rules.
-            var alertsSuppressed = d.IgnoreDynamicSync || d.SuppressAlertsUntil is { } until && DateOnly.FromDateTime(now.UtcDateTime) <= until;
+            var alertsSuppressed = d.IgnoreDynamicSync || d.SuppressAlertsUntil is { } until && LocalTime.Today(now) <= until;
             // Both reports must be current: a device Intune last saw months ago says nothing about today's encryption.
             var agentSeen = LastSeen(SourceKind.PushAgent);
             var intuneSeen = LastSeen(SourceKind.Intune);
@@ -127,11 +130,23 @@ public static class AlertService
             else if (r.LastSeenAt is { } seen && now - seen <= TimeSpan.FromDays(14))
                 candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.Source}:{r.RecordId}", $"Hostname not corroborated: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
         }
+        // Hardware change: open until the serial number in TOPdesk is the one the record reports (as the alert advises).
         var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.DeviceId != null && !r.IsDeleted)
-            .Select(r => new { r.Source, r.RecordId, r.Serial, r.DeviceId }).ToListAsync(ct);
+            .Join(db.Devices.AsNoTracking(), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TopdeskFieldsJson })
+            .ToListAsync(ct);
+        var serialBlocklist = rules.ToMatchSettings().SerialBlocklist;
+        var settled = new List<Guid>();
         foreach (var h in hw)
+        {
+            var kind = Enum.TryParse<TemplateKind>(h.TemplateKind, out var k) ? k : TemplateKind.Computer;
+            var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(kind, FieldKeys.Serial));
+            var reported = SerialNormalizer.Normalize(h.Serial, serialBlocklist);
+            if (reported is not null && SerialNormalizer.Normalize(tdSerial, serialBlocklist) == reported) { settled.Add(h.Id); continue; }
             candidates.Add(new AlertCandidate(AlertType.HardwareChange, $"hardware:{h.Source}:{h.RecordId}:{h.Serial}", $"Hardware change detected ({h.Source})",
                 $"Record {h.RecordId} kept its identity but reports serial {h.Serial ?? "-"}. Update the serial in TOPdesk if correct.", h.DeviceId));
+        }
+        if (settled.Count > 0)
+            await db.SourceRecords.Where(r => settled.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.HardwareChanged, false), ct);
 
         // Sync failures
         var integrations = await db.Integrations.AsNoTracking().Where(i => i.Enabled).ToListAsync(ct);
@@ -163,7 +178,7 @@ public static class AlertService
             now));
 
         // Only enabled types
-        candidates = candidates.Where(c => notifications.Types.TryGetValue(c.Type, out var t) ? t.Enabled : true)
+        candidates = candidates.Where(c => notifications.TypeConfig(c.Type).Enabled)
             .GroupBy(c => c.DedupKey).Select(g => g.First()).ToList();
 
         // Upsert
@@ -212,9 +227,9 @@ public static class AlertService
                 });
         }
 
-        // Resolve alerts whose condition is gone
+        // Resolve alerts whose condition is gone, muted ones included (they would otherwise stay muted forever)
         var resolved = 0;
-        foreach (var a in existing.Values.Where(a => a.Status is "open" or "acknowledged" && !current.Contains(a.DedupKey) && a.Type != nameof(AlertType.Anomaly)))
+        foreach (var a in existing.Values.Where(a => a.Status is "open" or "acknowledged" or "suppressed" && !current.Contains(a.DedupKey) && a.Type != nameof(AlertType.Anomaly)))
         {
             a.Status = "resolved";
             a.ResolvedAt = now;

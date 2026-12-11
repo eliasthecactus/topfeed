@@ -64,7 +64,7 @@ public static class TopdeskReader
             d.TopdeskArchived = a.Archived;
             d.TopdeskFieldsJson = fieldsJson;
             d.IgnoreDynamicSync = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
-            d.SuppressAlertsUntil = DateOnly.TryParse(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId)?.Split('T')[0], out var until) ? until : null;
+            d.SuppressAlertsUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
             d.TopdeskReadAt = now;
             d.UpdatedAt = now;
         }
@@ -85,8 +85,8 @@ public sealed record ProcessContext(
     ActionDispatcher Actions,
     TopdeskMappingConfig Mapping,
     RulesConfig Rules,
-    IReadOnlySet<SourceKind> SourcesInOutage,
-    IReadOnlyDictionary<string, bool> IntegrationDryRun,
+    /// <summary>Integrations whose last successful read is overdue: staleness of their records is frozen.</summary>
+    IReadOnlySet<string> IntegrationsInOutage,
     DateTimeOffset Now)
 {
     /// <summary>Name and base URL per integration ID, for the sources grid.</summary>
@@ -113,7 +113,8 @@ public sealed class DeviceProcessor
             var parsed = recs.Select(r => (Entity: r, Record: Json.Read<SourceRecord>(r.NormalizedJson))).ToList();
             var linked = parsed.Select(p => new LinkedRecord(p.Record, p.Entity.SupersededBy is not null, p.Entity.IdentityUnstable, p.Entity.IsWeakLink)).ToList();
             var previous = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson);
-            var merged = merger.Merge(linked, ctx.Now, ctx.SourcesInOutage, previous);
+            var outage = parsed.Where(p => ctx.IntegrationsInOutage.Contains(p.Entity.IntegrationId)).Select(p => p.Record.Source).ToHashSet();
+            var merged = merger.Merge(linked, ctx.Now, outage, previous);
 
             // Classification (spec 16.2) becomes part of the merged state.
             var fields = new Dictionary<string, MergedField>(merged.Fields);
@@ -130,10 +131,14 @@ public sealed class DeviceProcessor
             d.MergedAt = ctx.Now;
             d.ServerType = cls.ServerType.ToString();
             d.ServerRole = cls.ServerRole.ToString();
+            // The agent reports the VDI vendor (citrix, horizon, avd). Non-persistent desktops never link (out of scope),
+            // so a linked device with a vendor is a persistent VDI desktop.
+            var vdi = parsed.Where(p => p.Entity.SupersededBy is null).Select(p => p.Record.Field("vdi")).FirstOrDefault(v => v is not null);
             d.DeviceClass = cls.Template switch
             {
                 TemplateKind.Phone or TemplateKind.Tablet => nameof(DeviceClass.Mobile),
                 TemplateKind.Server => nameof(DeviceClass.Server),
+                _ when vdi is not null => nameof(DeviceClass.VdiPersistent),
                 _ => cls.ServerType == ServerType.Virtual ? nameof(DeviceClass.Virtual) : nameof(DeviceClass.Physical),
             };
             d.LastSeenAt = parsed.Where(p => p.Entity.SupersededBy is null).Select(p => p.Entity.LastSeenAt).Max();
@@ -270,7 +275,7 @@ public sealed class DeviceProcessor
         if (parent is null) return;
 
         var target = ctx.Rules.RelationTarget;
-        // Cluster mode is not linked as an asset (cluster is a field); host mode links parent asset → VM asset.
+        // "No link" (stored as Cluster): a cluster is not an asset, only a field. Host mode links parent asset → VM asset.
         if (target == RelationTarget.Cluster) return;
         var desired = PlacementDebouncer.DesiredParent(new Placement(parent.TopdeskAssetId, cluster, rel.PlacementSince),
             rel.LinkedParentTopdeskId, ctx.Now, TimeSpan.FromHours(ctx.Rules.PlacementStableHours), RelationTarget.Host);

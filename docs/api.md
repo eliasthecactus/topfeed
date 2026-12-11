@@ -233,7 +233,7 @@ Without a key, only the overall state:
 | Status | Condition |
 | --- | --- |
 | `Unhealthy` | An enabled integration has failed 3 or more times in a row. |
-| `Degraded` | An enabled integration has never succeeded, or its last success is older than twice its interval. |
+| `Degraded` | An enabled integration has never succeeded, its last run ended with an error, or its last success is older than twice its interval (or twice the scheduler interval, if that is longer). |
 | `Healthy` | Otherwise. |
 
 With the header `X-API-Key` and a key of purpose `monitoring`, the answer has details:

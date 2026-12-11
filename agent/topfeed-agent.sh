@@ -21,7 +21,7 @@
 #   --uninstall         Remove the schedule and the installation
 #   --dry-run           Collect and print the payload, send nothing
 #   --interval HOURS    Report interval when installed (default 4)
-#   --no-software       Do not collect installed software
+#   --no-software       Do not collect installed software. Remembered by --install.
 #   --insecure          Accept a server certificate the device does not trust (self-signed). Alias -k.
 #                       The connection is still encrypted, but the server is not verified. Remembered by --install.
 #   --no-insecure       Verify the certificate again, also when the script or the installation has --insecure set.
@@ -42,7 +42,7 @@ CONFIGURED_INSECURE='__TOPFEED_INSECURE__'
 set -u
 umask 077
 
-AGENT_VERSION="1.0.0"
+AGENT_VERSION="1.1.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -594,6 +594,7 @@ install_agent() {
         echo "SERVER='$SERVER'"
         echo "INTERVAL='$INTERVAL'"
         [ "$INSECURE" = 1 ] && echo "INSECURE='1'"
+        [ "$WITH_SOFTWARE" = 0 ] && echo "NO_SOFTWARE='1'"
         # Kept only until the first registration succeeds.
         [ -n "$ENROLL_KEY" ] && [ ! -s "$SECRET_FILE" ] && echo "ENROLLMENT_KEY='$ENROLL_KEY'"
     } > "$CONFIG_FILE"
@@ -707,6 +708,8 @@ if [ -r "$CONFIG_FILE" ]; then
     INSTALLED_KEY="$(sed -n "s/^ENROLLMENT_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_INTERVAL="$(sed -n "s/^INTERVAL='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_INSECURE="$(sed -n "s/^INSECURE='\(.*\)'$/\1/p" "$CONFIG_FILE")"
+    # Remembered by --install: scheduled runs start the script without options.
+    [ "$ACTION" != install ] && grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && WITH_SOFTWARE=0
 fi
 [ -z "$SERVER" ] && SERVER="${TOPFEED_SERVER:-}"
 [ -z "$SERVER" ] && SERVER="$INSTALLED_SERVER"

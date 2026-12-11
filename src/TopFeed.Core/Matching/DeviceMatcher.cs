@@ -267,7 +267,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
         if (a.OsBuild is not null && a.OsBuild == b.OsBuild) Add("os_build", a.OsBuild, b.OsBuild, h.OsBuild);
 
         var userA = a.PrimaryUser ?? a.LastLoggedOnUser;
-        if (!b.IsSharedDevice && userA is not null && (userA == b.PrimaryUser || userA == b.LastLoggedOnUser))
+        if (!b.IsSharedDevice && userA is not null && (SameUser(userA, b.PrimaryUser) || SameUser(userA, b.LastLoggedOnUser)))
             Add("user", userA, b.PrimaryUser ?? b.LastLoggedOnUser, h.User);
 
         var ipMatch = a.RecentIps.FirstOrDefault(ra => !IsIgnoredIp(ra.Ip) && b.RecentIps.Any(rb =>
@@ -290,6 +290,23 @@ public sealed class DeviceMatcher(MatchSettings settings)
             if (IPNetwork.TryParse(range, out var net) && net.Contains(addr)) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Sources name users differently: the agent reports DOMAIN\user, Intune the UPN user@domain, Unix a plain login.
+    /// They are compared by the account name only (UPN prefix and sAMAccountName are usually the same).
+    /// </summary>
+    public static bool SameUser(string? a, string? b) => Account(a) is { } x && x == Account(b);
+
+    private static string? Account(string? user)
+    {
+        if (string.IsNullOrWhiteSpace(user)) return null;
+        var u = user.Trim().ToLowerInvariant();
+        var slash = u.LastIndexOf('\\');
+        if (slash >= 0) u = u[(slash + 1)..];
+        var at = u.IndexOf('@');
+        if (at > 0) u = u[..at];
+        return u.Length == 0 ? null : u;
     }
 
     private static bool Within(long a, long b, double tolerance) =>

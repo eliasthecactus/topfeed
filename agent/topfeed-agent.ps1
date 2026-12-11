@@ -18,7 +18,8 @@
            irm https://topfeed.example.ch/agent/windows | iex
          Installs the agent as a scheduled task when run elevated, otherwise sends one report.
          Options as environment variables: TOPFEED_ENROLLMENT_KEY, TOPFEED_SERVER, TOPFEED_INTERVAL_HOURS,
-         TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_INSECURE=1, TOPFEED_ACTION=install|run|uninstall.
+         TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_NON_PERSISTENT_VDI=1, TOPFEED_INSECURE=1,
+         TOPFEED_ACTION=install|run|uninstall.
 
       2. One-liner with parameters:
            & ([scriptblock]::Create((irm https://topfeed.example.ch/agent/windows))) -Install -EnrollmentKey tf_xxx
@@ -35,7 +36,10 @@
 .PARAMETER Uninstall     Remove the scheduled task and the installation folder.
 .PARAMETER DryRun        Collect and print the payload, send nothing.
 .PARAMETER IntervalHours Report interval for the scheduled task (default 4).
-.PARAMETER NoSoftware    Do not collect installed software.
+.PARAMETER NoSoftware    Do not collect installed software. Remembered by -Install.
+.PARAMETER NonPersistentVdi  The device is a non-persistent VDI desktop (reset at logoff, e.g. pooled Citrix MCS/PVS,
+                         Horizon instant clones, pooled AVD). TopFeed then leaves it out of matching and alerts.
+                         Use it in the golden image. Remembered by -Install.
 .PARAMETER Insecure      Accept a server certificate the device does not trust (self-signed). Alias -SkipCertificateCheck.
                          The connection is still encrypted, but the server is not verified. Remembered by -Install.
                          -Insecure:$false verifies the certificate again, also when the script or the installation has
@@ -50,6 +54,7 @@ param(
     [switch]$DryRun,
     [int]$IntervalHours = 0,
     [switch]$NoSoftware,
+    [switch]$NonPersistentVdi,
     [Alias('SkipCertificateCheck')][switch]$Insecure
 )
 
@@ -65,7 +70,7 @@ $ConfiguredInsecure = '__TOPFEED_INSECURE__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.0.0'
+$AgentVersion = '1.1.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -428,6 +433,8 @@ function Get-Inventory([bool]$WithSoftware) {
     if (Test-Path 'HKLM:\SOFTWARE\Citrix\VirtualDesktopAgent') { $vdi = 'citrix' }
     elseif (Test-Path 'HKLM:\SOFTWARE\VMware, Inc.\VMware VDM\Agent') { $vdi = 'horizon' }
     elseif (Invoke-Safely { Get-Service -Name RdAgent -ErrorAction Stop }) { $vdi = 'avd' }
+    # Whether a VDI desktop is persistent cannot be read reliably from the machine: the admin says so (-NonPersistentVdi).
+    if ($NonPersistentVdi) { $vdi = 'nonpersistent' }
 
     $hostname = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [Environment]::MachineName }
     if ($cs -and $cs.PartOfDomain -and $cs.Domain) { $hostname = "$($env:COMPUTERNAME).$($cs.Domain)".ToLowerInvariant() }
@@ -615,6 +622,8 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
         installed_at   = (Get-Date).ToUniversalTime().ToString('o')
     }
     if ($SkipCertificateCheck) { $cfg.insecure = $true }
+    if ($NoSoftware) { $cfg.no_software = $true }
+    if ($NonPersistentVdi) { $cfg.non_persistent_vdi = $true }
     # Kept only until the first registration succeeds (removed by Clear-EnrollmentKey).
     if ($Key -and -not (Read-AgentSecret)) { $cfg.enrollment_key = Protect-Secret $Key }
     $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
@@ -657,6 +666,12 @@ if ($IntervalHours -eq 0) { $IntervalHours = 4 }
 if ($IntervalHours -lt 1 -or $IntervalHours -gt 24) { throw 'IntervalHours must be between 1 and 24.' }
 if ($env:TOPFEED_DRY_RUN -eq '1') { $DryRun = [switch]$true }
 if ($env:TOPFEED_NO_SOFTWARE -eq '1') { $NoSoftware = [switch]$true }
+if ($env:TOPFEED_NON_PERSISTENT_VDI -eq '1') { $NonPersistentVdi = [switch]$true }
+# Remembered by -Install: scheduled runs start the script without parameters.
+if (-not $Install -and $installed) {
+    if ($installed.PSObject.Properties['no_software'] -and $installed.no_software) { $NoSoftware = [switch]$true }
+    if ($installed.PSObject.Properties['non_persistent_vdi'] -and $installed.non_persistent_vdi) { $NonPersistentVdi = [switch]$true }
+}
 
 # Started via "irm | iex" without parameters: install when elevated, otherwise report once.
 $action = 'run'

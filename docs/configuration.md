@@ -18,12 +18,13 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TOPFEED_IMAGE` | `ghcr.io/eliasthecactus/topfeed:latest` | Image of the application. Pin a version in production. |
-| `TOPFEED_HTTPS_PORT` | `443` | Host port for HTTPS. Also passed to the application as `Tls__PublicPort`. |
+| `TOPFEED_HTTPS_PORT` | `443` | Host port for HTTPS. Also passed to the application as `Tls__PublicPort`, unless `TOPFEED_PUBLIC_HTTPS_PORT` is set. |
+| `TOPFEED_PUBLIC_HTTPS_PORT` | `TOPFEED_HTTPS_PORT` | HTTPS port users see, when a reverse proxy on the host owns 443 (passed as `Tls__PublicPort`). Only in `docker-compose.yml`. |
 | `TOPFEED_HTTPS_BIND` | `0.0.0.0` | Host address the HTTPS port is bound to |
 | `TOPFEED_BIND` | `127.0.0.1` | Host address the plain HTTP port is bound to |
 | `TOPFEED_HTTP_PORT` | `8080` | Host port for plain HTTP (health checks, a reverse proxy on the host) |
 | `TOPFEED_SUBNET` | `172.30.50.0/24` | Docker network of the stack |
-| `TZ` | `Europe/Zurich` | Time zone of the containers |
+| `TZ` | `Europe/Zurich` | Time zone of the containers. TopFeed uses it for the digest hour and for "mute alerts until" dates. |
 | `POSTGRES_DB` | `topfeed` | Database name |
 | `POSTGRES_USER` | `topfeed` | Database user |
 | `POSTGRES_PASSWORD` | none, required | Database password. No `;`. A literal `$` is written `$$`. |
@@ -83,13 +84,13 @@ Edited on the **Integrations** page. Common properties of every integration:
 
 | Property | Meaning |
 | --- | --- |
-| ID | Lower-case letters, digits and dashes. Cannot be changed later. Examples: `topdesk`, `intune`, `vcenter-1`. |
+| ID | Lower-case letters, digits and dashes. Cannot be changed later. Examples: `topdesk`, `intune`, `vcenter-1`. The push agent always has the ID `push-agent`. |
 | Name | Display name |
-| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter |
+| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter. TOPdesk and the push agent exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
 | On | Disabled integrations are not read. Their existing records stay. |
-| Dry run | Holds back every write caused by data from this integration. See [Dry run](dry-run.md). |
+| Dry run | Holds back every write caused by data from this integration, software included. Not for TOPdesk: use the global or per-kind switches on the Dry run page. See [Dry run](dry-run.md). |
 | Demo data | Uses the built-in demo fleet instead of the real system. Cannot be switched on in Production. |
-| Interval | Minutes between reads, 5 to 10'080 |
+| Interval | Minutes between reads, 5 to 10'080. Not for TOPdesk and the push agent: TOPdesk is read and pushed data is processed in every sync run (`Scheduler__IntervalMinutes`). |
 
 Secrets (passwords, tokens, client secrets) are write-only. They are stored encrypted, never shown again and replaced only when you type a new value.
 
@@ -184,19 +185,19 @@ Edited on the **Rules** page.
 | Label in the UI | Default | Meaning |
 | --- | --- | --- |
 | Link threshold | 40 | Minimum score for a link by hostname |
-| Weak link threshold | 0 | Minimum score for "linked by name only" |
+| Weak link threshold | 0 | Minimum score for "linked by name only". Only for sources that know a device by name alone (Active Directory without a hardware ID, Splashtop), and only if exactly one device has the hostname. |
 | Required lead | 20 | Lead over the second-best asset |
-| Same domain / OU | 15 | |
-| Same model (exact) | 15 | Upper bound for a model match (rare model) |
-| Similar model | 5 | Lower bound for a model match (very common model) |
+| Same domain and OU | 15 | Both domain and organisational unit are the same |
+| Same model, rare | 15 | Upper bound for a model match (rare model) |
+| Same model, common | 5 | Lower bound for a model match (very common model) |
 | Same hardware | 10 | |
 | Same OS build | 5 | |
-| Same user | 10 | |
+| Same user | 10 | Compared by account name, so `DOMAIN\jdoe` and `jdoe@example.com` count as the same user |
 | Same IP address | 10 | |
-| Seamless hand-over | 15 | Asset and record both seen within the hand-over window |
+| Both recently active | 15 | Asset and record both seen within the hand-over window |
 | Different model | -15 | |
 | Different hardware | -10 | |
-| Hand-over window | 7 days | |
+| Hand-over window | 7 days | Window for "Both recently active" |
 | Maximum gap | 7 days | A longer gap between the asset's last report and the record's first report is a veto |
 | IP address window | 1 hour | |
 | MAC address stability | 14 days | |
@@ -206,7 +207,7 @@ Edited on the **Rules** page.
 | Ignored IP ranges | empty | CIDR ranges where the same IP proves nothing, for example VPN pools |
 
 !!! note
-    The help texts for "Same model (exact)" and "Similar model" in the UI describe exact and family matches. In the code the two numbers are the upper and lower bound of one model score that depends on how common the model is in your fleet.
+    Saving the rules applies them to existing data at the next sync run: every device is merged again, and records without a link or with only a weak link are matched again. Strong links (serial number, hardware ID, MAC address, manual) stay as they are.
 
 ### Inactivity
 
@@ -302,8 +303,8 @@ Edited on the **Notifications** page. Defaults per alert type are in [Alerts and
 | Recipient groups | Support, Asset managers, Security, Administrators, all empty |
 | Mail server port | 587 |
 | Encrypt with STARTTLS | On |
-| Send digest at | 7 o'clock local time |
-| Incident category, operator group | empty |
+| Send digest at | 7 o'clock local time (time zone from `TZ`) |
+| Incident category, operator group, caller | empty |
 
 ## Dry run
 

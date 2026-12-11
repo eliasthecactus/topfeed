@@ -212,7 +212,6 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-wrap { overflow-wrap: anywhere; }
 .tf-danger { color: var(--colorStatusDangerForeground1, #b10e1c); }
 .tf-warning-text { color: var(--colorStatusWarningForeground1, #8a3707); }
-.tf-success-text { color: var(--colorStatusSuccessForeground1, #0e700e); }
 .tf-row-link { cursor: pointer; }
 
 .tf-cols-2 {
@@ -222,15 +221,8 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
     align-items: start;
 }
 
-.tf-cols-3 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 16px;
-    align-items: start;
-}
-
 @media (max-width: 520px) {
-    .tf-cols-2, .tf-cols-3 { grid-template-columns: 1fr; }
+    .tf-cols-2 { grid-template-columns: 1fr; }
 }
 
 /* ---------- KPI cards ---------- */
@@ -375,7 +367,6 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-chip-btn:disabled { opacity: .3; cursor: default; }
 .tf-chip-btn:focus-visible { outline: 2px solid var(--colorBrandForeground1); }
 
-.tf-inherited { opacity: .7; }
 
 /* ---------- Priority table ---------- */
 
@@ -576,13 +567,11 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 
 .tf-health li:first-child { border-top: none; }
 .tf-health-name { font-weight: 600; }
-.tf-health-meta { color: var(--colorNeutralForeground3); font-size: 12px; grid-column: 1 / -1; }
 
 /* ---------- Data grid tweaks ---------- */
 
 .tf-grid-card .fluent-data-grid { border: none; }
 .tf-grid-card td, .tf-grid-card th { vertical-align: middle; }
-.tf-cell-sub { display: block; color: var(--colorNeutralForeground3); font-size: 12px; overflow-wrap: anywhere; }
 .tf-badges { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 
 /* ---------- Dark theme adjustments for fixed accent colors ---------- */
@@ -614,7 +603,7 @@ body[data-theme="dark"] .tf-header { border-bottom-color: rgba(255, 255, 255, .0
 /* ---- additions ---- */
 .tf-page-header h1:focus, h1:focus-visible:not(:hover) { outline: none; }
 .tf-tabs { margin-bottom: 8px; }
-.tf-tabs > [role="tabpanel"], .tf-tab-panel { padding-top: 12px; }
+.tf-tabs > [role="tabpanel"] { padding-top: 12px; }
 .tf-priority-table td { vertical-align: middle; }
 .tf-ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Fluent's grid forces one line per cell and cuts the rest off. Our tables wrap instead, so nothing is hidden. */
@@ -669,6 +658,9 @@ fluent-field > [slot="message"] { margin-top: 2px; }
 :is(.tf-row, .tf-commandbar, .tf-setting-control, .tf-list-row, .tf-page-actions) > fluent-field[class],
 :has(> fluent-field):has(> fluent-button, > fluent-anchor-button) > fluent-field[class] { margin-block: 0; }
 fluent-dropdown { height: 32px; }
+/* A select with Width="..." sets the width on its field, but the dropdown keeps its built-in 160px and spills into the
+   next control (filter bars). Make it fill the field instead; the option list may still be wider. */
+fluent-field[style*="width"] > fluent-dropdown { width: 100%; min-width: 0; }
 
 /* Narrow screens: the hamburger opens the navigation in a drawer. Its wrapper had no height, so the nav background
    ended after the last item; let the nav fill the drawer edge to edge. */

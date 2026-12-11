@@ -15,7 +15,6 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
     : INotificationDispatcher
 {
     private const string StateKey = "notification_state";
-    private static readonly TimeZoneInfo Zurich = FindZone();
 
     private sealed record State(DateOnly? LastDigest, DateOnly? LastDigestPlanned);
 
@@ -27,64 +26,75 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
             Host = cfg.SmtpHost, Port = cfg.SmtpPort, StartTls = cfg.SmtpStartTls, Username = cfg.SmtpUsername,
             Password = protector.Unprotect(cfg.SmtpPasswordProtected), From = cfg.SmtpFrom,
         };
-        var incidentOptions = new TopdeskIncidentOptions { Category = cfg.IncidentCategory, OperatorGroup = cfg.IncidentOperatorGroup };
-        var open = await db.Alerts.Where(a => a.Status == "open").ToListAsync(ct);
+        var incidentOptions = new TopdeskIncidentOptions
+        {
+            Category = cfg.IncidentCategory, OperatorGroup = cfg.IncidentOperatorGroup, CallerEmail = cfg.IncidentCallerEmail,
+        };
+        // Alerts of a type this version no longer knows are left alone instead of stopping all notifications.
+        var open = (await db.Alerts.Where(a => a.Status == "open").ToListAsync(ct)).Where(a => Enum.TryParse<AlertType>(a.Type, out _)).ToList();
         int immediate = 0, digests = 0, baselines = 0;
+        var noRecipients = new SortedSet<string>(StringComparer.Ordinal);
 
-        AlertTypeConfig TypeCfg(string type) =>
-            !Enum.TryParse<AlertType>(type, out var t) ? new AlertTypeConfig()
-            : cfg.Types.TryGetValue(t, out var c) ? c
-            // Types added after the configuration was saved use their built-in default.
-            : new NotificationConfig().Types.GetValueOrDefault(t) ?? new AlertTypeConfig();
+        AlertTypeConfig TypeCfg(string type) => cfg.TypeConfig(Enum.Parse<AlertType>(type));
         IReadOnlyList<string> Recipients(string group) => cfg.RecipientGroups.TryGetValue(group, out var l) ? l : [];
         static AlertCandidate ToCandidate(AlertEntity a) =>
             new(Enum.Parse<AlertType>(a.Type), a.DedupKey, a.Title, a.Details, a.DeviceId);
+        // Grouped messages (baseline, digest) go per recipient group and channel, so every type keeps its own channel.
+        (string Group, AlertChannel Channel) Route(AlertEntity a) => (TypeCfg(a.Type).RecipientGroup, TypeCfg(a.Type).Channel);
 
-        async Task<bool> SendAsync(NotificationMessage msg, AlertTypeConfig tc, string target)
+        // Returns true when the message went out on at least one channel. incidentId receives the TOPdesk incident number.
+        async Task<bool> SendAsync(NotificationMessage msg, AlertChannel channel, string group, string target, Action<string>? incidentId = null)
         {
             var ok = false;
-            if (tc.Channel is AlertChannel.Email or AlertChannel.Both)
+            if (channel is AlertChannel.Email or AlertChannel.Both)
             {
-                if (msg.Recipients.Count == 0)
-                    db.PlannedActions.Add(new PlannedActionEntity { Kind = nameof(WriteKind.Email), Target = target, Summary = $"Not sent, no recipients: {msg.Subject}", Status = "Failed", Error = "recipient group is empty", CreatedAt = now });
+                // An empty group is reported in the run summary (and on the Notifications page), not as a failed write every run.
+                if (msg.Recipients.Count == 0) noRecipients.Add(group);
                 else
                     ok |= await actions.RunAsync(new PlannedAction(WriteKind.Email, string.Join(", ", msg.Recipients), msg.Subject, null, msg.TextBody, target),
                         () => email.SendAsync(msg, smtp, ct));
             }
-            if (tc.Channel is AlertChannel.TopdeskIncident or AlertChannel.Both)
+            if (channel is AlertChannel.TopdeskIncident or AlertChannel.Both)
                 ok |= await actions.RunAsync(new PlannedAction(WriteKind.TopdeskIncident, "TOPdesk incident", msg.Subject, null, msg.TextBody, target),
-                    () => incidents.SendAsync(topdesk, msg, incidentOptions, ct));
+                    async () =>
+                    {
+                        var number = await incidents.SendAsync(topdesk, msg, incidentOptions, ct);
+                        incidentId?.Invoke(number);
+                    });
             return ok;
         }
 
-        // 1. Baseline reports: one per recipient group, listing all baseline items not reported yet.
-        foreach (var group in open.Where(a => a.Baseline && a.LastSentAt is null).GroupBy(a => TypeCfg(a.Type).RecipientGroup))
+        // 1. Baseline reports: one per recipient group and channel, listing all baseline items not reported yet.
+        foreach (var group in open.Where(a => a.Baseline && a.LastSentAt is null && TypeCfg(a.Type).Channel != AlertChannel.Off).GroupBy(Route))
         {
             var items = group.Select(ToCandidate).ToList();
-            var msg = renderer.RenderDigest("Baseline report (one-time cleanup list)", items, [], Recipients(group.Key), now);
-            if (await SendAsync(msg, TypeCfg(group.First().Type) with { Channel = AlertChannel.Email }, $"baseline:{group.Key}"))
+            var msg = renderer.RenderDigest("Baseline report (one-time cleanup list)", items, [], Recipients(group.Key.Group), now);
+            if (await SendAsync(msg, group.Key.Channel, group.Key.Group, $"baseline:{group.Key.Group}"))
                 foreach (var a in group) a.LastSentAt = now;
             baselines++;
         }
 
         // 2. Immediate types, with re-notify interval.
-        foreach (var a in open.Where(a => !a.Baseline && !TypeCfg(a.Type).Digest && DueForSend(a, now)))
+        foreach (var a in open.Where(a => !a.Baseline && !TypeCfg(a.Type).Digest && TypeCfg(a.Type).Channel != AlertChannel.Off && DueForSend(a, now)))
         {
             var tc = TypeCfg(a.Type);
-            if (await SendAsync(renderer.RenderAlert(ToCandidate(a), Recipients(tc.RecipientGroup), now), tc, a.DedupKey)) a.LastSentAt = now;
+            var alert = a;
+            if (await SendAsync(renderer.RenderAlert(ToCandidate(a), Recipients(tc.RecipientGroup), now), tc.Channel, tc.RecipientGroup, a.DedupKey,
+                    number => alert.TopdeskIncidentId = number))
+                a.LastSentAt = now;
             immediate++;
         }
 
         // 3. Daily digest at the configured local hour, once per day.
         var state = Json.TryRead<State>((await db.Settings.FirstOrDefaultAsync(s => s.Key == StateKey, ct))?.ValueJson) ?? new State(null, null);
-        var local = TimeZoneInfo.ConvertTime(now, Zurich);
+        var local = TimeZoneInfo.ConvertTime(now, LocalTime.Zone);
         var today = DateOnly.FromDateTime(local.DateTime);
         var digestDue = local.Hour >= cfg.DigestHourLocal && state.LastDigest != today && state.LastDigestPlanned != today;
         if (digestDue)
         {
             var anySent = false;
-            var digestTypes = open.Where(a => !a.Baseline && TypeCfg(a.Type).Digest).ToList();
-            foreach (var group in digestTypes.GroupBy(a => TypeCfg(a.Type).RecipientGroup))
+            var digestTypes = open.Where(a => !a.Baseline && TypeCfg(a.Type).Digest && TypeCfg(a.Type).Channel != AlertChannel.Off).ToList();
+            foreach (var group in digestTypes.GroupBy(Route))
             {
                 var fresh = group.Where(a => a.LastSentAt is null).Select(ToCandidate).ToList();
                 if (fresh.Count == 0) continue;
@@ -92,8 +102,8 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
                     g.Count(a => now - a.FirstRaisedAt < TimeSpan.FromDays(7)),
                     g.Count(a => now - a.FirstRaisedAt >= TimeSpan.FromDays(7) && now - a.FirstRaisedAt < TimeSpan.FromDays(30)),
                     g.Count(a => now - a.FirstRaisedAt >= TimeSpan.FromDays(30)))).ToList();
-                var msg = renderer.RenderDigest("Daily digest", fresh, counts, Recipients(group.Key), now);
-                var sent = await SendAsync(msg, TypeCfg(group.First().Type), $"digest:{group.Key}");
+                var msg = renderer.RenderDigest("Daily digest", fresh, counts, Recipients(group.Key.Group), now);
+                var sent = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"digest:{group.Key.Group}");
                 if (sent) foreach (var a in group.Where(a => a.LastSentAt is null)) a.LastSentAt = now;
                 anySent |= sent;
                 digests++;
@@ -106,7 +116,8 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         }
 
         await db.SaveChangesAsync(ct);
-        return $"{baselines} baseline report(s), {immediate} immediate, {digests} digest(s)";
+        return $"{baselines} baseline report(s), {immediate} immediate, {digests} digest(s)"
+               + (noRecipients.Count > 0 ? $"; no e-mail sent to the empty recipient group(s) {string.Join(", ", noRecipients)}" : "");
     }
 
     private static bool DueForSend(AlertEntity a, DateTimeOffset now)
@@ -121,11 +132,5 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
             _ => TimeSpan.MaxValue,
         };
         return interval != TimeSpan.MaxValue && now - a.LastSentAt.Value >= interval;
-    }
-
-    private static TimeZoneInfo FindZone()
-    {
-        try { return TimeZoneInfo.FindSystemTimeZoneById("Europe/Zurich"); }
-        catch (TimeZoneNotFoundException) { return TimeZoneInfo.Utc; }
     }
 }

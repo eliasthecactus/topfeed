@@ -891,11 +891,6 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("excluded");
 
-                    b.Property<string>("Granularity")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("granularity");
-
                     b.Property<string>("ProductKey")
                         .IsRequired()
                         .HasColumnType("text")

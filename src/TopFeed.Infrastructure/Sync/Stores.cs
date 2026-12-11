@@ -3,6 +3,7 @@ using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace TopFeed.Infrastructure.Sync;
 
@@ -15,14 +16,23 @@ public sealed class SecretProtector(IDataProtectionProvider provider)
 }
 
 /// <summary>Typed settings with audit log.</summary>
-public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory)
+public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory, ILogger<SettingsStore>? log = null)
 {
     public async Task<T> GetAsync<T>(string key, CancellationToken ct = default) where T : class, new()
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var e = await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == key, ct);
-        return Json.TryRead<T>(e?.ValueJson) ?? new T();
+        if (string.IsNullOrWhiteSpace(e?.ValueJson)) return new T();
+        if (Json.TryRead<T>(e.ValueJson) is { } value) return value;
+        // Defaults are used so TopFeed keeps running. The stored value stays until the next save, and every saved
+        // version is in the audit log (old and new value), so it can be restored from there.
+        log?.LogError("The setting {Key} cannot be read and its defaults are used. Saving it replaces the stored value; "
+                      + "the previous value is in the audit log", key);
+        return new T();
     }
+
+    /// <summary>Raised after a setting was saved, with its key (for example so open pages can refresh).</summary>
+    public event Action<string>? Changed;
 
     public async Task SetAsync<T>(string key, T value, string user, CancellationToken ct = default)
     {
@@ -35,7 +45,26 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory)
         e.UpdatedAt = DateTimeOffset.UtcNow;
         e.UpdatedBy = user;
         db.ConfigAudit.Add(new ConfigAuditEntity { At = DateTimeOffset.UtcNow, User = user, Area = "settings", Key = key, OldValue = old, NewValue = json });
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.SaveChangesAsync(ct);
+        if (old != json) await ApplyToExistingDataAsync(db, key, ct);
+        await tx.CommitAsync(ct);
+        try { Changed?.Invoke(key); }
+        catch (Exception ex) { log?.LogWarning(ex, "A listener for setting changes failed"); }
+    }
+
+    /// <summary>
+    /// Makes a saved change reach the next sync run. Rules and the TOPdesk mapping decide how devices are merged and
+    /// written, so every device is merged again. Matching rules are also applied again to records that are not linked
+    /// or only weakly linked; strong links and manual decisions stay as they are.
+    /// </summary>
+    private static async Task ApplyToExistingDataAsync(TopFeedDbContext db, string key, CancellationToken ct)
+    {
+        if (key is not (SettingKeys.Rules or SettingKeys.TopdeskMapping)) return;
+        await db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "settings changed"), ct);
+        if (key == SettingKeys.Rules)
+            await db.SourceRecords.Where(r => !r.IsDeleted && (r.DeviceId == null || r.IsWeakLink))
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
     }
 
     public Task<DryRunConfig> DryRunAsync(CancellationToken ct = default) => GetAsync<DryRunConfig>(SettingKeys.DryRun, ct);
@@ -47,6 +76,9 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory)
 /// <summary>CRUD for integrations. Secrets are write-only from the UI's perspective.</summary>
 public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFactory, SecretProtector protector)
 {
+    /// <summary>False in Production: demo data must not be switched on there (set by the host at start).</summary>
+    public bool FakeAllowed { get; set; } = true;
+
     public async Task<IReadOnlyList<IntegrationEntity>> ListAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -64,25 +96,65 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var list = await db.Integrations.AsNoTracking().ToListAsync(ct);
-        return list.Select(ToConfig).ToList();
+        // An entry of a type this version no longer knows is left out instead of breaking every run.
+        return list.Where(e => Enum.TryParse<IntegrationType>(e.Type, out _)).Select(ToConfig).ToList();
     }
 
-    public IntegrationConfig ToConfig(IntegrationEntity e) => new()
+    public IntegrationConfig ToConfig(IntegrationEntity e)
     {
-        Id = e.Id,
-        Type = Enum.Parse<IntegrationType>(e.Type),
-        Name = e.Name,
-        Enabled = e.Enabled,
-        DryRun = e.DryRun,
-        UseFake = e.UseFake,
-        IntervalMinutes = e.IntervalMinutes,
-        Settings = Json.TryRead<Dictionary<string, string>>(e.SettingsJson) ?? new(),
-        Secrets = Json.TryRead<Dictionary<string, string>>(protector.Unprotect(e.SecretsProtected)) ?? new(),
-    };
+        var secrets = TryUnprotect(e.SecretsProtected, out var unreadable);
+        return new()
+        {
+            Id = e.Id,
+            Type = Enum.Parse<IntegrationType>(e.Type),
+            Name = e.Name,
+            Enabled = e.Enabled,
+            DryRun = e.DryRun,
+            UseFake = e.UseFake,
+            IntervalMinutes = e.IntervalMinutes,
+            Settings = Json.TryRead<Dictionary<string, string>>(e.SettingsJson) ?? new(),
+            Secrets = secrets,
+            SecretsUnreadable = unreadable,
+        };
+    }
+
+    /// <summary>
+    /// Decrypts the stored secrets. If the Data Protection keys changed (e.g. a database restored without its key
+    /// volume), the secrets cannot be read: they count as not set, so the admin can enter them again.
+    /// </summary>
+    private Dictionary<string, string> TryUnprotect(string? protectedValue, out bool unreadable)
+    {
+        unreadable = false;
+        try { return Json.TryRead<Dictionary<string, string>>(protector.Unprotect(protectedValue)) ?? new(); }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            unreadable = true;
+            return new();
+        }
+    }
+
+    /// <summary>Checks the rules for a new or changed integration. Returns an error message, or null when it is fine.</summary>
+    public async Task<string?> ValidateAsync(IntegrationEntity input, CancellationToken ct = default)
+    {
+        if (!Enum.TryParse<IntegrationType>(input.Type, out var type)) return $"Unknown integration type '{input.Type}'.";
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.Integrations.AsNoTracking().FirstOrDefaultAsync(i => i.Id == input.Id, ct);
+        if (existing is not null && existing.Type != input.Type) return "The type of an integration cannot be changed.";
+        if (existing is null)
+        {
+            if (type == IntegrationType.PushAgent && input.Id != IntegrationRules.PushAgentId)
+                return $"The push agent integration must have the ID '{IntegrationRules.PushAgentId}'.";
+            if (IntegrationRules.IsSingleInstance(type) && await db.Integrations.AnyAsync(i => i.Type == input.Type, ct))
+                return $"There is already a {type} integration. Only one is possible.";
+        }
+        if (input.UseFake && !FakeAllowed && existing?.UseFake != true) return "Demo data cannot be switched on in production.";
+        return null;
+    }
 
     /// <summary>Saves an integration. Secrets with empty values keep their stored value (write-only fields).</summary>
     public async Task SaveAsync(IntegrationEntity input, IReadOnlyDictionary<string, string> newSecrets, string user, CancellationToken ct = default)
     {
+        if (await ValidateAsync(input, ct) is { } error) throw new InvalidOperationException(error);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var e = await db.Integrations.FirstOrDefaultAsync(i => i.Id == input.Id, ct);
         var now = DateTimeOffset.UtcNow;
@@ -99,7 +171,7 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
         e.SettingsJson = input.SettingsJson;
         e.UpdatedAt = now;
 
-        var secrets = Json.TryRead<Dictionary<string, string>>(protector.Unprotect(e.SecretsProtected)) ?? new();
+        var secrets = TryUnprotect(e.SecretsProtected, out _);
         var changedSecrets = new List<string>();
         foreach (var (k, v) in newSecrets)
         {
@@ -162,8 +234,9 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             Executed++;
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // Also a timeout (TaskCanceledException): the write did not happen, so it is recorded as failed.
             entity.Status = "Failed";
             entity.Error = Truncate(ex.Message, 2000);
             Failed++;

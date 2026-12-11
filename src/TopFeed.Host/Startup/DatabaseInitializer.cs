@@ -18,6 +18,11 @@ public static class DatabaseInitializer
 
         if (!config.GetValue("Seed:Demo", false)) return;
         var store = services.GetRequiredService<IntegrationStore>();
+        if (!store.FakeAllowed)
+        {
+            log.LogWarning("Seed:Demo is ignored in Production: demo data is only available in Development");
+            return;
+        }
         if ((await store.ListAsync()).Count > 0) return;
 
         log.LogWarning("Seeding demo integrations with fake data (dry run)");

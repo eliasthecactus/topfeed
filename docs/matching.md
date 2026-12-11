@@ -152,7 +152,7 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 | Same model | 5 to 15, more for rare models, less for the model half the fleet has |
 | Same hardware fingerprint (RAM and disk within 5 %, same CPU) | 10 |
 | Same OS build | 5 |
-| Same user (not for shared devices) | 10 |
+| Same user, compared by account name (`DOMAIN\jdoe` = `jdoe@example.com`; not for shared devices) | 10 |
 | Same IP address within one hour (ignored IP ranges excluded) | 10 |
 | Both seen within the last 7 days | 15 |
 | Model differs | minus 15 |

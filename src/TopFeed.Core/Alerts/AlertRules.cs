@@ -42,7 +42,6 @@ public sealed record DeviceActivity
     public TemplateKind Template { get; init; }
     public ServerType ServerType { get; init; }
     public bool IsMobile { get; init; }
-    public bool IsVdiNonPersistent { get; init; }
     public bool IgnoreDynamicSync { get; init; }
     public DateOnly? SuppressAlertsUntil { get; init; }
     /// <summary>TOPdesk status, e.g. "in use", "in stock", "archived".</summary>
@@ -119,10 +118,11 @@ public static class AlertRules
         return reference is { } r && now - r > ThresholdFor(d, s) ? SeenState.Inactive : SeenState.Active;
     }
 
-    public static IEnumerable<AlertCandidate> Evaluate(DeviceActivity d, DateTimeOffset now, InactivitySettings s)
+    /// <param name="today">Today in local time, for "mute alerts until" (an inclusive local date). Default: the UTC date.</param>
+    public static IEnumerable<AlertCandidate> Evaluate(DeviceActivity d, DateTimeOffset now, InactivitySettings s, DateOnly? today = null)
     {
-        if (d.IgnoreDynamicSync || d.IsVdiNonPersistent) yield break;
-        if (d.SuppressAlertsUntil is { } until && DateOnly.FromDateTime(now.UtcDateTime) <= until) yield break;
+        if (d.IgnoreDynamicSync) yield break;
+        if (d.SuppressAlertsUntil is { } until && (today ?? DateOnly.FromDateTime(now.UtcDateTime)) <= until) yield break;
 
         var topdesk = StatusOf(d.TopdeskStatus, s);
         var seen = Seen(d, now, s);

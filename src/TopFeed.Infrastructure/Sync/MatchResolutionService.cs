@@ -178,8 +178,9 @@ public sealed class MatchResolutionService(
             };
             if (!string.IsNullOrWhiteSpace(v)) fields[m.TopdeskFieldId] = v;
         }
-        if (c.Serial is not null) fields.TryAdd(mapping.SerialFieldId, c.Serial);
-        if (c.Hostname is not null && template is not (TemplateKind.Phone or TemplateKind.Tablet)) fields.TryAdd(mapping.HostnameFieldId, c.Hostname);
+        // Serial number and hostname are what later finds the asset again, so they are written even if not in the mapping.
+        if (c.Serial is not null) fields.TryAdd(mapping.FieldId(template, FieldKeys.Serial), c.Serial);
+        if (c.Hostname is not null && template is not (TemplateKind.Phone or TemplateKind.Tablet)) fields.TryAdd(mapping.FieldId(template, FieldKeys.Hostname), c.Hostname);
         var name = (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
         return (name, template, fields);
     }
@@ -195,7 +196,7 @@ public sealed class MatchResolutionService(
         if (string.IsNullOrWhiteSpace(name)) return new(false, "Name is required.");
         if (template == TemplateKind.Software) return new(false, "Software is not a hardware template.");
         var configs = await integrations.GetConfigsAsync(ct);
-        var tdCfg = configs.FirstOrDefault(c => c.Type == IntegrationType.Topdesk && c.Enabled);
+        var tdCfg = configs.Active(IntegrationType.Topdesk);
         if (tdCfg is null) return new(false, "No enabled TOPdesk integration.");
         var mapping = await settings.MappingAsync(ct);
         var dryCfg = await settings.DryRunAsync(ct);

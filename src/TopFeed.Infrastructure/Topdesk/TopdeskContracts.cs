@@ -39,7 +39,6 @@ public interface ITopdeskClient
     /// <summary>Parent/child asset link (hypervisor → VM).</summary>
     Task LinkAsync(string parentId, string childId, CancellationToken ct);
     Task UnlinkAsync(string parentId, string childId, CancellationToken ct);
-    Task<IReadOnlyList<string>> GetLinkedChildrenAsync(string parentId, CancellationToken ct);
 
     Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct);
 }

@@ -104,7 +104,7 @@ In one sentence per building block:
 
 | Term | Meaning |
 | --- | --- |
-| Integration | A configured connection: TOPdesk, one of the sources, or the mail server. Each has an ID such as `intune` or `vcenter-1`. |
+| Integration | A configured connection: TOPdesk or one of the sources. Each has an ID such as `intune` or `vcenter-1`. The mail server is set under Notifications. |
 | Record | The data one integration holds about one device, for example one Intune managed device. |
 | Device | The TopFeed counterpart of one TOPdesk hardware asset. |
 | Link | The assignment of a record to a device. A link is strong, or weak ("linked by name only"). |

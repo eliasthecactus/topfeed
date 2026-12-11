@@ -39,7 +39,7 @@ flowchart TD
 | --- | --- | --- |
 | **Global** | Dry run page, main switch. On by default. | Nothing leaves TopFeed. |
 | **Per kind** | Dry run page, "Keep in dry run when live" | Go live step by step, for example field updates first, software and e-mails later. |
-| **Per integration** | Integrations page, "Dry run" switch | Hold back every change that is based on data from a new or untrusted source. |
+| **Per integration** | Integrations page, "Dry run" switch (sources only) or the Dry run page, "Sources in dry run" | Hold back every change that is based on data from a new or untrusted source, software assets and device lists included. |
 
 The integration level looks at the **cause** of a write. A field update of a device is caused by every integration that has a record linked to that device, not only by the integration that supplied the changed value.
 

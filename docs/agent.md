@@ -104,7 +104,8 @@ Test and remove:
 | `-Uninstall` | Removes the task and the installation. |
 | `-DryRun` | Collects and prints the data, sends nothing. |
 | `-IntervalHours <n>` | Report interval, 1 to 24, default 4. |
-| `-NoSoftware` | Does not collect software. |
+| `-NoSoftware` | Does not collect software. With `-Install` it is stored in `config.json` and applies to every scheduled run. |
+| `-NonPersistentVdi` | Marks the device as a non-persistent virtual desktop, which is reset at every log-off. TopFeed then treats it like a persistent VDI device (class "VDI"). Stored in `config.json` with `-Install`. |
 | `-Insecure` | Accepts a server certificate the device does not trust, for example the self-signed one. Alias `-SkipCertificateCheck`. See [Untrusted server certificate](#untrusted-server-certificate). |
 | `-Insecure:$false` | Checks the certificate again, also when the script or the installation has `-Insecure` switched on. |
 
@@ -159,7 +160,7 @@ sudo bash topfeed-agent.sh --uninstall
 | `--uninstall` | Removes the schedule, the installation, the agent ID and the secret. |
 | `--dry-run` | Collects and prints the data, sends nothing. |
 | `--interval HOURS` | Report interval when installed, default 4. |
-| `--no-software` | Does not collect software. |
+| `--no-software` | Does not collect software. With `--install` it is stored in the configuration and applies to every scheduled run. |
 | `--insecure` | Accepts a server certificate the device does not trust. Alias `-k`. See [Untrusted server certificate](#untrusted-server-certificate). |
 | `--no-insecure` | Checks the certificate again, also when the script or the installation has `--insecure` switched on. |
 | `--help` | Prints the usage text. |
@@ -226,6 +227,7 @@ Both scripts read these variables. Note that `sudo` drops the environment unless
 | `TOPFEED_INTERVAL_HOURS` | Report interval |
 | `TOPFEED_DRY_RUN=1` | Dry run |
 | `TOPFEED_NO_SOFTWARE=1` | No software collection |
+| `TOPFEED_NON_PERSISTENT_VDI=1` | Windows only: same as `-NonPersistentVdi` |
 | `TOPFEED_INSECURE=1` | Accept an untrusted server certificate |
 | `TOPFEED_INSECURE=0` | Check the certificate, also when the script or the installation says otherwise |
 | `TOPFEED_ACTION=install|run|uninstall` | Action for the Windows one-liner, where parameters cannot be passed |

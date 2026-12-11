@@ -24,11 +24,6 @@ public static partial class Fmt
 
     public static string Short(string? s, int max = 80) => string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s[..max] + "…";
 
-    public static string Lines(IEnumerable<string>? items) => items is null ? "" : string.Join("\n", items);
-
-    public static List<string> ParseLines(string? text) =>
-        (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(x => x.Length > 0).Distinct().ToList();
-
     /// <summary>Masks protected secrets in audit values (spec 17: secrets masked).</summary>
     public static string? MaskSecrets(string? s) => s is null ? null : SecretJson().Replace(s, "\"$1\": \"***\"");
 
@@ -53,13 +48,8 @@ public static partial class Fmt
     }
 
     /// <summary>Integration health derived from failures and the age of the last success.</summary>
-    public static string Health(TopFeed.Infrastructure.Persistence.IntegrationEntity i)
-    {
-        if (!i.Enabled) return "Disabled";
-        if (i.ConsecutiveFailures >= 3) return "Unhealthy";
-        if (i.LastSuccessAt is null || DateTimeOffset.UtcNow - i.LastSuccessAt > TimeSpan.FromMinutes(i.IntervalMinutes * 2) || i.LastError is not null) return "Degraded";
-        return "Healthy";
-    }
+    public static string Health(TopFeed.Infrastructure.Persistence.IntegrationEntity i, int schedulerMinutes) =>
+        TopFeed.Infrastructure.Integrations.IntegrationHealth.Of(i, schedulerMinutes, DateTimeOffset.UtcNow);
 
     /// <summary>CSV field escaping (also neutralizes spreadsheet formulas).</summary>
     public static string Csv(string? v)

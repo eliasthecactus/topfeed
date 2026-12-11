@@ -2,18 +2,18 @@
 
 Based on `spec.md` v0.3 and the three reviews in `reviews/`. Effort in person-days (PD) for one experienced .NET developer; waiting times for credentials and firewall rules are excluded (often the real critical path: request them in week 1).
 
-## 0. Status (10.12.2026)
+## 0. Status (11.12.2026)
 
 Built and tested against fake data (spec v0.4). **Not yet run against any real API.**
 
 | Area | State |
 |---|---|
-| Core: matching, merging, classification, software, alerts, dry run | Done, 65 unit tests |
+| Core: matching, merging, classification, software, alerts, dry run | Done, 108 unit tests |
 | Source adapters (push, AD, Intune, Falcon, Splashtop, vCenter) | Done against canned JSON, 30 tests; API details unverified |
 | TOPdesk client, e-mail, TOPdesk incidents | Done against canned JSON, 43 tests; asset management API unverified |
-| Sync pipeline, persistence, migrations | Done; 7 integration tests on PostgreSQL (dry run, idempotency, live convergence, manual decisions) |
+| Sync pipeline, persistence, migrations | Done; 49 integration tests on PostgreSQL (dry run, idempotency, live convergence, manual decisions, agents, security, alerts) |
 | Host: ingest API, health, scheduler, auth | Done; Entra ID login untested |
-| Admin UI (spec 17) | All pages built; not yet tested in a browser |
+| Admin UI (spec 17) | All pages built and clicked through in a browser against demo data |
 
 Next: M0 spike against the real systems (confirm every place marked `Unverified`), then a pilot with dry run on real data.
 

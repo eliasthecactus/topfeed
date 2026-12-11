@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using TopFeed.Core.Model;
+using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,7 +45,7 @@ public sealed record PushSoftware([property: MaxLength(300)] string Name, [prope
 
 public static class PushIngest
 {
-    public const string IntegrationId = "push-agent";
+    public const string IntegrationId = IntegrationRules.PushAgentId;
     private const int QueueBatchSize = 500;
     private const int MaxSecurityJsonLength = 4000;
 
@@ -181,7 +182,7 @@ public static class PushIngest
                 records.Add(ToRecord(Json.Read<PushPayload>(q.PayloadJson), q.ReceivedAt));
                 q.Status = "done";
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 q.Attempts++;
                 q.LastError = ex.Message;

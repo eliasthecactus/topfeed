@@ -67,6 +67,7 @@
     protected override async Task OnInitializedAsync()
     {
         Nav.LocationChanged += OnLocationChanged;
+        Settings.Changed += OnSettingChanged;
         await RefreshDryRunAsync();
     }
 
@@ -103,7 +104,9 @@
         catch (Exception) { _dryRun = false; }
     }
 
-    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => UpdateDryRunPill();
+
+    private async void UpdateDryRunPill()
     {
         try
         {
@@ -114,5 +117,15 @@
         catch (ObjectDisposedException) { }
     }
 
-    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+    // Dry run switched on the dry-run page (or in another browser): update the header pill without a page change.
+    private void OnSettingChanged(string key)
+    {
+        if (key == SettingKeys.DryRun) UpdateDryRunPill();
+    }
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+        Settings.Changed -= OnSettingChanged;
+    }
 }

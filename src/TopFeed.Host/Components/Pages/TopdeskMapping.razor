@@ -144,8 +144,6 @@
         <SectionCard Title="Hardware assets" Description="Fields TopFeed reads or writes on every hardware template.">
             @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", TemplateKind.Computer, () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", TemplateKind.Computer, () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
-            @SpecialField("Serial number", "Used to find the asset for a device.", TemplateKind.Computer, () => _v.Special.SerialFieldId, v => _v.Special.SerialFieldId = v)
-            @SpecialField("Hostname", "Used to find the asset for a device.", TemplateKind.Computer, () => _v.Special.HostnameFieldId, v => _v.Special.HostnameFieldId = v)
             @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", TemplateKind.Computer, () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
@@ -181,8 +179,6 @@
     {
         public string IgnoreFieldId { get; set; } = "";
         public string SuppressAlertsFieldId { get; set; } = "";
-        public string SerialFieldId { get; set; } = "";
-        public string HostnameFieldId { get; set; } = "";
         public string SourcesGridFieldId { get; set; } = "";
         public string SoftwareProductFieldId { get; set; } = "";
         public string SoftwareVersionFieldId { get; set; } = "";
@@ -225,7 +221,7 @@
             }).ToList()),
             Special = new Special
             {
-                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SerialFieldId = m.SerialFieldId, HostnameFieldId = m.HostnameFieldId, SourcesGridFieldId = m.SourcesGridFieldId,
+                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus,
             },
@@ -304,7 +300,7 @@
         StateHasChanged();
         try
         {
-            var cfg = (await Integrations.GetConfigsAsync()).FirstOrDefault(c => c.Type == IntegrationType.Topdesk && c.Enabled);
+            var cfg = (await Integrations.GetConfigsAsync()).Active(IntegrationType.Topdesk);
             if (cfg is null)
             {
                 _templateError = "There is no TOPdesk integration that is switched on.";
@@ -349,8 +345,8 @@
             Templates = v.Templates.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim()),
             Fields = v.Fields.ToDictionary(kv => kv.Key, kv => kv.Value.Select(r => new FieldMapping(r.FieldKey, r.TopdeskFieldId.Trim(), r.Ownership,
                 r.Options.Count == 0 ? null : r.Options.ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase))).ToList()),
-            IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(), SerialFieldId = v.Special.SerialFieldId.Trim(),
-            HostnameFieldId = v.Special.HostnameFieldId.Trim(), SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
+            IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
+            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(),
         };
         await Settings.SetAsync(SettingKeys.TopdeskMapping, updated, UserName);

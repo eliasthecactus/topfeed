@@ -198,6 +198,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         return Task.CompletedTask;
     }
 
+    /// <summary>Test helper: the children linked to an asset (not part of <see cref="ITopdeskClient"/>).</summary>
     public Task<IReadOnlyList<string>> GetLinkedChildrenAsync(string parentId, CancellationToken ct)
     {
         lock (_lock)
