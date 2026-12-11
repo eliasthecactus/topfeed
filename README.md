@@ -93,6 +93,7 @@ Save as `docker-compose.yml` and run `docker compose up -d`:
 ```yaml
 services:
   topfeed:
+    container_name: topfeed
     image: ghcr.io/eliasthecactus/topfeed-full:latest
     restart: unless-stopped
     ports:
@@ -110,11 +111,19 @@ volumes:
   data:
 ```
 
+To keep the data in a folder on the host instead of a Docker volume, replace `data:/data` with a path such as `./data/topfeed:/data` and remove the `volumes:` block at the end. The container runs as a non-root user (UID 1654), so the folder must belong to that user, otherwise the container stops with "/data is not writable":
+
+```sh
+mkdir -p ./data/topfeed
+sudo chown -R 1654:1654 ./data/topfeed
+```
+
 ### Docker Compose, with a separate PostgreSQL
 
 ```yaml
 services:
   topfeed:
+    container_name: topfeed
     image: ghcr.io/eliasthecactus/topfeed:latest
     restart: unless-stopped
     depends_on:
@@ -148,6 +157,8 @@ volumes:
   keys:
   db:
 ```
+
+The same applies here to a host folder mounted at `/keys`: it must belong to UID 1654.
 
 The stack in [`deploy/`](deploy/) is the same with daily backups and an optional reverse proxy.
 

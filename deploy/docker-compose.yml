@@ -28,6 +28,7 @@ services:
     # No published port: only the app and the backup job reach the database.
 
   topfeed:
+    container_name: topfeed
     image: ${TOPFEED_IMAGE:-ghcr.io/eliasthecactus/topfeed:latest}
     # To build from source instead of pulling: docker compose build
     build:

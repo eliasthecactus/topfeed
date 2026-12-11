@@ -55,12 +55,21 @@ docker compose -f docker-compose.full.yml up -d
 
 `docker-compose.full.yml` reads these optional variables from the environment or a `.env` file: `TOPFEED_IMAGE`, `TOPFEED_HTTPS_PORT` (443), `TOPFEED_HTTP_PORT` (8080), `TOPFEED_HOSTNAMES`, `TOPFEED_PUBLIC_URL`, `TZ`.
 
+!!! warning "Host folder instead of a volume"
+    If you mount a folder of the host at `/data` (for example `./data/topfeed:/data`), it must belong to UID 1654, the non-root user of the container. Otherwise the container stops with "/data is not writable for uid 1654".
+
+    ```bash
+    mkdir -p ./data/topfeed
+    sudo chown -R 1654:1654 ./data/topfeed
+    ```
+
+    A named volume, as in the examples, needs no such step.
+
 What the all-in-one container does:
 
 - Everything that must survive is in `/data`: `/data/postgres` (database), `/data/keys` (key ring), `/data/backups`.
 - PostgreSQL listens only on a unix socket inside the container. It is not reachable from the network.
 - If either the application or PostgreSQL ends, the container exits, so the restart policy can act.
-- A bind-mounted host folder for `/data` must belong to UID 1654: `chown -R 1654:1654 <folder>`.
 - Give PostgreSQL more shared memory than Docker's default of 64 MB (`--shm-size 256m`) and time to shut down cleanly (`--stop-timeout 60`).
 
 Backup in the all-in-one container:

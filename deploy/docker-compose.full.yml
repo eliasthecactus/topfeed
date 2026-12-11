@@ -9,6 +9,7 @@ name: topfeed
 
 services:
   topfeed:
+    container_name: topfeed
     # Pin a version for production, e.g. ghcr.io/eliasthecactus/topfeed-full:1.2.3
     image: ${TOPFEED_IMAGE:-ghcr.io/eliasthecactus/topfeed-full:latest}
     restart: unless-stopped
