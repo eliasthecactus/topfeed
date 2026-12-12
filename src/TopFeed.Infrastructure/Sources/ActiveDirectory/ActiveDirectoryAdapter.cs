@@ -4,6 +4,7 @@ using TopFeed.Infrastructure.Security;
 using TopFeed.Infrastructure.Sources.Common;
 using Microsoft.Extensions.Logging;
 using Novell.Directory.Ldap;
+using Novell.Directory.Ldap.Controls;
 
 namespace TopFeed.Infrastructure.Sources.ActiveDirectory;
 
@@ -15,6 +16,7 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
 {
     public const string DefaultFilter = "(objectCategory=computer)";
     public const int PageSize = 1000;
+    private static readonly TimeSpan TestSearchTimeout = TimeSpan.FromSeconds(30);
 
     public IntegrationType Type => IntegrationType.ActiveDirectory;
 
@@ -46,11 +48,16 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         try
         {
             using var conn = await ConnectAsync(config, target, tls, ct).ConfigureAwait(false);
-            var options = new SearchOptions(config.RequiredSetting("baseDn"), LdapConnection.ScopeSub, config.Setting("filter") ?? DefaultFilter, AdMapper.Attributes);
+            var baseDn = config.RequiredSetting("baseDn");
+            var filter = config.Setting("filter") ?? DefaultFilter;
             using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             searchCts.CancelAfter(TimeSpan.FromMinutes(Math.Clamp(config.Int("searchTimeoutMinutes", 30), 1, 24 * 60)));
             // Paged search throws on any failed page, so a partial result is never returned as complete.
-            var entries = await AdStep.RunAsync(AdStage.Search, () => conn.SearchUsingSimplePagingAsync(options, PageSize, searchCts.Token), ct).ConfigureAwait(false);
+            var (entries, references) = await AdStep.RunAsync(AdStage.Search, () => SearchPagedAsync(
+                async constraints => await conn.SearchAsync(baseDn, LdapConnection.ScopeSub, filter, AdMapper.Attributes, false, constraints, searchCts.Token).ConfigureAwait(false),
+                PageSize, searchCts.Token), ct).ConfigureAwait(false);
+            if (references > 0)
+                logger.LogDebug("AD {Integration}: skipped {Count} references to other directory partitions", config.Name, references);
             var records = entries.Select(e => AdMapper.Map(integrationId, ToComputer(e))).OfType<SourceRecord>().ToList();
             logger.LogInformation("AD {Integration}: {Count} computer objects", config.Name, records.Count);
             return SourceFetchResult.Complete(records);
@@ -58,6 +65,41 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         catch (AdStepException ex)
         {
             throw new SourceApiException("AD: " + AdErrors.Describe(ex, tls, target, config.Setting("baseDn")));
+        }
+    }
+
+    /// <summary>
+    /// Paged search (RFC 2696) that skips search result references. A search from the domain root makes Active Directory
+    /// add references to other partitions (CN=Configuration, DC=DomainDnsZones, DC=ForestDnsZones); they hold no
+    /// computers of this domain. They are never followed: following would send the bind credentials to whatever host
+    /// the reference names. The size limit is off, because the library's default of 1000 would end a large search.
+    /// </summary>
+    internal static async Task<(List<LdapEntry> Entries, int References)> SearchPagedAsync(
+        Func<LdapSearchConstraints, Task<ILdapSearchResults>> search, int pageSize, CancellationToken ct)
+    {
+        var entries = new List<LdapEntry>();
+        var references = 0;
+        var cookie = SimplePagedResultsControl.GetEmptyCookie;
+        while (true)
+        {
+            var constraints = new LdapSearchConstraints { ReferralFollowing = false, MaxResults = 0, BatchSize = 0 };
+            constraints.SetControls(new SimplePagedResultsControl(pageSize, cookie));
+            var page = await search(constraints).ConfigureAwait(false);
+            LdapReferralException? referral = null;
+            while (await page.HasMoreAsync(ct).ConfigureAwait(false))
+            {
+                try { entries.Add(await page.NextAsync(ct).ConfigureAwait(false)); }
+                catch (LdapReferralException ex) { references++; referral = ex; }
+            }
+            var paging = page.ResponseControls?.OfType<SimplePagedResultsControl>().FirstOrDefault();
+            if (paging is null)
+            {
+                // No paging answer: the search itself was answered with a referral (the server does not hold the search
+                // base), or the server does not page. Either way the result is not the full list.
+                throw referral ?? new LdapException("The server did not answer the paged search with a paging control.", LdapException.UnavailableCriticalExtension, null);
+            }
+            if (paging.IsEmptyCookie()) return (entries, references);
+            cookie = paging.Cookie;
         }
     }
 
@@ -72,10 +114,13 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
             using var conn = await ConnectAsync(config, target, tls, ct).ConfigureAwait(false);
             // The search base is checked too, so a typo there shows up now and not in the first sync run.
             var baseDn = config.RequiredSetting("baseDn");
+            // Its own time limit: a domain controller that accepts the bind but never answers the search must not hang the test.
+            using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            searchCts.CancelAfter(TestSearchTimeout);
             await AdStep.RunAsync(AdStage.Search, async () =>
             {
-                var result = await conn.SearchAsync(baseDn, LdapConnection.ScopeBase, "(objectClass=*)", ["1.1"], false, ct).ConfigureAwait(false);
-                while (await result.HasMoreAsync(ct).ConfigureAwait(false)) await result.NextAsync(ct).ConfigureAwait(false);
+                var result = await conn.SearchAsync(baseDn, LdapConnection.ScopeBase, "(objectClass=*)", ["1.1"], false, searchCts.Token).ConfigureAwait(false);
+                while (await result.HasMoreAsync(searchCts.Token).ConfigureAwait(false)) await result.NextAsync(searchCts.Token).ConfigureAwait(false);
                 return true;
             }, ct).ConfigureAwait(false);
             var how = target.Security switch

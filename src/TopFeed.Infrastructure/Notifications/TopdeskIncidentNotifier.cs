@@ -18,7 +18,9 @@ public sealed record TopdeskIncidentOptions
 public sealed class TopdeskIncidentNotifier
 {
     public const int MaxBriefDescription = 80;
-    public const int MaxRequestLength = 20_000;
+    /// <summary>Limit of the request text as TOPdesk gets it, which is after HTML encoding (see <see cref="TopdeskClient.EncodeIncidentHtml"/>).</summary>
+    public const int MaxRequestLength = TopdeskClient.MaxIncidentRequestLength;
+    private const string TruncationMarker = "\n\n[truncated, see TopFeed alerts page]";
 
     public TopdeskIncidentRequest BuildRequest(NotificationMessage message, TopdeskIncidentOptions options)
     {
@@ -28,16 +30,25 @@ public sealed class TopdeskIncidentNotifier
         var suffix = message.Attachments is { Count: > 0 } att
             ? $"\n\n{att.Count} attachment(s) not transferred to TOPdesk ({string.Join(", ", att.Select(a => a.FileName))}). See the e-mail or the TopFeed alerts page."
             : "";
-        var request = message.TextBody;
-        if (request.Length + suffix.Length > MaxRequestLength)
+        // The client encodes the text for TOPdesk (entities, <br> for line breaks) and cuts what is over the limit at
+        // the end. The budget is therefore counted on the encoded text, so the notices at the end survive.
+        if (Encoded(suffix) > MaxRequestLength / 4)
+            suffix = $"\n\n{message.Attachments!.Count} attachment(s) not transferred to TOPdesk. See the e-mail or the TopFeed alerts page.";
+        var request = message.TextBody + suffix;
+        if (Encoded(request) > MaxRequestLength)
         {
-            const string marker = "\n\n[truncated, see TopFeed alerts page]";
-            var budget = Math.Max(0, MaxRequestLength - marker.Length - suffix.Length);
-            request = (request.Length > budget ? request[..budget] : request) + marker + suffix;
-        }
-        else
-        {
-            request += suffix;
+            var tail = TruncationMarker + suffix;
+            var budget = MaxRequestLength - Encoded(tail);
+            // Longest beginning of the body that fits: the encoded length only grows with the text, so bisect.
+            int low = 0, high = message.TextBody.Length;
+            while (low < high)
+            {
+                var mid = (low + high + 1) / 2;
+                if (Encoded(message.TextBody[..mid]) <= budget) low = mid; else high = mid - 1;
+            }
+            // Not between the two halves of a character outside the BMP, nor between CR and LF.
+            if (low > 0 && low < message.TextBody.Length && (char.IsHighSurrogate(message.TextBody[low - 1]) || (message.TextBody[low - 1] == '\r' && message.TextBody[low] == '\n'))) low--;
+            request = message.TextBody[..low] + tail;
         }
 
         return new TopdeskIncidentRequest(brief, request, Blank(options.CallerEmail), Blank(options.Category), Blank(options.OperatorGroup));
@@ -45,6 +56,8 @@ public sealed class TopdeskIncidentNotifier
 
     public Task<string> SendAsync(ITopdeskClient client, NotificationMessage message, TopdeskIncidentOptions options, CancellationToken ct) =>
         client.CreateIncidentAsync(BuildRequest(message, options), ct);
+
+    private static int Encoded(string text) => TopdeskClient.EncodeIncidentHtml(text).Length;
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 }

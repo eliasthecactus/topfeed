@@ -12,7 +12,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace TopFeed.Infrastructure.Topdesk;
 
 /// <summary>Non-success response from TOPdesk. Never contains request headers or credentials.</summary>
-public sealed class TopdeskApiException(HttpStatusCode status, string method, string path, string? responseExcerpt)
+public sealed class TopdeskApiException(HttpStatusCode status, string method, string path, string? responseExcerpt,
+    IReadOnlyList<(string Field, string? Message)>? fieldErrors = null)
     : Exception($"TOPdesk {method} {path} failed with {(int)status} {status}." + (string.IsNullOrEmpty(responseExcerpt) ? "" : $" Response: {responseExcerpt}"))
 {
     public HttpStatusCode StatusCode { get; } = status;
@@ -21,12 +22,40 @@ public sealed class TopdeskApiException(HttpStatusCode status, string method, st
     /// <summary>The fields TOPdesk refused, from a 400 response like <c>{"errors":[{"fieldName":"x","message":"..."}]}</c>.</summary>
     public IReadOnlyList<(string Field, string? Message)> FieldErrors()
     {
-        if (StatusCode != HttpStatusCode.BadRequest || string.IsNullOrEmpty(ResponseExcerpt)) return [];
-        // The excerpt may be cut off, so read the pairs one by one instead of parsing the whole document.
-        return System.Text.RegularExpressions.Regex.Matches(ResponseExcerpt,
-                "\"fieldName\"\\s*:\\s*\"(?<f>[^\"]+)\"(?:(?:(?!\"fieldName\").)*?\"message\"\\s*:\\s*\"(?<m>[^\"]*)\")?",
-                System.Text.RegularExpressions.RegexOptions.Singleline)
-            .Select(m => (m.Groups["f"].Value, m.Groups["m"].Success ? m.Groups["m"].Value : null)).ToList();
+        if (StatusCode != HttpStatusCode.BadRequest) return [];
+        // Parsed from the whole response when it was JSON: every error, whatever the order of its properties.
+        if (fieldErrors is not null) return fieldErrors;
+        if (string.IsNullOrEmpty(ResponseExcerpt)) return [];
+        // Only the excerpt is known (it may be cut off): read the error objects one by one instead of parsing the
+        // document. The properties of an object may come in any order.
+        var result = new List<(string, string?)>();
+        foreach (var obj in System.Text.RegularExpressions.Regex.Split(ResponseExcerpt, "\\}\\s*,\\s*\\{"))
+        {
+            var field = System.Text.RegularExpressions.Regex.Match(obj, "\"fieldName\"\\s*:\\s*\"(?<f>[^\"]+)\"");
+            if (!field.Success) continue;
+            var message = System.Text.RegularExpressions.Regex.Match(obj, "\"message\"\\s*:\\s*\"(?<m>[^\"]*)\"");
+            result.Add((field.Groups["f"].Value, message.Success ? message.Groups["m"].Value : null));
+        }
+        return result;
+    }
+
+    /// <summary>The <c>errors</c> of a 400 response body (<c>fieldName</c> + <c>message</c>), or null when it is not such a document.</summary>
+    internal static IReadOnlyList<(string Field, string? Message)>? ParseFieldErrors(string body)
+    {
+        try
+        {
+            var node = JsonNode.Parse(body);
+            var errors = node as JsonArray ?? (node as JsonObject)?["errors"] as JsonArray;
+            if (errors is null) return null;
+            var result = new List<(string, string?)>();
+            foreach (var e in errors.OfType<JsonObject>())
+            {
+                if (e["fieldName"] is JsonValue f && f.TryGetValue<string>(out var name) && name.Length > 0)
+                    result.Add((name, e["message"] is JsonValue m && m.TryGetValue<string>(out var text) ? text : null));
+            }
+            return result;
+        }
+        catch (JsonException) { return null; }
     }
 }
 
@@ -46,6 +75,10 @@ public sealed class TopdeskClient : ITopdeskClient
     private const string AssetApi = "tas/api/assetmgmt/";
     private const string IncidentApi = "tas/api/incidents";
     private const int MaxErrorExcerpt = 600;
+    /// <summary>Longest incident request text TOPdesk gets, counted after HTML encoding.</summary>
+    public const int MaxIncidentRequestLength = 20_000;
+    /// <summary>Upper bound of pages per asset list (guards against a list that never ends).</summary>
+    internal int MaxAssetPages { get; init; } = 100_000;
 
     private static readonly HashSet<string> MetaKeys = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -105,8 +138,10 @@ public sealed class TopdeskClient : ITopdeskClient
         {
             return new ConnectionTestResult(false, $"TOPdesk rejected the credentials ({(int)ex.StatusCode}). Check operator login, application password and its expiry, and the REST API / asset management permissions.");
         }
-        catch (Exception ex) when (ex is TopdeskApiException or HttpRequestException or TaskCanceledException or JsonException
+        catch (Exception ex) when ((ex is TopdeskApiException or HttpRequestException or TaskCanceledException or JsonException
             or Polly.Timeout.TimeoutRejectedException or Polly.CircuitBreaker.BrokenCircuitException)
+            // A cancelled caller (shutdown, the user left the page) is not a failed connection test.
+            && !(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             return new ConnectionTestResult(false, $"TOPdesk connection failed: {ex.Message}");
         }
@@ -194,22 +229,65 @@ public sealed class TopdeskClient : ITopdeskClient
             var fields = _assetFields ?? template?.Fields.Where(f => !IsGridType(f.Type)).Select(f => f.Id).ToList();
             // Offset paging over a changing set can return a row twice; dedupe per template.
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var fieldsChecked = false;
             foreach (var archived in new[] { false, true }) // archived assets are excluded from default lists
             {
-                for (var pageStart = 0; ; pageStart += _pageSize)
+                List<string>? previousPage = null;
+                // The list ends with an empty page. A short page does not end it: TOPdesk may cap the page size below
+                // the one asked for, and stopping there would pass off a part of the inventory as all of it.
+                for (int pageStart = 0, pages = 1; ; pages++)
                 {
-                    var path = BuildAssetListQuery(templateId, archived, fields, modifiedSince, pageStart, _pageSize, _statusFieldId);
-                    var node = await SendAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false);
+                    JsonNode? node;
+                    try
+                    {
+                        node = await SendAsync(HttpMethod.Get, BuildAssetListQuery(templateId, archived, fields, modifiedSince, pageStart, _pageSize, _statusFieldId), null, ct).ConfigureAwait(false);
+                    }
+                    catch (TopdeskApiException ex) when (ex.StatusCode == HttpStatusCode.BadRequest && !fieldsChecked && fields is { Count: > 0 })
+                    {
+                        // One field TOPdesk does not know in the list makes it refuse the whole request. Find out which.
+                        fieldsChecked = true;
+                        var accepted = await AcceptedListFieldsAsync(templateId, fields, ct).ConfigureAwait(false);
+                        if (accepted.Count == 0 || accepted.Count == fields.Count) throw; // not caused by single fields
+                        _logger.LogWarning("TOPdesk refused the field(s) {Fields} in the asset list of template {Template}; they are read as empty. Correct assetFields or the template.",
+                            string.Join(", ", fields.Except(accepted, StringComparer.OrdinalIgnoreCase)), template?.Name ?? templateId);
+                        fields = accepted;
+                        node = await SendAsync(HttpMethod.Get, BuildAssetListQuery(templateId, archived, fields, modifiedSince, pageStart, _pageSize, _statusFieldId), null, ct).ConfigureAwait(false);
+                    }
                     var items = DataSet(node);
+                    if (items.Count == 0) break;
+                    var page = new List<string>(items.Count);
                     foreach (var item in items.OfType<JsonObject>())
                     {
                         var asset = ParseAsset(item, templateId, template?.Name, archived);
-                        if (asset is not null && seen.Add(asset.Id)) yield return asset;
+                        if (asset is null) continue;
+                        page.Add(asset.Id);
+                        if (seen.Add(asset.Id)) yield return asset;
                     }
-                    if (items.Count < _pageSize) break;
+                    if (previousPage is not null && page.SequenceEqual(previousPage, StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"TOPdesk returned the same page of assets twice for template '{template?.Name ?? templateId}' (pageStart {pageStart} was not honoured). The asset list would be incomplete, so reading it was aborted.");
+                    if (pages >= MaxAssetPages)
+                        throw new InvalidOperationException($"The asset list of template '{template?.Name ?? templateId}' did not end after {MaxAssetPages} pages. Reading it was aborted.");
+                    previousPage = page;
+                    pageStart += items.Count;
                 }
             }
         }
+    }
+
+    /// <summary>The fields of <paramref name="fields"/> that TOPdesk accepts in the asset list, each tried on its own.</summary>
+    private async Task<IReadOnlyList<string>> AcceptedListFieldsAsync(string templateId, IReadOnlyList<string> fields, CancellationToken ct)
+    {
+        var accepted = new List<string>();
+        foreach (var field in fields)
+        {
+            try
+            {
+                await SendAsync(HttpMethod.Get, BuildAssetListQuery(templateId, false, [field], null, 0, 1, _statusFieldId), null, ct).ConfigureAwait(false);
+                accepted.Add(field);
+            }
+            catch (TopdeskApiException ex) when (ex.StatusCode == HttpStatusCode.BadRequest) { }
+        }
+        return accepted;
     }
 
     /// <summary>
@@ -267,7 +345,8 @@ public sealed class TopdeskClient : ITopdeskClient
         var options = new Dictionary<string, (string Id, string Name)>(StringComparer.Ordinal);
         foreach (var (key, value) in data)
         {
-            if (MetaKeys.Contains(key) && key != "@status") continue;
+            // Metadata is not a field. A status field the administrator configured (statusFieldId) is a real field and stays.
+            if (MetaKeys.Contains(key)) continue;
             fields[key] = FieldValueToString(value);
             // A dropdown value is an object with the option ID and its name: remember both, to translate values later.
             if (value is JsonObject o && Str(o, "id") is { } oid && (Str(o, "name") ?? Str(o, "text")) is { } oname) options[key] = (oid, oname);
@@ -278,7 +357,7 @@ public sealed class TopdeskClient : ITopdeskClient
         var archived = Bool(data, "archived") ?? Bool(meta, "archived") ?? Bool(item, "archived") ?? archivedDefault;
         var tplId = Str(meta, "templateId") ?? Str(data, "templateId") ?? Str(data, "type_id") ?? templateId ?? "";
         var tplName = Str(meta, "templateName") ?? Str(data, "templateName") ?? templateName;
-        fields.TryGetValue(_statusFieldId, out var status);
+        var status = data.TryGetPropertyValue(_statusFieldId, out var statusNode) ? FieldValueToString(statusNode) : null;
         var modified = Date(meta, "modificationDate") ?? Date(data, "modificationDate") ?? Date(data, "@modificationDate");
         return new TopdeskAsset(id, name, tplId, tplName, status, archived, fields, modified) { Options = options };
     }
@@ -298,16 +377,39 @@ public sealed class TopdeskClient : ITopdeskClient
     public async Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
     {
         if (fields.Count == 0) return;
-        await SendAsync(HttpMethod.Post, AssetApi + "assets/" + Uri.EscapeDataString(id), BuildFieldPayload(fields), ct).ConfigureAwait(false);
+        var isBoolean = await BooleanFieldsAsync(fields.Values, null, ct).ConfigureAwait(false);
+        await SendAsync(HttpMethod.Post, AssetApi + "assets/" + Uri.EscapeDataString(id), BuildFieldPayload(fields, isBoolean), ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Partial-update / create body: field IDs as keys. Values are sent as strings except "true"/"false" (booleans) and
-    /// null (clears the field). Dropdown values must already be option IDs.
+    /// Tells whether a field is a boolean one, from the template definitions: true, false, or null when no template
+    /// (of <paramref name="templateId"/>, or any when null) defines the field. The templates are only loaded when a
+    /// value is the word true or false, because only then the answer matters.
+    /// </summary>
+    private async Task<Func<string, bool?>?> BooleanFieldsAsync(IEnumerable<string?> values, string? templateId, CancellationToken ct)
+    {
+        if (!values.Any(v => v is "true" or "false")) return null;
+        var templates = await CachedTemplatesAsync(ct).ConfigureAwait(false);
+        return fieldId =>
+        {
+            var types = templates.Where(t => templateId is null || t.Id == templateId)
+                .SelectMany(t => t.Fields).Where(f => f.Id == fieldId).Select(f => IsBooleanType(f.Type)).ToList();
+            return types.Count == 0 ? null : types.All(b => b);
+        };
+    }
+
+    private static bool IsBooleanType(string type) =>
+        type.Contains("bool", StringComparison.OrdinalIgnoreCase) || type.Contains("checkbox", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Partial-update / create body: field IDs as keys. Values are sent as strings, null clears the field. The words
+    /// "true"/"false" become JSON booleans for boolean fields; in a field the template defines with another type (a
+    /// text field holding the word "true") they stay text. Without a definition of the field (<paramref name="isBoolean"/>
+    /// null or answering null) they are sent as booleans, as before. Dropdown values must already be option IDs.
     /// Unverified: confirm in M0 TOPdesk spike whether number/date/dropdown fields accept string values or need typed JSON
     /// (e.g. <c>{"id": "..."}</c> for dropdowns).
     /// </summary>
-    internal static JsonObject BuildFieldPayload(IReadOnlyDictionary<string, string?> fields)
+    internal static JsonObject BuildFieldPayload(IReadOnlyDictionary<string, string?> fields, Func<string, bool?>? isBoolean = null)
     {
         var body = new JsonObject();
         foreach (var (key, value) in fields)
@@ -315,8 +417,7 @@ public sealed class TopdeskClient : ITopdeskClient
             body[key] = value switch
             {
                 null => null,
-                "true" => JsonValue.Create(true),
-                "false" => JsonValue.Create(false),
+                "true" or "false" when isBoolean?.Invoke(key) ?? true => JsonValue.Create(value == "true"),
                 _ => JsonValue.Create(value),
             };
         }
@@ -325,16 +426,17 @@ public sealed class TopdeskClient : ITopdeskClient
 
     public async Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
     {
-        var node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, name, fields), ct).ConfigureAwait(false);
+        var isBoolean = await BooleanFieldsAsync(fields.Values, templateId, ct).ConfigureAwait(false);
+        var node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, name, fields, isBoolean), ct).ConfigureAwait(false);
         var o = node as JsonObject;
         return Str(o, "id") ?? Str(o?["data"] as JsonObject, "id") ?? Str(o?["data"] as JsonObject, "unid")
             ?? throw new InvalidOperationException("TOPdesk did not return the ID of the created asset.");
     }
 
     /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets</c> with <c>type_id</c> = template ID.</summary>
-    internal static JsonObject BuildCreatePayload(string templateId, string name, IReadOnlyDictionary<string, string?> fields)
+    internal static JsonObject BuildCreatePayload(string templateId, string name, IReadOnlyDictionary<string, string?> fields, Func<string, bool?>? isBoolean = null)
     {
-        var body = BuildFieldPayload(fields);
+        var body = BuildFieldPayload(fields, isBoolean);
         body["type_id"] = templateId;
         body["name"] = name;
         return body;
@@ -432,7 +534,7 @@ public sealed class TopdeskClient : ITopdeskClient
         var body = new JsonObject
         {
             ["briefDescription"] = Truncate(StripControl(r.BriefDescription), 80),
-            ["request"] = EncodeHtmlMax(r.Request, 20_000),
+            ["request"] = EncodeHtmlMax(r.Request, MaxIncidentRequestLength),
         };
         if (!string.IsNullOrWhiteSpace(r.CallerEmail)) body["callerLookup"] = new JsonObject { ["email"] = r.CallerEmail };
         else body["caller"] = new JsonObject { ["dynamicName"] = "TopFeed" };
@@ -466,7 +568,8 @@ public sealed class TopdeskClient : ITopdeskClient
         if (!response.IsSuccessStatusCode)
         {
             _logger.LogWarning("TOPdesk {Method} {Path} failed with {Status}", method.Method, uri.AbsolutePath, (int)response.StatusCode);
-            throw new TopdeskApiException(response.StatusCode, method.Method, uri.AbsolutePath, Truncate(StripControl(text), MaxErrorExcerpt));
+            throw new TopdeskApiException(response.StatusCode, method.Method, uri.AbsolutePath, Truncate(StripControl(text), MaxErrorExcerpt),
+                response.StatusCode == HttpStatusCode.BadRequest ? TopdeskApiException.ParseFieldErrors(text) : null);
         }
         return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
     }
@@ -496,10 +599,13 @@ public sealed class TopdeskClient : ITopdeskClient
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
 
+    /// <summary>The incident request text as TOPdesk gets it: HTML-encoded, line breaks as <c>&lt;br&gt;</c>. Longer than the plain text.</summary>
+    internal static string EncodeIncidentHtml(string text) => WebUtility.HtmlEncode(text).Replace("\r\n", "\n").Replace("\n", "<br>");
+
     /// <summary>HTML-encodes text with <c>&lt;br&gt;</c> line breaks and enforces <paramref name="max"/> on the encoded output without splitting entities or tags.</summary>
     private static string EncodeHtmlMax(string text, int max)
     {
-        var encoded = WebUtility.HtmlEncode(text).Replace("\r\n", "\n").Replace("\n", "<br>");
+        var encoded = EncodeIncidentHtml(text);
         if (encoded.Length <= max) return encoded;
         var cut = max;
         // Avoid slicing inside an HTML entity (&...;) or <br> tag.

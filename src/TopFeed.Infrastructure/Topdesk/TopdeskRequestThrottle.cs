@@ -21,6 +21,11 @@ public sealed class TopdeskRequestThrottle : IDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly TimeProvider _time;
     private long _throttledResponses;
+    /// <summary>UTC ticks until which no request of this integration is sent, because TOPdesk answered one of them with 429.</summary>
+    private long _pausedUntil;
+    private readonly Lock _stateGate = new();
+    private int _active;
+    private TopdeskRequestThrottle? _successor;
 
     public double RequestsPerSecond { get; }
     public int MaxConcurrency { get; }
@@ -74,9 +79,34 @@ public sealed class TopdeskRequestThrottle : IDisposable
     /// Sends one request through the limiter. <paramref name="send"/> is called once per attempt and must build a fresh
     /// <see cref="HttpRequestMessage"/> each time. A 429 is retried (for every HTTP method, because the server did not
     /// process the request) after <c>Retry-After</c>, capped; after the last retry the 429 response is returned.
+    /// The wait of a 429 holds for every request of the integration, not only for the one that got it.
     /// </summary>
     public async Task<HttpResponseMessage> SendAsync(Func<CancellationToken, Task<HttpResponseMessage>> send, CancellationToken ct)
     {
+        TopdeskRequestThrottle? successor;
+        lock (_stateGate)
+        {
+            successor = _successor;
+            if (successor is null) _active++;
+        }
+        // Replaced after a settings change: a run that still holds this instance goes through the current limits.
+        if (successor is not null) return await successor.SendAsync(send, ct).ConfigureAwait(false);
+        try
+        {
+            return await SendCoreAsync(send, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_stateGate)
+            {
+                if (--_active == 0 && _successor is not null) DisposeLimiters();
+            }
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendCoreAsync(Func<CancellationToken, Task<HttpResponseMessage>> send, CancellationToken ct)
+    {
+        long ownPause = 0;
         for (var attempt = 0; ; attempt++)
         {
             HttpResponseMessage response;
@@ -88,6 +118,11 @@ public sealed class TopdeskRequestThrottle : IDisposable
                 {
                     if (!token.IsAcquired) throw new InvalidOperationException("TOPdesk rate limiter queue is full.");
                 }
+                // Another request was told to back off: wait with it instead of sending into the same limit. The request
+                // that set the pause has already waited for it (ownPause).
+                var until = Volatile.Read(ref _pausedUntil);
+                if (until != ownPause && new TimeSpan(until - _time.GetUtcNow().UtcTicks) is var rest && rest > TimeSpan.Zero)
+                    await _delay(rest, ct).ConfigureAwait(false);
                 response = await send(ct).ConfigureAwait(false);
             }
 
@@ -97,8 +132,39 @@ public sealed class TopdeskRequestThrottle : IDisposable
 
             var wait = RetryAfter(response, attempt);
             response.Dispose();
+            ownPause = PauseUntil(_time.GetUtcNow().UtcTicks + wait.Ticks);
             await _delay(wait, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Extends the shared pause. Returns <paramref name="until"/> when it is now the end of the pause, else 0 (a longer one is running).</summary>
+    private long PauseUntil(long until)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _pausedUntil);
+            if (current >= until) return 0;
+            if (Interlocked.CompareExchange(ref _pausedUntil, until, current) == current) return until;
+        }
+    }
+
+    /// <summary>
+    /// Called by the registry when the settings changed: new requests go to <paramref name="successor"/>, and the
+    /// limiters (the token bucket keeps a timer running) are released as soon as the requests in flight are done.
+    /// </summary>
+    internal void Retire(TopdeskRequestThrottle successor)
+    {
+        lock (_stateGate)
+        {
+            _successor = successor;
+            if (_active == 0) DisposeLimiters();
+        }
+    }
+
+    private void DisposeLimiters()
+    {
+        _bucket.Dispose();
+        _concurrency.Dispose();
     }
 
     internal TimeSpan RetryAfter(HttpResponseMessage response, int attempt)
@@ -118,11 +184,7 @@ public sealed class TopdeskRequestThrottle : IDisposable
     internal static int ParseInt(string? s, int fallback) =>
         int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : fallback;
 
-    public void Dispose()
-    {
-        _bucket.Dispose();
-        _concurrency.Dispose();
-    }
+    public void Dispose() => DisposeLimiters();
 }
 
 /// <summary>
@@ -149,12 +211,16 @@ public sealed class TopdeskThrottleRegistry : IDisposable
         {
             if (_throttles.TryGetValue(config.Id, out var existing) && existing.Rps == rps && existing.Conc == conc)
                 return existing.Throttle;
-            if (existing.Throttle is not null) _retired.Add(existing.Throttle);
             current = new TopdeskRequestThrottle(rps, conc);
+            if (existing.Throttle is not null)
+            {
+                // Kept for its 429 count only. It hands new requests to the current throttle and releases its limiters
+                // (and their timer) once the requests in flight are done.
+                _retired.Add(existing.Throttle);
+                existing.Throttle.Retire(current);
+            }
             _throttles[config.Id] = (rps, conc, current);
         }
-        // The replaced throttle is not disposed now: a run that started before the settings changed still uses it.
-        // It is disposed with the registry (settings change rarely, so only a few are kept).
         return current;
     }
 

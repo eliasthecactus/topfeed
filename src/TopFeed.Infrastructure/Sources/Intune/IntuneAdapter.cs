@@ -30,7 +30,12 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
         var integrationId = config.IntegrationIdOrKind();
         var warnings = new List<string>();
 
-        var devices = await ListDevicesAsync(graph, warnings, ct).ConfigureAwait(false);
+        var (devices, truncated) = await ListDevicesAsync(graph, warnings, MaxPages, ct).ConfigureAwait(false);
+        if (truncated)
+        {
+            warnings.Add($"Stopped after {MaxPages} pages of managedDevices: the device list is not complete.");
+            logger.LogWarning("Intune {Integration}: stopped after {Pages} pages; result marked incomplete", config.Name, MaxPages);
+        }
         var records = devices.Select(d => IntuneMapper.Map(integrationId, d)).OfType<SourceRecord>().ToList();
 
         if (config.Flag("includeSoftware", false))
@@ -50,11 +55,14 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
         }
 
         logger.LogInformation("Intune {Integration}: {Count} managed devices", config.Name, records.Count);
-        return new SourceFetchResult(records, true, warnings);
+        return new SourceFetchResult(records, !truncated, warnings);
     }
 
-    /// <summary>Pages through <c>@odata.nextLink</c>. Any page failure throws, so no partial list is ever returned as complete.</summary>
-    private static async Task<List<JsonElement>> ListDevicesAsync(GraphClient graph, List<string> warnings, CancellationToken ct)
+    /// <summary>Pages through <c>@odata.nextLink</c>. Any page failure throws and the page cap is reported, so no partial list is ever returned as complete.</summary>
+    /// <summary>Upper bound of pages read in one run (guards against an endless list).</summary>
+    internal int MaxPages { get; init; } = 10_000;
+
+    private static async Task<(List<JsonElement> Devices, bool Truncated)> ListDevicesAsync(GraphClient graph, List<string> warnings, int maxPages, CancellationToken ct)
     {
         JsonElement page;
         try
@@ -82,11 +90,13 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
 
         var all = new List<JsonElement>();
         var seenLinks = new HashSet<string>(StringComparer.Ordinal);
-        for (var pages = 0; pages < 10_000; pages++)
+        for (var pages = 1; ; pages++)
         {
             all.AddRange(page.Array("value"));
             var next = page.Str("@odata.nextLink");
             if (next is null) break;
+            // More pages exist but the cap is reached: the caller reports the list as incomplete.
+            if (pages >= maxPages) return (all, true);
             if (!seenLinks.Add(next)) throw new SourceApiException("Graph pagination returned a repeating @odata.nextLink.");
             if (!Uri.TryCreate(next, UriKind.Absolute, out var nextUri)
                 || nextUri.Scheme != Uri.UriSchemeHttps
@@ -94,7 +104,7 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
                 throw new SourceApiException("Graph @odata.nextLink points outside graph.microsoft.com over HTTPS.");
             page = await graph.GetAsync(nextUri, ct).ConfigureAwait(false);
         }
-        return all;
+        return (all, false);
     }
 
     private static Uri DevicesUri(IEnumerable<string> select) =>

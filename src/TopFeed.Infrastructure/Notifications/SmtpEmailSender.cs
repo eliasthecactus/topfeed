@@ -74,14 +74,15 @@ public sealed class SmtpEmailSender : IEmailSender
     public static MimeMessage BuildMimeMessage(NotificationMessage message, SmtpSettings smtp, out IReadOnlyList<string> skippedRecipients)
     {
         var mime = new MimeMessage();
-        mime.From.Add(MailboxAddress.Parse(smtp.From));
+        mime.From.Add(ParseAddress(smtp.From)
+            ?? throw new InvalidOperationException("The SMTP sender address (From) is not a valid e-mail address. It needs the form name@domain."));
         var skipped = new List<string>();
         foreach (var r in message.Recipients)
         {
-            if (!string.IsNullOrWhiteSpace(r) && r.IndexOfAny(['\r', '\n']) < 0 && MailboxAddress.TryParse(r.Trim(), out var addr)) mime.To.Add(addr);
+            if (ParseAddress(r) is { } addr) mime.To.Add(addr);
             else skipped.Add(r);
         }
-        if (mime.To.Count == 0) throw new InvalidOperationException("Notification has no valid recipient.");
+        if (mime.To.Count == 0) throw new InvalidOperationException("Notification has no valid recipient (an address needs the form name@domain).");
 
         mime.Subject = NotificationRenderer.SanitizeSubject(message.Subject);
         mime.Headers.Add("Auto-Submitted", "auto-generated");
@@ -92,6 +93,18 @@ public sealed class SmtpEmailSender : IEmailSender
         mime.Body = body.ToMessageBody();
         skippedRecipients = skipped;
         return mime;
+    }
+
+    /// <summary>MimeKit accepts "name" without a domain by default; a mail server would refuse or misroute such an address.</summary>
+    private static readonly ParserOptions StrictAddresses = new() { AllowAddressesWithoutDomain = false };
+
+    /// <summary>One mailbox (optionally with a display name) with local part and domain, or null. Never throws.</summary>
+    internal static MailboxAddress? ParseAddress(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.IndexOfAny(['\r', '\n']) >= 0) return null;
+        if (!MailboxAddress.TryParse(StrictAddresses, value.Trim(), out var address)) return null;
+        var at = address.Address.LastIndexOf('@');
+        return at > 0 && at < address.Address.Length - 1 ? address : null;
     }
 
     private static string SafeFileName(string name)

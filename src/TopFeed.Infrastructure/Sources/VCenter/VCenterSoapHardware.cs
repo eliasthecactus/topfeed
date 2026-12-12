@@ -76,7 +76,7 @@ internal static class VCenterSoapHardware
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new StringContent(envelope, Encoding.UTF8, "text/xml") };
         req.Headers.Add("SOAPAction", SoapAction);
         if (cookie is not null) req.Headers.Add("Cookie", cookie);
-        using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
+        using var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         // Faults are HTTP 500; the fault string can contain the user name, so it is not surfaced.
         if (res.StatusCode != HttpStatusCode.OK) throw new SourceApiException($"vCenter SOAP call failed with HTTP {(int)res.StatusCode}.", res.StatusCode);
         string? newCookie = null;
@@ -84,8 +84,7 @@ internal static class VCenterSoapHardware
         {
             newCookie = cookies.Select(c => c.Split(';')[0]).FirstOrDefault(c => c.StartsWith("vmware_soap_session", StringComparison.Ordinal));
         }
-        await using var s = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        var doc = await XDocument.LoadAsync(s, LoadOptions.None, ct).ConfigureAwait(false);
+        var doc = XDocument.Parse(await HttpSend.ReadStringAsync(res, "vCenter SOAP call", ct).ConfigureAwait(false));
         return (doc, newCookie);
     }
 

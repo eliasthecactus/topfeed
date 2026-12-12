@@ -51,7 +51,7 @@ public class TopdeskClientTests
     }
 
     [Fact]
-    public async Task Asset_list_pages_until_short_page_reads_archived_and_dedupes()
+    public async Task Asset_list_pages_until_empty_page_reads_archived_and_dedupes()
     {
         var (client, handler, _) = TestConfig.Client(r =>
         {
@@ -83,7 +83,8 @@ public class TopdeskClientTests
         Assert.True(assets[2].Archived);
 
         var listCalls = handler.Requests.Where(r => r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets").ToList();
-        Assert.Equal(3, listCalls.Count);
+        // Two pages and the empty one that ends the list, then one archived page and its empty one.
+        Assert.Equal(5, listCalls.Count);
         var first = Uri.UnescapeDataString(listCalls[0].Uri.Query);
         Assert.Contains("templateId=tpl-1", first);
         Assert.Contains("pageSize=2", first);
@@ -158,8 +159,8 @@ public class TopdeskClientTests
             ["serial"] = "5CG123", ["ignore_dynamic_sync"] = "true", ["model"] = null,
         }, CancellationToken.None);
 
-        var req = Assert.Single(handler.Requests);
-        Assert.Equal(HttpMethod.Post, req.Method);
+        // The word "true" makes the client look up the field types first (GET templates).
+        var req = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
         Assert.Equal("/tas/api/assetmgmt/assets/a%201", req.Uri.AbsolutePath);
         var body = JsonNode.Parse(req.Body!)!.AsObject();
         Assert.Equal("5CG123", (string?)body["serial"]);

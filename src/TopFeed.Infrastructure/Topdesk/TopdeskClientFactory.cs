@@ -49,7 +49,8 @@ public static class TopdeskServiceCollectionExtensions
     public static IServiceCollection AddTopFeedTopdesk(this IServiceCollection services)
     {
         services.AddHttpClient(TopdeskClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(5))
-            .ConfigurePrimaryHttpMessageHandler(sp => sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler())
+            // No cookies and no redirects: the API needs neither, and a redirect must not take requests elsewhere.
+            .ConfigurePrimaryHttpMessageHandler(sp => sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
             .AddStandardResilienceHandler(o =>
             {
                 o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(30);
@@ -62,7 +63,9 @@ public static class TopdeskServiceCollectionExtensions
                 o.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(
                     args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
                 o.Retry.DisableForUnsafeHttpMethods();
-            });
+            })
+            // One circuit breaker per TOPdesk host, should more than one TOPdesk integration exist.
+            .SelectPipelineByAuthority();
 
         services.AddSingleton<TopdeskThrottleRegistry>();
         services.AddSingleton<ITopdeskClientFactory, TopdeskClientFactory>();

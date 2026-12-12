@@ -24,19 +24,19 @@ public sealed class FalconTokenCache
         try
         {
             if (_tokens.TryGetValue(key, out t) && t.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return t.Token;
-            using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "oauth2/token"))
+            // 429 is excluded from the resilience handler's retries, so the token request needs the Retry-After aware send too.
+            using var res = await HttpSend.WithRetryAfterAsync(http, () => new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "oauth2/token"))
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = clientId, ["client_secret"] = clientSecret }),
-            };
-            using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)
             {
                 var region = res.Headers.TryGetValues("X-Cs-Region", out var r) ? $" (API client belongs to region '{r.FirstOrDefault()}')" : "";
                 throw new SourceApiException($"Falcon token request failed with HTTP {(int)res.StatusCode}{region}.", res.StatusCode);
             }
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            var token = doc.RootElement.Str("access_token") ?? throw new SourceApiException("Falcon token response without access_token.");
-            var expires = DateTimeOffset.UtcNow.AddSeconds(doc.RootElement.Long("expires_in") ?? 1799);
+            var root = await HttpSend.ReadJsonAsync(res, "Falcon token request", ct).ConfigureAwait(false);
+            var token = root.Str("access_token") ?? throw new SourceApiException("Falcon token response without access_token.");
+            var expires = DateTimeOffset.UtcNow.AddSeconds(root.Long("expires_in") ?? 1799);
             _tokens[key] = (token, expires);
             return token;
         }

@@ -147,7 +147,9 @@ A container does not see the certificate store of its host. If an internal syste
 | Accepted files | PEM, DER or `.p7b`, several certificates per file, at most 50 in total. Files with a private key and expired certificates are rejected. |
 | Takes effect | For new connections at once. |
 
-Upload the root certificate. An intermediate certificate alone has no effect: it only helps to build the chain when a server does not send it.
+Upload the root certificate. An intermediate certificate is not trusted by itself: it only helps to build the chain when a server does not send it, either to an uploaded root or to a root the system already trusts.
+
+Connections are kept for at most 5 minutes, so a connection made while an authority was trusted ends soon after the authority is removed. Outbound API clients keep no cookies and follow no redirects: a server that answers with a redirect gets an error, not a second request (with session headers) to another address.
 
 An uploaded authority can vouch for **any** host name TopFeed connects to, including public ones. Upload only authorities you control. Adding and removing is in the audit log.
 

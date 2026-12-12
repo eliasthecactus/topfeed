@@ -175,11 +175,11 @@ There is a daily digest only. A weekly digest is planned.
 
 ### E-mail
 
-E-mail goes through your SMTP server. Settings: server, port (587 by default), sender address, STARTTLS (on by default), optional user name and password. The password is stored encrypted and never shown again. "Send test e-mail" sends a message at once, even while dry run is on.
+E-mail goes through your SMTP server. Sender and recipients need full addresses (`name@domain`): a sender without a domain makes sending fail with a clear message, such a recipient is skipped. Settings: server, port (587 by default), sender address, STARTTLS (on by default), optional user name and password. The password is stored encrypted and never shown again. "Send test e-mail" sends a message at once, even while dry run is on.
 
 ### TOPdesk incident
 
-An incident is created through the TOPdesk incident API with a short description of at most 80 characters, the alert text as the request, and the category, operator group and caller from the settings. The caller is the e-mail address of a TOPdesk person. Without it the incident has the caller name "TopFeed" and no linked person. The incident number is stored with the alert.
+An incident is created through the TOPdesk incident API with a short description of at most 80 characters, the alert text as the request, and the category, operator group and caller from the settings. The caller is the e-mail address of a TOPdesk person. Without it the incident has the caller name "TopFeed" and no linked person. The incident number is stored with the alert. The request text is limited to 20'000 characters as TOPdesk stores it (line breaks and special characters take more room there than in plain text). A longer text is cut and ends with a note that it was truncated; the note about attachments that were not transferred stays.
 
 !!! warning "Unverified"
     How TOPdesk resolves the category and operator group by name, and the maximum request length, are unverified assumptions. See [Status and known limitations](status.md#topdesk-api-assumptions).

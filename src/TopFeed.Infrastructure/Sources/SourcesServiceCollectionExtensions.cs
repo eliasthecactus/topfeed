@@ -23,22 +23,26 @@ public static class SourcesServiceCollectionExtensions
 
         // vCenter: no cookie container (SOAP session cookie is handled per call, never shared between instances) and
         // no retry/circuit breaking on 503, which guest/identity returns for every VM without VMware Tools.
+        // No client follows redirects: a redirect would carry the session headers (vmware-api-session-id) to the new place.
+        // Every pipeline is selected by authority, so each server has its own circuit breaker: one vCenter (or tenant
+        // host) that is down does not block the requests to the others that share the named client.
         services.AddHttpClient(SourceHttpClients.VCenter, NoClientTimeout)
-            .ConfigurePrimaryHttpMessageHandler(sp => sp.GetService<TrustedCaStore>()?.CreateHandler(useCookies: false) ?? new SocketsHttpHandler { UseCookies = false })
-            .AddStandardResilienceHandler(o => ConfigureVCenter(o));
+            .ConfigurePrimaryHttpMessageHandler(TrustedHandler)
+            .AddStandardResilienceHandler(o => ConfigureVCenter(o)).SelectPipelineByAuthority();
         services.AddHttpClient(SourceHttpClients.VCenterInsecure, NoClientTimeout)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 UseCookies = false,
+                AllowAutoRedirect = false,
                 // Only used when an administrator explicitly sets validateCertificate=false.
                 SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
             })
-            .AddStandardResilienceHandler(o => ConfigureVCenter(o));
+            .AddStandardResilienceHandler(o => ConfigureVCenter(o)).SelectPipelineByAuthority();
 
         // Graph: report ZIP downloads can be large, so attempts get more time than the default 10 s.
-        services.AddHttpClient(SourceHttpClients.Graph, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter);
-        services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter);
-        services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureShortWithRetryAfter);
+        services.AddHttpClient(SourceHttpClients.Graph, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+        services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+        services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureShortWithRetryAfter).SelectPipelineByAuthority();
 
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
@@ -55,11 +59,13 @@ public static class SourcesServiceCollectionExtensions
     /// Outbound HTTPS that also accepts the CA certificates uploaded in the admin UI. The store is registered by
     /// AddTopFeedInfrastructure; without it (sources used on their own) only the system store counts.
     /// </summary>
-    private static HttpMessageHandler TrustedHandler(IServiceProvider sp) => sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler();
+    private static HttpMessageHandler TrustedHandler(IServiceProvider sp) =>
+        sp.GetService<TrustedCaStore>()?.CreateHandler() ?? new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false };
 
     /// <summary>
-    /// The resilience handler owns all timeouts. HttpClient's own 100 s default would fire first and surface as an
-    /// OperationCanceledException, which callers treat as "shutting down" instead of as a failed source.
+    /// The resilience handler owns the timeouts up to the response headers. HttpClient's own 100 s default would fire
+    /// first and surface as an OperationCanceledException, which callers treat as "shutting down" instead of as a
+    /// failed source. Reading the body is limited by <see cref="HttpSend.BodyAsync"/> (idle and total time).
     /// </summary>
     private static void NoClientTimeout(HttpClient c) => c.Timeout = Timeout.InfiniteTimeSpan;
 
@@ -95,7 +101,9 @@ public static class SourcesServiceCollectionExtensions
     {
         ConfigureLong(o);
         o.Retry.ShouldHandle = args => ValueTask.FromResult(IsTransientExcept503(args.Outcome));
-        o.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(IsTransientExcept503(args.Outcome));
+        // 429 is retried (the retry honours Retry-After) but is no failure of the server: it must not open the breaker.
+        o.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(
+            args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && IsTransientExcept503(args.Outcome));
     }
 
     private static bool IsTransientExcept503(Outcome<HttpResponseMessage> outcome) => outcome switch

@@ -16,7 +16,8 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
     public const string DefaultBaseUrl = "https://webapi.splashtop.com";
     public const string DefaultPathTemplate = "/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}";
     public const int DefaultPageSize = 100;
-    private const int MaxPages = 10_000;
+    /// <summary>Upper bound of pages read in one run (guards against an endless list).</summary>
+    internal int MaxPages { get; init; } = 10_000;
 
     public IntegrationType Type => IntegrationType.Splashtop;
 
@@ -38,13 +39,22 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
         var observedAt = csvPath is not null && File.Exists(csvPath)
             ? new DateTimeOffset(File.GetLastWriteTimeUtc(csvPath), TimeSpan.Zero)
             : DateTimeOffset.UtcNow;
-        var rows = csvPath is not null
-            ? await ReadCsvAsync(csvPath, ct).ConfigureAwait(false)
-            : await ReadApiAsync(config, ct).ConfigureAwait(false);
+        var truncated = false;
+        List<IReadOnlyDictionary<string, string?>> rows;
+        if (csvPath is not null) rows = await ReadCsvAsync(csvPath, ct).ConfigureAwait(false);
+        else (rows, truncated) = await ReadApiAsync(config, MaxPages, ct).ConfigureAwait(false);
         var records = rows.Select(r => SplashtopMapper.Map(integrationId, r, observedAt)).OfType<SourceRecord>()
             .GroupBy(r => r.RecordId, StringComparer.Ordinal).Select(g => g.First()).ToList();
+        // Rows without any usable computer mean the file or response has another layout (wrong delimiter, other column
+        // names). Reported as an empty but complete list it would look like "all computers are gone".
+        if (rows.Count > 0 && records.Count == 0)
+            throw new SourceApiException(csvPath is not null
+                ? $"Splashtop CSV: {rows.Count} rows but no computer could be read. Expected a comma, semicolon or tab separated export with an ID column (for example \"Client ID\")."
+                : $"Splashtop: {rows.Count} items but none has a known ID property (client_id, uuid, id).");
         logger.LogInformation("Splashtop {Integration}: {Count} computers", config.Name, records.Count);
-        return SourceFetchResult.Complete(records);
+        if (!truncated) return SourceFetchResult.Complete(records);
+        logger.LogWarning("Splashtop {Integration}: stopped after {Pages} pages; result marked incomplete", config.Name, MaxPages);
+        return new SourceFetchResult(records, false, [$"Stopped after {MaxPages} pages of computers: the list is not complete."]);
     }
 
     public async Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct)
@@ -55,7 +65,7 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
             {
                 return File.Exists(path) ? new ConnectionTestResult(true, "CSV file found.") : new ConnectionTestResult(false, "CSV file not found.");
             }
-            var rows = await ReadApiAsync(config, ct, maxPages: 1).ConfigureAwait(false);
+            var (rows, _) = await ReadApiAsync(config, 1, ct).ConfigureAwait(false);
             return new ConnectionTestResult(true, $"Connected to Splashtop, first page has {rows.Count} computers.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -67,15 +77,20 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
     internal static async Task<List<IReadOnlyDictionary<string, string?>>> ReadCsvAsync(string path, CancellationToken ct)
     {
         var rows = new List<IReadOnlyDictionary<string, string?>>();
+        // Excel in German/French locales exports with semicolons; the delimiter is taken from the header line.
+        char delimiter;
+        using (var probe = new StreamReader(path))
+            delimiter = Csv.DetectDelimiter(await probe.ReadLineAsync(ct).ConfigureAwait(false));
         using var reader = new StreamReader(path);
-        await foreach (var row in Csv.ReadAsync(reader, ct).ConfigureAwait(false))
+        await foreach (var row in Csv.ReadAsync(reader, ct, delimiter).ConfigureAwait(false))
         {
             rows.Add(row.ToDictionary(k => k.Key, k => (string?)k.Value, StringComparer.OrdinalIgnoreCase));
         }
         return rows;
     }
 
-    private async Task<List<IReadOnlyDictionary<string, string?>>> ReadApiAsync(IntegrationConfig config, CancellationToken ct, int maxPages = MaxPages)
+    /// <returns>The rows, and whether the page cap ended the list while the API still had more.</returns>
+    private async Task<(List<IReadOnlyDictionary<string, string?>> Rows, bool Truncated)> ReadApiAsync(IntegrationConfig config, int maxPages, CancellationToken ct)
     {
         var http = httpFactory.CreateClient(SourceHttpClients.Splashtop);
         var baseUri = SettingsExtensions.BaseUri(config.Setting("baseUrl") ?? DefaultBaseUrl);
@@ -91,7 +106,7 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
 
         var rows = new List<IReadOnlyDictionary<string, string?>>();
         var seenRowHashes = new HashSet<string>(StringComparer.Ordinal);
-        for (var page = 1; page <= maxPages; page++)
+        for (var page = 1; ; page++)
         {
             var path = template.Replace("{page}", page.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal).TrimStart('/');
             if (Uri.TryCreate(path, UriKind.Absolute, out _))
@@ -106,8 +121,8 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
                 return req;
             }, ct).ConfigureAwait(false);
             HttpSend.EnsureSuccess(res, "Splashtop computer list");
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            var items = Items(doc.RootElement).ToList();
+            var root = await HttpSend.ReadJsonAsync(res, "Splashtop computer list", ct).ConfigureAwait(false);
+            var items = Items(root).ToList();
             var addedNew = 0;
             foreach (var item in items)
             {
@@ -116,8 +131,9 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
                 if (seenRowHashes.Add(item.GetRawText())) addedNew++;
             }
             if (!paged || items.Count < pageSize || addedNew == 0) break;
+            if (page >= maxPages) return (rows, true);
         }
-        return rows;
+        return (rows, false);
     }
 
     /// <summary>Accepts a bare array or an envelope (<c>data</c>, <c>computers</c>, <c>items</c>, <c>results</c>, nested once).</summary>

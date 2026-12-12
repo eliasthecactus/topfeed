@@ -6,10 +6,10 @@ namespace TopFeed.Infrastructure.Sources.Common;
 internal static class Csv
 {
     public static async IAsyncEnumerable<IReadOnlyDictionary<string, string>> ReadAsync(
-        TextReader reader, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        TextReader reader, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default, char delimiter = ',')
     {
         string[]? header = null;
-        await foreach (var row in RowsAsync(reader, ct).ConfigureAwait(false))
+        await foreach (var row in RowsAsync(reader, delimiter, ct).ConfigureAwait(false))
         {
             if (header is null)
             {
@@ -23,7 +23,24 @@ internal static class Csv
         }
     }
 
-    private static async IAsyncEnumerable<List<string>> RowsAsync(TextReader reader, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    /// <summary>The delimiter (comma, semicolon or tab) that occurs most often outside quotes in the header line; comma when in doubt.</summary>
+    public static char DetectDelimiter(string? headerLine)
+    {
+        if (headerLine is null) return ',';
+        int comma = 0, semicolon = 0, tab = 0;
+        var inQuotes = false;
+        foreach (var c in headerLine)
+        {
+            if (c == '"') inQuotes = !inQuotes;
+            else if (inQuotes) continue;
+            else if (c == ',') comma++;
+            else if (c == ';') semicolon++;
+            else if (c == '\t') tab++;
+        }
+        return semicolon > comma && semicolon >= tab ? ';' : tab > comma ? '\t' : ',';
+    }
+
+    private static async IAsyncEnumerable<List<string>> RowsAsync(TextReader reader, char delimiter, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var row = new List<string>();
         var field = new StringBuilder();
@@ -43,7 +60,7 @@ internal static class Csv
                     else field.Append(c);
                 }
                 else if (c == '"' && field.Length == 0) inQuotes = true;
-                else if (c == ',') { row.Add(field.ToString()); field.Clear(); }
+                else if (c == delimiter) { row.Add(field.ToString()); field.Clear(); }
                 else field.Append(c);
             }
             if (inQuotes) { field.Append('\n'); continue; }

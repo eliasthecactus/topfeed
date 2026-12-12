@@ -33,9 +33,7 @@ internal sealed class FalconClient(HttpClient http, FalconTokenCache tokens, Uri
                 continue;
             }
             HttpSend.EnsureSuccess(res, $"Falcon {method} {pathAndQuery.Split('?')[0]}");
-            await using var s = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(s, cancellationToken: ct).ConfigureAwait(false);
-            return doc.RootElement.Clone();
+            return await HttpSend.ReadJsonAsync(res, $"Falcon {method} {pathAndQuery.Split('?')[0]}", ct).ConfigureAwait(false);
         }
     }
 }
