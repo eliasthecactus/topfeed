@@ -359,5 +359,5 @@ Logs go to the container's standard output (`docker compose logs topfeed`). Set 
 3. **Integrations**: add TOPdesk first, then the sources. Use "Test connection".
 4. **TOPdesk mapping**: choose the templates, add [assignment rules](configuration.md#assignment-rules) if you have several templates of one type (for example Notebook and Desktop), and map the fields.
 5. **Notifications**: mail server and recipient groups.
-6. Run a sync and check the [Review](ui.md#review) page and the planned changes.
+6. Run a sync and check the [Devices](ui.md#machines-not-linked-to-an-asset) page (tabs Needs a decision and Not in TOPdesk) and the planned changes.
 7. Follow [Going live](dry-run.md#going-live).
