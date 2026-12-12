@@ -189,13 +189,87 @@ public class TopdeskClientTests
         Assert.Equal("Google Chrome", (string?)body["product"]);
     }
 
-    [Fact]
-    public async Task Grid_rows_are_written_as_array()
+    // As TOPdesk answers (shortened from a real tenant): the grid lives in "@gridwidgetfield_{widget}", its rows are
+    // assets of the template in properties.templateId, and the column "name" has the ID "name-1".
+    private const string GridKey = "@gridwidgetfield_a000eb23-f8ec-4f44-8c6a-ca13a2a2761d";
+    private const string HostJson = """
+        {"metadata":{"tabs":[{"columns":[{"widgets":[{"widgetType":"gridWidget","title":"Sources","fieldId":"@gridwidgetfield_a000eb23-f8ec-4f44-8c6a-ca13a2a2761d"}]}]}]},
+         "data":{"unid":"host-1","@etag":"2026-12-12T21:50:19.053","@gridwidgetfield_a000eb23-f8ec-4f44-8c6a-ca13a2a2761d":["row-keep","row-old"]},
+         "fields":{"@gridwidgetfield_a000eb23-f8ec-4f44-8c6a-ca13a2a2761d":{"fieldName":"@gridwidgetfield_a000eb23-f8ec-4f44-8c6a-ca13a2a2761d","displayName":"Sources",
+           "properties":{"templateId":"1c0cdaef-403a-4417-9998-e96d8215b59e"},"fieldType":"assetIdListField","valueType":"ID_LIST"}}}
+        """;
+    private const string RowsJson = """
+        {"columns":[{"fieldName":"source","displayName":"source","properties":{"maxLength":80}},
+                    {"fieldName":"name-1","displayName":"name","properties":{"maxLength":5}}],
+         "dataSet":[{"unid":"row-keep","source":"Intune","name-1":"NB-1","archived":false},
+                    {"unid":"row-old","source":"vCenter","name-1":"NB-1","archived":false}]}
+        """;
+
+    private static HttpResponseMessage GridTenant(RecordedRequest r) => (r.Method.Method, r.Uri.AbsolutePath) switch
     {
-        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("{}"));
-        await client.SetGridAsync("sw1", "installed_on", [new Dictionary<string, string?> { ["device"] = "NB-1", ["hostname"] = "nb-1" }], CancellationToken.None);
-        var body = JsonNode.Parse(Assert.Single(handler.Requests).Body!)!;
-        Assert.Equal("nb-1", (string?)body["installed_on"]![0]!["hostname"]);
+        ("GET", "/tas/api/assetmgmt/assets/host-1") => StubHandler.Json(HostJson),
+        ("GET", "/tas/api/assetmgmt/assets/getGridFieldValues") => StubHandler.Json(RowsJson),
+        ("POST", "/tas/api/assetmgmt/assets/deleteGridFieldAsset") => StubHandler.Json("""{"deleted":["row-old"],"etag":"etag-after-delete"}"""),
+        ("POST", "/tas/api/assetmgmt/assets") => StubHandler.Json("""{"data":{"unid":"row-new"}}"""),
+        ("POST", "/tas/api/assetmgmt/assets/host-1") => StubHandler.Json("{}"),
+        _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+    };
+
+    [Theory]
+    [InlineData("@gridwidgetfield_a000eb23-f8ec-4f44-8c6a-ca13a2a2761d")]
+    [InlineData("a000eb23-f8ec-4f44-8c6a-ca13a2a2761d")]
+    [InlineData("Sources")]
+    public async Task Grid_rows_are_kept_deleted_and_created_as_TOPdesk_stores_them(string configured)
+    {
+        var (client, handler, _) = TestConfig.Client(GridTenant);
+        await client.SetGridAsync("host-1", configured,
+        [
+            new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
+            new Dictionary<string, string?> { ["source"] = "Push agent", ["name"] = "NB-1-long", ["unknown_column"] = "x" },
+        ], CancellationToken.None);
+
+        var requests = handler.Requests.ToList();
+        Assert.Equal(GridKey, System.Web.HttpUtility.ParseQueryString(requests[1].Uri.Query)["fieldId"]);
+
+        var delete = requests.Single(r => r.Uri.AbsolutePath.EndsWith("deleteGridFieldAsset"));
+        Assert.Contains("assetId=row-old", delete.Uri.Query);
+        Assert.Contains("hostAssetId=host-1", delete.Uri.Query);
+        var deleteBody = JsonNode.Parse(delete.Body!)!;
+        Assert.Equal("2026-12-12T21:50:19.053", (string?)deleteBody["@etag"]);
+        Assert.Equal("""["row-keep"]""", (string?)deleteBody[GridKey]);
+
+        var create = JsonNode.Parse(requests.Single(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets").Body!)!;
+        Assert.Equal("1c0cdaef-403a-4417-9998-e96d8215b59e", (string?)create["type_id"]);
+        Assert.Equal("Push agent", (string?)create["source"]);
+        Assert.Equal("NB-1-", (string?)create["name-1"]); // the column takes 5 characters
+        Assert.Null(create["name"]);
+        Assert.Null(create["unknown_column"]);
+
+        var host = JsonNode.Parse(requests.Last().Body!)!;
+        Assert.Equal("/tas/api/assetmgmt/assets/host-1", requests.Last().Uri.AbsolutePath);
+        Assert.Equal("host-1", (string?)host["unid"]);
+        Assert.Equal("etag-after-delete", (string?)host["@etag"]);
+        Assert.Equal("""["row-keep","row-new"]""", (string?)host[GridKey]);
+    }
+
+    [Fact]
+    public async Task A_grid_that_is_already_right_is_only_read()
+    {
+        var (client, handler, _) = TestConfig.Client(GridTenant);
+        await client.SetGridAsync("host-1", GridKey,
+        [
+            new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
+            new Dictionary<string, string?> { ["source"] = "vCenter", ["name"] = "NB-1" },
+        ], CancellationToken.None);
+        Assert.All(handler.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
+    }
+
+    [Fact]
+    public async Task A_grid_the_asset_does_not_have_is_refused_with_a_hint()
+    {
+        var (client, _, _) = TestConfig.Client(GridTenant);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetGridAsync("host-1", "Network", [], CancellationToken.None));
+        Assert.Contains("Reload fields from TOPdesk", ex.Message);
     }
 
     [Fact]

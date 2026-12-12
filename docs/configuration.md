@@ -251,6 +251,8 @@ With **Set the status in TOPdesk** on, TopFeed keeps the status of hardware asse
 
 The writes have their own dry run switch, "Set assets to in use or inactive". To see first which assets would change, put that switch in dry run, then turn the setting on and look at the planned changes on the Dry run page.
 
+To keep the asset status as it is and show the activity in a field of its own instead, map the TopFeed value **Activity** to that field on the TOPdesk mapping page. Its value is `Active` or `Inactive`, by the same rule as above; a device no source knows any more is `Inactive`. For a dropdown, name its options Active and Inactive, or add a translation. When a device becomes inactive or active, the field is written in the sync run after the one that noticed it. The two can also be used together.
+
 ### Relations and software
 
 | Label in the UI | Default |
@@ -316,6 +318,7 @@ The rules are used in two places:
 | Hostname | `hostname` |
 | Sources (data grid, optional) | empty: not written |
 | Installed software (data grid, optional) | empty: not written |
+| Network (data grid, optional) | empty: not written |
 | Software: product name | `product` |
 | Software: version | `version` |
 | Software: publisher | `publisher` |
@@ -323,7 +326,9 @@ The rules are used in two places:
 | Software: status for unused software | `unused` |
 | Software: status for software in use again | empty (the status is left as it is) |
 
-The **Sources** grid lists the systems a device is in, one row per linked record. It is off until you choose a grid field. Create a data grid field on your hardware templates with these column IDs:
+**How TopFeed writes a grid.** In TOPdesk each row of a data grid is a small asset of its own, and the asset lists the IDs of its rows. TopFeed reads the rows and columns of the grid, keeps the rows that are still right, deletes the others, creates the new ones and then saves the list of rows on the asset, as the asset card does. A grid that is already right is only read. The first write of a grid creates all its rows, so it takes one request per row; after that only changes are written. Columns are found by their ID, else by their name: TOPdesk gives a column named "name" the ID `name-1`, and that works. Columns TopFeed does not know stay empty, values longer than the column are cut. In the Special fields list, choose the grid itself (its ID starts with `@gridwidgetfield_`); its title works too.
+
+The **Sources** grid lists the systems a device is in, one row per linked record. It is off until you choose a grid field. Create a data grid field on your hardware templates with these column IDs (or names):
 
 | Column ID | Content |
 | --- | --- |
@@ -348,6 +353,18 @@ The **Installed software** grid lists the software of a device on its asset, as 
 | `source` | Source of the version: Push agent, Intune, CrowdStrike Falcon or vCenter |
 
 As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher or source changes. A browser update therefore rewrites the grid of each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
+
+The **Network** grid lists the network adapters of a device, as the Network tab of the device page shows them: one row per adapter and source, physical adapters first. An adapter that two sources report gives two rows. It is off until you choose a grid field. Columns:
+
+| Column ID | Content |
+| --- | --- |
+| `mac` | MAC address, as `00:50:56:A2:5E:1B` |
+| `type` | Ethernet, Wifi, Virtual, Vpn and so on; "(virtual)" when the source says the adapter is not physical |
+| `description` | Name of the adapter, for example "Intel(R) 82574L Gigabit Network Connection" |
+| `ip_addresses` | IP addresses of the adapter, separated by commas |
+| `source` | Source that reports the adapter |
+
+The sources report no gateway, DNS server or DHCP state, so the grid has none. It is written only when a row changes: a new IP address from DHCP rewrites the grid of that device. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
 
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
 

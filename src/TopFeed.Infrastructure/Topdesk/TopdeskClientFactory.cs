@@ -60,8 +60,11 @@ public static class TopdeskServiceCollectionExtensions
                 // not trip Polly's circuit breaker). Transient errors are retried only for safe methods: POST create/incident is not idempotent.
                 o.Retry.ShouldHandle = args => ValueTask.FromResult(
                     args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
+                // A 500 to a write says TOPdesk did not take that request (a field it cannot store, say), not that it
+                // is down: it must not block the reads and the other writes. A server that is down fails the reads too.
                 o.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(
-                    args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
+                    args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome)
+                    && !(args.Outcome.Result is { StatusCode: HttpStatusCode.InternalServerError } r && r.RequestMessage?.Method != HttpMethod.Get));
                 o.Retry.DisableForUnsafeHttpMethods();
             })
             // One circuit breaker per TOPdesk host, should more than one TOPdesk integration exist.

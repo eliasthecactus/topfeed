@@ -36,4 +36,9 @@ public static class FieldKeys
     public const string DeviceType = "device_type";
     /// <summary>Version of the push agent script that sent the inventory.</summary>
     public const string AgentVersion = "agent_version";
+    /// <summary>
+    /// What the sources show: "Active", or "Inactive" (not seen for longer than the threshold of Rules, Inactivity,
+    /// reported as disabled, or in no source any more). Set by TopFeed, not reported by a source.
+    /// </summary>
+    public const string Activity = "activity";
 }

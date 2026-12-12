@@ -339,6 +339,7 @@
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", HardwareFields(), () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
             @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", HardwareFields(), () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
             @SpecialField("Installed software", "Optional. A grid field that lists the software installed on the device. Columns: product, version, publisher, source. Leave empty to write nothing.", HardwareFields(), () => _v.Special.InstalledSoftwareGridFieldId, v => _v.Special.InstalledSoftwareGridFieldId = v, optional: true)
+            @SpecialField("Network", "Optional. A grid field that lists the network adapters of the device. Columns: mac, type, description, ip_addresses, source. Leave empty to write nothing.", HardwareFields(), () => _v.Special.NetworkGridFieldId, v => _v.Special.NetworkGridFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
             @SpecialField("Product name", null, _softwareFields, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
@@ -404,6 +405,7 @@
         public string SuppressAlertsFieldId { get; set; } = "";
         public string SourcesGridFieldId { get; set; } = "";
         public string InstalledSoftwareGridFieldId { get; set; } = "";
+        public string NetworkGridFieldId { get; set; } = "";
         public string SoftwareProductFieldId { get; set; } = "";
         public string SoftwareVersionFieldId { get; set; } = "";
         public string SoftwarePublisherFieldId { get; set; } = "";
@@ -469,7 +471,7 @@
             }).ToList(),
             Special = new Special
             {
-                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId,
+                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus,
             },
@@ -748,7 +750,7 @@
             Templates = null,
             Fields = null,
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
-            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
+            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), NetworkGridFieldId = v.Special.NetworkGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(),
         };
     }

@@ -146,8 +146,13 @@ public static class AlertService
         }
 
         // What the sources show (active, inactive, no source) is kept on the device for the inventory.
+        // With "Activity" mapped to a TOPdesk field, the device is merged again in the next run so the field follows.
+        var activityMapped = mapping.HardwareTemplates.Any(t => t.Fields.Any(f => f.FieldKey == FieldKeys.Activity));
         foreach (var (state, ids) in stateChanges)
-            await db.Devices.Where(x => ids.Contains(x.Id)).ExecuteUpdateAsync(u => u.SetProperty(x => x.ActivityState, state), ct);
+            await db.Devices.Where(x => ids.Contains(x.Id)).ExecuteUpdateAsync(u => u
+                .SetProperty(x => x.ActivityState, state)
+                .SetProperty(x => x.DirtyReason, x => x.Dirty || !activityMapped ? x.DirtyReason : "activity changed")
+                .SetProperty(x => x.Dirty, x => x.Dirty || activityMapped), ct);
 
         // Unknown devices (clusters) with grace period: seen ≥ N days, active within 7 days
         var clusters = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync(ct);

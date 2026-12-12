@@ -46,6 +46,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
 
     public const string SourcesGridField = "topfeed_sources";
     public const string SoftwareGridField = "topfeed_software";
+    public const string NetworkGridField = "topfeed_network";
     public IReadOnlyList<TopdeskTemplate> Templates { get; } = BuildTemplates();
 
     public FakeTopdeskClient(FakeFleet fleet, TimeProvider? timeProvider = null)
@@ -82,6 +83,10 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     public void HideFromList(string id, bool hidden = true) { lock (_lock) { if (hidden) _hidden.Add(id); else _hidden.Remove(id); } }
 
     /// <summary>Makes reading this single asset fail (for tests).</summary>
+    /// <summary>Grid writes answer 500, as a TOPdesk that does not take the grid in this form.</summary>
+    public bool FailGridWrites { get; set; }
+    public int GridWriteAttempts { get; private set; }
+
     public void FailGetAsset(string id, bool fail = true) { lock (_lock) { if (fail) _failGet.Add(id); else _failGet.Remove(id); } }
 
     /// <summary>Current rows of a grid field (copy).</summary>
@@ -194,6 +199,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     {
         lock (_lock)
         {
+            GridWriteAttempts++;
+            if (FailGridWrites) throw new TopdeskApiException(HttpStatusCode.InternalServerError, "POST", $"/tas/api/assetmgmt/assets/{assetId}", null);
             var asset = Get(assetId);
             var field = Templates.First(t => t.Id == asset.TemplateId).Fields.FirstOrDefault(f => f.Id == gridFieldId);
             if (field is null || field.Type != "grid")
@@ -364,6 +371,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T("suppress_alerts_until", "TopFeed: suppress alerts until", "date"),
             T(SourcesGridField, "TopFeed: sources", "grid"),
             T(SoftwareGridField, "TopFeed: installed software", "grid"),
+            T(NetworkGridField, "TopFeed: network", "grid"),
+            T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
         ];
         TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number")];
         return

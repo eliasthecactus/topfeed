@@ -269,6 +269,8 @@ public sealed record TopdeskMappingConfig
     public string SourcesGridFieldId { get; init; } = "";
     /// <summary>Grid field on hardware assets that lists the software installed on the device. Empty: not written.</summary>
     public string InstalledSoftwareGridFieldId { get; init; } = "";
+    /// <summary>Grid field on hardware assets that lists the network adapters of the device. Empty: not written.</summary>
+    public string NetworkGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
     /// <summary>Status given back to unused software that is installed again. Empty: TopFeed leaves the status alone.</summary>
     public string SoftwareActiveStatus { get; init; } = "";

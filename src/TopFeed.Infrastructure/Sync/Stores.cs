@@ -292,6 +292,11 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public int Planned { get; private set; }
     public int Executed { get; private set; }
     public int Failed { get; private set; }
+    /// <summary>Grid writes not tried because TOPdesk refused one of the same kind earlier in the run.</summary>
+    public int NotTried { get; private set; }
+    private readonly HashSet<WriteKind> refusedGrids = [];
+    private static bool IsGrid(WriteKind k) =>
+        k is WriteKind.TopdeskSourcesGrid or WriteKind.TopdeskInstalledSoftwareGrid or WriteKind.TopdeskNetworkGrid or WriteKind.TopdeskSoftwareGrid;
 
     private readonly HashSet<string> _covered = [];
     private readonly HashSet<string> _confirmed = [];
@@ -313,6 +318,14 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             return false;
         }
         if (action.Kind == WriteKind.TopdeskSoftwareAssetCreate) Creates++;
+        // TOPdesk refused a grid write of this kind in this run: the others would fail the same way, and hundreds of
+        // failures in a row would open the circuit breaker for every other call. They wait for the next run.
+        if (refusedGrids.Contains(action.Kind) && !dryRun.IsDry(action.Kind, action.CausingIntegrations))
+        {
+            NotTried++;
+            if (slot is not null) await HoldAsync(action, slot, "Not tried in this run: TOPdesk refused the same kind of write for another asset. See the failed change of this kind in this run.");
+            return false;
+        }
         var entity = new PlannedActionEntity
         {
             RunId = runId, Kind = action.Kind.ToString(), Target = action.Target, Summary = Truncate(action.Summary, 500)!,
@@ -342,6 +355,8 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             entity.Status = "Failed";
             entity.Error = Truncate(ex.Message, 2000);
             Failed++;
+            if (IsGrid(action.Kind) && ex is Topdesk.TopdeskApiException { StatusCode: >= System.Net.HttpStatusCode.InternalServerError or System.Net.HttpStatusCode.BadRequest })
+                refusedGrids.Add(action.Kind);
             if (slot is not null) await HoldAsync(action, slot, entity.Error);
             return false;
         }

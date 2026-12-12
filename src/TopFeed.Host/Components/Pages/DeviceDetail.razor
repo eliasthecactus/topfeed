@@ -252,7 +252,7 @@
                                 <tr>
                                     <td class="tf-mono">@a.Adapter.Mac</td>
                                     <td>@Display.Source(a.Source)</td>
-                                    <td>@a.Adapter.Type @(a.Adapter.IsPhysical == false ? "(virtual)" : "")</td>
+                                    <td>@NetworkGrid.TypeText(a.Adapter)</td>
                                     <td class="tf-wrap">@a.Adapter.Description</td>
                                     <td class="tf-wrap">@string.Join(", ", a.Adapter.IpAddresses ?? [])</td>
                                     <td>@a.Index</td>
@@ -512,6 +512,23 @@
     private sealed record RecordRow(SourceRecordEntity Entity, SourceRecord? Record, List<CandidateScore> Evidence);
     private sealed record IdRow(DateTimeOffset At, string Source, string? Hostname, string? Serial, string? Uuid);
     private sealed record AdapterRow(string Source, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
+
+    /// <summary>Why a MAC address is not in the matching index, as far as the record tells.</summary>
+    private static string MacReason(TopFeed.Core.Model.NetworkAdapter a, SourceKind source, IReadOnlySet<string> ouis)
+    {
+        var why = TopFeed.Core.Normalization.MacAddressNormalizer.CheckRecordSide(a, source, ouis) switch
+        {
+            TopFeed.Core.Normalization.MacRejectReason.BlockedOui => "address of a virtualization vendor (VMware, Hyper-V and others), which repeats across machines",
+            TopFeed.Core.Normalization.MacRejectReason.ExcludedAdapterType => "virtual, VPN, Bluetooth or USB adapter",
+            TopFeed.Core.Normalization.MacRejectReason.LocallyAdministered => "randomized or locally assigned address",
+            TopFeed.Core.Normalization.MacRejectReason.Multicast or TopFeed.Core.Normalization.MacRejectReason.Broadcast
+                or TopFeed.Core.Normalization.MacRejectReason.Zero or TopFeed.Core.Normalization.MacRejectReason.Invalid => "not a device address",
+            _ when !TopFeed.Core.Normalization.MacAddressNormalizer.CanSeedIndex(a, source) => source == SourceKind.PushAgent
+                ? "not a physical network card" : "this source does not tell physical from virtual adapters",
+            _ => null,
+        };
+        return why is null ? "" : $": {why}";
+    }
     private sealed record SoftwareRow(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, string? TopdeskAssetId);
     public sealed record RecordOption(Guid Id, string Label);
 
@@ -622,13 +639,20 @@
         var macs = await db.MacEntries.AsNoTracking().Where(m => m.DeviceId == Id).ToListAsync();
         var macNames = macs.Select(m => m.Mac).ToList();
         var sharedMacs = await db.MacEntries.AsNoTracking().Where(m => macNames.Contains(m.Mac) && m.DeviceId != Id).Select(m => m.Mac).Distinct().ToListAsync();
-        _adapters = _records.Where(r => r.Record is not null).SelectMany(r => r.Record!.Adapters.Select(a =>
-        {
-            var norm = TopFeed.Core.Normalization.MacAddressNormalizer.Normalize(a.Mac);
-            var entry = macs.FirstOrDefault(m => m.Mac == norm);
-            var index = entry is null ? "No" : sharedMacs.Contains(entry.Mac) && !entry.ClearedShared ? "No, shared with other devices" : $"Yes, since {Fmt.Date(entry.FirstSeenAt)}";
-            return new AdapterRow(r.Entity.Source, a, index);
-        })).ToList();
+        // The adapters of the current records only: a deleted record, or one replaced by a newer record of the same
+        // source (a re-registered agent, say), would list the same adapters again. Newest record first per source.
+        var ouis = (await Settings.RulesAsync()).ToMatchSettings().MacOuiBlocklist;
+        _adapters = _records.Where(r => r.Record is not null && !r.Entity.IsDeleted && r.Entity.SupersededBy is null)
+            .SelectMany(r => r.Record!.Adapters.Select(a =>
+            {
+                var norm = TopFeed.Core.Normalization.MacAddressNormalizer.Normalize(a.Mac);
+                var entry = macs.FirstOrDefault(m => m.Mac == norm);
+                var index = entry is not null
+                    ? sharedMacs.Contains(entry.Mac) && !entry.ClearedShared ? "No, shared with other devices" : $"Yes, since {Fmt.Date(entry.FirstSeenAt)}"
+                    : "No" + MacReason(a, r.Record.Source, ouis);
+                return (Key: (r.Entity.Source, norm ?? a.Mac), Row: new AdapterRow(r.Entity.Source, a, index));
+            }))
+            .DistinctBy(x => x.Key).Select(x => x.Row).ToList();
 
         _software = await (from s in db.DeviceSoftware.AsNoTracking()
                            join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id

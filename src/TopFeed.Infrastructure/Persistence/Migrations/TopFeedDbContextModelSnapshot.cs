@@ -442,6 +442,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("merged_json");
 
+                    b.Property<string>("NetworkGridHash")
+                        .HasColumnType("text")
+                        .HasColumnName("network_grid_hash");
+
                     b.Property<string>("ServerRole")
                         .IsRequired()
                         .HasColumnType("text")

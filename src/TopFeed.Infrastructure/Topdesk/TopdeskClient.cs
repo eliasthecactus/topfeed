@@ -463,19 +463,150 @@ public sealed class TopdeskClient : ITopdeskClient
         await SendAsync(HttpMethod.Post, path, BuildFieldPayload(new Dictionary<string, string?> { [_statusFieldId] = status }), ct).ConfigureAwait(false);
     }
 
-    public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct) =>
-        await SendAsync(HttpMethod.Post, AssetApi + "assets/" + Uri.EscapeDataString(assetId), BuildGridPayload(gridFieldId, rows), ct).ConfigureAwait(false);
+    /// <summary>
+    /// Makes the rows of a data grid on an asset the given rows. In TOPdesk each row is an asset of its own (template:
+    /// <c>properties.templateId</c> of the grid field), and the host asset lists the IDs of its rows in the field
+    /// <c>@gridwidgetfield_{widget}</c>. Rows that are already there are kept, rows no longer wanted are deleted
+    /// (<c>POST /assets/deleteGridFieldAsset</c>), the new ones are created (<c>POST /assets</c> with <c>type_id</c>), and
+    /// the host gets the new list of row IDs with its <c>@etag</c>, as the TOPdesk card does it.
+    /// Row keys are matched to the grid's columns by field ID, else by display name (TOPdesk names a column "name"
+    /// <c>name-1</c>); values are cut to the column's maximum length.
+    /// </summary>
+    public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct)
+    {
+        var hostPath = AssetApi + "assets/" + Uri.EscapeDataString(assetId);
+        var host = await SendAsync(HttpMethod.Get, hostPath, null, ct).ConfigureAwait(false) as JsonObject
+                   ?? throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "assets/{id}", null);
+        var grid = FindGrid(host, gridFieldId)
+                   ?? throw new InvalidOperationException($"The asset has no data grid '{gridFieldId}'. Choose the grid on the TOPdesk mapping page again (Reload fields from TOPdesk).");
+        var etag = Str(host["data"] as JsonObject, "@etag");
+
+        var values = await SendAsync(HttpMethod.Get, AssetApi + "assets/getGridFieldValues?assetId=" + Uri.EscapeDataString(assetId)
+            + "&fieldId=" + Uri.EscapeDataString(grid.FieldId), null, ct).ConfigureAwait(false) as JsonObject;
+        var columns = (values?["columns"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(c => (Id: Str(c, "fieldName"), Name: Str(c, "displayName"),
+                Max: (c["properties"] as JsonObject)?["maxLength"] is JsonValue mv && mv.TryGetValue<int>(out var m) ? m : (int?)null))
+            .Where(c => c.Id is not null).ToList();
+        var existing = (values?["dataSet"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(r => Str(r, "unid") is not null && Bool(r, "archived") != true).ToList();
+
+        // Our keys → the grid's columns.
+        var wanted = rows.Select(r =>
+        {
+            var row = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var (key, value) in r)
+            {
+                var col = columns.FirstOrDefault(c => string.Equals(c.Id, key, StringComparison.OrdinalIgnoreCase));
+                if (col.Id is null) col = columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
+                if (col.Id is null) continue;
+                row[col.Id] = value is not null && col.Max is { } max && value.Length > max ? value[..max] : value;
+            }
+            return row;
+        }).ToList();
+        if (columns.Count > 0 && rows.Count > 0 && wanted.All(w => w.Count == 0))
+            throw new InvalidOperationException($"The grid '{grid.Name}' has none of the columns {string.Join(", ", rows[0].Keys)}. Give its columns these IDs or names.");
+
+        // A row that is there with the same values is kept; each existing row serves one wanted row at most.
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var final = new List<string?>();
+        var toCreate = new List<(int Index, Dictionary<string, string?> Row)>();
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var w = wanted[i];
+            var same = existing.FirstOrDefault(e => !used.Contains(Str(e, "unid")!) && w.All(kv => Norm(Str(e, kv.Key)) == Norm(kv.Value)));
+            if (same is not null) { used.Add(Str(same, "unid")!); final.Add(Str(same, "unid")); }
+            else { final.Add(null); toCreate.Add((i, w)); }
+        }
+        var current = ListIds(host, grid.FieldId);
+        var keep = current.Where(used.Contains).ToList();
+
+        // Rows no longer wanted. Each delete updates the host and returns its new etag.
+        var remaining = current.ToList();
+        foreach (var gone in current.Where(id => !used.Contains(id)))
+        {
+            remaining.Remove(gone);
+            var body = new JsonObject { ["unid"] = assetId, ["@etag"] = etag, [grid.FieldId] = new JsonArray(remaining.Select(x => (JsonNode?)x).ToArray()).ToJsonString() };
+            var result = await SendAsync(HttpMethod.Post, AssetApi + "assets/deleteGridFieldAsset?assetId=" + Uri.EscapeDataString(gone)
+                + "&hostAssetId=" + Uri.EscapeDataString(assetId), body, ct, allowNotFound: true).ConfigureAwait(false) as JsonObject;
+            etag = Str(result, "etag") ?? etag;
+        }
+
+        foreach (var (index, row) in toCreate)
+        {
+            var body = BuildFieldPayload(row);
+            body["type_id"] = grid.RowTemplateId;
+            var created = await SendAsync(HttpMethod.Post, AssetApi + "assets", body, ct).ConfigureAwait(false) as JsonObject;
+            final[index] = Str(created, "id") ?? Str(created?["data"] as JsonObject, "unid") ?? Str(created?["data"] as JsonObject, "id") ?? Str(created, "unid")
+                           ?? throw new InvalidOperationException("TOPdesk did not return the ID of the new grid row.");
+        }
+
+        // The host lists the rows in the order of the grid.
+        var ids = final.Select(x => x!).ToList();
+        if (ids.SequenceEqual(remaining)) return;
+        var update = new JsonObject { ["unid"] = assetId, [grid.FieldId] = new JsonArray(ids.Select(x => (JsonNode?)x).ToArray()).ToJsonString() };
+        if (etag is not null) update["@etag"] = etag;
+        await SendAsync(HttpMethod.Post, hostPath, update, ct).ConfigureAwait(false);
+
+        static string Norm(string? v) => (v ?? "").Trim();
+    }
+
+    internal sealed record GridField(string FieldId, string Name, string RowTemplateId);
 
     /// <summary>
-    /// Replaces all rows of a data grid field. Unverified: confirm in M0 TOPdesk spike (also the maximum grid size, spec 11.4).
-    /// Assumed: partial update <c>POST /assets/{id}</c> with the grid field ID mapped to an array of row objects keyed by
-    /// column field ID.
+    /// The grid of the asset that the mapping names: by its field ID (<c>@gridwidgetfield_…</c>), the widget ID alone,
+    /// or its title. The row template is in <c>fields[…].properties.templateId</c>.
     /// </summary>
-    internal static JsonObject BuildGridPayload(string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows)
+    internal static GridField? FindGrid(JsonObject asset, string configured)
     {
-        var arr = new JsonArray();
-        foreach (var row in rows) arr.Add(BuildFieldPayload(row));
-        return new JsonObject { [gridFieldId] = arr };
+        var fields = asset["fields"] as JsonObject;
+        var grids = (fields ?? []).Where(kv => kv.Key.StartsWith(GridFieldPrefix, StringComparison.OrdinalIgnoreCase) && kv.Value is JsonObject)
+            .Select(kv => (Key: kv.Key, Def: (JsonObject)kv.Value!)).ToList();
+        // A grid whose definition the response leaves out still shows in the data and the widgets of the card.
+        foreach (var key in ((asset["data"] as JsonObject) ?? []).Select(kv => kv.Key).Where(k => k.StartsWith(GridFieldPrefix, StringComparison.OrdinalIgnoreCase)))
+            if (grids.All(g => g.Key != key)) grids.Add((key, new JsonObject()));
+        var c = configured.Trim();
+        var match = grids.FirstOrDefault(g => string.Equals(g.Key, c, StringComparison.OrdinalIgnoreCase)
+                                              || string.Equals(g.Key[GridFieldPrefix.Length..], c, StringComparison.OrdinalIgnoreCase));
+        if (match.Key is null)
+        {
+            var titles = WidgetTitles(asset);
+            match = grids.FirstOrDefault(g => string.Equals(Str(g.Def, "displayName") ?? titles.GetValueOrDefault(g.Key), c, StringComparison.OrdinalIgnoreCase));
+        }
+        if (match.Key is null) return null;
+        var template = Str(match.Def["properties"] as JsonObject, "templateId")
+                       ?? throw new InvalidOperationException($"TOPdesk did not say which template the rows of the grid '{c}' have.");
+        return new GridField(match.Key, Str(match.Def, "displayName") ?? WidgetTitles(asset).GetValueOrDefault(match.Key) ?? c, template);
+    }
+
+    private const string GridFieldPrefix = "@gridwidgetfield_";
+
+    private static Dictionary<string, string> WidgetTitles(JsonObject asset)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        void Walk(JsonNode? n)
+        {
+            switch (n)
+            {
+                case JsonObject o:
+                    if (Str(o, "fieldId") is { } f && f.StartsWith(GridFieldPrefix, StringComparison.OrdinalIgnoreCase) && Str(o, "title") is { } t) result.TryAdd(f, t);
+                    foreach (var kv in o) Walk(kv.Value);
+                    break;
+                case JsonArray a:
+                    foreach (var x in a) Walk(x);
+                    break;
+            }
+        }
+        Walk(asset["metadata"]);
+        return result;
+    }
+
+    /// <summary>The row IDs the host lists: an array, or a string holding one (as TOPdesk takes it in a write).</summary>
+    private static List<string> ListIds(JsonObject asset, string fieldId)
+    {
+        var node = (asset["data"] as JsonObject)?[fieldId];
+        if (node is JsonValue v && v.TryGetValue<string>(out var s) && s.TrimStart().StartsWith('['))
+            node = JsonNode.Parse(s);
+        return node is JsonArray a ? a.Select(x => x is JsonValue xv && xv.TryGetValue<string>(out var id) ? id : null).OfType<string>().ToList() : [];
     }
 
     // ------------------------------------------------------------------ asset links
@@ -596,7 +727,9 @@ public sealed class TopdeskClient : ITopdeskClient
     private static DateTimeOffset? Date(JsonObject? o, string key) =>
         Str(o, key) is { } s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d : null;
 
-    private static bool IsGridType(string type) => type.Contains("grid", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A data grid: type "grid…", or the ID list field TOPdesk keeps a grid widget in (<c>@gridwidgetfield_…</c>).</summary>
+    private static bool IsGridType(string type) =>
+        type.Contains("grid", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "assetIdListField", StringComparison.OrdinalIgnoreCase);
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
 

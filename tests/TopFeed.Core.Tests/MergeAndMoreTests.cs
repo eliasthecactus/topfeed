@@ -627,3 +627,22 @@ public class StatusToSetTests
         Assert.Null(AlertRules.StatusToSet(SeenState.Inactive, "in use", false, true, null, S, W));
     }
 }
+
+public class NetworkGridTests
+{
+    [Fact]
+    public void An_adapter_is_listed_once_per_source_physical_first()
+    {
+        var eth = new NetworkAdapter("00-50-56-a2-5e-1b", AdapterType.Ethernet, BusType.Pci, true, "Intel(R) 82574L", ["172.22.48.144"]);
+        var vm8 = new NetworkAdapter("00:50:56:C0:00:08", AdapterType.Virtual, BusType.Unknown, false, "VMnet8", ["192.168.58.1"]);
+        var rows = NetworkGrid.Rows([(vm8, "Push agent"), (eth, "Push agent"), (eth with { Mac = "00:50:56:A2:5E:1B" }, "Push agent"), (eth, "vCenter"), (new NetworkAdapter("nonsense"), "Push agent")]);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(("00:50:56:A2:5E:1B", "Push agent"), (rows[0].Mac, rows[0].Source));
+        Assert.Equal(("00:50:56:A2:5E:1B", "vCenter"), (rows[1].Mac, rows[1].Source));
+        Assert.Equal("Virtual", rows[2].Type);
+        Assert.Equal("172.22.48.144", rows[0].IpAddresses);
+        Assert.Equal("Ethernet (virtual)", NetworkGrid.TypeText(eth with { IsPhysical = false }));
+        Assert.NotEqual(NetworkGrid.Hash("g", rows), NetworkGrid.Hash("g", [rows[0] with { IpAddresses = "10.0.0.1" }, rows[1], rows[2]]));
+    }
+}

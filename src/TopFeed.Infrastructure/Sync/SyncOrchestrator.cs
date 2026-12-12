@@ -318,7 +318,7 @@ public sealed class SyncOrchestrator(
                 await tx.CommitAsync(ct);
             }
 
-            summary.Add($"Actions: {actions.Executed} executed, {actions.Planned} planned (dry run), {actions.Failed} failed");
+            summary.Add($"Actions: {actions.Executed} executed, {actions.Planned} planned (dry run), {actions.Failed} failed" + (actions.NotTried > 0 ? $", {actions.NotTried} grid write(s) not tried after TOPdesk refused one" : ""));
             run.Status = partial || actions.Failed > 0 ? "partial" : "ok";
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

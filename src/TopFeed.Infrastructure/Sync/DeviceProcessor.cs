@@ -455,6 +455,11 @@ public sealed class DeviceProcessor
                 fields[FieldKeys.ServerType] = new(cls.ServerType == ServerType.Virtual ? "virtual" : "bare_metal", SourceKind.Topdesk, "classifier", ctx.Now, why);
                 fields[FieldKeys.ServerRole] = new(cls.ServerRole == ServerRole.Hypervisor ? "hypervisor" : "os", SourceKind.Topdesk, "classifier", ctx.Now, why);
             }
+            // What the sources show, as a value that can be mapped to a TOPdesk field. The thresholds are applied by the
+            // alert step, which marks the device for a new merge when the state changes; here only "no source" is new.
+            var activityState = recs.Count == 0 ? "orphan" : d.ActivityState == "orphan" ? "active" : d.ActivityState;
+            fields[FieldKeys.Activity] = new(activityState == "active" ? "Active" : "Inactive", SourceKind.Topdesk, "activity", ctx.Now,
+                activityState switch { "active" => "seen by a source within the inactivity threshold", "orphan" => "in no source", _ => "not seen for longer than the inactivity threshold, or reported as disabled" });
             merged = merged with { Fields = fields };
 
             // Assignment rules: only a rule that holds flags a device, never the fallback by type.
@@ -508,6 +513,7 @@ public sealed class DeviceProcessor
                 }
                 await ReconcileRelationAsync(db, d, parsed, relationsByDevice, ctx, ct);
                 await ReconcileSourcesGridAsync(d, parsed, causing, ctx, ct);
+                await ReconcileNetworkGridAsync(d, parsed, causing, ctx, ct);
             }
             var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
             UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.Now);
@@ -685,6 +691,33 @@ public sealed class DeviceProcessor
             },
             PendingSlot.Device(d.Id, "software"), ct);
         if (ok) d.SoftwareGridHash = hash; // only when really written
+    }
+
+    /// <summary>
+    /// The grid on the asset that lists the network adapters of the device, from the current records (not replaced by a
+    /// newer record of the same source). Written only when an adapter, its type, description or addresses change.
+    /// </summary>
+    private static async Task ReconcileNetworkGridAsync(DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs,
+        IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
+    {
+        var fieldId = ctx.Mapping.NetworkGridFieldId;
+        if (string.IsNullOrWhiteSpace(fieldId)) return;
+        var rows = NetworkGrid.Rows(recs.Where(r => r.Entity.SupersededBy is null)
+            .OrderByDescending(r => r.Entity.LastSeenAt)
+            .SelectMany(r => r.Record.Adapters.Select(a => (a, SourcesGridBuilder.DisplayName(r.Record.Source)))));
+        var hash = NetworkGrid.Hash(fieldId, rows);
+        if (hash == d.NetworkGridHash || (rows.Count == 0 && d.NetworkGridHash is null)) return;
+        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+                WriteKind.TopdeskNetworkGrid, d.TopdeskAssetId,
+                $"Network adapters of {d.TopdeskName}: {rows.Count}",
+                null, Json.Write(rows), "the network adapters changed", d.Id, causing),
+            async () =>
+            {
+                await CheckTargetAsync(d, ctx, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(NetworkGrid.ToTopdesk).ToList(), ct);
+            },
+            PendingSlot.Device(d.Id, "network"), ct);
+        if (ok) d.NetworkGridHash = hash; // only when really written
     }
 
     /// <summary>Hypervisor (parent) → VM (child) link from vCenter placement, debounced (spec 16.3).</summary>

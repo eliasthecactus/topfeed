@@ -51,6 +51,8 @@ public sealed class DeviceEntity
     public string? SourcesGridHash { get; set; }
     /// <summary>Hash of the installed software grid last written to TOPdesk.</summary>
     public string? SoftwareGridHash { get; set; }
+    /// <summary>Hash of the network grid last written to TOPdesk.</summary>
+    public string? NetworkGridHash { get; set; }
     /// <summary>
     /// The status TopFeed itself last gave the asset (in use or inactive by what the sources show). An inactive asset
     /// is set back to in use only while it still has this status: a status someone else chose is left alone.
