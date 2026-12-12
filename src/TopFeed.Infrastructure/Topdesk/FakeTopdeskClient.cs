@@ -60,6 +60,9 @@ public sealed class FakeTopdeskClient : ITopdeskClient
 
     public int AssetCount { get { lock (_lock) return _assets.Count; } }
 
+    /// <summary>Deletes an asset as someone would in TOPdesk (for tests).</summary>
+    public bool RemoveAsset(string id) { lock (_lock) return _assets.Remove(id); }
+
     /// <summary>Current rows of a grid field (copy).</summary>
     public IReadOnlyList<IReadOnlyDictionary<string, string?>> GetGrid(string assetId, string gridFieldId)
     {

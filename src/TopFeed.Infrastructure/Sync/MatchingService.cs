@@ -23,6 +23,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         await db.SourceRecords.Where(r => !r.IsDeleted && r.ManualIdentityHash == null &&
             (r.DeviceId == null || r.IsWeakLink) && r.LastValidatedAt <= cutoff)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+        // A conflict is only held while a decision is open for it. One without (dismissed before a dismissal unlinked
+        // the record) is matched again, so it gets a decision or leaves the conflict state.
+        await db.SourceRecords.Where(r => !r.IsDeleted && r.MatchOutcome == "Conflict" && r.ManualIdentityHash == null &&
+            !db.MatchCandidates.Any(c => c.SourceRecordEntityId == r.Id && c.Status == "open"))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
         await MarkSupersededAsync(db, ct);
         await SeedMacsAsync(db, settings.MacOuiBlocklist, now, ct);
         await db.SaveChangesAsync(ct);
@@ -111,8 +116,21 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             case MatchOutcome.Conflict:
             case MatchOutcome.Candidate:
                 if (e.IsWeakLink) { e.DeviceId = null; e.IsWeakLink = false; e.MatchMethod = null; }
+                if (candidate == null && dismissed)
+                {
+                    // The same decision was rejected for this identity before: the rejection stands, as when it was
+                    // made. Without this the record would stay in conflict with nothing open to decide.
+                    e.DeviceId = null;
+                    e.MatchMethod = null;
+                    e.MatchConfidence = null;
+                    e.SupersededBy = null;
+                    e.MatchOutcome = MatchOutcome.Unmatched.ToString();
+                    e.MatchReason = "manual rejection";
+                    e.ManualIdentityHash = IdentityOf(e);
+                    break;
+                }
                 // An existing link survives a revalidation conflict until a human decides.
-                if (candidate != null || !dismissed) UpsertCandidate(db, e, r, candidate, now);
+                UpsertCandidate(db, e, r, candidate, now);
                 break;
             case MatchOutcome.OutOfScope:
                 e.DeviceId = null;

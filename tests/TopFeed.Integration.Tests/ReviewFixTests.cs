@@ -18,7 +18,8 @@ public sealed class ReviewFixTests
         p.Configuration["Safety:Creates"] = "1";
         Assert.Equal("partial", (await p.Orchestrator.RunAsync("manual")).Status);
         Assert.Empty(p.Topdesk.Writes);
-        Assert.Empty(p.Email.Sent);
+        // The pause holds asset writes only: it is announced, and the alert resolves once the review is approved.
+        Assert.True(await p.QueryAsync(db => db.Alerts.AnyAsync(a => a.DedupKey == "review:writes" && a.Status == "open")));
         var review = await settings.GetAsync<WriteReview>("write_review");
         Assert.NotNull(review.Key);
         await settings.ApproveAsync(review, "admin");
@@ -197,6 +198,13 @@ public sealed class ReviewFixTests
         var id = await p.QueryAsync(db => db.PendingChanges.Where(x => x.Kind == "TopdeskFieldUpdate").Select(x => x.DeviceId).FirstAsync());
         await p.QueryAsync(db => db.SourceRecords.Where(r => r.DeviceId == id)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.MatchOutcome, "Conflict")));
+        // A conflict holds the device while its decision is open.
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            foreach (var record in await db.SourceRecords.Where(r => r.DeviceId == id).Select(r => r.Id).ToListAsync())
+                db.MatchCandidates.Add(new MatchCandidateEntity { Id = Guid.NewGuid(), SourceRecordEntityId = record, Outcome = "Conflict", CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
         await p.QueryAsync(db => db.Devices.Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true)));
         await p.RunAsync();
         Assert.False(await p.QueryAsync(db => db.PendingChanges.AnyAsync(x => x.DeviceId == id)));
@@ -300,5 +308,121 @@ public sealed class ReviewFixTests
         var alert = await p.QueryAsync(db => db.Alerts.SingleAsync(a => a.Type == nameof(AlertType.ManualChangeConflict)));
         Assert.Equal(device.Id, alert.DeviceId);
         Assert.Contains("edited by hand", alert.Details);
+    }
+
+    [Fact]
+    public async Task Deleted_asset_frees_its_records()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var device = await p.QueryAsync(db => db.Devices.Where(d => db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted))
+            .Select(d => new { d.Id, d.TopdeskAssetId }).FirstAsync());
+        var records = await p.QueryAsync(db => db.SourceRecords.Where(r => r.DeviceId == device.Id && !r.IsDeleted).Select(r => r.Id).ToListAsync());
+        Assert.True(p.Topdesk.RemoveAsset(device.TopdeskAssetId));
+        await p.RunAsync();
+        Assert.Null(await p.QueryAsync(db => db.Devices.Where(d => d.Id == device.Id).Select(d => d.TopdeskReadAt).SingleAsync()));
+        Assert.False(await p.QueryAsync(db => db.SourceRecords.AnyAsync(r => records.Contains(r.Id) && r.DeviceId == device.Id)));
+    }
+
+    [Fact]
+    public async Task A_read_that_misses_a_large_share_of_the_assets_fails()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var assets = await p.QueryAsync(db => db.Devices.OrderBy(d => d.TopdeskAssetId).Select(d => d.TopdeskAssetId).ToListAsync());
+        Assert.True(assets.Count >= 20);
+        foreach (var id in assets.Take(assets.Count / 2)) p.Topdesk.RemoveAsset(id);
+        Assert.Equal("failed", (await p.Orchestrator.RunAsync("manual")).Status);
+        Assert.Equal(assets.Count, await p.QueryAsync(db => db.Devices.CountAsync(d => d.TopdeskReadAt != null)));
+        p.Configuration["Safety:AbsentPercent"] = "100";
+        await p.RunAsync();
+        Assert.Equal(assets.Count - assets.Count / 2, await p.QueryAsync(db => db.Devices.CountAsync(d => d.TopdeskReadAt != null)));
+    }
+
+    [Fact]
+    public async Task A_conflict_without_an_open_decision_is_matched_again()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var id = await p.QueryAsync(db => db.SourceRecords.Where(r => r.DeviceId != null && !r.IsWeakLink && r.ManualIdentityHash == null).Select(r => r.Id).FirstAsync());
+        await p.QueryAsync(db => db.SourceRecords.Where(r => r.Id == id).ExecuteUpdateAsync(s => s.SetProperty(r => r.MatchOutcome, "Conflict")));
+        await p.RunAsync();
+        var outcome = await p.QueryAsync(db => db.SourceRecords.Where(r => r.Id == id).Select(r => r.MatchOutcome).SingleAsync());
+        Assert.True(outcome != "Conflict" || await p.QueryAsync(db => db.MatchCandidates.AnyAsync(c => c.SourceRecordEntityId == id && c.Status == "open")));
+    }
+
+    [Fact]
+    public async Task Approval_covers_a_changed_plan_that_is_not_larger()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        p.Configuration["Safety:Creates"] = "1";
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        Assert.Equal("partial", (await p.Orchestrator.RunAsync("manual")).Status);
+        var review = await settings.GetAsync<WriteReview>(WriteReview.Setting);
+        await settings.ApproveAsync(review, "admin");
+
+        // Someone edits a field in TOPdesk before the approved run: the plan is no longer the one that was shown.
+        var change = await p.QueryAsync(db => db.PendingChanges.Where(c => c.Kind == "TopdeskFieldUpdate").OrderBy(c => c.Target).FirstAsync());
+        var field = Json.Read<Dictionary<string, string?>>(change.After!).Keys.First();
+        await p.Topdesk.UpdateAssetAsync(change.Target, new Dictionary<string, string?> { [field] = "edited by hand" }, default);
+        var before = p.Topdesk.Writes.Count;
+
+        await p.Orchestrator.RunAsync("manual");
+        Assert.Null((await settings.GetAsync<WriteReview>(WriteReview.Setting)).Key);
+        Assert.True(p.Topdesk.Writes.Count > before);
+        Assert.True(await p.QueryAsync(db => db.Alerts.AnyAsync(a => a.DedupKey == "review:writes" && a.Status == "resolved")));
+    }
+
+    [Fact]
+    public async Task Approving_the_review_accepts_an_empty_source()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await p.RunAsync();
+        Task<int> Active() => p.QueryAsync(db => db.SourceRecords.CountAsync(r => r.IntegrationId == "splashtop" && !r.IsDeleted));
+        Task<IntegrationEntity> Source() => p.QueryAsync(db => db.Integrations.AsNoTracking().SingleAsync(i => i.Id == "splashtop"));
+        var records = await Active();
+        Assert.True(records > 0);
+
+        p.EmptySources.Add("splashtop");
+        var held = await p.Orchestrator.RunAsync("manual");
+        Assert.Contains("Writes paused", held.Summary);
+        Assert.StartsWith("Empty snapshot", (await Source()).LastError);
+        Assert.Equal(records, await Active());
+        // Without an approval the source keeps failing and its records stay.
+        await p.Orchestrator.RunAsync("manual");
+        Assert.StartsWith("Empty snapshot", (await Source()).LastError);
+        Assert.Equal(records, await Active());
+
+        var review = await settings.GetAsync<WriteReview>(WriteReview.Setting);
+        Assert.Contains("splashtop", review.EmptySources());
+        await settings.ApproveAsync(review, "admin");
+        var accepted = await p.Orchestrator.RunAsync("manual");
+        Assert.Contains("splashtop: empty result accepted", accepted.Summary);
+        Assert.Null((await Source()).LastError);
+        Assert.Equal(0, (await Source()).LastRecordCount);
+        Assert.Null((await settings.GetAsync<WriteReview>(WriteReview.Setting)).Key);
+
+        // The following runs take the empty source as it is: no new review, and the records go.
+        await p.Orchestrator.RunAsync("manual");
+        await p.Orchestrator.RunAsync("manual");
+        Assert.Null((await Source()).LastError);
+        Assert.Equal(0, await Active());
+        Assert.Null((await settings.GetAsync<WriteReview>(WriteReview.Setting)).Key);
+    }
+
+    [Fact]
+    public async Task Global_dry_run_accepts_the_second_empty_pull()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        p.EmptySources.Add("splashtop");
+        Task<string?> Error() => p.QueryAsync(db => db.Integrations.Where(i => i.Id == "splashtop").Select(i => i.LastError).SingleAsync());
+        await p.Orchestrator.RunAsync("manual");
+        Assert.StartsWith("Empty snapshot", await Error());
+        Assert.Contains("splashtop: empty result accepted", (await p.Orchestrator.RunAsync("manual")).Summary);
+        Assert.Null(await Error());
+        // The loss is remembered: the first live preview asks for a review.
+        Assert.Equal("dry", (await p.Services.GetRequiredService<SettingsStore>().GetAsync<WriteReview>(WriteReview.Setting)).Key);
     }
 }

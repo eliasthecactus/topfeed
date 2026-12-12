@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Infrastructure.Sync;
 
-public sealed record TopdeskReadStats(int Assets, int New, int Changed, int? Delta = null);
+public sealed record TopdeskReadStats(int Assets, int New, int Changed, int? Delta = null, int Absent = 0);
 
 /// <summary>Reads hardware assets from TOPdesk; devices exist only as counterparts of TOPdesk assets (spec 3.1).</summary>
 public static class TopdeskReader
@@ -29,7 +29,7 @@ public static class TopdeskReader
 
     public static async Task<(TopdeskReadStats Stats, string? SoftwareTemplateId)> ReadAsync(
         TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct,
-        string? incrementalTarget = null, bool scheduled = false)
+        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20)
     {
         var templates = await client.GetTemplatesAsync(ct);
         TopdeskTemplate? Resolve(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
@@ -64,6 +64,9 @@ public static class TopdeskReader
             foreach (var (oid, oname) in f.Options) options.TryAdd((f.Id, oid), oname);
         int count = 0, created = 0, changed = 0;
         var absent = since == null ? existing.Values.Where(d => d.TopdeskReadAt != null).Select(d => d.TopdeskAssetId).ToHashSet() : [];
+        // Assets whose template is still mapped are expected in a full read; the others left the scope with their template.
+        bool Mapped(DeviceEntity d) => d.TopdeskTemplateId is { } t && hardware.ContainsKey(t);
+        var expected = since == null ? existing.Values.Count(d => d.TopdeskReadAt != null && Mapped(d)) : 0;
         var seenAssets = new List<Guid>();
         var restored = new List<Guid>();
         if (since == null)
@@ -73,6 +76,13 @@ public static class TopdeskReader
                 throw new InvalidOperationException("Empty TOPdesk inventory after a nonempty read. Check the hardware templates and account permissions.");
         }
         else foreach (var asset in delta) ReadAsset(asset);
+        // Assets deleted in TOPdesk although their template is still read. A few are normal; a large share points to a
+        // read that returned only part of the inventory (permissions, paging), which must not hide the rest.
+        var deleted = absent.Where(id => Mapped(existing[id])).ToList();
+        if (deleted.Count >= 10 && deleted.Count * 100L > absentPercent * (long)expected)
+            throw new InvalidOperationException(
+                $"TOPdesk returned {expected - deleted.Count} of {expected} known assets of the mapped templates. Check the account permissions. " +
+                "If the assets were really deleted, raise Safety:AbsentPercent for one run.");
 
         void ReadAsset(TopdeskAsset a)
         {
@@ -148,6 +158,25 @@ public static class TopdeskReader
             var removed = absent.Select(id => existing[id].Id).ToList();
             await db.PendingChanges.Where(p => p.DeviceId != null && removed.Contains(p.DeviceId.Value)).ExecuteDeleteAsync(ct);
         }
+        if (deleted.Count > 0)
+        {
+            // The asset is gone, not only out of scope: its records are free again, so a machine that still reports
+            // shows up as an unknown device instead of staying linked to a device nobody sees.
+            var gone = deleted.Select(id => existing[id].Id).ToList();
+            await db.SourceRecords.Where(r => r.DeviceId != null && gone.Contains(r.DeviceId.Value) && !r.IsDeleted)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.DeviceId, (Guid?)null)
+                    .SetProperty(r => r.MatchOutcome, "Unmatched")
+                    .SetProperty(r => r.MatchMethod, (string?)null)
+                    .SetProperty(r => r.MatchConfidence, (int?)null)
+                    .SetProperty(r => r.MatchReason, "TOPdesk asset deleted")
+                    .SetProperty(r => r.ManualIdentityHash, (string?)null)
+                    .SetProperty(r => r.SupersededBy, (Guid?)null)
+                    .SetProperty(r => r.IsWeakLink, false)
+                    .SetProperty(r => r.NeedsRevalidation, false)
+                    .SetProperty(r => r.HardwareChanged, false)
+                    .SetProperty(r => r.NeedsMatch, true), ct);
+        }
         await SaveOptionsAsync(db, options, now, ct);
         await db.SaveChangesAsync(ct);
         if (seenAssets.Count > 0)
@@ -161,7 +190,7 @@ public static class TopdeskReader
                 .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
         await tx.CommitAsync(ct);
         var total = since == null ? count : await db.Devices.CountAsync(d => d.TopdeskReadAt != null, ct);
-        return (new TopdeskReadStats(total, created, changed, since == null ? null : count), softwareId);
+        return (new TopdeskReadStats(total, created, changed, since == null ? null : count, absent.Count), softwareId);
     }
 
     /// <summary>Adds new options and renames changed ones; options no longer seen are kept (they may still be valid).</summary>

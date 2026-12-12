@@ -128,7 +128,6 @@ public static class SoftwarePublisher
                 ["device"] = r.TopdeskAssetName, ["hostname"] = r.Hostname, ["source"] = r.Source, ["last_seen"] = r.LastSeen?.ToString("yyyy-MM-dd"),
             }).ToList();
             var target = v.TopdeskAssetId ?? name;
-            actions.RecordGrid(target, hash, causing);
             var gridPlan = new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
                 string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
                 CausingIntegrations: causing);

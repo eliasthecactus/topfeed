@@ -24,8 +24,10 @@ public static class AlertService
 
         // Device rules (inactivity, TOPdesk only, ghost)
         var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).ToListAsync(ct);
-        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && r.SupersededBy == null)
-            .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, r.NormalizedJson }).ToListAsync(ct);
+        // A record in an open identity conflict is still linked: it counts for "is the device in a source", so the
+        // device does not look abandoned while the decision is open. Its values are not trusted (IsWeakLink below).
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
+            .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, IsWeakLink = r.IsWeakLink || r.MatchOutcome == "Conflict", r.NormalizedJson }).ToListAsync(ct);
         // Records of a source this version no longer knows are left out instead of stopping the alert step.
         var byDevice = records.Where(r => Enum.TryParse<SourceKind>(r.Source, out _)).GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
         // Last delivery per device, deleted records included: tells how long a device has been in no source.
@@ -161,6 +163,12 @@ public static class AlertService
         var integrations = await db.Integrations.AsNoTracking().Where(i => i.Enabled).ToListAsync(ct);
         foreach (var i in integrations.Where(i => i.ConsecutiveFailures >= 3))
             candidates.Add(new AlertCandidate(AlertType.SyncFailure, $"sync:{i.Id}", $"Integration {i.Name} failing", $"{i.ConsecutiveFailures} failed runs in a row. Last error: {i.LastError}"));
+
+        // A write review is waiting: automatic writes stay paused until an administrator approves it.
+        var review = Json.TryRead<WriteReview>(await db.Settings.AsNoTracking().Where(s => s.Key == WriteReview.Setting).Select(s => s.ValueJson).FirstOrDefaultAsync(ct));
+        if (review is { Key: not (null or "dry") } && !(review.ApprovedUntil > now))
+            candidates.Add(new AlertCandidate(AlertType.SyncFailure, "review:writes", "Automatic writes to TOPdesk are paused",
+                $"A sync run planned unusually large changes and holds them back for review: {review.Summary} Check and approve them on the Dry run page."));
 
         // Agents waiting for approval: one alert per batch of new requests (a new request starts a new alert, so the
         // admins are told again; the previous one resolves). Approving the newest request keeps the current open alert

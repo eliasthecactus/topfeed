@@ -180,7 +180,9 @@ public static class SoftwareGridBuilder
     /// <summary>Stable content hash of a grid, to write only when it changed.</summary>
     public static string Hash(IReadOnlyList<SoftwareGridRow> rows)
     {
-        var text = string.Join('\n', rows.Select(r => $"{r.DeviceId}|{r.TopdeskAssetName}|{r.Hostname}|{r.Source}|{r.LastSeen:yyyy-MM-dd}"));
+        // The last-seen date is left out: it moves every day and would rewrite every grid daily. It is refreshed
+        // whenever the grid is written for another reason.
+        var text = string.Join('\n', rows.Select(r => $"{r.DeviceId}|{r.TopdeskAssetName}|{r.Hostname}|{r.Source}"));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
     }
 }

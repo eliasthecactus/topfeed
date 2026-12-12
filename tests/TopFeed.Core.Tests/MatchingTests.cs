@@ -17,11 +17,11 @@ public class MatchingTests
     }
 
     [Fact]
-    public void Software_grid_tracks_displayed_date()
+    public void Software_grid_is_not_rewritten_for_a_newer_last_seen_date()
     {
         string Hash(DateTimeOffset t) => Software.SoftwareGridBuilder.Hash([new(A, "name", "host", "agent", t)]);
         Assert.Equal(Hash(Now), Hash(Now.AddMinutes(1)));
-        Assert.NotEqual(Hash(Now), Hash(Now.AddDays(1)));
+        Assert.Equal(Hash(Now), Hash(Now.AddDays(1)));
     }
 
     private static readonly DeviceMatcher Matcher = new(new MatchSettings());

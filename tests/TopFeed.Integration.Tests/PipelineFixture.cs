@@ -29,6 +29,8 @@ public sealed class Pipeline : IAsyncDisposable
     public RecordingEmailSender Email { get; } = new();
     /// <summary>Set to make the orchestrator use another TOPdesk client (e.g. one that fails).</summary>
     public ITopdeskClient? TopdeskOverride { get; set; }
+    /// <summary>Integrations whose pull returns a complete but empty result.</summary>
+    public HashSet<string> EmptySources { get; } = [];
 
     private Pipeline(string adminCs, string dbName, string cs)
     {
@@ -40,6 +42,8 @@ public sealed class Pipeline : IAsyncDisposable
         services.AddSingleton(Configuration);
         services.AddTopFeedInfrastructure(cs);
         services.AddSingleton<ITopdeskClientFactory>(new FixedTopdeskFactory(this));
+        services.AddSingleton<TopFeed.Infrastructure.Sources.SourceAdapterFactory>();
+        services.AddSingleton<ISourceAdapterFactory>(sp => new EmptyingAdapterFactory(this, sp.GetRequiredService<TopFeed.Infrastructure.Sources.SourceAdapterFactory>()));
         services.AddSingleton<IEmailSender>(Email);
         Services = services.BuildServiceProvider();
     }
@@ -111,6 +115,21 @@ public sealed class Pipeline : IAsyncDisposable
         await conn.OpenAsync();
         await using var cmd = new NpgsqlCommand($"drop database if exists {_dbName} with (force)", conn);
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    private sealed class EmptyingAdapterFactory(Pipeline pipeline, ISourceAdapterFactory inner) : ISourceAdapterFactory
+    {
+        public ISourceAdapter Get(IntegrationConfig config) =>
+            pipeline.EmptySources.Contains(config.Id) ? new EmptyAdapter(inner.Get(config)) : inner.Get(config);
+        public IReadOnlyList<SettingDescriptor> SettingsFor(IntegrationType type) => inner.SettingsFor(type);
+    }
+
+    private sealed class EmptyAdapter(ISourceAdapter inner) : ISourceAdapter
+    {
+        public IntegrationType Type => inner.Type;
+        public IReadOnlyList<SettingDescriptor> Settings => inner.Settings;
+        public Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct) => Task.FromResult(SourceFetchResult.Complete([]));
+        public Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct) => inner.TestAsync(config, ct);
     }
 
     private sealed class FixedTopdeskFactory(Pipeline pipeline) : ITopdeskClientFactory

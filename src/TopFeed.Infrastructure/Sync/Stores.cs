@@ -259,7 +259,6 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public int Creates { get; private set; }
     public long Removed { get; private set; }
     public long Previous { get; private set; }
-    internal List<string> Evidence { get; } = [];
 
     internal void RecordSerial(IReadOnlyList<string> sources)
     {
@@ -272,17 +271,9 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         Removed += Math.Max(0, before - after);
     }
 
-    internal void RecordGrid(string target, string hash, IReadOnlyList<string> sources)
+    internal void RecordAgentCreate(PlannedAction plan)
     {
-        if (previewFor?.IsDry(WriteKind.TopdeskSoftwareGrid, sources) == false)
-            Evidence.Add(WriteReview.Hash(Json.Write(new { target, hash })));
-    }
-
-    internal void RecordAgentCreate(string agent, PlannedAction plan)
-    {
-        if (previewFor?.IsDry(plan.Kind, plan.CausingIntegrations) == true) return;
-        Creates++;
-        if (previewFor != null) Evidence.Add(WriteReview.Hash(Json.Write(new { agent, plan.After })));
+        if (previewFor?.IsDry(plan.Kind, plan.CausingIntegrations) != true) Creates++;
     }
 
     public int Planned { get; private set; }
@@ -306,8 +297,6 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         {
             if (previewFor.IsDry(action.Kind, action.CausingIntegrations)) return false;
             if (action.Kind == WriteKind.TopdeskSoftwareAssetCreate) Creates++;
-            Evidence.Add(WriteReview.Hash(Json.Write(new { action.Kind, action.Target, action.Before, action.After,
-                Sources = action.CausingIntegrations?.Order(StringComparer.Ordinal) })));
             return false;
         }
         if (action.Kind == WriteKind.TopdeskSoftwareAssetCreate) Creates++;

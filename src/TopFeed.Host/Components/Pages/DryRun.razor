@@ -20,7 +20,7 @@ else
         <FluentIcon Value="@(Held ? (Icon)new Icons.Regular.Size24.Beaker() : new Icons.Regular.Size24.ShieldCheckmark())" Color="Color.Custom" CustomColor="@(Held ? "#8a5a00" : "#0e700e")" />
         <div class="tf-banner-text">
             <strong>@(_global ? "Dry run is on for everything" : Approved ? "Next matching run approved" : Held ? "Automatic writes paused" : "Live: TopFeed writes to TOPdesk")</strong>
-            <div>@(_global ? "Nothing is written to TOPdesk and no notifications are sent." : Approved ? "The approval expires in one hour or when the plan changes." : Held ? "Check the preview below before the next sync." : "Changes and notifications are applied, except for the write types and integrations still kept in dry run below.")</div>
+            <div>@(_global ? "Nothing is written to TOPdesk and no notifications are sent." : Approved ? "The approval expires in one hour or when the plan grows." : Held ? "Check the preview below before the next sync. E-mails and incidents are still sent." : "Changes and notifications are applied, except for the write types and integrations still kept in dry run below.")</div>
         </div>
         @if (IsAdmin)
         {
@@ -62,7 +62,7 @@ else
         <p>@_review.Summary</p>
         @if (Approved)
         {
-            <p>Approved for one matching run until @Fmt.Time(_review.ApprovedUntil). A changed plan requires another review.</p>
+            <p>Approved for one matching run until @Fmt.Time(_review.ApprovedUntil). A plan larger than the reviewed one requires another review.</p>
         }
         else if (IsAdmin && !_global && _review.Key != "dry")
         {

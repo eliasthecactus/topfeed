@@ -102,6 +102,10 @@ public sealed class SyncOrchestrator(
         var partial = false;
         var empty = new List<string>();
         var priorCounts = await db.Integrations.AsNoTracking().ToDictionaryAsync(i => i.Id, i => i.LastRecordCount, ct);
+        var safety = WriteSafety.From(config);
+        // An approved review that names an empty source accepts its empty result.
+        var approved = await settings.GetAsync<WriteReview>(WriteReview.Setting, ct);
+        var acceptEmpty = approved.ApprovedUntil > now ? approved.EmptySources() : [];
 
         try
         {
@@ -115,7 +119,7 @@ public sealed class SyncOrchestrator(
             {
                 var target = bool.TryParse(config?["Topdesk:IncrementalReads"], out var enabled) && enabled
                     ? Json.Write(new { topdeskCfg.Id, topdeskCfg.UseFake, topdeskCfg.Settings }) : null;
-                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled");
+                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -131,6 +135,7 @@ public sealed class SyncOrchestrator(
             var lastRuns = await db.Integrations.AsNoTracking().ToDictionaryAsync(i => i.Id, i => i.LastRunAt, ct);
             empty.AddRange(await db.Integrations.Where(i => i.Enabled && i.LastError != null && i.LastError.StartsWith("Empty snapshot"))
                 .Select(i => i.Id).ToListAsync(ct));
+            var emptyBefore = empty.ToHashSet();
             bool Due(IntegrationConfig c) => trigger != "scheduled" || onlyIntegrationId is not null
                 || lastRuns.GetValueOrDefault(c.Id) is not { } last || now - last >= TimeSpan.FromMinutes(Math.Max(1, c.IntervalMinutes - 1));
             foreach (var cfg in configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent)))
@@ -146,10 +151,19 @@ public sealed class SyncOrchestrator(
                     if (result.Records.Count == 0 && last > 0)
                     {
                         if (!empty.Contains(cfg.Id)) empty.Add(cfg.Id);
-                        throw new InvalidOperationException("Empty snapshot after nonempty inventory. Retaining last good records.");
+                        // A source can really be empty. Live, an administrator accepts that by approving the review
+                        // that names it. In global dry run nothing is written, so the second empty pull in a row is
+                        // taken (the first live run still asks for a review). The record store then removes the
+                        // records only after a further confirmation.
+                        var accepted = acceptEmpty.Contains(cfg.Id) || dry.Global && emptyBefore.Contains(cfg.Id);
+                        if (!accepted)
+                            throw new InvalidOperationException("Empty snapshot after nonempty inventory. Retaining last good records. " +
+                                (dry.Global ? "The next empty result is accepted." : "Approve the write review on the Dry run page if the source is really empty."));
+                        summary.Add($"{cfg.Name}: empty result accepted");
                     }
                     if (result.Records.Count > 0) empty.Remove(cfg.Id);
-                    partial |= !result.IsComplete || result.Warnings.Count > 0;
+                    // Warnings alone do not make a run partial: only a result that is not complete does.
+                    partial |= !result.IsComplete;
                     foreach (var w in result.Warnings) summary.Add($"{cfg.Name} warning: {w}");
                     var stats = await RecordStore.UpsertAsync(db, cfg.Id, result.Records, isFullSnapshot: true, result.IsComplete, matchSettings, now, ct);
                     await MarkIntegrationAsync(db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, now, ct);
@@ -221,10 +235,9 @@ public sealed class SyncOrchestrator(
             };
             var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
-            var safety = WriteSafety.From(config);
             await db.SaveChangesAsync(ct);
             var prior = await settings.GetAsync<WriteReview>(WriteReview.Setting, ct);
-            if (!dry.Global)
+            if (!dry.Global && await PreviewNeededAsync(db, safety, prior, empty, tdStats, ct))
             {
                 // Run the same planners on an isolated transaction. Never publish from this context.
                 await using var simulation = await dbFactory.CreateDbContextAsync(ct);
@@ -244,7 +257,7 @@ public sealed class SyncOrchestrator(
                     summary.Add("Writes paused. " + hold.Summary);
                     partial = true;
                     run.DryRun = true;
-                    dry = dry with { Global = true };
+                    dry = Paused(dry);
                     actions = new ActionDispatcher(db, dry, run.Id);
                     ctx = ctx with { Actions = actions };
                 }
@@ -276,7 +289,7 @@ public sealed class SyncOrchestrator(
             var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
             summary.Add($"Notifications: {sent}");
             alertsDone = true;
-            if (trigger == "scheduled" && !dry.Global && safety.HistoryDays > 0)
+            if (trigger == "scheduled" && !dry.Global && !run.DryRun && safety.HistoryDays > 0)
             {
                 var since = now.AddDays(-safety.HistoryDays);
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -308,12 +321,12 @@ public sealed class SyncOrchestrator(
                 .SetProperty(r => r.RecordsReturned, run.RecordsReturned)
                 .SetProperty(r => r.RecordsChanged, run.RecordsChanged)
                 .SetProperty(r => r.RecordsMissing, run.RecordsMissing), CancellationToken.None);
-            return new RunResult(run.Id, run.Status, dry.Global, run.Summary);
+            return new RunResult(run.Id, run.Status, run.DryRun, run.Summary);
         }
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.Summary = string.Join("\n", summary);
         await db.SaveChangesAsync(CancellationToken.None);
-        return new RunResult(run.Id, run.Status, dry.Global, run.Summary);
+        return new RunResult(run.Id, run.Status, run.DryRun, run.Summary);
 
         // A failed run must not silence the alerts: the TOPdesk failure is counted, and the alert step runs on the data
         // already stored (sync failures, certificates, agents waiting for approval). Fresh context: the failed step may
@@ -330,7 +343,7 @@ public sealed class SyncOrchestrator(
                 }
                 if (alertsDone) return;
                 var review = await settings.GetAsync<WriteReview>(WriteReview.Setting, CancellationToken.None);
-                var recoveryActions = new ActionDispatcher(recovery, review.Key != null ? dry with { Global = true } : dry, run.Id);
+                var recoveryActions = new ActionDispatcher(recovery, review.Key != null ? Paused(dry) : dry, run.Id);
                 var alerts = await AlertService.EvaluateAsync(recovery, rules, notifications, mapping, now, CancellationToken.None);
                 summary.Add($"Alerts (after the failure): {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved");
                 if (topdesk is not null)
@@ -344,6 +357,35 @@ public sealed class SyncOrchestrator(
                 log.LogError(ex, "Evaluating alerts after the failed sync run failed too");
             }
         }
+    }
+
+    /// <summary>
+    /// A write pause holds every write to assets. E-mails and incidents stay as configured: the alerts, among them the
+    /// one that says a review is waiting, must still reach someone.
+    /// </summary>
+    private static DryRunSettings Paused(DryRunSettings dry) => dry.Global ? dry : dry with
+    {
+        Kinds = Enum.GetValues<WriteKind>().Where(k => dry.Kinds.Contains(k) || k is not (WriteKind.Email or WriteKind.TopdeskIncident)).ToHashSet(),
+    };
+
+    /// <summary>
+    /// The preview repeats the merge and the software publication, so it is skipped when this run cannot plan a
+    /// write that reaches a threshold: no open review, no empty source, no device to merge, no asset that left the
+    /// TOPdesk inventory, and fewer waiting asset creations than the limit. Installation counts only change through
+    /// a merged device or a device that left the inventory; the stored installations are compared with the published
+    /// counts all the same.
+    /// </summary>
+    private static async Task<bool> PreviewNeededAsync(TopFeedDbContext db, WriteSafety safety, WriteReview prior, List<string> empty,
+        TopdeskReadStats read, CancellationToken ct)
+    {
+        if (prior.Key != null || empty.Count > 0 || read.Absent > 0) return true;
+        if (await db.Devices.AnyAsync(d => d.Dirty && d.TopdeskReadAt != null, ct)) return true;
+        // Cross-check: fewer stored installations than the published counts means installations went another way.
+        var published = await db.SoftwareVersions.SumAsync(v => (long)v.InstallCount, ct);
+        if (await db.DeviceSoftware.LongCountAsync(ct) < published) return true;
+        var creates = await db.SoftwareVersions.CountAsync(v => v.TopdeskAssetId == null, ct)
+            + await db.AgentEnrollments.CountAsync(e => e.Status == "approved" && e.CreateAssetOnApproval && !e.AssetCreated, ct);
+        return creates > 0 && creates >= safety.Creates;
     }
 
     private bool IsInOutage(TopFeedDbContext db, IntegrationConfig c, DateTimeOffset now)
@@ -401,7 +443,7 @@ public sealed class SyncOrchestrator(
                     $"approved by {e.DecidedBy} with \"create the TOPdesk asset\"", null, causing);
                 if (actions.IsDry(WriteKind.TopdeskAssetCreate, causing))
                 {
-                    actions.RecordAgentCreate(e.AgentId, plan);
+                    actions.RecordAgentCreate(plan);
                     await actions.HoldAsync(plan, slot);
                     continue;
                 }
