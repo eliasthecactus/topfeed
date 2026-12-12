@@ -33,7 +33,7 @@
     public async Task RefreshAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        _inTopdesk = await db.Devices.CountAsync();
+        _inTopdesk = await db.Devices.CountAsync(d => d.TopdeskReadAt != null);
         var clusters = (await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.Id).ToListAsync()).ToHashSet();
         // Open decisions: grouped per unknown machine, or one per record outside one (as on the Review page).
         var open = await db.MatchCandidates.AsNoTracking().Where(m => m.Status == "open")

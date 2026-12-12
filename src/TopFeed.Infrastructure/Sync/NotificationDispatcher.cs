@@ -40,14 +40,39 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         static AlertCandidate ToCandidate(AlertEntity a) =>
             new(Enum.Parse<AlertType>(a.Type), a.DedupKey, a.Title, a.Details, a.DeviceId);
         // Grouped messages (baseline, digest) go per recipient group and channel, so every type keeps its own channel.
-        (string Group, AlertChannel Channel) Route(AlertEntity a) => (TypeCfg(a.Type).RecipientGroup, TypeCfg(a.Type).Channel);
+        var devices = (await db.SourceRecords.AsNoTracking().Where(r => !r.IsDeleted && r.DeviceId != null)
+            .Select(r => new { r.DeviceId, r.IntegrationId }).Distinct().ToListAsync(ct))
+            .ToLookup(r => r.DeviceId, r => r.IntegrationId);
+        var clusters = (await (from r in db.SourceRecords where !r.IsDeleted
+            join c in db.UnknownClusters on r.ClusterId equals c.Id
+            where !c.Resolved select new { c.ClusterKey, r.IntegrationId }).Distinct().ToListAsync(ct))
+            .ToLookup(r => "unknown:" + r.ClusterKey, r => r.IntegrationId);
+        var sources = await db.Integrations.Select(i => i.Id).ToListAsync(ct);
+        string[] Causes(AlertEntity a)
+        {
+            var ids = devices[a.DeviceId].Concat(clusters[a.DedupKey]).ToHashSet();
+            if (a.Type == nameof(AlertType.AgentApprovalPending)) ids.Add(PushIngest.IntegrationId);
+            if (a.Type == nameof(AlertType.Anomaly)) ids.UnionWith(sources);
+            if (a.Type is "MatchConflict" or "HostnameUncorroborated" or "SyncFailure" or "HardwareChange")
+            {
+                if (a.DedupKey.Split(':') is [_, var source, ..]) ids.Add(source);
+                else ids.UnionWith(sources);
+            }
+            return ids.Order().ToArray();
+        }
+        var causes = open.ToDictionary(a => a.Id, Causes);
+        (string Group, AlertChannel Channel, string? Done, bool Held) Route(AlertEntity a) =>
+            (TypeCfg(a.Type).RecipientGroup, TypeCfg(a.Type).Channel, a.SentChannels,
+                causes[a.Id].Any(actions.SourceHeld));
 
         // Sends over the configured channel(s), skipping those in `done` (already delivered in an earlier run).
         // Returns the channels delivered now, whether one failed and whether one was held back by dry run.
         // incidentId receives the TOPdesk incident number.
         async Task<(HashSet<AlertChannel> Delivered, bool Failed, bool Dry)> SendAsync(NotificationMessage msg, AlertChannel channel, string group, string target,
-            IReadOnlySet<AlertChannel> done, Action<string>? incidentId = null)
+            IEnumerable<AlertEntity> batch, Action<string>? incidentId = null)
         {
+            var done = Done(batch);
+            var ids = batch.SelectMany(a => causes[a.Id]).Distinct().ToList();
             var delivered = new HashSet<AlertChannel>();
             var failed = false;
             var dry = false;
@@ -59,7 +84,7 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
                 {
                     var failedBefore = actions.Failed;
                     var plannedBefore = actions.Planned;
-                    var ok = await actions.RunAsync(new PlannedAction(WriteKind.Email, string.Join(", ", msg.Recipients), msg.Subject, null, msg.TextBody, target),
+                    var ok = await actions.RunAsync(new PlannedAction(WriteKind.Email, string.Join(", ", msg.Recipients), msg.Subject, null, msg.TextBody, target, CausingIntegrations: ids),
                         () => email.SendAsync(msg, smtp, ct), ct: ct);
                     if (ok) delivered.Add(AlertChannel.Email);
                     failed |= actions.Failed > failedBefore;
@@ -70,7 +95,7 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
             {
                 var failedBefore = actions.Failed;
                 var plannedBefore = actions.Planned;
-                var ok = await actions.RunAsync(new PlannedAction(WriteKind.TopdeskIncident, "TOPdesk incident", msg.Subject, null, msg.TextBody, target),
+                var ok = await actions.RunAsync(new PlannedAction(WriteKind.TopdeskIncident, "TOPdesk incident", msg.Subject, null, msg.TextBody, target, CausingIntegrations: ids),
                     async () =>
                     {
                         var number = await incidents.SendAsync(topdesk, msg, incidentOptions, ct);
@@ -102,7 +127,7 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         {
             foreach (var a in alerts)
             {
-                if (!r.Failed)
+                if (!r.Failed && !r.Dry)
                 {
                     if (r.Delivered.Count > 0 || a.SentChannels is not null) { a.LastSentAt = now; a.SentChannels = null; }
                     continue;
@@ -118,8 +143,9 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         {
             var items = group.Select(ToCandidate).ToList();
             var msg = renderer.RenderDigest("Baseline report (one-time cleanup list)", items, [], Recipients(group.Key.Group), now);
-            var r = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"baseline:{group.Key.Group}", Done(group));
+            var r = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"baseline:{group.Key.Group}", group);
             Record(group, r, now);
+            if (r.Delivered.Count > 0) await db.SaveChangesAsync(ct);
             baselines++;
         }
 
@@ -129,8 +155,9 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
             var tc = TypeCfg(a.Type);
             var alert = a;
             var r = await SendAsync(renderer.RenderAlert(ToCandidate(a), Recipients(tc.RecipientGroup), now), tc.Channel, tc.RecipientGroup, a.DedupKey,
-                Done([a]), number => alert.TopdeskIncidentId = number);
+                [a], number => alert.TopdeskIncidentId = number);
             Record([a], r, now);
+            if (r.Delivered.Count > 0) await db.SaveChangesAsync(ct);
             immediate++;
         }
 
@@ -155,8 +182,9 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
                     g.Count(a => now - a.FirstRaisedAt >= TimeSpan.FromDays(30)))).ToList();
                 var msg = renderer.RenderDigest("Daily digest", fresh, counts, Recipients(group.Key.Group), now);
                 var pending = group.Where(a => a.LastSentAt is null).ToList();
-                var r = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"digest:{group.Key.Group}", Done(pending));
+                var r = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"digest:{group.Key.Group}", pending);
                 Record(pending, r, now);
+                if (r.Delivered.Count > 0) await db.SaveChangesAsync(ct);
                 anySent |= r.Delivered.Count > 0;
                 anyFailed |= r.Failed;
                 anyDry |= r.Dry;

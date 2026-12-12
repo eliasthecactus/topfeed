@@ -46,7 +46,19 @@ The integration level looks at the **cause** of a write. A field update of a dev
 !!! example
     Global dry run is off. Intune is live, the newly added CrowdStrike integration is in dry run. `NB-1013` has an Intune record and a CrowdStrike record. Its merged `model` differs from TOPdesk. The update is caused by Intune and CrowdStrike. Because one of them is in dry run, the update is recorded as planned and not written. `NB-1020`, which CrowdStrike does not know, is updated for real.
 
+Baseline reports and digests separate alerts by recipient group, delivery channel, dry run state and already delivered channels. If one channel fails, the next attempt skips channels that succeeded.
+
 The header of the admin UI shows a "Dry run" pill while the global switch is on.
+
+## Reviewing automatic writes
+
+Before a live sync writes to TOPdesk, TopFeed calculates the planned changes in a temporary transaction. It rolls back that transaction and checks the [safety thresholds](configuration.md#application-configuration). A large change pauses automatic writes and notifications for the run. The run shows **partial** and the **Dry run** page shows a review summary and pending changes. An unexpectedly empty pull also pauses writes and preserves the last good records. If TOPdesk itself returns an empty full inventory after a populated one, the read fails and the previous inventory stays in place.
+
+1. Check the summary, affected devices and sources. Check for source errors and unexpected mapping changes before approving.
+2. An administrator can select **Approve once** while global dry run is off. The approval lasts one hour and covers one matching sync. Run a manual sync to use it immediately.
+3. A changed write plan requires a new review. The per-source and per-kind dry run switches still apply. The global switch stays as configured throughout the review.
+
+A large drop observed during global dry run also requires review on the first live preview. The guard covers automated syncs. Explicit one-off actions such as creating an asset from the Devices page still use their own confirmation and dry run checks.
 
 ## What you see
 
@@ -56,7 +68,7 @@ The **Dry run** page has two tabs.
 
 The current list of what TopFeed would change in TOPdesk: the difference between TopFeed's data and TOPdesk, as of the last sync run. It is a state, not a log: each change appears once, however many runs looked at it.
 
-- Every sync run replaces the entries of what it looked at (the devices it merged, all software assets, the asset creations after agent approvals) with their current difference. A change that is no longer needed leaves the list, for example because someone entered the value in TOPdesk by hand. TOPdesk is read in every run, so such an edit is seen at the next run.
+- Every sync run replaces the entries of what it looked at (the devices it merged, all software assets, the asset creations after agent approvals) with their current difference. A change that is no longer needed leaves the list, for example because someone entered the value in TOPdesk by hand. With incremental reads enabled, run a manual sync to force a full refresh.
 - A change stays on the list while dry run holds it back or while its write fails. The status says why: **Dry run**, **Kept in dry run** (its kind), **Source in dry run** (with the source), **Failed, tried again** (with the error) or **Next sync run** (nothing holds it back any more).
 - When you go live, or release a kind or a source, the next sync run writes what is pending. It does not wait for the daily re-merge.
 - E-mails and incidents are events, not changes to TOPdesk. They are not on this list; see History.

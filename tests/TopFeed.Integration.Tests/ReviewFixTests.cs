@@ -1,4 +1,5 @@
 using TopFeed.Core.Alerts;
+using TopFeed.Core.DryRun;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,198 @@ namespace TopFeed.Integration.Tests;
 [Collection("pipeline")]
 public sealed class ReviewFixTests
 {
+    [Fact]
+    public async Task A_review_blocks_live_writes_until_the_same_plan_is_approved()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        p.Configuration["Safety:Creates"] = "1";
+        Assert.Equal("partial", (await p.Orchestrator.RunAsync("manual")).Status);
+        Assert.Empty(p.Topdesk.Writes);
+        Assert.Empty(p.Email.Sent);
+        var review = await settings.GetAsync<WriteReview>("write_review");
+        Assert.NotNull(review.Key);
+        await settings.ApproveAsync(review, "admin");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => settings.ApproveAsync(review, "admin"));
+        await p.RunAsync();
+        Assert.NotEmpty(p.Topdesk.Writes);
+        Assert.Null((await settings.GetAsync<WriteReview>("write_review")).Key);
+    }
+
+    [Fact]
+    public async Task Approval_does_not_transfer_to_a_different_plan()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        p.Configuration["Safety:Creates"] = "1";
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        Assert.Equal("partial", (await p.Orchestrator.RunAsync("manual")).Status);
+        var original = await settings.GetAsync<WriteReview>(WriteReview.Setting);
+        await settings.ApproveAsync(original, "admin");
+        await settings.SetAsync(SettingKeys.DryRun, new DryRunConfig { Global = false, Kinds = [WriteKind.TopdeskFieldUpdate] }, "test");
+        Assert.Equal("partial", (await p.Orchestrator.RunAsync("manual")).Status);
+        var updated = await settings.GetAsync<WriteReview>(WriteReview.Setting);
+        Assert.NotEqual(original.Key, updated.Key);
+        Assert.Null(updated.ApprovedUntil);
+        Assert.Empty(p.Topdesk.Writes);
+    }
+
+    [Fact]
+    public async Task Empty_delta_preserves_devices_and_a_full_read_reconciles_scope()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        p.Configuration["Topdesk:IncrementalReads"] = "true";
+        await p.RunAsync();
+        var count = await p.QueryAsync(db => db.Devices.CountAsync());
+        var delta = await p.Orchestrator.RunAsync("scheduled");
+        Assert.Contains("TOPdesk incremental read: 0 returned", delta.Summary);
+        Assert.Equal(count, await p.QueryAsync(db => db.Devices.CountAsync(d => d.TopdeskReadAt != null)));
+        Assert.Equal(count, await p.QueryAsync(db => db.Integrations.Where(i => i.Id == "topdesk").Select(i => i.LastRecordCount).SingleAsync()));
+
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        var smaller = mapping with { HardwareTemplates = mapping.HardwareTemplates.Where(t => t.Key != "computer").ToList() };
+        await settings.SetAsync(SettingKeys.TopdeskMapping, smaller, "test");
+        Assert.DoesNotContain("incremental read", (await p.Orchestrator.RunAsync("scheduled")).Summary);
+        var missing = await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskReadAt == null).Select(d => d.Id).ToListAsync());
+        Assert.NotEmpty(missing);
+        Assert.False(await p.QueryAsync(db => db.PendingChanges.AnyAsync(c => c.DeviceId != null && missing.Contains(c.DeviceId.Value))));
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping, "test");
+        await p.RunAsync();
+        Assert.Equal(count, await p.QueryAsync(db => db.Devices.CountAsync(d => d.TopdeskReadAt != null)));
+    }
+
+    [Fact]
+    public async Task Empty_full_read_cannot_clear_a_previously_populated_inventory()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var count = await p.QueryAsync(db => db.Devices.CountAsync());
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, new TopdeskMappingConfig { HardwareTemplates = [] }, "test");
+        Assert.Equal("failed", (await p.Orchestrator.RunAsync("manual")).Status);
+        Assert.Equal(count, await p.QueryAsync(db => db.Devices.CountAsync(d => d.TopdeskReadAt != null)));
+    }
+
+    [Fact]
+    public async Task Large_drop_in_installations_stops_publication()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        var writes = p.Topdesk.Writes.Count;
+        await p.QueryAsync(db => db.DeviceSoftware.ExecuteDeleteAsync());
+        var result = await p.Orchestrator.RunAsync("manual");
+        Assert.Equal("partial", result.Status);
+        Assert.Contains("Writes paused", result.Summary);
+        Assert.Equal(writes, p.Topdesk.Writes.Count);
+        Assert.Equal("partial", (await p.Orchestrator.RunAsync("manual")).Status);
+        Assert.Equal(writes, p.Topdesk.Writes.Count);
+    }
+
+    [Fact]
+    public async Task Grouped_notifications_keep_held_sources_and_partly_delivered_alerts_separate()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await using var db = await p.DbFactory.CreateDbContextAsync();
+        var now = DateTimeOffset.UtcNow;
+        AlertEntity Add(string source, string title, string? sent = null)
+        {
+            var a = new AlertEntity { Id = Guid.NewGuid(), Type = nameof(AlertType.MatchConflict), Baseline = true,
+                Title = title, DedupKey = $"conflict:{source}:{title}", SentChannels = sent, FirstRaisedAt = now, LastRaisedAt = now };
+            db.Alerts.Add(a);
+            return a;
+        }
+        var held = Add("intune", "held entry");
+        var retry = Add("ad", "retry entry", "Email");
+        var fresh = Add("ad", "fresh entry");
+        await db.SaveChangesAsync();
+        var cfg = await p.Services.GetRequiredService<SettingsStore>().NotificationsAsync();
+        cfg.Types[AlertType.MatchConflict] = new AlertTypeConfig { Channel = AlertChannel.Both };
+        var actions = new ActionDispatcher(db, new DryRunSettings { Global = false, Integrations = new HashSet<string> { "intune" } }, Guid.NewGuid());
+        await p.Services.GetRequiredService<INotificationDispatcher>().DispatchAsync(db, actions, p.Topdesk, cfg, now, default);
+        var email = Assert.Single(p.Email.Sent);
+        Assert.Contains(fresh.Title, email.TextBody);
+        Assert.DoesNotContain(retry.Title, email.TextBody);
+        Assert.DoesNotContain(held.Title, email.TextBody);
+        Assert.Null(held.LastSentAt);
+        Assert.NotNull(retry.LastSentAt);
+        Assert.NotNull(fresh.LastSentAt);
+    }
+
+    [Fact]
+    public async Task History_retention_is_opt_in_and_only_runs_on_the_live_schedule()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var first = await p.RunAsync();
+        var old = DateTimeOffset.UtcNow.AddDays(-40);
+        await p.QueryAsync(db => db.SyncRuns.ExecuteUpdateAsync(s => s.SetProperty(r => r.FinishedAt, old)));
+        await p.QueryAsync(db => db.PlannedActions.ExecuteUpdateAsync(s => s.SetProperty(a => a.CreatedAt, old)));
+        await p.QueryAsync(db => db.FieldHistory.ExecuteUpdateAsync(s => s.SetProperty(h => h.At, old)));
+        await p.Orchestrator.RunAsync("scheduled");
+        Assert.True(await p.QueryAsync(db => db.SyncRuns.AnyAsync(r => r.Id == first.RunId)));
+        p.Configuration["Safety:HistoryDays"] = "30";
+        await p.RunAsync();
+        Assert.True(await p.QueryAsync(db => db.PlannedActions.AnyAsync(a => a.RunId == first.RunId)));
+        Assert.Equal("ok", (await p.Orchestrator.RunAsync("scheduled")).Status);
+        Assert.False(await p.QueryAsync(db => db.SyncRuns.AnyAsync(r => r.Id == first.RunId)));
+        Assert.False(await p.QueryAsync(db => db.PlannedActions.AnyAsync(a => a.RunId == first.RunId)));
+        Assert.False(await p.QueryAsync(db => db.FieldHistory.AnyAsync(h => h.At == old)));
+        Assert.True(await p.QueryAsync(db => db.ConfigAudit.AnyAsync()));
+    }
+
+    [Fact]
+    public async Task Rejecting_a_conflict_unlinks_and_pins_the_record()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var candidate = new MatchCandidateEntity { Id = Guid.NewGuid(), Outcome = "Conflict", CreatedAt = DateTimeOffset.UtcNow };
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            var record = await db.SourceRecords.FirstAsync(r => r.DeviceId != null && !r.IsWeakLink);
+            candidate.SourceRecordEntityId = record.Id;
+            record.MatchOutcome = "Conflict";
+            db.MatchCandidates.Add(candidate);
+            await db.SaveChangesAsync();
+        }
+        Assert.True((await p.Resolution.DismissCandidateAsync(candidate.Id, "admin")).Ok);
+        await p.QueryAsync(db => db.SourceRecords.Where(r => r.Id == candidate.SourceRecordEntityId)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true)));
+        await p.RunAsync();
+        var after = await p.QueryAsync(db => db.SourceRecords.SingleAsync(r => r.Id == candidate.SourceRecordEntityId));
+        Assert.Null(after.DeviceId);
+        Assert.Equal("Unmatched", after.MatchOutcome);
+        Assert.Equal(MatchingService.IdentityOf(after), after.ManualIdentityHash);
+    }
+
+    [Fact]
+    public async Task Out_of_order_reports_do_not_roll_back_inventory()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var t in new[] { now, now.AddDays(-1) })
+        {
+            await using var db = await p.DbFactory.CreateDbContextAsync();
+            var payload = new PushPayload { AgentId = id, Hostname = "NB-1", CollectedAt = t };
+            db.IngestQueue.Add(new IngestQueueEntity { Id = Guid.NewGuid(), AgentId = id.ToString(),
+                ReceivedAt = now, CollectedAt = t, PayloadJson = Json.Write(payload) });
+            await db.SaveChangesAsync();
+            Assert.Equal(t == now ? 1 : 0, await PushIngest.ProcessQueueAsync(db, new(), now, default));
+        }
+    }
+
+    [Fact]
+    public async Task Conflicted_device_cannot_publish()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var id = await p.QueryAsync(db => db.PendingChanges.Where(x => x.Kind == "TopdeskFieldUpdate").Select(x => x.DeviceId).FirstAsync());
+        await p.QueryAsync(db => db.SourceRecords.Where(r => r.DeviceId == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.MatchOutcome, "Conflict")));
+        await p.QueryAsync(db => db.Devices.Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true)));
+        await p.RunAsync();
+        Assert.False(await p.QueryAsync(db => db.PendingChanges.AnyAsync(x => x.DeviceId == id)));
+    }
+
     [Fact]
     public async Task Daily_remerge_runs_again_once_a_day_even_with_frequent_successful_runs()
     {

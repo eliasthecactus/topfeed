@@ -134,7 +134,7 @@
     {
         var ct = req.CancellationToken;
         await using var db = await DbFactory.CreateDbContextAsync(ct);
-        var q = db.Devices.AsNoTracking();
+        var q = db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null);
         if (!string.IsNullOrWhiteSpace(_search))
         {
             var s = _search.Trim();

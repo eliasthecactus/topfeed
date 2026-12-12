@@ -12,11 +12,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Infrastructure.Sync;
 
-public sealed record TopdeskReadStats(int Assets, int New, int Changed);
+public sealed record TopdeskReadStats(int Assets, int New, int Changed, int? Delta = null);
 
 /// <summary>Reads hardware assets from TOPdesk; devices exist only as counterparts of TOPdesk assets (spec 3.1).</summary>
 public static class TopdeskReader
 {
+    private sealed record ReadCursor(string Scope, DateTimeOffset Full, DateTimeOffset Last);
+
     /// <summary>jsonb does not keep key order or whitespace, so compare content, not strings.</summary>
     private static bool SameFields(string? storedJson, IReadOnlyDictionary<string, string?> current)
     {
@@ -26,7 +28,8 @@ public static class TopdeskReader
     }
 
     public static async Task<(TopdeskReadStats Stats, string? SoftwareTemplateId)> ReadAsync(
-        TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct)
+        TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct,
+        string? incrementalTarget = null, bool scheduled = false)
     {
         var templates = await client.GetTemplatesAsync(ct);
         TopdeskTemplate? Resolve(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
@@ -37,15 +40,44 @@ public static class TopdeskReader
             if (Resolve(t.Reference) is { } td) hardware.TryAdd(td.Id, t);
         var softwareId = Resolve(mapping.SoftwareTemplate)?.Id;
 
-        var existing = await db.Devices.ToDictionaryAsync(d => d.TopdeskAssetId, ct);
+        // Overlap by five minutes for paging and clock skew. Only a full inventory proves absence.
+        const string cursorKey = "topdesk_read_cursor";
+        var state = await db.Settings.SingleOrDefaultAsync(s => s.Key == cursorKey, ct);
+        var cursor = Json.TryRead<ReadCursor>(state?.ValueJson);
+        var scope = incrementalTarget == null ? null : WriteReview.Hash(
+            Json.Write(new { incrementalTarget, mapping, templates = hardware.Keys.Order(StringComparer.Ordinal) }));
+        DateTimeOffset? since = scheduled && scope != null && cursor?.Scope == scope &&
+            cursor.Last <= now && now - cursor.Full < TimeSpan.FromDays(1) ? cursor.Last.AddMinutes(-5) : null;
+        Dictionary<string, DeviceEntity> existing;
+        var delta = new List<TopdeskAsset>();
+        if (since != null)
+        {
+            await foreach (var asset in client.GetAssetsAsync(hardware.Keys, since, ct)) delta.Add(asset);
+            var ids = delta.Select(a => a.Id).ToArray();
+            existing = await db.Devices.Where(d => ids.Contains(d.TopdeskAssetId)).ToDictionaryAsync(d => d.TopdeskAssetId, ct);
+        }
+        else existing = await db.Devices.ToDictionaryAsync(d => d.TopdeskAssetId, ct);
+
         // Dropdown options from the template definitions and from the values on the assets.
         var options = new Dictionary<(string Field, string Id), string>();
         foreach (var f in templates.Where(t => hardware.ContainsKey(t.Id)).SelectMany(t => t.Fields))
             foreach (var (oid, oname) in f.Options) options.TryAdd((f.Id, oid), oname);
         int count = 0, created = 0, changed = 0;
+        var absent = since == null ? existing.Values.Where(d => d.TopdeskReadAt != null).Select(d => d.TopdeskAssetId).ToHashSet() : [];
         var seenAssets = new List<Guid>();
-        await foreach (var a in client.GetAssetsAsync(hardware.Keys, null, ct))
+        var restored = new List<Guid>();
+        if (since == null)
         {
+            await foreach (var asset in client.GetAssetsAsync(hardware.Keys, null, ct)) ReadAsset(asset);
+            if (count == 0 && absent.Count > 0)
+                throw new InvalidOperationException("Empty TOPdesk inventory after a nonempty read. Check the hardware templates and account permissions.");
+        }
+        else foreach (var asset in delta) ReadAsset(asset);
+
+        void ReadAsset(TopdeskAsset a)
+        {
+            if (!hardware.ContainsKey(a.TemplateId)) return;
+            absent.Remove(a.Id);
             count++;
             foreach (var (field, opt) in a.Options) options.TryAdd((field, opt.Id), opt.Name);
             var isNew = !existing.TryGetValue(a.Id, out var d);
@@ -57,9 +89,10 @@ public static class TopdeskReader
                 existing[a.Id] = d;
                 created++;
             }
-            else if (!SameFields(d!.TopdeskFieldsJson, a.Fields) || d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived || d.TopdeskName != a.Name)
+            else if (d!.TopdeskReadAt == null || !SameFields(d.TopdeskFieldsJson, a.Fields) || d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived || d.TopdeskName != a.Name)
             {
                 d.Dirty = true;
+                if (d.TopdeskReadAt == null) restored.Add(d.Id);
                 d.DirtyReason = "TOPdesk asset changed";
                 if (d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
                 changed++;
@@ -69,7 +102,7 @@ public static class TopdeskReader
             // The type of a template can be changed on the mapping page while key and TOPdesk template stay the same.
             var kindChanged = d!.TemplateKind != (template?.Kind ?? TemplateKind.Computer).ToString();
             var templateChanged = d.TemplateKey != template?.Key || d.TopdeskTemplateId != a.TemplateId || kindChanged;
-            if (d.TemplateKey != template?.Key || kindChanged)
+            if (templateChanged)
             {
                 d.Dirty = true;
                 d.DirtyReason ??= "template changed";
@@ -95,6 +128,26 @@ public static class TopdeskReader
                 seenAssets.Add(d.Id);
             }
         }
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (scope != null)
+        {
+            if (state == null) db.Settings.Add(state = new SettingEntity { Key = cursorKey });
+            state.ValueJson = Json.Write(new ReadCursor(scope, since == null ? now : cursor!.Full, now));
+            state.UpdatedAt = now;
+        }
+        else if (state != null) db.Settings.Remove(state);
+        foreach (var id in absent)
+        {
+            var missing = existing[id];
+            missing.TopdeskReadAt = null;
+            missing.Dirty = false;
+            missing.DirtyReason = "Outside current TOPdesk inventory";
+        }
+        if (absent.Count > 0)
+        {
+            var removed = absent.Select(id => existing[id].Id).ToList();
+            await db.PendingChanges.Where(p => p.DeviceId != null && removed.Contains(p.DeviceId.Value)).ExecuteDeleteAsync(ct);
+        }
         await SaveOptionsAsync(db, options, now, ct);
         await db.SaveChangesAsync(ct);
         if (seenAssets.Count > 0)
@@ -103,7 +156,12 @@ public static class TopdeskReader
         // New assets may match previously unlinked records.
         if (created > 0 || changed > 0)
             await db.SourceRecords.Where(r => r.DeviceId == null && !r.IsDeleted).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
-        return (new TopdeskReadStats(count, created, changed), softwareId);
+        if (restored.Count > 0)
+            await db.SourceRecords.Where(r => r.DeviceId != null && restored.Contains(r.DeviceId.Value) && !r.IsDeleted)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+        await tx.CommitAsync(ct);
+        var total = since == null ? count : await db.Devices.CountAsync(d => d.TopdeskReadAt != null, ct);
+        return (new TopdeskReadStats(total, created, changed, since == null ? null : count), softwareId);
     }
 
     /// <summary>Adds new options and renames changed ones; options no longer seen are kept (they may still be valid).</summary>
@@ -151,7 +209,7 @@ public sealed class DeviceProcessor
 {
     public async Task<int> ProcessDirtyAsync(TopFeedDbContext db, ProcessContext ctx, CancellationToken ct)
     {
-        var dirty = await db.Devices.Where(d => d.Dirty).ToListAsync(ct);
+        var dirty = await db.Devices.Where(d => d.Dirty && d.TopdeskReadAt != null).ToListAsync(ct);
         if (dirty.Count == 0) return 0;
         var ids = dirty.Select(d => d.Id).ToList();
         var assetIds = dirty.Select(d => d.TopdeskAssetId).ToList();
@@ -173,6 +231,12 @@ public sealed class DeviceProcessor
         foreach (var d in dirty)
         {
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
+            if (recs.Any(r => r.MatchOutcome == "Conflict"))
+            {
+                ctx.Actions.Cover(PendingSlot.DeviceScope(d.Id));
+                d.DirtyReason = "Waiting for identity review";
+                continue;
+            }
             // Carry forward the persisted LastSeenAt when the source payload omitted a date (e.g. powered-off vCenter VM)
             // so staleness calculations do not treat years-old null-date records as permanently fresh.
             var parsed = recs.Select(r =>
@@ -240,7 +304,11 @@ public sealed class DeviceProcessor
             else
             {
                 var pushed = pushedByAsset.TryGetValue(d.TopdeskAssetId, out var pm) ? pm : pushedByAsset[d.TopdeskAssetId] = new();
-                await ReconcileFieldsAsync(db, d, merged, pushed, causing, ctx, ct);
+                if (!await ReconcileFieldsAsync(db, d, merged, pushed, causing, ctx, ct))
+                {
+                    d.DirtyReason = "TOPdesk asset needs a fresh read";
+                    continue;
+                }
                 await ReconcileRelationAsync(db, d, parsed, relationsByDevice, ctx, ct);
                 await ReconcileSourcesGridAsync(d, parsed, causing, ctx, ct);
             }
@@ -269,54 +337,55 @@ public sealed class DeviceProcessor
         }
     }
 
-    private static async Task ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, MergedDevice merged,
+    private static async Task<bool> ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, MergedDevice merged,
         Dictionary<string, TopdeskPushedStateEntity> pushed, IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
     {
         d.ManualConflictsJson = null;
-        if (!Enum.TryParse<TemplateKind>(d.TemplateKind, out var kind) || ctx.Mapping.For(d.TemplateKey, kind) is not { } template) return;
+        if (!Enum.TryParse<TemplateKind>(d.TemplateKind, out var kind) || ctx.Mapping.Template(d.TemplateKey) is not { } template) return false;
         // Dropdown fields take an option ID: translate the value by the mapping's translations or the option names.
         var mappings = template.Fields.Select(m => m.WithOptions(ctx.DropdownOptions.GetValueOrDefault(m.TopdeskFieldId))).ToList();
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
         var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
         d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
-        if (diff.IsEmpty) return;
+        if (diff.IsEmpty) return true;
 
+        if (diff.Changes.Any(c => c.FieldKey == FieldKeys.Serial && !string.IsNullOrWhiteSpace(c.CurrentValue)))
+            ctx.Actions.RecordSerial(causing);
         var slot = PendingSlot.Device(d.Id, "fields");
-        var live = !ctx.Actions.IsDry(WriteKind.TopdeskFieldUpdate, causing);
-        if (live)
+        var payload = diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => (string?)c.NewValue);
+        var plan = new PlannedAction(
+            WriteKind.TopdeskFieldUpdate, d.TopdeskAssetId,
+            $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Select(c => c.FieldKey))}",
+            Json.Write(diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => c.CurrentValue)),
+            Json.Write(payload),
+            string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
+            d.Id, causing);
+        if (!ctx.Actions.IsDry(plan.Kind, causing))
         {
-            // Live check right before writing: ignore flag and current values (spec 5.9, 7.2).
             TopdeskAsset? asset;
             try { asset = await ctx.Topdesk.GetAssetAsync(d.TopdeskAssetId, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                var failedPayload = diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => (string?)c.NewValue);
-                await ctx.Actions.RecordFailureAsync(new PlannedAction(
-                    WriteKind.TopdeskFieldUpdate, d.TopdeskAssetId,
-                    $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Select(c => c.FieldKey))}",
-                    Json.Write(diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => c.CurrentValue)),
-                    Json.Write(failedPayload),
-                    string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
-                    d.Id, causing), ex.Message, slot);
-                return;
+                await ctx.Actions.RecordFailureAsync(plan, ex.Message, slot);
+                return false;
             }
-            if (asset is null || TopdeskReader.IsTrue(asset.Fields.GetValueOrDefault(ctx.Mapping.IgnoreFieldId))) return;
+            if (asset == null || !CanWrite(d, asset, ctx))
+            {
+                await ctx.Actions.RecordFailureAsync(plan, "The asset is missing, archived, ignored or has changed template.", slot);
+                return false;
+            }
             current = asset.Fields.ToDictionary(kv => kv.Key, kv => kv.Value);
-            diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
-            d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
-            if (diff.IsEmpty) return;
+            var fresh = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
+            d.ManualConflictsJson = fresh.Conflicts.Count > 0 ? Json.Write(fresh.Conflicts) : null;
+            if (!diff.Changes.SequenceEqual(fresh.Changes))
+            {
+                await ctx.Actions.RecordFailureAsync(plan, "TOPdesk fields changed after the preview. Retrying after a fresh read.", slot);
+                return false;
+            }
         }
 
-        var payload = diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => (string?)c.NewValue);
-        var ok = await ctx.Actions.RunAsync(new PlannedAction(
-                WriteKind.TopdeskFieldUpdate, d.TopdeskAssetId,
-                $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Select(c => c.FieldKey))}",
-                Json.Write(diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => c.CurrentValue)),
-                Json.Write(payload),
-                string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
-                d.Id, causing),
-            () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct), slot, ct);
-        if (!ok) return;
+        var ok = await ctx.Actions.RunAsync(plan, () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct), slot, ct);
+        if (!ok) return true;
         foreach (var c in diff.Changes)
         {
             if (pushed.TryGetValue(c.TopdeskFieldId, out var p)) { p.Value = c.NewValue; p.PushedAt = ctx.Now; }
@@ -329,7 +398,19 @@ public sealed class DeviceProcessor
             current[c.TopdeskFieldId] = c.NewValue;
         }
         d.TopdeskFieldsJson = Json.Write(current);
+        return true;
     }
+
+    private static async Task CheckTargetAsync(DeviceEntity device, ProcessContext ctx, CancellationToken ct)
+    {
+        var asset = await ctx.Topdesk.GetAssetAsync(device.TopdeskAssetId, ct);
+        if (!CanWrite(device, asset, ctx))
+            throw new InvalidOperationException("The asset is missing, archived, ignored or has changed template.");
+    }
+
+    private static bool CanWrite(DeviceEntity device, TopdeskAsset? asset, ProcessContext ctx) =>
+        asset != null && !asset.Archived && asset.TemplateId == device.TopdeskTemplateId &&
+        !TopdeskReader.IsTrue(asset.Fields.GetValueOrDefault(ctx.Mapping.IgnoreFieldId));
 
     /// <summary>
     /// The grid on the asset that lists the systems the device is known to. Written only when the rows change, and only
@@ -352,7 +433,11 @@ public sealed class DeviceProcessor
                 WriteKind.TopdeskSourcesGrid, d.TopdeskAssetId,
                 rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
                 null, Json.Write(rows), "the list of sources changed", d.Id, causing),
-            () => ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct),
+            async () =>
+            {
+                await CheckTargetAsync(d, ctx, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct);
+            },
             PendingSlot.Device(d.Id, "sources"), ct);
         if (ok) d.SourcesGridHash = hash; // only when really written
     }
@@ -382,11 +467,12 @@ public sealed class DeviceProcessor
         rel.UpdatedAt = ctx.Now;
 
         var hostRecord = await db.SourceRecords.AsNoTracking()
-            .FirstOrDefaultAsync(r => r.IntegrationId == vm.Entity.IntegrationId && r.RecordId == vm.Record.ParentRecordId && !r.IsDeleted, ct);
+            .FirstOrDefaultAsync(r => r.IntegrationId == vm.Entity.IntegrationId && r.RecordId == vm.Record.ParentRecordId && !r.IsDeleted &&
+                r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && r.SupersededBy == null, ct);
         rel.ParentDeviceId = hostRecord?.DeviceId;
         if (hostRecord?.DeviceId is null) return; // host not in TOPdesk yet: it is an unknown device itself
         var parent = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == hostRecord.DeviceId, ct);
-        if (parent is null) return;
+        if (parent is null || parent.TopdeskReadAt == null || parent.TopdeskArchived || parent.IgnoreDynamicSync) return;
 
         var target = ctx.Rules.RelationTarget;
         // "No link" (stored as Cluster): a cluster is not an asset, only a field. Host mode links parent asset → VM asset.
@@ -401,6 +487,8 @@ public sealed class DeviceProcessor
                 $"Link {d.TopdeskName} under hypervisor {parent.TopdeskName}", old, desired, "vCenter placement", d.Id, [vm.Entity.IntegrationId]),
             async () =>
             {
+                await CheckTargetAsync(parent, ctx, ct);
+                await CheckTargetAsync(d, ctx, ct);
                 if (old is not null) await ctx.Topdesk.UnlinkAsync(old, d.TopdeskAssetId, ct);
                 await ctx.Topdesk.LinkAsync(desired, d.TopdeskAssetId, ct);
             }, PendingSlot.Device(d.Id, "relation"), ct);

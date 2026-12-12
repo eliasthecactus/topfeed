@@ -531,7 +531,7 @@
         if (string.IsNullOrEmpty(s) || s.Length < 2) { e.Items = []; return; }
         await using var db = await DbFactory.CreateDbContextAsync();
         var like = $"%{s}%";
-        var list = await db.Devices.AsNoTracking().Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s)
+        var list = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s)
             .OrderBy(d => d.TopdeskName).Take(20).Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.TemplateKind, d.TopdeskStatus, d.TopdeskArchived }).ToListAsync();
         e.Items = list.Select(d => new DeviceOption(d.Id,
             $"{d.TopdeskName} ({_mapping.Template(d.TemplateKey)?.Name ?? Display.Template(d.TemplateKind)}, {(d.TopdeskArchived ? "archived" : d.TopdeskStatus)})"));

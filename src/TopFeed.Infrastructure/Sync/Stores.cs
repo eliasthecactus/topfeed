@@ -34,10 +34,25 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     /// <summary>Raised after a setting was saved, with its key (for example so open pages can refresh).</summary>
     public event Action<string>? Changed;
 
-    public async Task SetAsync<T>(string key, T value, string user, CancellationToken ct = default)
+    public Task SetAsync<T>(string key, T value, string user, CancellationToken ct = default) =>
+        SaveAsync(key, value, user, null, ct);
+
+    public async Task<WriteReview> ApproveAsync(WriteReview preview, string user, CancellationToken ct = default)
+    {
+        if (preview.Key is null or "dry" || preview.ApprovedUntil > DateTimeOffset.UtcNow)
+            throw new InvalidOperationException("No preview awaiting approval.");
+        var approved = preview with { ApprovedUntil = DateTimeOffset.UtcNow.AddHours(1) };
+        await SaveAsync(WriteReview.Setting, approved, user, preview, ct);
+        return approved;
+    }
+
+    private async Task SaveAsync<T>(string key, T value, string user, WriteReview? expected, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var e = await db.Settings.FirstOrDefaultAsync(s => s.Key == key, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var e = await db.Settings.FromSql($"SELECT * FROM settings WHERE key = {key} FOR UPDATE").SingleOrDefaultAsync(ct);
+        if (expected != null && Json.TryRead<WriteReview>(e?.ValueJson) != expected)
+            throw new InvalidOperationException("Preview changed. Reload before approving.");
         var json = Json.Write(value);
         var old = e?.ValueJson;
         if (e is null) db.Settings.Add(e = new SettingEntity { Key = key });
@@ -45,7 +60,6 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
         e.UpdatedAt = DateTimeOffset.UtcNow;
         e.UpdatedBy = user;
         db.ConfigAudit.Add(new ConfigAuditEntity { At = DateTimeOffset.UtcNow, User = user, Area = "settings", Key = key, OldValue = old, NewValue = json });
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.SaveChangesAsync(ct);
         if (old != json) await ApplyToExistingDataAsync(db, key, ct);
         await tx.CommitAsync(ct);
@@ -238,8 +252,39 @@ public sealed record PendingSlot(string Scope, string Key)
 /// the run did not confirm.
 /// </para>
 /// </summary>
-public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun, Guid runId)
+public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun, Guid runId, DryRunSettings? previewFor = null)
 {
+    public bool SourceHeld(string id) => dryRun.Integrations.Contains(id);
+    public int Serials { get; private set; }
+    public int Creates { get; private set; }
+    public long Removed { get; private set; }
+    public long Previous { get; private set; }
+    internal List<string> Evidence { get; } = [];
+
+    internal void RecordSerial(IReadOnlyList<string> sources)
+    {
+        if (previewFor?.IsDry(WriteKind.TopdeskFieldUpdate, sources) != true) Serials++;
+    }
+
+    internal void RecordInstalls(int before, int after)
+    {
+        Previous += before;
+        Removed += Math.Max(0, before - after);
+    }
+
+    internal void RecordGrid(string target, string hash, IReadOnlyList<string> sources)
+    {
+        if (previewFor?.IsDry(WriteKind.TopdeskSoftwareGrid, sources) == false)
+            Evidence.Add(WriteReview.Hash(Json.Write(new { target, hash })));
+    }
+
+    internal void RecordAgentCreate(string agent, PlannedAction plan)
+    {
+        if (previewFor?.IsDry(plan.Kind, plan.CausingIntegrations) == true) return;
+        Creates++;
+        if (previewFor != null) Evidence.Add(WriteReview.Hash(Json.Write(new { agent, plan.After })));
+    }
+
     public int Planned { get; private set; }
     public int Executed { get; private set; }
     public int Failed { get; private set; }
@@ -256,6 +301,16 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     /// <returns>True if the action was executed successfully; false when only planned or failed.</returns>
     public async Task<bool> RunAsync(PlannedAction action, Func<Task> execute, PendingSlot? slot = null, CancellationToken ct = default)
     {
+        // The preflight never executes an action or writes a second copy of the pending list.
+        if (previewFor != null)
+        {
+            if (previewFor.IsDry(action.Kind, action.CausingIntegrations)) return false;
+            if (action.Kind == WriteKind.TopdeskSoftwareAssetCreate) Creates++;
+            Evidence.Add(WriteReview.Hash(Json.Write(new { action.Kind, action.Target, action.Before, action.After,
+                Sources = action.CausingIntegrations?.Order(StringComparer.Ordinal) })));
+            return false;
+        }
+        if (action.Kind == WriteKind.TopdeskSoftwareAssetCreate) Creates++;
         var entity = new PlannedActionEntity
         {
             RunId = runId, Kind = action.Kind.ToString(), Target = action.Target, Summary = Truncate(action.Summary, 500)!,
@@ -311,6 +366,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     /// </summary>
     public async Task HoldAsync(PlannedAction action, PendingSlot slot, string? error = null)
     {
+        if (previewFor != null) return;
         var all = await PendingAsync();
         var now = DateTimeOffset.UtcNow;
         if (!all.TryGetValue(slot.Key, out var p))

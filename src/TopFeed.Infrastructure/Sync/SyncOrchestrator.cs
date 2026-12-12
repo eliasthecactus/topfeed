@@ -99,6 +99,9 @@ public sealed class SyncOrchestrator(
         ITopdeskClient? topdesk = null;
         string? topdeskError = null;
         var alertsDone = false;
+        var partial = false;
+        var empty = new List<string>();
+        var priorCounts = await db.Integrations.AsNoTracking().ToDictionaryAsync(i => i.Id, i => i.LastRecordCount, ct);
 
         try
         {
@@ -108,18 +111,26 @@ public sealed class SyncOrchestrator(
             // 1. TOPdesk read. A failure counts for the TOPdesk integration like for any source (SyncFailure alert).
             TopdeskReadStats tdStats;
             string? softwareTemplateId;
-            try { (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct); }
+            try
+            {
+                var target = bool.TryParse(config?["Topdesk:IncrementalReads"], out var enabled) && enabled
+                    ? Json.Write(new { topdeskCfg.Id, topdeskCfg.UseFake, topdeskCfg.Settings }) : null;
+                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled");
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 topdeskError = ex.Message;
                 throw;
             }
             await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
+            if (tdStats.Delta is { } delta) summary.Add($"TOPdesk incremental read: {delta} returned");
             summary.Add($"TOPdesk: {tdStats.Assets} assets ({tdStats.New} new, {tdStats.Changed} changed)");
 
             // 2. Pull sources. Scheduled runs only pull integrations whose interval has elapsed (1 min tolerance);
             // manual runs pull everything (or only the requested integration).
             var lastRuns = await db.Integrations.AsNoTracking().ToDictionaryAsync(i => i.Id, i => i.LastRunAt, ct);
+            empty.AddRange(await db.Integrations.Where(i => i.Enabled && i.LastError != null && i.LastError.StartsWith("Empty snapshot"))
+                .Select(i => i.Id).ToListAsync(ct));
             bool Due(IntegrationConfig c) => trigger != "scheduled" || onlyIntegrationId is not null
                 || lastRuns.GetValueOrDefault(c.Id) is not { } last || now - last >= TimeSpan.FromMinutes(Math.Max(1, c.IntervalMinutes - 1));
             foreach (var cfg in configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent)))
@@ -128,9 +139,21 @@ public sealed class SyncOrchestrator(
                 if (!Due(cfg)) continue;
                 try
                 {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
                     var result = await adapters.Get(cfg).FetchAsync(cfg, ct);
+                    var last = priorCounts.GetValueOrDefault(cfg.Id);
+                    summary.Add($"{cfg.Name} fetched in {timer.ElapsedMilliseconds} ms, previous count {last?.ToString() ?? "unknown"}");
+                    if (result.Records.Count == 0 && last > 0)
+                    {
+                        if (!empty.Contains(cfg.Id)) empty.Add(cfg.Id);
+                        throw new InvalidOperationException("Empty snapshot after nonempty inventory. Retaining last good records.");
+                    }
+                    if (result.Records.Count > 0) empty.Remove(cfg.Id);
+                    partial |= !result.IsComplete || result.Warnings.Count > 0;
+                    foreach (var w in result.Warnings) summary.Add($"{cfg.Name} warning: {w}");
                     var stats = await RecordStore.UpsertAsync(db, cfg.Id, result.Records, isFullSnapshot: true, result.IsComplete, matchSettings, now, ct);
                     await MarkIntegrationAsync(db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, now, ct);
+                    partial |= stats.DeletionGuardTriggered;
                     run.RecordsReturned += stats.Returned;
                     run.RecordsChanged += stats.New + stats.Changed;
                     run.RecordsMissing += stats.Missing;
@@ -139,6 +162,7 @@ public sealed class SyncOrchestrator(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
+                    partial = true;
                     log.LogWarning(ex, "Integration {Integration} failed", cfg.Name);
                     await MarkIntegrationAsync(db, cfg.Id, ex.Message, null, now, ct);
                     summary.Add($"{cfg.Name}: FAILED ({ex.Message})");
@@ -164,12 +188,6 @@ public sealed class SyncOrchestrator(
             var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var m = await new MatchingService(matchSettings, inUse, mapping).RunAsync(db, now, ct);
             summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
-
-            // 3b. Agents approved with "create the TOPdesk asset": create it once the device is an unknown device.
-            var created = await CreateAssetsForApprovedAgentsAsync(db, actions, now, ct);
-            if (created > 0) summary.Add($"Agent approvals: {created} TOPdesk asset(s) created");
-            var expired = await enrollments.ExpireAsync(TimeSpan.FromDays(30), ct);
-            if (expired > 0) summary.Add($"Agent approvals: {expired} request(s) older than 30 days removed");
 
             // 4. Merge + write-back. Once a day every device is re-merged (staleness depends on time).
             // The last re-merge is kept in its own setting: checking for earlier "ok" runs never fires with a 15-minute schedule.
@@ -201,29 +219,75 @@ public sealed class SyncOrchestrator(
                 Integrations = configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
                 DropdownOptions = await TopdeskReader.OptionsAsync(db, ct),
             };
+            var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
+            var safety = WriteSafety.From(config);
+            await db.SaveChangesAsync(ct);
+            var prior = await settings.GetAsync<WriteReview>(WriteReview.Setting, ct);
+            if (!dry.Global)
+            {
+                // Run the same planners on an isolated transaction. Never publish from this context.
+                await using var simulation = await dbFactory.CreateDbContextAsync(ct);
+                await using var tx = await simulation.Database.BeginTransactionAsync(ct);
+                var preview = new ActionDispatcher(simulation, dry with { Global = true }, run.Id, dry);
+                await CreateAssetsForApprovedAgentsAsync(simulation, preview, now, ct);
+                await new DeviceProcessor().ProcessDirtyAsync(simulation, ctx with { Actions = preview }, ct);
+                await UnlinkedSoftware.RebuildAsync(simulation, rules, ct);
+                await SoftwarePublisher.PublishAsync(simulation, topdesk, preview, mapping, rules, softwareTemplateId, bySource, now, ct);
+                var fleet = await simulation.Devices.CountAsync(x => x.TopdeskReadAt != null && !x.TopdeskArchived, ct);
+                await tx.RollbackAsync(ct);
+                var hold = safety.Review(prior, preview, fleet, empty, dry, topdeskCfg, softwareTemplateId, mapping, now);
+                if (hold != prior)
+                    await settings.SetAsync(WriteReview.Setting, hold, "scheduler", ct);
+                if (hold.Key != null)
+                {
+                    summary.Add("Writes paused. " + hold.Summary);
+                    partial = true;
+                    run.DryRun = true;
+                    dry = dry with { Global = true };
+                    actions = new ActionDispatcher(db, dry, run.Id);
+                    ctx = ctx with { Actions = actions };
+                }
+            }
+            // Agents approved with "create the TOPdesk asset": create it once the device is an unknown device.
+            var created = await CreateAssetsForApprovedAgentsAsync(db, actions, now, ct);
+            if (created > 0) summary.Add($"Agent approvals: {created} TOPdesk asset(s) created");
+            var expired = await enrollments.ExpireAsync(TimeSpan.FromDays(30), ct);
+            if (expired > 0) summary.Add($"Agent approvals: {expired} request(s) older than 30 days removed");
+
             var processed = await new DeviceProcessor().ProcessDirtyAsync(db, ctx, ct);
             summary.Add($"Devices merged: {processed}");
 
             // 5. Software (first that of devices not in TOPdesk yet: it goes into the catalog, not into TOPdesk)
             var unlinked = await UnlinkedSoftware.RebuildAsync(db, rules, ct);
             if (unlinked > 0) summary.Add($"Software of devices not in TOPdesk: {unlinked} device(s)");
-            var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
-                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
             actions.Cover(PendingSlot.SoftwareScope);
             var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
             await actions.SavePendingAsync(ct);
+            if (dryCfg.Global && prior.Key == null && (empty.Count != 0 || safety.LargeRemoval(actions)))
+                await settings.SetAsync(WriteReview.Setting, new WriteReview("dry", "Loss detected during dry run. Review the first live preview before approval."), "scheduler", ct);
 
             // 6. Alerts + notifications
             var alerts = await AlertService.EvaluateAsync(db, rules, notifications, mapping, now, ct);
             summary.Add($"Alerts: {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved" +
                         (alerts.SuppressedByCircuitBreaker.Count > 0 ? $", circuit breaker: {string.Join(",", alerts.SuppressedByCircuitBreaker)}" : ""));
+            summary.Add($"Preview: {actions.Serials} serial replacements, {actions.Creates} creates, {actions.Removed} fewer installations");
             var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
             summary.Add($"Notifications: {sent}");
             alertsDone = true;
+            if (trigger == "scheduled" && !dry.Global && safety.HistoryDays > 0)
+            {
+                var since = now.AddDays(-safety.HistoryDays);
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await db.PlannedActions.Where(x => x.CreatedAt < since).ExecuteDeleteAsync(ct);
+                await db.FieldHistory.Where(x => x.At < since).ExecuteDeleteAsync(ct);
+                await db.SyncRuns.Where(x => x.FinishedAt < since).ExecuteDeleteAsync(ct);
+                await tx.CommitAsync(ct);
+            }
 
             summary.Add($"Actions: {actions.Executed} executed, {actions.Planned} planned (dry run), {actions.Failed} failed");
-            run.Status = actions.Failed > 0 ? "partial" : "ok";
+            run.Status = partial || actions.Failed > 0 ? "partial" : "ok";
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -237,6 +301,7 @@ public sealed class SyncOrchestrator(
             await using var finish = await dbFactory.CreateDbContextAsync(CancellationToken.None);
             await finish.SyncRuns.Where(r => r.Id == run.Id).ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.Status, run.Status)
+                .SetProperty(r => r.DryRun, run.DryRun)
                 .SetProperty(r => r.Error, run.Error)
                 .SetProperty(r => r.FinishedAt, run.FinishedAt)
                 .SetProperty(r => r.Summary, run.Summary)
@@ -264,7 +329,8 @@ public sealed class SyncOrchestrator(
                     summary.Add($"TOPdesk: FAILED ({topdeskError})");
                 }
                 if (alertsDone) return;
-                var recoveryActions = new ActionDispatcher(recovery, dry, run.Id);
+                var review = await settings.GetAsync<WriteReview>(WriteReview.Setting, CancellationToken.None);
+                var recoveryActions = new ActionDispatcher(recovery, review.Key != null ? dry with { Global = true } : dry, run.Id);
                 var alerts = await AlertService.EvaluateAsync(recovery, rules, notifications, mapping, now, CancellationToken.None);
                 summary.Add($"Alerts (after the failure): {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved");
                 if (topdesk is not null)
@@ -321,6 +387,8 @@ public sealed class SyncOrchestrator(
             if (rec is null) continue;                                   // inventory not processed yet
             if (rec.DeviceId is not null) { e.AssetCreated = true; continue; } // matched an existing asset after all
             if (rec.ClusterId is not { } clusterId) continue;
+            if (await db.SourceRecords.AnyAsync(x => x.ClusterId == clusterId && !x.IsDeleted &&
+                x.MatchOutcome == "Conflict", ct)) continue;
             PlannedAction? plan = null;
             try
             {
@@ -333,6 +401,7 @@ public sealed class SyncOrchestrator(
                     $"approved by {e.DecidedBy} with \"create the TOPdesk asset\"", null, causing);
                 if (actions.IsDry(WriteKind.TopdeskAssetCreate, causing))
                 {
+                    actions.RecordAgentCreate(e.AgentId, plan);
                     await actions.HoldAsync(plan, slot);
                     continue;
                 }

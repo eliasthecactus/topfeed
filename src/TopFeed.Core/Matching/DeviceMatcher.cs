@@ -53,6 +53,8 @@ public sealed record MatchContext
     public required DateTimeOffset Now { get; init; }
     /// <summary>Device the record is currently linked to, if any.</summary>
     public Guid? CurrentDeviceId { get; init; }
+    /// <summary>A name-only link needs fresh evidence to become a strong link.</summary>
+    public bool ExistingIsWeak { get; init; }
     /// <summary>True when hardware identifiers of a linked record changed (serial, SMBIOS UUID, manufacturer).</summary>
     public bool NeedsRevalidation { get; init; }
     /// <summary>When the record was first seen by TopFeed.</summary>
@@ -77,7 +79,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
             return new MatchResult { Outcome = MatchOutcome.OutOfScope, Reason = "non-persistent VDI" };
 
         // Step 0.1: existing link
-        if (ctx.CurrentDeviceId is { } current && index.Get(current) is not null)
+        if (!ctx.ExistingIsWeak && ctx.CurrentDeviceId is { } current && index.Get(current) is not null)
         {
             if (!ctx.NeedsRevalidation)
                 return MatchResult.Link(current, MatchMethod.Existing, 100);

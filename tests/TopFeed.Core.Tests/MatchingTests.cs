@@ -7,6 +7,23 @@ namespace TopFeed.Core.Tests;
 
 public class MatchingTests
 {
+    [Fact]
+    public void Recheck_name_only_record()
+    {
+        var index = new MatchIndex([Dev(A, d => d with { Hostnames = ["nb-1001"] })]);
+        var rec = Rec(SourceKind.ActiveDirectory, "ad01", b => b.Host("NB-1001"));
+        Assert.Equal(MatchOutcome.WeakLinked, Matcher.Match(rec, index, Ctx()).Outcome);
+        Assert.Equal(MatchOutcome.WeakLinked, Matcher.Match(rec, index, Ctx(A) with { ExistingIsWeak = true }).Outcome);
+    }
+
+    [Fact]
+    public void Software_grid_tracks_displayed_date()
+    {
+        string Hash(DateTimeOffset t) => Software.SoftwareGridBuilder.Hash([new(A, "name", "host", "agent", t)]);
+        Assert.Equal(Hash(Now), Hash(Now.AddMinutes(1)));
+        Assert.NotEqual(Hash(Now), Hash(Now.AddDays(1)));
+    }
+
     private static readonly DeviceMatcher Matcher = new(new MatchSettings());
     private static readonly Guid A = Guid.Parse("00000000-0000-0000-0000-00000000000a");
     private static readonly Guid B = Guid.Parse("00000000-0000-0000-0000-00000000000b");

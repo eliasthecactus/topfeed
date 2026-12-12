@@ -161,7 +161,11 @@ public static class RecordStore
     private static string ContentPart(SourceRecord r) => Json.Write(new
     {
         Fields = r.Fields.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value.Value}"),
-        Sw = r.Software?.Items.Select(i => $"{i.Name}|{i.Version}").OrderBy(x => x),
+        Sw = r.Software?.Items.OrderBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Version, StringComparer.Ordinal)
+            .ThenBy(i => i.Publisher, StringComparer.Ordinal).ThenBy(i => i.Scope).ThenBy(i => i.Architecture, StringComparer.Ordinal)
+            .ThenBy(i => i.UpgradeCode, StringComparer.Ordinal).ThenBy(i => i.PackageFamilyName, StringComparer.Ordinal),
+        Complete = r.Software?.IsComplete,
+        AllProfiles = r.Software?.AllUserProfilesEnumerated,
         Disabled = r.Disabled?.Reason,
         SeenDay = r.LastSeen?.UtcDateTime.Date,
     });

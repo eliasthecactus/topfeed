@@ -16,11 +16,11 @@
 }
 else
 {
-    <div class="tf-banner @(_global ? "" : "tf-banner-live")" role="status">
-        <FluentIcon Value="@(_global ? (Icon)new Icons.Regular.Size24.Beaker() : new Icons.Regular.Size24.ShieldCheckmark())" Color="Color.Custom" CustomColor="@(_global ? "#8a5a00" : "#0e700e")" />
+    <div class="tf-banner @(Held ? "" : "tf-banner-live")" role="status">
+        <FluentIcon Value="@(Held ? (Icon)new Icons.Regular.Size24.Beaker() : new Icons.Regular.Size24.ShieldCheckmark())" Color="Color.Custom" CustomColor="@(Held ? "#8a5a00" : "#0e700e")" />
         <div class="tf-banner-text">
-            <strong>@(_global ? "Dry run is on for everything" : "Live: TopFeed writes to TOPdesk")</strong>
-            <div>@(_global ? "Nothing is written to TOPdesk and no notifications are sent." : "Changes and notifications are applied, except for the write types and integrations still kept in dry run below.")</div>
+            <strong>@(_global ? "Dry run is on for everything" : Approved ? "Next matching run approved" : Held ? "Automatic writes paused" : "Live: TopFeed writes to TOPdesk")</strong>
+            <div>@(_global ? "Nothing is written to TOPdesk and no notifications are sent." : Approved ? "The approval expires in one hour or when the plan changes." : Held ? "Check the preview below before the next sync." : "Changes and notifications are applied, except for the write types and integrations still kept in dry run below.")</div>
         </div>
         @if (IsAdmin)
         {
@@ -56,12 +56,27 @@ else
     </div>
 }
 
+@if (_review.Key != null)
+{
+    <SectionCard Title="Write review">
+        <p>@_review.Summary</p>
+        @if (Approved)
+        {
+            <p>Approved for one matching run until @Fmt.Time(_review.ApprovedUntil). A changed plan requires another review.</p>
+        }
+        else if (IsAdmin && !_global && _review.Key != "dry")
+        {
+            <FluentButton Disabled="Busy" OnClick="Approve">Approve once</FluentButton>
+        }
+    </SectionCard>
+}
 <FluentTabs Class="tf-tabs tf-mt-m" @bind-ActiveTabId="_tab">
 <FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")">
 <p class="tf-help">
     What TopFeed would change in TOPdesk now: the difference between TopFeed's data and TOPdesk, as of the last sync run@(_lastRun is null ? "" : $" ({Fmt.Time(_lastRun)})").
     A run starts every @SchedulerMinutes minutes and writes what it may; a change stays here while dry run holds it back or while its write fails. E-mails and incidents are events, not changes: see History.
 </p>
+<p>@_preview</p>
 @if (_pendingSummary is { Count: > 0 })
 {
     <div class="tf-summary">
@@ -77,7 +92,7 @@ else
                       Value="@(_pKind ?? "")" ValueChanged="v => FilterPending(() => _pKind = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
         <FluentSelect TOption="Opt" TValue="string" Label="Status" Items="_pendingStateOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                       Value="@(_pState ?? "")" ValueChanged="v => FilterPending(() => _pState = string.IsNullOrEmpty(v) ? null : v)" Width="200px" />
-        <FluentTextInput Label="Search" Value="@_pSearch" ValueChanged="v => FilterPending(() => _pSearch = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device or summary">
+        <FluentTextInput Label="Search" Value="@_pSearch" ValueChanged="v => FilterPending(() => _pSearch = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device, field or source">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
     </ChildContent>
@@ -127,7 +142,7 @@ else
                       Value="@(_kind ?? "")" ValueChanged="v => Filter(() => _kind = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
         <FluentSelect TOption="Opt" TValue="string" Label="Status" Items="_statusOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                       Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="180px" />
-        <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device or summary">
+        <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device, field or source">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
     </ChildContent>
@@ -197,6 +212,18 @@ else
     private static readonly List<Opt> _kindOptions = [new("", "All changes"), .. Enum.GetValues<WriteKind>().Select(k => new Opt(k.ToString(), Display.WriteKind(k)))];
     private static readonly List<Opt> _statusOptions = [new("", "All"), .. new[] { "Planned", "Executed", "Failed" }.Select(s => new Opt(s, Display.ActionStatus(s)))];
 
+    private WriteReview _review = new();
+    private bool Held => _global || _review.Key != null;
+    private bool Approved => _review.ApprovedUntil > DateTimeOffset.UtcNow;
+    private Task Approve() => AdminAsync(async () =>
+    {
+        var preview = _review;
+        if (await ConfirmAsync("Approve next matching run", preview.Summary ?? "", "Approve once", destructive: true))
+        {
+            _review = await Settings.ApproveAsync(preview, UserName);
+            await ToastSuccess("Approval valid for one matching run within one hour.");
+        }
+    });
     private bool _global;
     private HashSet<WriteKind> _kinds = [];
     private List<IntegrationEntity> _integrations = [];
@@ -218,6 +245,7 @@ else
     private DryRunSettings _dry = new();
     private Dictionary<string, string> _integrationNames = [];
     private DateTimeOffset? _lastRun;
+    private string? _preview;
     private int _pendingTotal;
     private List<KindTotal>? _pendingSummary;
     private FluentDataGrid<PendingChangeEntity>? _pGrid;
@@ -243,6 +271,8 @@ else
         if (kind is { } kk && _dry.Kinds.Contains(kk)) return ("Kept in dry run", $"\"{Display.WriteKind(kk)}\" is kept in dry run.", BadgeColor.Warning);
         var dryIntegrations = causing.Where(_dry.Integrations.Contains).Select(i => _integrationNames.GetValueOrDefault(i, i)).ToList();
         if (dryIntegrations.Count > 0) return ("Source in dry run", $"Caused by data of {string.Join(", ", dryIntegrations)}, which is in dry run.", BadgeColor.Warning);
+        if (Approved) return ("Approved", "Next matching run", BadgeColor.Success);
+        if (_review.Key != null) return ("Paused", "Awaiting review", BadgeColor.Warning);
         return ("Next sync run", "Nothing holds it back any more: the next sync run writes it.", BadgeColor.Brand);
     }
 
@@ -252,6 +282,9 @@ else
         _pendingSummary = await db.PendingChanges.AsNoTracking().GroupBy(p => p.Kind).Select(g => new KindTotal(g.Key, g.Count())).ToListAsync();
         _pendingSummary = _pendingSummary.OrderByDescending(s => s.Count).ToList();
         _pendingTotal = _pendingSummary.Sum(s => s.Count);
+        var latest = await db.SyncRuns.Where(r => r.FinishedAt != null && r.Job != "manual: create asset")
+            .OrderByDescending(r => r.StartedAt).Select(r => r.Summary).FirstOrDefaultAsync();
+        _preview = string.Join(" · ", (latest ?? "").Split((char)10).Where(l => l.StartsWith("Preview") || l.StartsWith("Notifications")));
         _lastRun = await db.SyncRuns.AsNoTracking().Where(r => r.FinishedAt != null && r.Status != "failed" && r.Job != "manual: create asset")
             .OrderByDescending(r => r.StartedAt).Select(r => (DateTimeOffset?)r.FinishedAt).FirstOrDefaultAsync();
     }
@@ -261,7 +294,7 @@ else
         var q = db.PendingChanges.AsNoTracking();
         if (_pKind is not null) q = q.Where(p => p.Kind == _pKind);
         if (_pState is not null) q = q.Where(p => p.State == _pState);
-        if (!string.IsNullOrWhiteSpace(_pSearch)) { var like = $"%{_pSearch.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like)); }
+        if (!string.IsNullOrWhiteSpace(_pSearch)) { var like = $"%{_pSearch.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like) || EF.Functions.ILike(p.CausingIntegrations ?? "", like) || EF.Functions.ILike(p.After ?? "", like)); }
         return q;
     }
 
@@ -328,6 +361,7 @@ else
     protected override async Task LoadAsync()
     {
         var cfg = await Settings.DryRunAsync();
+        _review = await Settings.GetAsync<WriteReview>(WriteReview.Setting);
         _global = cfg.Global;
         _kinds = cfg.Kinds.ToHashSet();
         _integrations = (await Integrations.ListAsync()).OrderBy(i => i.Name).ToList();
@@ -386,7 +420,7 @@ else
         if (_run is not null) q = q.Where(p => p.RunId == _run);
         if (_kind is not null) q = q.Where(p => p.Kind == _kind);
         if (_status is not null) q = q.Where(p => p.Status == _status);
-        if (!string.IsNullOrWhiteSpace(_search)) { var like = $"%{_search.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like)); }
+        if (!string.IsNullOrWhiteSpace(_search)) { var like = $"%{_search.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like) || EF.Functions.ILike(p.CausingIntegrations ?? "", like) || EF.Functions.ILike(p.After ?? "", like)); }
         return q;
     }
 

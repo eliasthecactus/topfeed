@@ -6,6 +6,7 @@ using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -22,6 +23,7 @@ public sealed class Pipeline : IAsyncDisposable
 
     private readonly string _adminCs;
     private readonly string _dbName;
+    public IConfiguration Configuration { get; } = new ConfigurationBuilder().AddInMemoryCollection().Build();
     public ServiceProvider Services { get; }
     public FakeTopdeskClient Topdesk { get; } = new(TopFeed.Infrastructure.Fake.FakeFleet.Default);
     public RecordingEmailSender Email { get; } = new();
@@ -35,6 +37,7 @@ public sealed class Pipeline : IAsyncDisposable
         var services = new ServiceCollection();
         services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
         services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        services.AddSingleton(Configuration);
         services.AddTopFeedInfrastructure(cs);
         services.AddSingleton<ITopdeskClientFactory>(new FixedTopdeskFactory(this));
         services.AddSingleton<IEmailSender>(Email);

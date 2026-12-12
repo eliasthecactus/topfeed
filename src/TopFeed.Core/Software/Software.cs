@@ -180,7 +180,7 @@ public static class SoftwareGridBuilder
     /// <summary>Stable content hash of a grid, to write only when it changed.</summary>
     public static string Hash(IReadOnlyList<SoftwareGridRow> rows)
     {
-        var text = string.Join('\n', rows.Select(r => $"{r.DeviceId}|{r.TopdeskAssetName}|{r.Hostname}|{r.Source}"));
+        var text = string.Join('\n', rows.Select(r => $"{r.DeviceId}|{r.TopdeskAssetName}|{r.Hostname}|{r.Source}|{r.LastSeen:yyyy-MM-dd}"));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
     }
 }

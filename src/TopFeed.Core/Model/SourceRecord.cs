@@ -94,6 +94,8 @@ public sealed record SourceRecord
     /// <summary>Stable ID of the record inside its source (objectGUID, AID, managedDevice.id, instance UUID, ...).</summary>
     public required string RecordId { get; init; }
 
+    /// <summary>Agent snapshot time, used to reject late reports even when activity is unchanged.</summary>
+    public DateTimeOffset? CollectedAt { get; init; }
     /// <summary>Source-reported last activity.</summary>
     public DateTimeOffset? LastSeen { get; init; }
 

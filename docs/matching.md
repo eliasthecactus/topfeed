@@ -179,7 +179,8 @@ Both wait for a decision on the **Devices** page (tab Needs a decision); the unk
 | Conflict | Points to several assets | The evidence points to more than one asset, or contradicts an existing link | Link to the right asset, or **None of these assets** |
 
 - **Link to this asset** creates a manual link with confidence 100 for every record of the machine.
-- **None of these assets** dismisses the candidate. It is not raised again as long as the identifiers of the record stay the same.
+- A conflict on a linked record holds back writes to that device. The conflicting record supplies no new matching evidence while you investigate.
+- **None of these assets** removes any existing link and keeps the record unlinked until its identity changes.
 - An open conflict raises a "Matching conflict" alert. An open possible match that has been active within 14 days raises "Hostname match without evidence".
 
 A record is also treated as **unstable** when it shows more than two different hostnames, serial numbers or UUIDs within 7 days. Unstable records keep their link but supply no field values until they settle.

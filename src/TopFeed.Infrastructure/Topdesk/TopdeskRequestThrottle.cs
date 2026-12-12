@@ -135,6 +135,11 @@ public sealed class TopdeskThrottleRegistry : IDisposable
     private readonly Dictionary<string, (double Rps, int Conc, TopdeskRequestThrottle Throttle)> _throttles = new(StringComparer.Ordinal);
     private readonly List<TopdeskRequestThrottle> _retired = [];
 
+    public long Responses
+    {
+        get { lock (_gate) return _throttles.Values.Sum(t => t.Throttle.ThrottledResponses) + _retired.Sum(t => t.ThrottledResponses); }
+    }
+
     public TopdeskRequestThrottle Get(IntegrationConfig config)
     {
         var rps = Math.Clamp(TopdeskRequestThrottle.ParseDouble(config.Setting("requestsPerSecond"), 5), 0.1, 100);

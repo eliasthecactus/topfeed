@@ -60,11 +60,20 @@ public static class UnlinkedSoftware
                 rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen };
             }
         }
-        await db.SaveChangesAsync(ct);
-        // A plain replacement: these rows are a view of the records, not a state with history.
-        await db.ClusterSoftware.ExecuteDeleteAsync(ct);
+        // Persist the delta together with any new products and versions in one SaveChanges transaction.
+        var count = rows.Keys.Select(k => k.Item1).Distinct().Count();
+        foreach (var old in await db.ClusterSoftware.ToListAsync(ct))
+        {
+            if (!rows.Remove((old.ClusterId, old.VersionId), out var current))
+            {
+                db.ClusterSoftware.Remove(old);
+                continue;
+            }
+            old.Source = current.Source;
+            old.LastSeenAt = current.LastSeenAt;
+        }
         db.ClusterSoftware.AddRange(rows.Values);
         await db.SaveChangesAsync(ct);
-        return rows.Keys.Select(k => k.Item1).Distinct().Count();
+        return count;
     }
 }

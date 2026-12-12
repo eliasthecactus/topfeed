@@ -41,7 +41,7 @@ flowchart TD
 
 ### 1. Read TOPdesk
 
-TopFeed reads all assets of the mapped hardware templates, including archived ones. For every asset it creates or updates a device and stores:
+By default TopFeed reads all assets of the mapped hardware templates, including archived ones. With optional incremental reads, scheduled runs request changes since the previous read with a five-minute overlap. A full read reconciles removals at least daily while syncs are running. Assets that leave the mapped inventory retain their history and links but are excluded from matching and publishing until they return. For every asset it creates or updates a device and stores:
 
 - the asset ID, name, template, status and the archived flag
 - the current values of the fields that TopFeed maintains
@@ -115,7 +115,7 @@ Immediate notifications are sent, and the daily digest if its hour has come.
 | Status | Meaning |
 | --- | --- |
 | `ok` | All steps finished, no failed action. |
-| `partial` | The run finished, but a source failed or at least one planned action failed. |
+| `partial` | A source reported warnings or incomplete data, a guard paused changes, or an action failed. |
 | `failed` | The run could not finish, for example because TOPdesk could not be read. |
 
 Every run is listed on the **Sync runs** page with its trigger (`scheduled`, `manual` for the API, `manual (UI)`), counters and log.

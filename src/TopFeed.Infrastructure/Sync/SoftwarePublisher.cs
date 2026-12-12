@@ -23,29 +23,41 @@ public static class SoftwarePublisher
 
         var products = await db.SoftwareProducts.ToDictionaryAsync(p => p.Id, ct);
         var versions = await db.SoftwareVersions.ToListAsync(ct);
-        var installs = await db.DeviceSoftware.AsNoTracking().ToListAsync(ct);
-        var devices = await db.Devices.AsNoTracking()
+        var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null)
             .Select(d => new { d.Id, d.TopdeskName, d.TopdeskAssetId, d.TopdeskArchived, d.TopdeskStatus, d.IgnoreDynamicSync, d.MergedJson })
             .ToDictionaryAsync(d => d.Id, ct);
+        var hosts = devices.Values.ToDictionary(d => d.Id, d =>
+            Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson)?.GetValueOrDefault(Core.Model.FieldKeys.Hostname)?.Value);
         var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var byVersion = installs.GroupBy(i => i.VersionId).ToDictionary(g => g.Key, g => g.ToList());
         int created = 0, grids = 0, unused = 0;
 
-        foreach (var v in versions)
+        // Bound memory use without keeping a database reader open during TOPdesk writes.
+        foreach (var batch in versions.Chunk(128))
+        {
+            var ids = batch.Select(v => v.Id).ToArray();
+            var installs = await db.DeviceSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId)).ToListAsync(ct);
+            var byVersion = installs.ToLookup(i => i.VersionId);
+            foreach (var version in batch) await PublishVersionAsync(version, byVersion[version.Id]);
+        }
+        await db.SaveChangesAsync(ct);
+        return new SoftwareStats(versions.Count, created, grids, unused);
+
+        async Task PublishVersionAsync(SoftwareVersionEntity v, IEnumerable<DeviceSoftwareEntity> installed)
         {
             var product = products[v.ProductId];
-            if (product.Excluded) continue;
-            var rows = (byVersion.GetValueOrDefault(v.Id) ?? [])
+            if (product.Excluded) return;
+            var rows = installed
                 .Where(i => devices.TryGetValue(i.DeviceId, out var d) && !d.TopdeskArchived && !d.IgnoreDynamicSync
                             && (d.TopdeskStatus is null || inUse.Contains(d.TopdeskStatus)))
                 .Select(i =>
                 {
                     var d = devices[i.DeviceId];
-                    var host = Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson)?.GetValueOrDefault(Core.Model.FieldKeys.Hostname)?.Value;
+                    var host = hosts[d.Id];
                     return new SoftwareGridRow(i.DeviceId, d.TopdeskName, host, i.Source, i.LastSeenAt);
                 })
-                .OrderBy(r => r.TopdeskAssetName, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(r => r.TopdeskAssetName, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.DeviceId)
                 .ToList();
+            actions.RecordInstalls(v.InstallCount, rows.Count);
             v.InstallCount = rows.Count;
             var name = $"{product.DisplayName} {v.Version}";
             // The integrations whose data this version comes from: a source in dry run holds back its software writes too.
@@ -66,7 +78,7 @@ public static class SoftwarePublisher
                         unused++;
                     }
                 }
-                if (v.TopdeskAssetId is null) continue;
+                if (v.TopdeskAssetId is null) return;
             }
             else
             {
@@ -89,7 +101,7 @@ public static class SoftwarePublisher
             // Untrusted input guard: push-only titles need at least N devices.
             var sourcesList = v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries);
             var pushOnly = sourcesList.Length > 0 && sourcesList.All(s => s == "PushAgent");
-            if (v.TopdeskAssetId is null && pushOnly && rows.Count < rules.PushOnlySoftwareMinDevices) continue;
+            if (v.TopdeskAssetId is null && pushOnly && rows.Count < rules.PushOnlySoftwareMinDevices) return;
 
             if (v.TopdeskAssetId is null)
             {
@@ -109,13 +121,14 @@ public static class SoftwarePublisher
                 }
             }
 
-            var hash = SoftwareGridBuilder.Hash(rows);
-            if (hash == v.GridHash) continue;
+            var hash = SoftwareGridBuilder.Hash(rows) + ":" + mapping.SoftwareGridFieldId;
+            if (hash == v.GridHash) return;
             var gridRows = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>
             {
                 ["device"] = r.TopdeskAssetName, ["hostname"] = r.Hostname, ["source"] = r.Source, ["last_seen"] = r.LastSeen?.ToString("yyyy-MM-dd"),
             }).ToList();
             var target = v.TopdeskAssetId ?? name;
+            actions.RecordGrid(target, hash, causing);
             var gridPlan = new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
                 string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
                 CausingIntegrations: causing);
@@ -127,7 +140,7 @@ public static class SoftwarePublisher
                     await actions.RunAsync(gridPlan, () => Task.CompletedTask, gridSlot, ct);
                 else
                     await actions.HoldAsync(gridPlan, gridSlot);
-                continue;
+                return;
             }
             if (await actions.RunAsync(gridPlan,
                     () => client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct),
@@ -137,8 +150,6 @@ public static class SoftwarePublisher
                 grids++;
             }
         }
-        await db.SaveChangesAsync(ct);
-        return new SoftwareStats(versions.Count, created, grids, unused);
     }
 
     private static string? Sanitize(string? s, int max)

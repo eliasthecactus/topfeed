@@ -66,7 +66,7 @@ These points come from reading the code. They are not bugs in the documentation.
 | "Missing security agent" alert | The 7 day windows are fixed in code. There is no setting in the UI. |
 | Activity column | "Active", "Inactive" and "No source" on the Devices page are set by the alert step of a sync run, from the inactivity thresholds. A device that just became silent shows "Active" until the next run. |
 | Sources grid | The grid is rewritten only when its rows change. It carries no last-seen date. The link to CrowdStrike is built from the API region, the link to vCenter opens the vSphere client and not the VM. |
-| TOPdesk read | Every run reads all assets of the mapped templates. There is no delta read yet. |
+| TOPdesk read | Full reads are the default. Optional incremental reads need a working `modificationDate` filter. Check this on your TOPdesk instance before enabling them. |
 | Digest | Only a daily digest exists. |
 | E-mails in dry run | Nothing is sent, but the baseline report and immediate notifications are planned again in every run, because the "sent" marker is only set after a real send. Expect repeated planned e-mails in the dry run list. |
 | Ingest rate limit | The per-agent limit is counted per value of the `X-Agent-Id` header before the credential is checked. A sender that varies the header is stopped only by the limit per client address (1'000 per hour by default), which devices behind one NAT address share. |
@@ -97,8 +97,6 @@ These items appear in the specification (`spec.md`) but are not in the code. Do 
 - Separate network listeners for the admin UI and the agent endpoints
 - Two database roles (owner and application)
 - A preview of the baseline before notifications start
-- Automatic retention jobs for history tables
-- A guard that pauses software removal when a source suddenly reports far fewer titles
-- Reading only changed assets from TOPdesk
+- Per-source software loss thresholds. The current [write review](dry-run.md#reviewing-automatic-writes) uses fleet-wide installation counts by version.
 - Required sources per device class: an alert when a device is missing from a source it should be in (for example every Windows client must be in Intune and CrowdStrike). Today all sources are treated alike, except for the "Missing security agent" alert.
 - Changing the status of hardware assets automatically. TopFeed only alerts when the status does not fit.

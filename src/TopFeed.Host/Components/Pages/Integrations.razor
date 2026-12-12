@@ -20,6 +20,16 @@
 </PageHeader>
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
+<details class="tf-block">
+    <summary>Integration health · @_queued pending reports · @_limited TOPdesk rate limits</summary>
+    <ul>
+        @foreach (var entry in _list)
+        {
+            <li>@entry.Name · Last success @Fmt.Ago(entry.LastSuccessAt) · @entry.LastRecordCount records · @entry.ConsecutiveFailures consecutive failures @entry.LastError</li>
+        }
+    </ul>
+    <pre class="tf-pre">@_health</pre>
+</details>
 <div class="tf-grid-card">
     @if (!Loaded)
     {
@@ -209,6 +219,10 @@
 @code {
     [SupplyParameterFromQuery(Name = "edit")] public string? EditParam { get; set; }
 
+    [Inject] private TopdeskThrottleRegistry Registry { get; set; } = default!;
+    private int _queued;
+    private long _limited;
+    private string? _health;
     private List<IntegrationEntity> _list = [];
     private IntegrationEntity? _form;
     private bool _isNew, _panelOpen, _testing, _editHandled;
@@ -235,6 +249,11 @@
 
     protected override async Task LoadAsync()
     {
+        await using var health = await DbFactory.CreateDbContextAsync();
+        _queued = await health.IngestQueue.CountAsync(q => q.Status == "pending");
+        _health = await health.SyncRuns.Where(r => r.FinishedAt != null && r.Job != "manual: create asset")
+            .OrderByDescending(r => r.StartedAt).Select(r => r.Summary).FirstOrDefaultAsync();
+        _limited = Registry.Responses;
         _list = (await Store.ListAsync()).OrderBy(i => i.Name).ToList();
         if (!_editHandled && EditParam is not null && _list.FirstOrDefault(i => i.Id == EditParam) is { } e)
         {
@@ -326,6 +345,9 @@
     {
         if (Validate() is { } err) { await ToastWarning(err); return; }
         var settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
+        if (HasOwnDryRun(_type.ToString()) && !_form!.DryRun &&
+            (_isNew || (await Store.GetConfigAsync(_form.Id))?.DryRun != false) &&
+            !await ConfirmAsync("Leave dry run", $"Allow live changes from {_form.Name}?", "Go live", destructive: true)) return;
         _form!.Type = _type.ToString();
         _form.SettingsJson = Json.Write(settings);
         await Store.SaveAsync(_form, _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary(), UserName);

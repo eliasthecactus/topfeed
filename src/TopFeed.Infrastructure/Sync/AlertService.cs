@@ -23,8 +23,8 @@ public static class AlertService
         var mergePolicy = rules.ToMergePolicy();
 
         // Device rules (inactivity, TOPdesk only, ghost)
-        var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
-        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
+        var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).ToListAsync(ct);
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && r.SupersededBy == null)
             .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, r.NormalizedJson }).ToListAsync(ct);
         // Records of a source this version no longer knows are left out instead of stopping the alert step.
         var byDevice = records.Where(r => Enum.TryParse<SourceKind>(r.Source, out _)).GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
@@ -126,7 +126,7 @@ public static class AlertService
         // Matching conflicts, hostname candidates, hardware changes
         var open = await db.MatchCandidates.AsNoTracking().Where(m => m.Status == "open").ToListAsync(ct);
         var recIds = open.Select(o => o.SourceRecordEntityId).ToList();
-        var recInfo = await db.SourceRecords.AsNoTracking().Where(r => recIds.Contains(r.Id))
+        var recInfo = await db.SourceRecords.AsNoTracking().Where(r => !r.IsDeleted && recIds.Contains(r.Id))
             .Select(r => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Hostname, r.Serial, r.LastSeenAt, r.DeviceId }).ToDictionaryAsync(r => r.Id, ct);
         foreach (var m in open)
         {
@@ -138,8 +138,8 @@ public static class AlertService
                 candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.IntegrationId}:{r.RecordId}", $"Hostname not corroborated: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
         }
         // Hardware change: open until the serial number in TOPdesk is the one the record reports (as the alert advises).
-        var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.DeviceId != null && !r.IsDeleted)
-            .Join(db.Devices.AsNoTracking(), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TemplateKey, d.TopdeskFieldsJson })
+        var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.MatchOutcome != "Conflict" && r.DeviceId != null && !r.IsDeleted)
+            .Join(db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TemplateKey, d.TopdeskFieldsJson })
             .ToListAsync(ct);
         var serialBlocklist = rules.ToMatchSettings().SerialBlocklist;
         var settled = new List<Guid>();
@@ -215,11 +215,12 @@ public static class AlertService
             if (existing.TryGetValue(c.DedupKey, out var a))
             {
                 a.LastRaisedAt = now;
+                a.DeviceId = c.DeviceId;
                 a.Title = c.Title;
                 a.Details = c.Details;
                 if (a.Status == "resolved")
                 {
-                    a.Status = "open"; a.OccurrenceCount++; a.ResolvedAt = null; a.LastSentAt = null;
+                    a.Status = "open"; a.OccurrenceCount++; a.ResolvedAt = null; a.LastSentAt = null; a.SentChannels = null; a.Baseline = false;
                     (burstByType.TryGetValue(c.Type, out var bl) ? bl : burstByType[c.Type] = []).Add(a);
                 }
                 // The suppression has run out: the alert shows up now. It was counted when it was raised, so it does not

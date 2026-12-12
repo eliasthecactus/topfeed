@@ -162,6 +162,7 @@ public static class PushIngest
             Source = SourceKind.PushAgent,
             IntegrationId = IntegrationId,
             RecordId = p.AgentId.ToString(),
+            CollectedAt = p.CollectedAt,
             LastSeen = receivedAt < p.CollectedAt ? receivedAt : p.CollectedAt,
             Ids = new Identifiers
             {
@@ -207,8 +208,19 @@ public static class PushIngest
         var latestPerAgent = pending.GroupBy(q => q.AgentId).Select(g => g.OrderByDescending(q => q.CollectedAt).ThenByDescending(q => q.ReceivedAt).First()).ToList();
         foreach (var q in pending.Except(latestPerAgent)) q.Status = "superseded";
         var records = new List<SourceRecord>();
+        var ids = latestPerAgent.Select(q => q.AgentId).ToList();
+        var prior = await db.SourceRecords.AsNoTracking()
+            .Where(r => r.IntegrationId == IntegrationId && ids.Contains(r.RecordId))
+            .Select(r => new { r.RecordId, r.NormalizedJson, r.LastSeenAt }).ToListAsync(ct);
+        var watermark = prior.ToDictionary(r => r.RecordId,
+            r => Json.Read<SourceRecord>(r.NormalizedJson).CollectedAt ?? r.LastSeenAt);
         foreach (var q in latestPerAgent)
         {
+            if (q.CollectedAt <= watermark.GetValueOrDefault(q.AgentId))
+            {
+                q.Status = "superseded";
+                continue;
+            }
             try
             {
                 records.Add(ToRecord(Json.Read<PushPayload>(q.PayloadJson), q.ReceivedAt));

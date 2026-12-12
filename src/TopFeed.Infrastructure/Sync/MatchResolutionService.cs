@@ -32,8 +32,8 @@ public sealed class MatchResolutionService(
         var r = await db.SourceRecords.FirstOrDefaultAsync(x => x.Id == sourceRecordId, ct);
         if (r is null) return new(false, "Source record not found.");
         var device = await db.Devices.FirstOrDefaultAsync(d => d.Id == deviceId, ct);
-        if (device is null) return new(false, "Device not found.");
-        if (r.DeviceId == deviceId && r.MatchMethod == nameof(MatchMethod.Manual)) return new(true, "Already bound.");
+        if (device?.TopdeskReadAt is null) return new(false, "Device is outside the current TOPdesk inventory.");
+        if (r.DeviceId == deviceId && r.MatchMethod == nameof(MatchMethod.Manual) && r.MatchOutcome == "Linked") return new(true, "Already bound.");
 
         var now = DateTimeOffset.UtcNow;
         var oldDevice = r.DeviceId;
@@ -105,7 +105,7 @@ public sealed class MatchResolutionService(
         return await BindAsync(recordId, deviceId, user, "candidate accepted", ct);
     }
 
-    /// <summary>Dismisses (rejects) an open candidate or conflict. The record stays as it is.</summary>
+    /// <summary>Rejects an open candidate or conflict and keeps the record unlinked until its identity changes.</summary>
     public async Task<ResolutionResult> DismissCandidateAsync(Guid candidateId, string user, string? note = null, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -116,7 +116,24 @@ public sealed class MatchResolutionService(
         c.Status = "dismissed";
         c.ResolvedAt = now;
         c.ResolvedBy = user;
-        var r = await db.SourceRecords.AsNoTracking().FirstOrDefaultAsync(x => x.Id == c.SourceRecordEntityId, ct);
+        var r = await db.SourceRecords.FirstOrDefaultAsync(x => x.Id == c.SourceRecordEntityId, ct);
+        if (r != null)
+        {
+            var old = r.DeviceId;
+            r.DeviceId = null;
+            r.MatchMethod = null;
+            r.MatchConfidence = null;
+            r.MatchOutcome = "Unmatched";
+            r.ManualIdentityHash = MatchingService.IdentityOf(r);
+            r.SupersededBy = null;
+            r.IsWeakLink = false;
+            r.NeedsMatch = false;
+            r.NeedsRevalidation = false;
+            r.MatchReason = "manual rejection";
+            r.BoundAt = now;
+            r.BoundBy = user;
+            if (old != null) await MarkDirtyAsync(db, [old], "conflict rejected", ct);
+        }
         Audit(db, user, r is null ? c.Id.ToString() : $"{r.Source}:{r.RecordId}", $"{c.Outcome}: {c.Reason}", "dismissed" + (note is null ? "" : $" ({note})"), now);
         await db.SaveChangesAsync(ct);
         return new(true, "Dismissed.");

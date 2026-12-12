@@ -18,15 +18,34 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     public async Task<MatchStats> RunAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
     {
         int processed = 0, linked = 0, weak = 0, conflicts = 0, candidates = 0, unmatched = 0, oos = 0;
+        // Reconsider time-dependent matches daily, including maturing MACs.
+        var cutoff = now.AddDays(-1);
+        await db.SourceRecords.Where(r => !r.IsDeleted && r.ManualIdentityHash == null &&
+            (r.DeviceId == null || r.IsWeakLink) && r.LastValidatedAt <= cutoff)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+        await MarkSupersededAsync(db, ct);
+        await SeedMacsAsync(db, settings.MacOuiBlocklist, now, ct);
+        await db.SaveChangesAsync(ct);
         // Several passes: a record linked in pass 1 contributes its anchors, so records of other sources can link in pass 2.
         for (var pass = 0; pass < 3; pass++)
         {
             var pending = await db.SourceRecords.Where(r => r.NeedsMatch && !r.IsDeleted).ToListAsync(ct);
             if (pending.Count == 0) break;
             var index = await BuildIndexAsync(db, now, ct);
+            var ids = pending.Select(r => r.Id).ToArray();
+            var open = await db.MatchCandidates.Where(c => c.Status == "open" && ids.Contains(c.SourceRecordEntityId))
+                .ToDictionaryAsync(c => c.SourceRecordEntityId, ct);
+            var dismissed = (await db.MatchCandidates.Where(c => c.Status == "dismissed" && ids.Contains(c.SourceRecordEntityId))
+                .Select(c => new { c.SourceRecordEntityId, c.IdentityHash }).ToListAsync(ct))
+                .Select(c => (c.SourceRecordEntityId, c.IdentityHash)).ToHashSet();
             var newLinks = 0;
             foreach (var e in pending)
             {
+                if (e.DeviceId is { } id && index.Get(id) == null)
+                {
+                    e.NeedsMatch = false;
+                    continue;
+                }
                 // Manual decisions (link or unlink) hold while the record's identity is unchanged.
                 if (e.ManualIdentityHash is { } pin)
                 {
@@ -36,13 +55,13 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 var record = Json.Read<SourceRecord>(e.NormalizedJson);
                 var ctx = new MatchContext
                 {
-                    Now = now, CurrentDeviceId = e.DeviceId, NeedsRevalidation = e.NeedsRevalidation, RecordFirstSeen = e.FirstSeenAt,
+                    Now = now, CurrentDeviceId = e.DeviceId, ExistingIsWeak = e.IsWeakLink, NeedsRevalidation = e.NeedsRevalidation || e.MatchOutcome == "Conflict", RecordFirstSeen = e.FirstSeenAt,
                 };
                 var result = e.IdentityUnstable && e.DeviceId is null
                     ? MatchResult.Conflict("identity unstable (cloned IDs)", [])
                     : _matcher.Match(record, index, ctx);
                 var before = e.DeviceId;
-                await ApplyAsync(db, e, record, result, now, ct);
+                await ApplyAsync(db, e, result, open.GetValueOrDefault(e.Id), dismissed.Contains((e.Id, IdentityOf(e))), now, ct);
                 processed++;
                 switch (result.Outcome)
                 {
@@ -67,7 +86,8 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         return new MatchStats(processed, linked, weak, conflicts, candidates, unmatched, oos, clusters);
     }
 
-    private static async Task ApplyAsync(TopFeedDbContext db, SourceRecordEntity e, SourceRecord record, MatchResult r, DateTimeOffset now, CancellationToken ct)
+    private static async Task ApplyAsync(TopFeedDbContext db, SourceRecordEntity e, MatchResult r,
+        MatchCandidateEntity? candidate, bool dismissed, DateTimeOffset now, CancellationToken ct)
     {
         var oldDevice = e.DeviceId;
         e.MatchOutcome = r.Outcome.ToString();
@@ -87,18 +107,17 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 e.IsWeakLink = r.Outcome == MatchOutcome.WeakLinked;
                 e.ClusterId = null;
                 if (r.HardwareChanged) e.HardwareChanged = true;
-                await CloseCandidateAsync(db, e, now, ct);
                 break;
             case MatchOutcome.Conflict:
             case MatchOutcome.Candidate:
+                if (e.IsWeakLink) { e.DeviceId = null; e.IsWeakLink = false; e.MatchMethod = null; }
                 // An existing link survives a revalidation conflict until a human decides.
-                await UpsertCandidateAsync(db, e, r, now, ct);
+                if (candidate != null || !dismissed) UpsertCandidate(db, e, r, candidate, now);
                 break;
             case MatchOutcome.OutOfScope:
                 e.DeviceId = null;
                 e.ClusterId = null;
                 e.MatchMethod = null;
-                await CloseCandidateAsync(db, e, now, ct);
                 break;
             default:
                 if (e.MatchMethod != MatchMethod.Manual.ToString())
@@ -110,50 +129,45 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 break;
         }
 
+        if (candidate != null && r.Outcome is not (MatchOutcome.Conflict or MatchOutcome.Candidate))
+        {
+            candidate.Status = "resolved";
+            candidate.ResolvedAt = now;
+            candidate.ResolvedBy = "matching";
+        }
+
         foreach (var id in new[] { oldDevice, e.DeviceId }.Where(x => x is not null).Distinct())
         {
-            var d = db.Devices.Local.FirstOrDefault(x => x.Id == id) ?? await db.Devices.FindAsync([id], ct);
+            var d = await db.Devices.FindAsync([id!.Value], ct);
             if (d is not null) { d.Dirty = true; d.DirtyReason = "link changed"; }
         }
     }
 
     public static string IdentityOf(SourceRecordEntity e) => e.ContentHash.Split('|')[0];
 
-    private static async Task UpsertCandidateAsync(TopFeedDbContext db, SourceRecordEntity e, MatchResult r, DateTimeOffset now, CancellationToken ct)
+    private static void UpsertCandidate(TopFeedDbContext db, SourceRecordEntity e, MatchResult r, MatchCandidateEntity? c, DateTimeOffset now)
     {
-        var identity = IdentityOf(e);
-        var c = db.MatchCandidates.Local.FirstOrDefault(x => x.SourceRecordEntityId == e.Id && x.Status == "open")
-                ?? await db.MatchCandidates.FirstOrDefaultAsync(x => x.SourceRecordEntityId == e.Id && x.Status == "open", ct);
         if (c is null)
-        {
-            // A dismissed candidate is not raised again while the record's identity is unchanged.
-            if (await db.MatchCandidates.AnyAsync(x => x.SourceRecordEntityId == e.Id && x.Status == "dismissed" && x.IdentityHash == identity, ct)) return;
             db.MatchCandidates.Add(c = new MatchCandidateEntity { Id = Guid.CreateVersion7(), SourceRecordEntityId = e.Id, CreatedAt = now });
-        }
-        c.IdentityHash = identity;
+        c.IdentityHash = IdentityOf(e);
         c.Outcome = r.Outcome.ToString();
         c.Reason = r.Reason;
         c.CandidatesJson = Json.Write(new { r.ConflictingDevices, r.Candidates, r.Hints });
-    }
-
-    private static async Task CloseCandidateAsync(TopFeedDbContext db, SourceRecordEntity e, DateTimeOffset now, CancellationToken ct)
-    {
-        var c = db.MatchCandidates.Local.FirstOrDefault(x => x.SourceRecordEntityId == e.Id && x.Status == "open")
-                ?? await db.MatchCandidates.FirstOrDefaultAsync(x => x.SourceRecordEntityId == e.Id && x.Status == "open", ct);
-        if (c is null) return;
-        c.Status = "resolved";
-        c.ResolvedAt = now;
-        c.ResolvedBy = "matching";
     }
 
     /// <summary>Newer records of the same integration linked to the same device supersede older ones (reimage, re-enrolment).</summary>
     private static async Task MarkSupersededAsync(TopFeedDbContext db, CancellationToken ct)
     {
         await db.SaveChangesAsync(ct);
-        var linked = await db.SourceRecords.Where(r => r.DeviceId != null && !r.IsDeleted && !r.IsWeakLink).ToListAsync(ct);
+        var linked = await db.SourceRecords.Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink).ToListAsync(ct);
         foreach (var g in linked.GroupBy(r => (r.DeviceId, r.IntegrationId)))
         {
             var ordered = g.OrderByDescending(r => r.LastSeenAt ?? DateTimeOffset.MinValue).ThenByDescending(r => r.FirstSeenAt).ToList();
+            if (ordered[0].SupersededBy != null || ordered.Skip(1).Any(x => x.SupersededBy != ordered[0].Id))
+            {
+                var d = await db.Devices.FindAsync([ordered[0].DeviceId!.Value], ct);
+                if (d != null) d.Dirty = true;
+            }
             ordered[0].SupersededBy = null;
             foreach (var old in ordered.Skip(1)) old.SupersededBy = ordered[0].Id;
         }
@@ -164,7 +178,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     {
         await db.SaveChangesAsync(ct);
         var linked = await db.SourceRecords.AsNoTracking()
-            .Where(r => r.DeviceId != null && !r.IsDeleted && !r.IsWeakLink && !r.IdentityUnstable && (r.Source == "PushAgent" || r.Source == "VCenter"))
+            .Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && r.SupersededBy == null && !r.NeedsRevalidation && (r.Source == "PushAgent" || r.Source == "VCenter"))
             .Select(r => new { r.DeviceId, r.NormalizedJson, r.LastSeenAt, r.LastReceivedAt }).ToListAsync(ct);
         var existing = await db.MacEntries.ToDictionaryAsync(m => (m.Mac, m.DeviceId), ct);
         foreach (var l in linked)
@@ -270,9 +284,9 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
 
         if (candidateDeviceIds.Count == 0) return new MatchIndex([], []);
         var ids = candidateDeviceIds.ToList();
-        var devices = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToListAsync(ct);
+        var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && ids.Contains(d.Id)).ToListAsync(ct);
         var linked = await db.SourceRecords.AsNoTracking()
-            .Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted && !r.IsWeakLink && !r.IdentityUnstable && !r.NeedsRevalidation && r.SupersededBy == null)
+            .Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && !r.NeedsRevalidation && r.SupersededBy == null)
             .Select(r => new LinkedPreviewRow(r.DeviceId, r.NormalizedJson, r.Serial, r.Manufacturer, r.Hostname))
             .ToListAsync(ct);
         return BuildIndexFrom(devices, linked, macRows, now);
@@ -282,9 +296,9 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
 
     public async Task<MatchIndex> BuildIndexAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
     {
-        var devices = await db.Devices.AsNoTracking().ToListAsync(ct);
+        var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).ToListAsync(ct);
         var linked = await db.SourceRecords.AsNoTracking()
-            .Where(r => r.DeviceId != null && !r.IsDeleted && !r.IsWeakLink && !r.IdentityUnstable && !r.NeedsRevalidation && r.SupersededBy == null)
+            .Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && !r.NeedsRevalidation && r.SupersededBy == null)
             .Select(r => new LinkedPreviewRow(r.DeviceId, r.NormalizedJson, r.Serial, r.Manufacturer, r.Hostname))
             .ToListAsync(ct);
         var macRows = await db.MacEntries.AsNoTracking().ToListAsync(ct);
@@ -355,12 +369,13 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             });
         }
 
+        var inScope = devices.Select(d => d.Id).ToHashSet();
         var macs = macRows.GroupBy(m => m.Mac).Select(g =>
         {
             var recent = g.Where(m => now - m.LastSeenAt <= TimeSpan.FromDays(90)).ToList();
             var shared = recent.Select(m => m.DeviceId).Distinct().Count() > 1 && !g.All(m => m.ClearedShared);
             var current = recent.OrderByDescending(m => m.LastSeenAt).FirstOrDefault() ?? g.First();
-            return new MacIndexEntry(g.Key, recent.Select(m => m.DeviceId).ToHashSet(), current.FirstSeenAt, shared);
+            return new MacIndexEntry(g.Key, recent.Select(m => m.DeviceId).Where(inScope.Contains).ToHashSet(), current.FirstSeenAt, shared);
         });
         return new MatchIndex(snapshots, macs);
     }
@@ -404,7 +419,10 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             if (byName.TryGetValue(h, out var j)) Union(i, j); else byName[h] = i;
         }
 
-        var clusters = await db.UnknownClusters.Where(c => !c.Resolved).ToListAsync(ct);
+        var keysInUse = unlinked.Select(r => $"{r.IntegrationId}:{r.RecordId}").ToArray();
+        var clusters = await db.UnknownClusters.Where(c => !c.Resolved || keysInUse.Contains(c.ClusterKey)).ToListAsync(ct);
+        var byId = clusters.Where(c => !c.Resolved).ToDictionary(c => c.Id);
+        var byKey = clusters.ToDictionary(c => c.ClusterKey);
         var touched = new HashSet<Guid>();
         foreach (var group in Enumerable.Range(0, recs.Count).GroupBy(Find))
         {
@@ -416,29 +434,20 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 SourceKind.PushAgent => 0, SourceKind.VCenter => 1, SourceKind.Intune => 2, SourceKind.CrowdStrike => 3, _ => 9,
             }).First();
             var key = members.Select(m => $"{m.Entity.IntegrationId}:{m.Entity.RecordId}").Order(StringComparer.Ordinal).First();
-            var existing = clusters.FirstOrDefault(c => !touched.Contains(c.Id) && members.Any(m => m.Entity.ClusterId == c.Id))
-                           ?? clusters.FirstOrDefault(c => !touched.Contains(c.Id) && c.ClusterKey == key);
-            if (existing is null)
+            var existing = members.Select(m => byId.GetValueOrDefault(m.Entity.ClusterId ?? Guid.Empty))
+                .FirstOrDefault(c => c != null && !touched.Contains(c.Id)) ?? byKey.GetValueOrDefault(key);
+            if (existing == null || touched.Contains(existing.Id))
             {
-                // The same group was an unknown device before and got resolved (asset created, record linked, record gone).
-                // Its key is unique, so reopen that row instead of inserting a second one with the same key.
-                existing = await db.UnknownClusters.FirstOrDefaultAsync(c => c.ClusterKey == key && c.Resolved, ct);
-                if (existing is not null && !touched.Contains(existing.Id))
-                {
-                    existing.Resolved = false;
-                    existing.FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt);
-                }
-                else
-                {
-                    // The key is taken (by another group in this run, or by a resolved row): a key that cannot be taken. Another
-                    // member key could belong to a resolved row that is not loaded and break the unique index. The group
-                    // is found again next run through its records' cluster ID.
-                    if (existing is not null || clusters.Any(c => c.ClusterKey == key))
-                        key = $"{key}:{Guid.CreateVersion7():N}";
-                    existing = new UnknownClusterEntity { Id = Guid.CreateVersion7(), ClusterKey = key, FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt) };
-                    db.UnknownClusters.Add(existing);
-                }
-                clusters.Add(existing);
+                // A split can leave one group with a key already used by the other.
+                if (existing != null) key = $"{key}:{Guid.CreateVersion7():N}";
+                existing = new UnknownClusterEntity { Id = Guid.CreateVersion7(), ClusterKey = key, FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt) };
+                db.UnknownClusters.Add(existing);
+                byKey.Add(key, existing);
+            }
+            else if (existing.Resolved)
+            {
+                existing.Resolved = false;
+                existing.FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt);
             }
             var cls = DeviceClassifier.Classify(best.Record);
             existing.Hostname = members.Select(m => m.Entity.Hostname).FirstOrDefault(h => h is not null);

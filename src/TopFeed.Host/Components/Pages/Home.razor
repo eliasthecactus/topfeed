@@ -151,15 +151,16 @@
         _dry = await Settings.DryRunAsync();
         await using var db = await DbFactory.CreateDbContextAsync();
         _pendingAgents = await db.AgentEnrollments.CountAsync(e => e.Status == "pending");
+        var inventory = db.Devices.Where(d => d.TopdeskReadAt != null);
         _c = new Counts(
-            await db.Devices.CountAsync(),
-            await db.Devices.CountAsync(d => !db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted)),
+            await inventory.CountAsync(),
+            await inventory.CountAsync(d => !db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted)),
             await db.UnknownClusters.CountAsync(c => !c.Resolved),
             await db.MatchCandidates.CountAsync(m => m.Status == "open"),
             await db.Alerts.CountAsync(a => a.Status == "open"),
             await db.PendingChanges.CountAsync(),
             await db.IngestQueue.CountAsync(q => q.Status == "pending"),
-            await db.Devices.CountAsync(d => d.Dirty));
+            await inventory.CountAsync(d => d.Dirty));
         _integrations = await db.Integrations.AsNoTracking().OrderBy(i => i.Type).ThenBy(i => i.Name).ToListAsync();
         var runs = await db.SyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).Take(10).ToListAsync();
         var ids = runs.Select(r => (Guid?)r.Id).ToList();
