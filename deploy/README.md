@@ -77,7 +77,17 @@ For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=
 - If the application or PostgreSQL ends, the container exits and the restart policy acts.
 - `shm_size: 256mb` and `stop_grace_period: 60s` are set in `docker-compose.full.yml`; with `docker run` use `--shm-size 256m --stop-timeout 60`.
 - Backup: `docker compose -f docker-compose.full.yml exec topfeed topfeed-backup` writes a dump and the key ring to `/data/backups` and removes files older than `BACKUP_RETENTION_DAYS` (14). It is not scheduled: call it from cron on the host and copy the files away.
-- Restore: `pg_restore --host=/var/run/topfeed --clean --if-exists --no-owner --dbname=topfeed <dump>` inside the container while the application is not writing, and the key ring archive into `/data/keys`. This procedure has not been tested.
+- Restore: offline, with the container stopped. Application and PostgreSQL run in the same container, so there is no way to stop only the application; never run `pg_restore --clean` against the running container. `full/restore.sh` runs in a one-off container of the same image on the same volume, starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one (a failed restore leaves the old database as it was). It refuses to run while the TopFeed container is up.
+
+  ```sh
+  docker compose -f docker-compose.full.yml stop topfeed
+  docker compose -f docker-compose.full.yml run --rm -v "$PWD/full/restore.sh:/restore.sh:ro" \
+    --entrypoint bash topfeed /restore.sh topfeed-<timestamp>.dump
+  docker compose -f docker-compose.full.yml start topfeed
+  curl -fsS http://127.0.0.1:8080/health/ready
+  ```
+
+  File names are looked up in `/data/backups`. Only if the key ring was lost as well, give its archive as second argument (`dp-keys-<timestamp>.tar.gz`); the key ring in `/data/keys` is then replaced. With `docker run` instead of Compose: `docker stop topfeed`, then `docker run --rm -v <volume>:/data -v "$PWD/full/restore.sh:/restore.sh:ro" --entrypoint bash <image> /restore.sh <dump>`, then `docker start topfeed`. On an empty volume the script creates the database cluster first, which is the way to move to a new volume. Take a backup of the current state before you restore over it.
 - A later image with a newer PostgreSQL major version refuses to start on the old data directory. Take a backup with the previous image and restore into a fresh volume.
 
 ## 3. Configuration reference
@@ -166,7 +176,7 @@ The change applies without a restart. Uploaded certificates are not renewed auto
 
 *Forwarded headers:* set `ForwardedHeaders__Enabled=true` and trust only the proxy (`KnownNetworks` or `KnownProxies`). Without this, the app sees `http` as scheme and redirects to HTTPS, the OpenID Connect redirect URI becomes `http://.../signin-oidc` and Entra rejects the sign-in (AADSTS50011), and the rate limit uses the proxy IP for all agents. A proxy on the Docker host reaches the container from the bridge gateway, so trust `TOPFEED_SUBNET` in both cases.
 
-**Internal admin UI (spec 12.4):** if the ingest endpoint must be reachable from the internet, publish only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*` there and keep the rest internal. `caddy/Caddyfile` contains a commented example.
+**Internal admin UI (spec 12.4):** if the ingest endpoint must be reachable from the internet, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` and `/agent/*` there and keep the rest internal. `/api/v1/agent/*` is the registration (`enroll`), the check-in every 10 minutes (`checkin`) and the download of extensions (`extensions/<name>`); `/agent/*` are the agent scripts, which installed agents also fetch to update themselves. Without the check-in an agent reports only on its own interval and gets no update, no "Request data now" and no extensions. `caddy/Caddyfile` contains a commented example. In it, clients count as internal by their address, and the addresses of the Compose network (`TOPFEED_SUBNET`) are excluded on purpose: a connection Docker forwards itself (IPv6 to the IPv4-only Compose network, rootless Docker, Docker Desktop, a connection from the Docker host) reaches Caddy from the network's gateway, whoever the client is, and must not open the admin UI. Such clients get 403 there; give the Compose network IPv6 or reach the admin UI over IPv4 if that affects you.
 
 ## 5. Entra ID app registration (optional)
 
@@ -321,7 +331,7 @@ Alert on: `/health/ready` not 200 for 5 minutes; `/api/v1/health` status not `He
 - [ ] Company certificate authority uploaded if internal systems need it; every integration's "Test connection" succeeds.
 - [ ] If Entra ID is used: app registration with both app roles, groups assigned, *Assignment required* on, Conditional Access; sign-in tested with an admin and a viewer account (viewer cannot change settings).
 - [ ] If a reverse proxy is used: `ForwardedHeaders__Enabled=true` with only the proxy trusted; sign-in redirect uses `https`.
-- [ ] Admin UI reachable only internally; only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*` published if agents come from outside.
+- [ ] Admin UI reachable only internally; only `/api/v1/ingest/*`, `/api/v1/agent/*` and `/agent/*` published if agents come from outside.
 - [ ] `Agent__PublicUrl` set and `/agent/windows` shows that URL in the script.
 - [ ] Data Protection key ring protected by certificate; PFX stored in the vault.
 - [ ] Backup service running; first manual backup done; **restore tested** into a scratch database; `BACKUP_DIR` copied off-host.

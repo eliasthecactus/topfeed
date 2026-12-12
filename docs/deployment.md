@@ -81,6 +81,17 @@ docker exec topfeed topfeed-backup
 
 This writes `topfeed-<timestamp>.dump` and `dp-keys-<timestamp>.tar.gz` to `/data/backups` and deletes files older than `BACKUP_RETENTION_DAYS` (14). Nothing schedules it for you: call it from cron on the host, and copy the files to another system.
 
+Restore in the all-in-one container: stop the container first. The application and PostgreSQL share it, so the database cannot be restored while it runs. The script `deploy/full/restore.sh` from the repository runs in a one-off container of the same image on the same volume. It starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one, so a restore that fails leaves the old database as it was. It refuses to run while the TopFeed container is up.
+
+```bash
+docker stop topfeed
+docker run --rm -v topfeed-data:/data -v "$PWD/deploy/full/restore.sh:/restore.sh:ro" \
+  --entrypoint bash ghcr.io/eliasthecactus/topfeed-full:latest /restore.sh topfeed-<timestamp>.dump
+docker start topfeed
+```
+
+Use your volume and the image version the container runs. The dump is looked up in `/data/backups`. Only if the key ring was lost as well, add its archive as second argument (`dp-keys-<timestamp>.tar.gz`). On an empty volume the script creates the database first; that is how you move to a new volume.
+
 !!! warning "PostgreSQL major versions"
     The data folder belongs to PostgreSQL 17. If a later image moves to a newer major version, it refuses to start on the old folder and tells you so. Then start the previous image, run `topfeed-backup`, and restore the dump into a fresh volume.
 
@@ -250,11 +261,13 @@ If the proxy is the only way in and you want no HTTPS in the container at all, s
 
 If agents report from outside your network, publish only these paths to the outside and keep the admin UI internal:
 
-- `/api/v1/ingest/*`
-- `/api/v1/agent/enroll`
-- `/agent/*`
+- `/api/v1/ingest/*`: the inventory
+- `/api/v1/agent/*`: registration (`enroll`), the check-in every 10 minutes (`checkin`) and the download of extensions (`extensions/<name>`)
+- `/agent/*`: the agent scripts, for the install command and for agents that update themselves
 
-The bundled `Caddyfile` contains a commented example that does exactly this.
+Without the check-in an agent reports only on its own interval and gets no update, no "Request data now" and no extensions.
+
+The bundled `Caddyfile` contains a commented example that does exactly this. It tells internal clients by their address and leaves out the addresses of the stack's own network (`TOPFEED_SUBNET`): a connection that Docker forwards itself (IPv6 to the IPv4-only network of the stack, rootless Docker, Docker Desktop, a connection from the Docker host) reaches Caddy from the gateway of that network, whoever the client is. Such a client gets 403 for the admin UI instead of being taken for an internal one.
 
 ## Encrypting the key ring
 

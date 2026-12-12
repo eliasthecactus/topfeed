@@ -121,6 +121,8 @@ What `-Install` creates:
 | Log | `%ProgramData%\TopFeed\agent.log` |
 | Secret | `%ProgramData%\TopFeed\agent-secret`, protected with DPAPI (machine scope). Without administrator rights: `%LOCALAPPDATA%\TopFeed`, DPAPI user scope. |
 
+`%ProgramData%` lets every user create folders, so the agent takes over only what belongs to it. `-Install` closes the folder for everyone but SYSTEM and Administrators. If the folder already exists, the folder and everything in it must belong to SYSTEM or Administrators, files must not be writable by other users, and nothing may be a link (junction, symbolic link). Otherwise the installation stops, names the item and changes nothing: check it and remove it, then install again. An earlier installation of the agent passes this check, so installing again and updating work as before. Without `-Install`, an elevated run keeps the agent secret in the folder only when SYSTEM and Administrators alone control it, and it ignores a `config.json` that other users could have written.
+
 For Intune or GPO deployment, download the script from the Agent deployment page. The server address, and the enrollment key if you chose one, are already written into it. Then run it with `-Install`.
 
 ## Install on Linux and macOS
@@ -180,6 +182,8 @@ What `--install` creates:
 | Log | `/var/log/topfeed-agent.log` | `/Library/Logs/topfeed-agent.log` |
 
 Without root, the agent ID and secret are kept in the home directory (`~/.topfeed-agent-id`, `~/.topfeed-agent-secret`).
+
+As root the agent uses its folders (script, configuration, state) only when each is a real folder (no symlink) that belongs to root and is not writable by group or others, and when the folders above it belong to root and are not writable by everyone. `--install` also stops when one of them already contains something root did not create: an entry of another user, a symlink, or a folder writable by group or others. The message names the folder or entry; check it and remove it, then run the command again. A scheduled run that finds such a folder stops without reading the configuration or sending anything.
 
 The Unix script takes a run lock, so two runs on the same machine do not overlap. A lock left behind by a run that died is removed after 30 minutes.
 
@@ -269,7 +273,7 @@ The values are sent as `custom_values` and stored as custom fields (`custom_risk
 Safety:
 
 - The scripts run with the agent's rights, SYSTEM or root, on every report, each for at most 60 seconds. A script that fails or takes too long is logged and skipped; the report is sent anyway.
-- They run only when the agent runs as administrator or root, and only when nobody else can change them. On Windows the folder inherits the permissions of the installation folder (SYSTEM and Administrators only); if another user or group may write there, no script is run and the log says so. On Linux and macOS the folder and each script must belong to root and must not be writable by group or others.
+- They run only when the agent runs as administrator or root, and only when nobody else can change them. On Windows the folder inherits the permissions of the installation folder (SYSTEM and Administrators only); if another user or group may write there, no script is run and the log says so. On Linux and macOS the folder (a real folder, no symlink) and each script must belong to root and must not be writable by group or others.
 - Updating the agent (installing it again) keeps the folder. Uninstalling removes it.
 - `-DryRun` or `--dry-run` shows the values under `custom_values`, so you can check a script before the values reach TopFeed.
 
@@ -368,6 +372,8 @@ TopFeed has its own signing key (RSA 3072, created on the first start). It signs
 
 - install an update only when the script carries TopFeed's signature with that key,
 - follow a check-in answer (report due, update, other addresses, check-in interval) only when it is signed with that key and repeats the random value and the agent ID the agent sent. An old answer played again does not count.
+
+From agent 1.5.2 the install command checks the same way: started from the one-line command, the script fetches the copy it installs from the server once more, and installs it only when it carries TopFeed's signature with the key in the running script and is a valid agent script. An agent without a key keeps the other addresses from a check-in answer only when the answer came over a verified HTTPS connection. Downloads that start on HTTPS do not follow a redirect to plain HTTP, and on Windows the agent follows no redirect at all for an HTTPS address.
 
 This holds also for agents that skip the certificate check, so they update themselves as well. It also protects against anything between the agent and TopFeed that could change traffic, for example a reverse proxy.
 

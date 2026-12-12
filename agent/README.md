@@ -51,7 +51,7 @@ $env:TOPFEED_ENROLLMENT_KEY='tf_xxx'; irm https://topfeed.example.ch/agent/windo
 Parameters: `-Server`, `-EnrollmentKey` (optional, alias `-ApiKey`), `-Install`, `-Uninstall`, `-DryRun`, `-IntervalHours` (1 to 24, default 4), `-NoSoftware`.
 Environment variables for the `iex` form: `TOPFEED_SERVER`, `TOPFEED_ENROLLMENT_KEY`, `TOPFEED_INTERVAL_HOURS`, `TOPFEED_DRY_RUN=1`, `TOPFEED_NO_SOFTWARE=1`, `TOPFEED_ACTION=install|run|uninstall`.
 
-`-Install` copies the script to `%ProgramData%\TopFeed`, writes `config.json` (server, interval; an enrollment key only until the first registration, DPAPI-encrypted), restricts the folder to SYSTEM and Administrators and registers the scheduled task "TopFeed Agent" (SYSTEM, every N hours with up to 30 minutes random delay, and 10 minutes after boot). Log: `%ProgramData%\TopFeed\agent.log`.
+`-Install` refuses a `%ProgramData%\TopFeed` folder that already exists unless it and everything in it belong to SYSTEM or Administrators alone (any user can create folders in `%ProgramData%`; such a folder, a script or a link in it is not taken over, the message names the item). It copies the script to `%ProgramData%\TopFeed`, writes `config.json` (server, interval; an enrollment key only until the first registration, DPAPI-encrypted), restricts the folder to SYSTEM and Administrators and registers the scheduled task "TopFeed Agent" (SYSTEM, every N hours with up to 30 minutes random delay, and 10 minutes after boot). Log: `%ProgramData%\TopFeed\agent.log`.
 
 For Intune or GPO deployment, run the downloaded script with `-Install` as a platform script (system context) or startup script.
 
@@ -73,7 +73,7 @@ sudo bash topfeed-agent.sh --uninstall
 Options: `--server`, `--enrollment-key` (optional, alias `--api-key`), `--install`, `--uninstall`, `--dry-run`, `--interval HOURS` (1 to 24, default 4), `--no-software`, `--help`.
 Environment variables `TOPFEED_SERVER`, `TOPFEED_ENROLLMENT_KEY`, `TOPFEED_INTERVAL_HOURS`, `TOPFEED_DRY_RUN=1`, `TOPFEED_NO_SOFTWARE=1` work as well (`sudo` drops them unless you use `sudo -E`).
 
-`--install` puts the script in `/usr/local/lib/topfeed` (macOS: `/Library/Application Support/TopFeed`), the configuration in `/etc/topfeed/agent.conf` (root only, mode 600) and schedules it:
+`--install` puts the script in `/usr/local/lib/topfeed` (macOS: `/Library/Application Support/TopFeed`), the configuration in `/etc/topfeed/agent.conf` (root only, mode 600) and schedules it. As root the agent uses these folders only when they are real folders (no symlink) of root, not writable by group or others; `--install` stops when one already contains something root did not create. Schedule:
 
 - Linux with systemd: `topfeed-agent.timer` (every N hours, 10 minutes after boot, 30 minutes random delay, catches up missed runs)
 - Linux without systemd: `/etc/cron.d/topfeed-agent`

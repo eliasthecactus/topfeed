@@ -18,9 +18,16 @@
 	#   handle @agent {
 	#       reverse_proxy topfeed:8080
 	#   }
-	#   @internal remote_ip 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+	#   @internal {
+	#       remote_ip 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+	#       not remote_ip {$TOPFEED_SUBNET:172.30.50.0/24}
+	#   }
 	#   handle @internal {
 	#       reverse_proxy topfeed:8080
 	#   }
 	#   respond 403
+	# List your own internal networks in @internal. Keep the "not remote_ip" line: Docker's networks lie in
+	# 172.16.0.0/12, and a connection Docker forwards itself (IPv6 to this IPv4-only network, rootless Docker, Docker
+	# Desktop, a connection from the Docker host) reaches Caddy from the gateway of the Compose network, whoever the
+	# client is. Without the line every such client would count as internal. With it they get 403 for the admin UI.
 }

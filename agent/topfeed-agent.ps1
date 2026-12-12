@@ -110,7 +110,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.5.1'
+$AgentVersion = '1.5.2'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -132,7 +132,7 @@ function Write-AgentLog {
     $line = '{0} [{1}] {2}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Level, $Message
     if ($Level -eq 'ERROR') { Write-Warning $Message } else { Write-Host $line }
     try {
-        if (Test-Path $InstallDir) {
+        if ((Test-Path $InstallDir) -and (Test-InstallItemTrusted $LogPath)) {
             if ((Test-Path $LogPath) -and (Get-Item $LogPath).Length -gt 1MB) { Move-Item $LogPath "$LogPath.1" -Force }
             Add-Content -Path $LogPath -Value $line -Encoding UTF8
         }
@@ -183,17 +183,46 @@ function Unprotect-Secret([string]$Protected) {
     return [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($data, $null, (Get-DpapiScope)))
 }
 
+# Every user may create folders in %ProgramData%, also a "TopFeed" folder with a configuration, scripts or links in it
+# before the agent is installed. So the agent reads, writes and runs something in $InstallDir only when SYSTEM and
+# Administrators alone control the folder and that item (Test-PathSafe). Checked once per run and item.
+$script:TrustedItems = @{}
+function Test-InstallItemTrusted([string]$Path) {
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { return $true }   # only off Windows (testing with PowerShell 7)
+    foreach ($p in @($InstallDir, $Path)) {
+        if ($script:TrustedItems.ContainsKey($p) -or -not (Test-Path -LiteralPath $p)) { continue }
+        if (-not (Invoke-Safely { Test-PathSafe $p })) { return $false }
+        $script:TrustedItems[$p] = $true
+    }
+    return $true
+}
+
 function Get-InstalledConfig {
     if (-not (Test-Path $ConfigPath)) { return $null }
+    if (-not (Test-InstallItemTrusted $ConfigPath)) {
+        if (-not $script:ConfigWarned) {
+            $script:ConfigWarned = $true
+            Write-AgentLog "$ConfigPath is ignored: it or $InstallDir does not belong to SYSTEM or Administrators, or other users can change it." 'WARN'
+        }
+        return $null
+    }
     Invoke-Safely { Get-Content $ConfigPath -Raw | ConvertFrom-Json }
 }
 
 # Agent ID and secret: %ProgramData%\TopFeed (SYSTEM/Administrators only) when elevated, the user profile otherwise.
+# The machine-scope DPAPI secret can be decrypted by every local user who can read the file, so an existing folder is
+# used only when SYSTEM and Administrators alone control it.
 function Get-StateDir {
     if (Test-Admin) {
-        if (-not (Test-Path $InstallDir)) {
+        if (-not (Test-Path -LiteralPath $InstallDir)) {
             New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-            Invoke-Safely { & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null } | Out-Null
+            & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Failed to restrict $InstallDir to SYSTEM and Administrators (icacls exit $LASTEXITCODE)." }
+            # Nobody else can have put something into a folder this run created and closed.
+            if (Get-ChildItem -LiteralPath $InstallDir -Force | Select-Object -First 1) { throw "$InstallDir was created by someone else at the same moment; nothing was written. Check and remove the folder." }
+        }
+        if (-not (Test-InstallItemTrusted $InstallDir)) {
+            throw "$InstallDir does not belong to SYSTEM or Administrators, or other users can change it, so the agent does not keep its secret there. Check what is in the folder; -Install closes a folder that an administrator created, or remove it."
         }
         return $InstallDir
     }
@@ -203,8 +232,17 @@ function Get-StateDir {
     return $dir
 }
 
+# Path of a file in the state folder. Elevated, an existing file must belong to SYSTEM or Administrators alone as well.
+function Get-StateFile([string]$Name) {
+    $path = Join-Path (Get-StateDir) $Name
+    if ((Test-Admin) -and -not (Test-InstallItemTrusted $path)) {
+        throw "$path does not belong to SYSTEM or Administrators, or other users can change it. Check and remove it."
+    }
+    return $path
+}
+
 function Get-AgentId {
-    $path = Join-Path (Get-StateDir) 'agent-id'
+    $path = Get-StateFile 'agent-id'
     if (Test-Path $path) {
         $id = (Get-Content $path -Raw).Trim()
         if ($id -match '^[0-9a-fA-F-]{36}$') { return $id }
@@ -215,13 +253,13 @@ function Get-AgentId {
 }
 
 function Read-AgentSecret {
-    $path = Join-Path (Get-StateDir) 'agent-secret'
+    $path = Get-StateFile 'agent-secret'
     if (-not (Test-Path $path)) { return $null }
     return Invoke-Safely { Unprotect-Secret ((Get-Content $path -Raw).Trim()) }
 }
 
 function Save-AgentSecret([string]$Secret) {
-    Set-Content -Path (Join-Path (Get-StateDir) 'agent-secret') -Value (Protect-Secret $Secret) -Encoding ASCII
+    Set-Content -Path (Get-StateFile 'agent-secret') -Value (Protect-Secret $Secret) -Encoding ASCII
 }
 
 function Clear-AgentSecret {
@@ -461,24 +499,48 @@ function Get-SoftwareInfo {
 }
 
 # Own values from the scripts in custom.d. They run as SYSTEM, so every folder and script file must belong to SYSTEM
-# or Administrators and be writable only by them; reparse points/junctions are rejected.
-function Test-PathSafe([string]$Path) {
+# or Administrators and be writable only by them; reparse points/junctions are rejected. -OwnerOnly leaves out the
+# access list (for a folder the installation is about to close).
+function Test-PathSafe([string]$Path, [switch]$OwnerOnly) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
     $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     # Include FileSystemRights write/delete/ACL bits plus raw GenericWrite (0x40000000) and GenericAll (0x10000000).
-    $writeMask = [uint32]0x500D0156
+    $writeMask = [int64]0x500D0156
     $acl = Get-Acl -LiteralPath $Path
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
     if ($trusted -notcontains $owner) { return $false }
+    if ($OwnerOnly) { return $true }
     foreach ($rule in $acl.Access) {
         if ($rule.AccessControlType -ne 'Allow') { continue }
-        $rights = [uint32]$rule.FileSystemRights
+        # A signed 32-bit value: GENERIC_READ (0x80000000) makes it negative, which [uint32] refuses. As Int64 the
+        # sign only fills the bits above 31, and the mask has none of those.
+        $rights = [int64][int]$rule.FileSystemRights
         if (($rights -band $writeMask) -eq 0) { continue }
         $sid = try { $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
         if ($trusted -notcontains $sid) { return $false }
     }
     return $true
+}
+
+# First item of the installation folder (the folder, then everything in it) that SYSTEM and Administrators do not
+# control alone, or $null. What another user created there stays theirs to change, whatever is done to it later, so
+# the installation does not take it over. Without $Strict a folder only needs a trusted owner (the installation closes
+# its access list afterwards); files are always checked in full. Folders behind a link are not entered.
+function Find-UnsafeInstallItem([bool]$Strict) {
+    $pending = New-Object System.Collections.Queue
+    $pending.Enqueue((Get-Item -LiteralPath $InstallDir -Force))
+    while ($pending.Count -gt 0) {
+        $item = $pending.Dequeue()
+        $ownerOnly = [bool]($item.PSIsContainer -and -not $Strict)
+        $safe = $false
+        try { $safe = Test-PathSafe $item.FullName -OwnerOnly:$ownerOnly } catch { Write-Verbose "check failed: $($_.Exception.Message)" }
+        if (-not $safe) { return $item.FullName }
+        if ($item.PSIsContainer) {
+            foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction Stop)) { $pending.Enqueue($child) }
+        }
+    }
+    return $null
 }
 
 function Test-CustomDirSafe([string[]]$Paths) {
@@ -545,7 +607,7 @@ function Get-CustomValues {
     if ($dirs.Count -eq 0) { return $null }
     if (-not (Test-Admin)) { Write-AgentLog "The scripts in custom.d and managed.d run only when the agent runs as SYSTEM or administrator." 'WARN'; return $null }
     if (-not (Invoke-Safely { Test-CustomDirSafe @($dirs | ForEach-Object { $_[0] }) })) {
-        Write-AgentLog "$InstallDir or a script folder in it can be changed by other users than SYSTEM and Administrators; no scripts were run. Run -Install again to reset the permissions." 'WARN'
+        Write-AgentLog "$InstallDir or a script folder in it does not belong to SYSTEM or Administrators, or other users can change it; no scripts were run. Check what is in the folder; -Install closes folders that an administrator created." 'WARN'
         return $null
     }
     $values = [ordered]@{}
@@ -647,12 +709,16 @@ function Test-CertificateError([Exception]$Exception) {
     return $false
 }
 
+# No redirects for an HTTPS address: Windows PowerShell 5.1 would follow one to plain HTTP and send the request there,
+# with the agent's secret in its headers. TopFeed's agent endpoints do not redirect.
+function Get-RedirectLimit([string]$Url) { if ($Url -match '^https://') { return 0 }; return 5 }
+
 # One POST without retries. Returns @{ Code = <int, 0 on network error>; Text; Raw (bytes); Signature; Error; CertError }.
 function Invoke-AgentPost([string]$Uri, [byte[]]$Body, [hashtable]$Headers, [int]$TimeoutSec = 60) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $code = 0; $text = $null; $raw = $null; $sig = $null; $err = $null; $cert = $false
     try {
-        $r = Invoke-WebRequest -Uri $Uri -Method Post -Body $Body -ContentType 'application/json; charset=utf-8' -Headers $Headers -UseBasicParsing -TimeoutSec $TimeoutSec
+        $r = Invoke-WebRequest -Uri $Uri -Method Post -Body $Body -ContentType 'application/json; charset=utf-8' -Headers $Headers -UseBasicParsing -TimeoutSec $TimeoutSec -MaximumRedirection (Get-RedirectLimit $Uri)
         $code = [int]$r.StatusCode
         $raw = $r.RawContentStream.ToArray()
         $text = [Text.Encoding]::UTF8.GetString($raw)
@@ -963,7 +1029,9 @@ function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]
                 $minutes = if ($a.check_minutes) { [math]::Max($CheckInMinutes, [int]$a.check_minutes) } else { $CheckInMinutes }
                 # Two minutes early: the task starts with a random delay, so a 10-minute rhythm must not skip runs.
                 Save-AgentState @{ next_check_at = $now + $minutes * 60 - 120 }
-                if ($null -ne $a.servers) { Save-FallbackServers @($a.servers) }
+                # Other addresses are kept (and later get the agent's secret) only from an answer TopFeed signed or that
+                # came over a verified HTTPS connection, never from one anybody on the way could have written.
+                if ($null -ne $a.servers -and ($c.Verified -or (Test-HttpsVerified $target $SkipCertificateCheck))) { Save-FallbackServers @($a.servers) }
                 if ($c.Verified -and $a.PSObject.Properties['extensions'] -and $null -ne $a.extensions) { Sync-Extensions $target (Get-AgentId) $secret ([string]$a.extensions) }
                 if ($a.update) {
                     if (-not $AllowUpdate) {
@@ -1005,7 +1073,7 @@ function Sync-Extensions([string]$BaseUrl, [string]$AgentId, [string]$Secret, [s
         $path = Join-Path $ManagedDir "$name.ps1"
         if ((Test-Path $path) -and (ConvertTo-Hex $sha.ComputeHash([IO.File]::ReadAllBytes($path))) -eq $wanted[$name]) { continue }
         try {
-            $r = Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/api/v1/agent/extensions/$name" -Headers @{ 'X-Agent-Id' = $AgentId; 'X-Agent-Secret' = $Secret } -UseBasicParsing -TimeoutSec 60
+            $r = Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/api/v1/agent/extensions/$name" -Headers @{ 'X-Agent-Id' = $AgentId; 'X-Agent-Secret' = $Secret } -UseBasicParsing -TimeoutSec 60 -MaximumRedirection (Get-RedirectLimit $BaseUrl)
             $bytes = $r.RawContentStream.ToArray()
         } catch { Write-AgentLog "Extension $name could not be downloaded: $($_.Exception.Message)" 'WARN'; continue }
         if ((ConvertTo-Hex $sha.ComputeHash($bytes)) -ne $wanted[$name]) { Write-AgentLog "Extension $name does not match the signed list from TopFeed; it was not installed." 'WARN'; continue }
@@ -1021,6 +1089,30 @@ function Sync-Extensions([string]$BaseUrl, [string]$AgentId, [string]$Secret, [s
     }
 }
 
+# Downloads the agent script from TopFeed. With a TopFeed key the download must carry TopFeed's signature with that
+# key; it must be a valid agent script (version line, syntax). Returns @{ Bytes; Version }, or @{ Error = <why not> }.
+function Get-AgentScript([string]$BaseUrl, [string]$Key) {
+    $url = "$($BaseUrl.TrimEnd('/'))/agent/windows"
+    if ($Key) { $url += "?key=$(Get-KeyId $Key)" }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -MaximumRedirection (Get-RedirectLimit $url)
+        $bytes = $r.RawContentStream.ToArray()
+        $signature = Get-ResponseHeader $r 'X-TopFeed-Signature'
+    } catch { return @{ Error = "Downloading the agent from $BaseUrl failed: $($_.Exception.Message)" } }
+    if ($Key -and -not (Test-TopFeedSignature $Key $ScriptContext $bytes $signature)) {
+        return @{ Error = "The downloaded agent is not signed with the TopFeed key this agent trusts ($(Get-KeyId $Key)); nothing was changed." }
+    }
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    $m = [regex]::Match($text, "(?m)^\`$AgentVersion = '([0-9.]+)'")
+    $errors = $null
+    [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
+    if (-not $m.Success -or @($errors).Count -gt 0) {
+        return @{ Error = 'The downloaded file is not a valid TopFeed agent script; nothing was changed.' }
+    }
+    return @{ Bytes = $bytes; Version = $m.Groups[1].Value }
+}
+
 # Replaces the installed script with the one TopFeed hands out and installs it again with the same settings; the new
 # script then sends a report. With a saved TopFeed key the download must carry TopFeed's signature with that key, and
 # it must not be older than the running script (an automatic update needs a newer one). Returns $true when the new
@@ -1031,28 +1123,10 @@ function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
     if (-not $installed) { throw "The agent is not installed on this device ($ConfigPath is missing). Install it with -Install." }
     $target = Join-Path $InstallDir 'topfeed-agent.ps1'
     $new = Join-Path $InstallDir 'topfeed-agent.new.ps1'
-    $key = Get-SigningKey
-    $url = "$($BaseUrl.TrimEnd('/'))/agent/windows"
-    if ($key) { $url += "?key=$(Get-KeyId $key)" }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    try {
-        $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60
-        $bytes = $r.RawContentStream.ToArray()
-        $signature = Get-ResponseHeader $r 'X-TopFeed-Signature'
-    } catch { Write-AgentLog "Downloading the agent from $BaseUrl failed: $($_.Exception.Message)" 'ERROR'; return $false }
-    if ($key -and -not (Test-TopFeedSignature $key $ScriptContext $bytes $signature)) {
-        Write-AgentLog "The downloaded agent is not signed with the TopFeed key this agent trusts ($(Get-KeyId $key)); nothing was changed." 'ERROR'
-        return $false
-    }
-    $text = [Text.Encoding]::UTF8.GetString($bytes)
-    $m = [regex]::Match($text, "(?m)^\`$AgentVersion = '([0-9.]+)'")
-    $errors = $null
-    [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
-    if (-not $m.Success -or @($errors).Count -gt 0) {
-        Write-AgentLog 'The downloaded file is not a valid TopFeed agent script; nothing was changed.' 'ERROR'
-        return $false
-    }
-    $version = $m.Groups[1].Value
+    $download = Get-AgentScript $BaseUrl (Get-SigningKey)
+    if ($download.Error) { Write-AgentLog $download.Error 'ERROR'; return $false }
+    $bytes = $download.Bytes
+    $version = $download.Version
     if ([version]$version -lt [version]$AgentVersion -or ($Automatic -and [version]$version -le [version]$AgentVersion)) {
         Write-AgentLog "TopFeed hands out agent $version, not newer than this one ($AgentVersion); nothing was changed." 'WARN'
         return $false
@@ -1081,17 +1155,21 @@ function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
 
 function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipCertificateCheck) {
     if (-not (Test-Admin)) { throw 'Installing needs an elevated PowerShell (Run as administrator).' }
-    if (Test-Path -LiteralPath $InstallDir) {
-        $existingItem = Get-Item -LiteralPath $InstallDir -Force
-        if ($existingItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Refusing to install into reparse point / junction: $InstallDir"
-        }
+    if (-not (Test-Path -LiteralPath $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null }
+    if ((Get-Item -LiteralPath $InstallDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to install into reparse point / junction: $InstallDir"
     }
-    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    # Every user may create folders in %ProgramData%. A folder, script, configuration or link another user put there
+    # beforehand is not taken over: checked before owner or permissions are touched, because afterwards it would look
+    # like the agent's own. An earlier installation passes (it belongs to SYSTEM or Administrators alone).
+    $foreignText = 'does not belong to SYSTEM or Administrators, can be changed by other users or is a link, so it is not from an installation of the agent and nothing was installed. Check it and remove it (if it is yours: set its owner to Administrators and reset its permissions), then install again.'
+    $foreign = Find-UnsafeInstallItem $false
+    if ($foreign) { throw "$foreign $foreignText" }
     # Owner Administrators, and a new access list with only SYSTEM and Administrators (full control, inherited below).
-    # The whole list is replaced, so entries someone added to a folder created beforehand do not survive; everything
-    # inside then only inherits it.
-    & icacls.exe $InstallDir /setowner '*S-1-5-32-544' /T /C /L | Out-Null
+    # The whole list is replaced, so entries of a folder an administrator created beforehand do not survive; everything
+    # inside then only inherits it. Only the folder gets the new owner: what is inside already has a trusted one, and
+    # a file someone slips in before the folder is closed must keep its owner to be found below.
+    & icacls.exe $InstallDir /setowner '*S-1-5-32-544' /C /L | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Failed to set ownership on $InstallDir (icacls exit $LASTEXITCODE)." }
     $admins = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
     $acl = New-Object System.Security.AccessControl.DirectorySecurity
@@ -1105,14 +1183,21 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
         & icacls.exe (Join-Path $InstallDir '*') /reset /T /C /L | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Failed to reset permissions below $InstallDir (icacls exit $LASTEXITCODE)." }
     }
+    # Now nobody else can write here. Everything, folders included, must be SYSTEM's and Administrators' alone.
+    $foreign = Find-UnsafeInstallItem $true
+    if ($foreign) { throw "$foreign $foreignText" }
 
     $target = Join-Path $InstallDir 'topfeed-agent.ps1'
     if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
         if ((Resolve-Path $PSCommandPath).Path -ne $target) { Copy-Item $PSCommandPath $target -Force }
     } else {
-        # Started via irm | iex: fetch the script from the server.
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/agent/windows" -UseBasicParsing -OutFile $target
+        # Started via irm | iex: fetch the script from the server. With a TopFeed key (the one in this script, else the
+        # saved one) the download must be signed with it.
+        $scriptKey = Get-Placeholder $ConfiguredSigningKey
+        if (-not (Test-SigningKeyFormat $scriptKey)) { $scriptKey = Get-SigningKey }
+        $download = Get-AgentScript $BaseUrl $scriptKey
+        if ($download.Error) { throw $download.Error }
+        [IO.File]::WriteAllBytes($target, $download.Bytes)
     }
 
     $previous = Get-InstalledConfig
