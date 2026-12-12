@@ -72,7 +72,7 @@ CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.5.1"
+AGENT_VERSION="1.5.2"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -159,6 +159,36 @@ jb() { case "${1:-}" in true) printf 'true' ;; false) printf 'false' ;; *) print
 
 read_file() { [ -r "$1" ] && trim "$(cat "$1" 2>/dev/null)"; }
 
+# As root the agent reads its settings from, keeps its secret in and runs scripts from its own folders. A folder another
+# user created there beforehand (or a symlink) would hand that user the agent's rights, so the agent uses a folder only
+# when root_dir_ok holds: a real folder (no symlink) that belongs to root and is not writable by group or others, and
+# every folder above it belongs to root and is not writable by everyone.
+root_dir_ok() {
+    local p="$1"
+    case "$p" in /*) ;; *) return 1 ;; esac
+    [ ! -L "$p" ] && [ -n "$(find "$p" -maxdepth 0 -type d -user root ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
+    while [ "$p" != "/" ]; do
+        p="$(dirname "$p")"
+        [ -n "$(find "$p/." -maxdepth 0 -type d -user root ! -perm -002 2>/dev/null)" ] || return 1
+    done
+    return 0
+}
+
+unsafe_dir_text() {
+    echo "$1 is not a folder that only root controls (it, or a folder above it, belongs to another user, is a symlink or is writable by others), so the agent does not use it. Check what is in it, then remove it or correct owner and permissions (root, not writable by group or others)."
+}
+
+# make_dir DIR: creates DIR if needed. As root it must then be a folder only root controls (someone else may have created it).
+make_dir() {
+    mkdir -p "$1" 2>/dev/null || return 1
+    [ "$(id -u)" != "0" ] || root_dir_ok "$1"
+}
+
+# First entry below DIR that root did not create: not owned by root, a symlink, or a folder writable by group or others.
+foreign_entry() {
+    find "$1" -mindepth 1 \( ! -user root -o -type l -o \( -type d \( -perm -020 -o -perm -002 \) \) \) -print 2>/dev/null | head -n 1
+}
+
 agent_id() {
     local id=""
     [ -r "$AGENT_ID_FILE" ] && id="$(trim "$(cat "$AGENT_ID_FILE")")"
@@ -169,7 +199,7 @@ agent_id() {
     elif [ -r /proc/sys/kernel/random/uuid ]; then id="$(cat /proc/sys/kernel/random/uuid)"
     else id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | sed 's/^\(........\)\(....\).\(...\).\(...\)\(............\).*/\1-\2-4\3-8\4-\5/')"
     fi
-    mkdir -p "$(dirname "$AGENT_ID_FILE")" 2>/dev/null && echo "$id" > "$AGENT_ID_FILE" 2>/dev/null
+    make_dir "$(dirname "$AGENT_ID_FILE")" && echo "$id" > "$AGENT_ID_FILE" 2>/dev/null
     echo "$id"
 }
 
@@ -472,11 +502,19 @@ run_with_timeout() {
         timeout -k 5 "$secs" "$script" >> "$out" 2>/dev/null
         return $?
     fi
-    # Fallback for macOS (no GNU timeout): run with a watchdog subshell.
+    # Fallback for macOS (no GNU timeout): run with a watchdog subshell. The watchdog waits for its sleep in the
+    # background, so stopping the watchdog also stops the sleep (it would otherwise stay behind for the whole time).
     local pid watchdog rc=0
     "$script" >> "$out" 2>/dev/null &
     pid=$!
-    ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null; sleep 5; kill -KILL "$pid" 2>/dev/null ) &
+    (
+        nap=""
+        trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' TERM
+        sleep "$secs" & nap=$!; wait "$nap"
+        kill -TERM "$pid" 2>/dev/null
+        sleep 5 & nap=$!; wait "$nap"
+        kill -KILL "$pid" 2>/dev/null
+    ) >/dev/null 2>&1 &
     watchdog=$!
     wait "$pid" 2>/dev/null || rc=$?
     kill "$watchdog" 2>/dev/null || true
@@ -487,8 +525,8 @@ run_with_timeout() {
 
 run_value_scripts() {
     local dir="$1" label="$2" out="$3" f rc
-    if [ -z "$(find "$dir" -maxdepth 0 -user root ! -perm -g+w ! -perm -o+w 2>/dev/null)" ]; then
-        log WARN "$dir must belong to root and must not be writable by group or others; its scripts were not run."
+    if ! root_dir_ok "$dir"; then
+        log WARN "$dir must be a folder (no symlink) that belongs to root and is not writable by group or others, below folders of root; its scripts were not run."
         return 0
     fi
     while IFS= read -r f; do
@@ -641,7 +679,7 @@ new_secret() {
 }
 
 save_secret() {
-    ( umask 077; mkdir -p "$(dirname "$SECRET_FILE")" && printf '%s\n' "$1" > "$SECRET_FILE" ) || die "Could not write $SECRET_FILE."
+    ( umask 077; make_dir "$(dirname "$SECRET_FILE")" && printf '%s\n' "$1" > "$SECRET_FILE" ) || die "Could not write $SECRET_FILE (the folder must belong to root and must not be writable by others)."
     chmod 600 "$SECRET_FILE" 2>/dev/null
 }
 
@@ -898,7 +936,11 @@ scheduled_decision() {
             [ "$minutes" -lt "$CHECKIN_MINUTES" ] && minutes=$CHECKIN_MINUTES
             # Two minutes early: the schedule starts with a random delay, so a 10-minute rhythm must not skip runs.
             state_set NEXT_CHECK_AT $(( $(now_s) + minutes * 60 - 120 ))
-            if grep -q '"servers"' "$RESPONSE_FILE"; then save_fallback_servers "$(json_servers)"; fi
+            # Other addresses are kept (and later get the agent's secret) only from an answer TopFeed signed or that
+            # came over a verified HTTPS connection, never from one anybody on the way could have written.
+            if grep -q '"servers"' "$RESPONSE_FILE" && { [ "$CHECKIN_VERIFIED" = 1 ] || is_verified_https "$CHECKIN_SERVER"; }; then
+                save_fallback_servers "$(json_servers)"
+            fi
             if [ "$CHECKIN_SERVER" != "${SERVER%/}" ]; then
                 log INFO "Reached TopFeed at $CHECKIN_SERVER ($SERVER did not answer)."
                 SERVER="$CHECKIN_SERVER"
@@ -982,29 +1024,47 @@ version_ge() {
     return 0
 }
 
+# curl options that keep a download on HTTPS when it starts there: a redirect must not lead to plain HTTP.
+curl_proto() {
+    case "$1" in https://*) echo "--proto =https --proto-redir =https" ;; *) echo "--proto =http,https --proto-redir =http,https" ;; esac
+}
+
+# download_agent FILE: downloads the agent script from $SERVER to FILE and prints its version. With a TopFeed key (and
+# openssl) the download must carry TopFeed's signature with that key. It must be a valid agent script (version line,
+# syntax). Fails after logging why; the caller removes FILE.
+download_agent() {
+    local file="$1" key url hdr version
+    key="$(signing_key)"
+    url="${SERVER%/}/agent/unix"
+    [ -n "$key" ] && url="$url?key=$(key_id "$key")"
+    hdr="$(mktemp)" || return 1
+    # $CURL_TLS and the protocol options are unquoted on purpose.
+    # shellcheck disable=SC2046
+    if ! curl -fsSL $CURL_TLS $(curl_proto "$url") --max-time 60 -D "$hdr" "$url" -o "$file"; then
+        log ERROR "Downloading the agent from $SERVER failed."; rm -f "$hdr"; return 1
+    fi
+    if [ -n "$key" ] && ! verify_signature "$key" "$SCRIPT_CONTEXT" "$file" "$(signature_header "$hdr")"; then
+        log ERROR "The downloaded agent is not signed with the TopFeed key this agent trusts ($(key_id "$key")); nothing was changed."
+        rm -f "$hdr"; return 1
+    fi
+    rm -f "$hdr"
+    version="$(sed -n 's/^AGENT_VERSION="\([0-9.]*\)"$/\1/p' "$file" | head -n 1)"
+    if [ -z "$version" ] || ! bash -n "$file" 2>/dev/null; then
+        log ERROR "The downloaded file is not a valid TopFeed agent script; nothing was changed."; return 1
+    fi
+    echo "$version"
+}
+
 # Replaces the installed script with the one TopFeed hands out and installs it again with the same settings; the new
 # script then sends a report. With a saved TopFeed key the download must carry TopFeed's signature with that key, and it
 # must not be older than the running script ("auto": it must be newer). Succeeds when the new script is in place.
 update_agent() {
     [ "$(id -u)" = "0" ] || die "Updating needs root (run with sudo)."
     [ -r "$CONFIG_FILE" ] || die "The agent is not installed on this device ($CONFIG_FILE is missing). Install it with --install."
-    local target="$INSTALL_DIR/topfeed-agent.sh" new="$INSTALL_DIR/topfeed-agent.new.sh" version key url hdr
-    key="$(signing_key)"
-    url="${SERVER%/}/agent/unix"
-    [ -n "$key" ] && url="$url?key=$(key_id "$key")"
-    hdr="$(mktemp)"
-    if ! curl -fsSL $CURL_TLS --max-time 60 -D "$hdr" "$url" -o "$new"; then
-        log ERROR "Downloading the agent from $SERVER failed."; rm -f "$new" "$hdr"; return 1
-    fi
-    if [ -n "$key" ] && ! verify_signature "$key" "$SCRIPT_CONTEXT" "$new" "$(signature_header "$hdr")"; then
-        log ERROR "The downloaded agent is not signed with the TopFeed key this agent trusts ($(key_id "$key")); nothing was changed."
-        rm -f "$new" "$hdr"; return 1
-    fi
-    rm -f "$hdr"
-    version="$(sed -n 's/^AGENT_VERSION="\([0-9.]*\)"$/\1/p' "$new" | head -n 1)"
-    if [ -z "$version" ] || ! bash -n "$new" 2>/dev/null; then
-        log ERROR "The downloaded file is not a valid TopFeed agent script; nothing was changed."; rm -f "$new"; return 1
-    fi
+    local target="$INSTALL_DIR/topfeed-agent.sh" new="$INSTALL_DIR/topfeed-agent.new.sh" version
+    root_dir_ok "$INSTALL_DIR" || die "$(unsafe_dir_text "$INSTALL_DIR")"
+    rm -f "$new"
+    version="$(download_agent "$new")" || { rm -f "$new"; return 1; }
     if ! version_ge "$version" "$AGENT_VERSION" || { [ "${1:-}" = auto ] && [ "$version" = "$AGENT_VERSION" ]; }; then
         log WARN "TopFeed hands out agent $version, not newer than this one ($AGENT_VERSION); nothing was changed."; rm -f "$new"; return 1
     fi
@@ -1025,7 +1085,10 @@ update_agent() {
 
 acquire_lock() {
     local lock waited=0 pid
-    if [ "$(id -u)" = "0" ]; then mkdir -p "$STATE_DIR" 2>/dev/null || true; lock="$STATE_DIR/run.lock"
+    if [ "$(id -u)" = "0" ]; then
+        mkdir -p "$STATE_DIR" 2>/dev/null || true
+        [ ! -e "$STATE_DIR" ] || root_dir_ok "$STATE_DIR" || die "$(unsafe_dir_text "$STATE_DIR")"
+        lock="$STATE_DIR/run.lock"
     else lock="${TMPDIR:-/tmp}"; lock="${lock%/}/topfeed-agent-$(id -u).lock"; fi
     [ -w "$(dirname "$lock")" ] || { log WARN "Cannot create the run lock in $(dirname "$lock"); continuing without it."; return 0; }
     while ! mkdir "$lock" 2>/dev/null; do
@@ -1048,13 +1111,28 @@ acquire_lock() {
 install_agent() {
     [ "$(id -u)" = "0" ] || die "Installing needs root (run with sudo)."
     [ -n "$SERVER" ] || die "The server is required: --server https://..."
-    local target="$INSTALL_DIR/topfeed-agent.sh" self="${BASH_SOURCE[0]:-}"
-    mkdir -p "$INSTALL_DIR" "$STATE_DIR" "$(dirname "$CONFIG_FILE")"
+    local target="$INSTALL_DIR/topfeed-agent.sh" self="${BASH_SOURCE[0]:-}" d bad tmp=""
+    # The folders must be root's alone, and so must everything already in them: a folder or file another user put
+    # there beforehand is not taken over.
+    for d in "$INSTALL_DIR" "$STATE_DIR" "$(dirname "$CONFIG_FILE")"; do
+        make_dir "$d" || die "$(unsafe_dir_text "$d")"
+        bad="$(foreign_entry "$d")"
+        [ -z "$bad" ] || die "$bad was not created by root (it belongs to another user, is a symlink or is a folder writable by others). Check and remove it, then install again."
+    done
+    # The script is written next to its place and moved there: a running agent (an update starts this installation
+    # from the old script) keeps reading its own file, and a download that fails leaves the installed script alone.
     if [ -n "$self" ] && [ -f "$self" ] && [ "$self" != "$target" ]; then
-        cp "$self" "$target"
+        tmp="$(mktemp "$INSTALL_DIR/.topfeed-agent.XXXXXX")" || die "Could not write to $INSTALL_DIR."
+        cp "$self" "$tmp" || { rm -f "$tmp"; die "Could not copy the agent to $INSTALL_DIR."; }
     elif [ ! -f "$self" ]; then
-        # Started via "curl | bash": fetch the script from the server.
-        curl -fsSL $CURL_TLS "${SERVER%/}/agent/unix" -o "$target" || die "Could not download the agent from $SERVER."
+        # Started via "curl | bash": fetch the script from the server. With the TopFeed key in this script (and openssl)
+        # the download must be signed with it.
+        have curl || die "curl is required."
+        tmp="$(mktemp "$INSTALL_DIR/.topfeed-agent.XXXXXX")" || die "Could not write to $INSTALL_DIR."
+        download_agent "$tmp" > /dev/null || { rm -f "$tmp"; die "Could not download the agent from $SERVER."; }
+    fi
+    if [ -n "$tmp" ]; then
+        chmod 700 "$tmp" && mv -f "$tmp" "$target" || { rm -f "$tmp"; die "Could not write $target."; }
     fi
     chmod 700 "$target"
     {
@@ -1176,18 +1254,21 @@ uninstall_agent() {
 
 usage() { sed -n '2,30p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
+# An option that takes a value must have one ("shift 2" would otherwise fail and the loop never end).
+need_value() { [ $# -ge 2 ] || die "Option $1 needs a value (see --help)."; }
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        --server) SERVER="${2:-}"; shift 2 ;;
+        --server) need_value "$@"; SERVER="${2:-}"; shift 2 ;;
         --server=*) SERVER="${1#*=}"; shift ;;
-        --enrollment-key|--api-key) ENROLL_KEY="${2:-}"; shift 2 ;;
+        --enrollment-key|--api-key) need_value "$@"; ENROLL_KEY="${2:-}"; shift 2 ;;
         --enrollment-key=*|--api-key=*) ENROLL_KEY="${1#*=}"; shift ;;
         --install) ACTION=install; shift ;;
         --uninstall) ACTION=uninstall; shift ;;
         --update) ACTION=update; shift ;;
         --scheduled) ACTION=scheduled; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
-        --interval) INTERVAL="${2:-}"; shift 2 ;;
+        --interval) need_value "$@"; INTERVAL="${2:-}"; shift 2 ;;
         --interval=*) INTERVAL="${1#*=}"; shift ;;
         --no-software) WITH_SOFTWARE=0; shift ;;
         --allow-update) ALLOW_UPDATE=1; shift ;;
@@ -1200,6 +1281,13 @@ while [ $# -gt 0 ]; do
         *) die "Unknown option: $1 (see --help)" ;;
     esac
 done
+
+# As root: the agent's folders, where they exist, must be root's alone before anything is read from them (root_dir_ok).
+if [ "$(id -u)" = "0" ] && [ "$ACTION" != uninstall ]; then
+    for d in "$INSTALL_DIR" "$STATE_DIR" "$(dirname "$CONFIG_FILE")"; do
+        if [ -e "$d" ] || [ -L "$d" ]; then root_dir_ok "$d" || die "$(unsafe_dir_text "$d")"; fi
+    done
+fi
 
 # Parameters win over environment variables, then the installed config, then the configuration block above.
 INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""; INSTALLED_INSECURE=""; FALLBACK_SERVERS=""
