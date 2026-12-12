@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.5.3'
+$AgentVersion = '1.5.4'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -641,6 +641,60 @@ function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch) {
     return $items
 }
 
+function Limit-Text([string]$Value, [int]$Max) {
+    if ($null -eq $Value) { return $null }
+    $v = $Value.Trim()
+    if ($v.Length -eq 0) { return $null }
+    if ($v.Length -gt $Max) { $v = $v.Substring(0, $Max) }
+    return $v
+}
+
+function Resolve-PackageString($Package, [string]$Value) {
+    # A manifest string can point into the package's resources ("ms-resource:AppName"); Windows resolves it.
+    if (-not $Value) { return $null }
+    if ($Value -notlike 'ms-resource:*') { return $Value }
+    if ($script:IndirectStringUnavailable) { return $null }
+    if (-not ('TopFeedIndirectString' -as [type])) {
+        Invoke-Safely {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TopFeedIndirectString {
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHLoadIndirectString(string source, StringBuilder output, int size, IntPtr reserved);
+    public static string Load(string source) {
+        var sb = new StringBuilder(1024);
+        return SHLoadIndirectString(source, sb, sb.Capacity, IntPtr.Zero) == 0 ? sb.ToString() : null;
+    }
+}
+'@
+        } | Out-Null
+        if (-not ('TopFeedIndirectString' -as [type])) { $script:IndirectStringUnavailable = $true; return $null }
+    }
+    $res = $Value.Substring('ms-resource:'.Length)
+    $uri = if ($res.StartsWith('//')) { "ms-resource:$res" } elseif ($res.StartsWith('/')) { "ms-resource://$($Package.Name)$res" } else { "ms-resource://$($Package.Name)/resources/$res" }
+    $source = '@{' + $Package.PackageFullName + '?' + $uri + '}'
+    $text = Invoke-Safely { [TopFeedIndirectString]::Load($source) }
+    if ($text -and $text -notlike 'ms-resource:*') { return $text }
+    return $null
+}
+
+function Get-AppxDisplay($Package) {
+    # The readable name and publisher from the package manifest ("HEVC Video Extensions", "Microsoft Corporation").
+    # Without them the package name and the publisher's certificate subject are sent; TopFeed reads the name from it.
+    $name = $null
+    $publisher = $null
+    $manifest = Invoke-Safely { [xml](Get-Content -LiteralPath (Join-Path $Package.InstallLocation 'AppxManifest.xml') -Raw -ErrorAction Stop) }
+    if ($manifest -and $manifest.Package -and $manifest.Package.Properties) {
+        $name = Resolve-PackageString $Package ([string]$manifest.Package.Properties.DisplayName)
+        $publisher = Resolve-PackageString $Package ([string]$manifest.Package.Properties.PublisherDisplayName)
+    }
+    if (-not $name) { $name = [string]$Package.Name }
+    if (-not $publisher -and $Package.Publisher) { $publisher = [string]$Package.Publisher }
+    return @{ name = (Limit-Text $name 300); publisher = (Limit-Text $publisher 200) }
+}
+
 function Get-SoftwareInfo {
     $complete = $true
     $allProfiles = $true
@@ -665,8 +719,9 @@ function Get-SoftwareInfo {
         $appx = Invoke-Safely { Get-AppxPackage -AllUsers -ErrorAction Stop | Where-Object { -not $_.IsFramework -and $_.SignatureKind -eq 'Store' -and -not $_.NonRemovable } }
         foreach ($a in @($appx)) {
             if (-not $a) { continue }
+            $display = Get-AppxDisplay $a
             $software += [ordered]@{
-                name = [string]$a.Name; version = [string]$a.Version; publisher = $null; scope = 'machine'
+                name = $display.name; version = [string]$a.Version; publisher = $display.publisher; scope = 'machine'
                 upgrade_code = $null; package_family_name = [string]$a.PackageFamilyName; architecture = ([string]$a.Architecture).ToLowerInvariant()
             }
         }

@@ -42,6 +42,34 @@ public sealed record MergePolicy
         [FieldKeys.DiskTotalGb] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "0" },
     };
 
+    /// <summary>
+    /// DNS suffixes removed from the hostname written to TOPdesk, e.g. ".ext.net"; "*" removes any domain. Matching
+    /// compares short names anyway, so this only changes the value TopFeed writes.
+    /// </summary>
+    public IReadOnlyList<string> HostnameSuffixes { get; init; } = [];
+
+    /// <summary>The hostname as it is written: without a listed DNS suffix. IP addresses stay as they are.</summary>
+    public string ShapeHostname(string hostname)
+    {
+        var h = hostname.Trim().TrimEnd('.');
+        if (HostnameSuffixes.Count == 0 || System.Net.IPAddress.TryParse(h, out _)) return h;
+        foreach (var raw in HostnameSuffixes)
+        {
+            var suffix = raw.Trim();
+            if (suffix.Length == 0) continue;
+            if (suffix == "*")
+            {
+                var dot = h.IndexOf('.');
+                if (dot > 0) return h[..dot];
+                continue;
+            }
+            if (!suffix.StartsWith('.')) suffix = "." + suffix;
+            suffix = suffix.TrimEnd('.');
+            if (h.Length > suffix.Length && h.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return h[..^suffix.Length];
+        }
+        return h;
+    }
+
     public FieldPolicy For(string field) => Fields.TryGetValue(field, out var p) ? p : new FieldPolicy(Default);
     public TimeSpan TimeoutFor(SourceKind s) => Timeouts.TryGetValue(s, out var t) ? t : TimeSpan.FromDays(14);
 
@@ -164,8 +192,14 @@ public sealed class FieldMerger(MergePolicy policy)
                     : $"fallback ({bestOverall.Record.Source} stale)";
             }
 
+            var value = winner.Value!.Value!.Trim();
+            if (key == Model.FieldKeys.Hostname)
+            {
+                var shaped = policy.ShapeHostname(value);
+                if (shaped != value) { value = shaped; reason += ", DNS suffix removed"; }
+            }
             result[key] = new MergedField(
-                winner.Value!.Value!.Trim(),
+                value,
                 winner.Record.Source,
                 winner.Record.RecordId,
                 winner.Value.SourceUpdatedAt ?? winner.Record.LastSeen,

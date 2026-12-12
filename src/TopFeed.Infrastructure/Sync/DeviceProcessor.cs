@@ -736,6 +736,7 @@ public sealed class DeviceProcessor
                 db.SoftwareProducts.Add(product);
                 productsByKey[i.Product.Key] = product;
             }
+            else ProductCatalog.Refresh(db, product, i.Product);
             if (product.Excluded) continue;
             if (!versionsByKey.TryGetValue((product.Id, i.Version), out var version))
             {

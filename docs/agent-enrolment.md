@@ -86,7 +86,7 @@ The preview is built from the held inventory, so it appears once the agent has d
 
 Actions:
 
-- **Approve**, optionally with a note and with "Create the TOPdesk asset in the next sync run". The asset creation respects [dry run](dry-run.md): while it is held back it is listed under [pending changes](dry-run.md#pending-changes), and the first sync run in which creating hardware assets and the device's sources are live creates it.
+- **Approve**, optionally with a note and with "Create the TOPdesk asset in the next sync run". The asset creation respects [dry run](dry-run.md): while it is held back it is listed under [pending changes](dry-run.md#pending-changes), and the first sync run in which creating hardware assets and the device's sources are live creates it. The held inventory is processed in the next sync run with the time it was collected, so "last seen" can show hours. Approving also asks the agent for a fresh inventory at its next check-in (every 10 minutes by default).
 - **Reject**. The agent's data is not accepted.
 - **Revoke access** (on the Approved tab). The agent must register again.
 

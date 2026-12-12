@@ -32,6 +32,13 @@ public sealed class AdminActionsService(
         return true;
     }
 
+    /// <summary>Every device is merged again in the next sync run, e.g. after the source order or the hostname suffixes changed.</summary>
+    public async Task<int> RemergeAllAsync(string reason, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await DeviceDirty.MarkAsync(db, db.Devices, _ => true, reason, ct);
+    }
+
     /// <summary>Excludes or includes a software product (excluded products are not published to TOPdesk).</summary>
     public async Task<bool> SetSoftwareExcludedAsync(Guid productId, bool excluded, string user, CancellationToken ct = default)
     {

@@ -50,6 +50,7 @@ public static class UnlinkedSoftware
                     db.SoftwareProducts.Add(product);
                     products[i.Product.Key] = product;
                 }
+                else ProductCatalog.Refresh(db, product, i.Product);
                 if (product.Excluded) continue;
                 if (!versions.TryGetValue((product.Id, i.Version), out var version))
                 {

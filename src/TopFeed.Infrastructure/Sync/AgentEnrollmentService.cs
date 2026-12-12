@@ -266,11 +266,15 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
                 db.IngestQueue.Add(new IngestQueueEntity { Id = Guid.CreateVersion7(), AgentId = e.AgentId, CollectedAt = p.CollectedAt, ReceivedAt = now, PayloadJson = json });
             e.PendingPayloadJson = null;
         }
+        // The held inventory may be hours old: the agent sends a fresh one at its next check-in, so the device shows
+        // current data soon after the approval instead of at the next regular report.
+        e.ReportRequestedAt = now;
+        e.ReportRequestedBy = user;
         Audit(db, user, e.AgentId, "pending", $"approved ({e.Hostname}){(createAsset ? ", create TOPdesk asset" : "")}{(note is null ? "" : $": {note}")}", now);
         await db.SaveChangesAsync(ct);
         return new(true, createAsset
-            ? "Approved. The inventory is processed in the next sync run and the TOPdesk asset is created there (respecting dry run)."
-            : "Approved. The inventory is processed in the next sync run.");
+            ? "Approved. The inventory is processed in the next sync run and the TOPdesk asset is created there (respecting dry run). The agent sends a fresh one at its next check-in."
+            : "Approved. The inventory is processed in the next sync run. The agent sends a fresh one at its next check-in.");
     }
 
     /// <summary>

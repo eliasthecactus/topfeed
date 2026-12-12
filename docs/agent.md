@@ -461,7 +461,7 @@ The full payload format is in the [API reference](api.md#post-apiv1ingestdevice)
 | Symptom in the agent log | Meaning | What to do |
 | --- | --- | --- |
 | "Registered. An administrator has to approve this device" | The device waits on the Agent approvals page. | Approve it, or use an enrollment key. |
-| "Inventory delivered. Waiting for approval" | The data was received and is held. | Approve the device. The held data is processed in the next run. |
+| "Inventory delivered. Waiting for approval" | The data was received and is held. | Approve the device. The held data is processed in the next run, and the agent sends fresh data at its next check-in. |
 | "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |

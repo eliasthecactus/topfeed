@@ -50,7 +50,7 @@
                         <EmptyContent><EmptyState Title="No products" Text="No software matches the filter, or no device has reported software yet." /></EmptyContent>
                     </FluentDataGrid>
                 </div>
-                <div class="tf-grid-footer"><span>Version detail and tracking are saved immediately and apply from the next sync. A product that is no longer tracked gets no more updates; its assets already in TOPdesk stay as they are.</span><FluentPaginator State="_page" /></div>
+                <div class="tf-grid-footer"><span>Versions: versions in the catalog, including those only TOPdesk still has. Devices: TOPdesk assets with the product. Not in TOPdesk: machines that report it but have no asset yet. Version detail and tracking are saved immediately and apply from the next sync. A product that is no longer tracked gets no more updates; its assets already in TOPdesk stay as they are.</span><FluentPaginator State="_page" /></div>
             }
         </div>
     </FluentTab>
@@ -74,6 +74,10 @@
                 <StringListEditor Items="_v.Exclusions" ReadOnly="!IsAdmin" ItemLabel="pattern" Placeholder="e.g. ^Microsoft Visual C\+\+" Monospace="true" Validate="ValidateRegex" OnChange="Changed"
                                   EmptyText="No extra exclusions." />
             </SectionCard>
+            <SectionCard Title="Excluded publishers" Description="Titles whose publisher matches one of these patterns (regular expressions, case is ignored) are left out as well. The pattern is checked against the publisher as reported and as shown in the catalog.">
+                <StringListEditor Items="_v.PublisherExclusions" ReadOnly="!IsAdmin" ItemLabel="pattern" Placeholder="e.g. ^Contoso Test Tools$" Monospace="true" Validate="ValidateRegex" OnChange="Changed"
+                                  EmptyText="No excluded publishers." />
+            </SectionCard>
             <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
         }
     </FluentTab>
@@ -86,6 +90,7 @@
         public List<PairListEditor.Pair> Aliases { get; set; } = [];
         public List<PairListEditor.Pair> Publishers { get; set; } = [];
         public List<string> Exclusions { get; set; } = [];
+        public List<string> PublisherExclusions { get; set; } = [];
     }
 
     private static readonly List<Opt> _showOptions = [new("", "All products"), new("tracked", "Tracked"), new("excluded", "Not tracked")];
@@ -101,7 +106,8 @@
     private string _snapshot = "";
 
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
-    private bool CanSave => _v is not null && PairListEditor.IsValid(_v.Aliases) && PairListEditor.IsValid(_v.Publishers) && _v.Exclusions.All(x => ValidateRegex(x) is null) && StringListEditor.IsValid(_v.Exclusions);
+    private bool CanSave => _v is not null && PairListEditor.IsValid(_v.Aliases) && PairListEditor.IsValid(_v.Publishers) && _v.Exclusions.All(x => ValidateRegex(x) is null) && StringListEditor.IsValid(_v.Exclusions)
+        && _v.PublisherExclusions.All(x => ValidateRegex(x) is null) && StringListEditor.IsValid(_v.PublisherExclusions);
 
     private IQueryable<ProductRow> Filtered => _products.Where(p =>
         (_show != "tracked" || !p.Entity.Excluded) && (_show != "excluded" || p.Entity.Excluded)
@@ -112,7 +118,7 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         var versionCounts = await db.SoftwareVersions.AsNoTracking().GroupBy(v => v.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
-        // Distinct devices per product (a device with two versions counts once): TOPdesk devices and unknown devices.
+        // Distinct TOPdesk devices per product (a device with two versions counts once). Unknown devices are counted below.
         var devices = await db.DeviceSoftware.AsNoTracking()
             .Join(db.SoftwareVersions.AsNoTracking(), s => s.VersionId, v => v.Id, (s, v) => new { v.ProductId, s.DeviceId }).Distinct()
             .GroupBy(x => x.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
@@ -132,6 +138,7 @@
             Aliases = _rules.SoftwareAliases.OrderBy(kv => kv.Key).Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList(),
             Publishers = _rules.PublisherAliases.OrderBy(kv => kv.Key).Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList(),
             Exclusions = _rules.ExtraSoftwareExclusions.ToList(),
+            PublisherExclusions = _rules.SoftwarePublisherExclusions.ToList(),
         };
         _snapshot = Json.Write(_v);
     }
@@ -179,6 +186,7 @@
             SoftwareAliases = ToMap(v.Aliases),
             PublisherAliases = ToMap(v.Publishers),
             ExtraSoftwareExclusions = v.Exclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
+            SoftwarePublisherExclusions = v.PublisherExclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
         }, UserName);
         await LoadRulesAsync();
     }, "Software rules saved. They apply from the next sync run.");

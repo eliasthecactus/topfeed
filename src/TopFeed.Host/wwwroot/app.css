@@ -719,3 +719,17 @@ fluent-field.tf-script { display: grid; width: 100%; }
 /* A long list inside a side panel (the software of a machine): scrolls on its own. */
 .tf-scroll-box { max-height: 320px; overflow: auto; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; }
 .tf-scroll-box .tf-table { margin: 0; }
+/* The Devices tabs are links (DeviceTabs.razor), drawn like Fluent's tabs. */
+.tf-tabs-nav { display: flex; flex-wrap: wrap; }
+.tf-tab-link {
+    position: relative; display: inline-flex; align-items: center; padding: 12px 10px; border-radius: 4px;
+    font-size: 14px; line-height: 20px; font-weight: 400; color: var(--colorNeutralForeground2); text-decoration: none;
+}
+.tf-tab-link::after {
+    content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 10000px; background: transparent;
+}
+.tf-tab-link:hover { color: var(--colorNeutralForeground1); }
+.tf-tab-link:hover::after { background: var(--colorNeutralStroke1Hover); }
+.tf-tab-link.tf-tab-active { font-weight: 600; color: var(--colorNeutralForeground1); }
+.tf-tab-link.tf-tab-active::after { background: var(--colorCompoundBrandStroke); }
+.tf-tab-link:focus-visible { outline: 2px solid var(--colorStrokeFocus2); outline-offset: -2px; }

@@ -512,10 +512,11 @@ public sealed class ExternalReviewSyncTests
         Assert.Contains(p.Topdesk.Writes.Skip(writes), w => w.Kind == "grid" && w.Target.StartsWith(version.TopdeskAssetId + "/"));
 
         // A version nothing reports any more keeps its last known sources: its last writes are held back like the ones before.
+        // It has a TOPdesk software asset: a version without one and without installations is removed from the catalog.
         var unreported = Guid.CreateVersion7();
         await p.QueryAsync(db =>
         {
-            db.SoftwareVersions.Add(new SoftwareVersionEntity { Id = unreported, ProductId = version.ProductId, Version = "0.0-unreported", SourcesCsv = "Intune", CreatedAt = DateTimeOffset.UtcNow });
+            db.SoftwareVersions.Add(new SoftwareVersionEntity { Id = unreported, ProductId = version.ProductId, Version = "0.0-unreported", SourcesCsv = "Intune", TopdeskAssetId = version.TopdeskAssetId + "-old", CreatedAt = DateTimeOffset.UtcNow });
             return db.SaveChangesAsync();
         });
         await p.Orchestrator.RunAsync("manual");

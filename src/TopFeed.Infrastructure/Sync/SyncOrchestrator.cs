@@ -288,6 +288,9 @@ public sealed class SyncOrchestrator(
             var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
             await actions.SavePendingAsync(ct);
+            // Products that nothing reports any more, for example spellings the name rules now merge into one product.
+            var removedProducts = await ProductCatalog.RemoveUnusedAsync(db, ct);
+            if (removedProducts > 0) summary.Add($"Software catalog: {removedProducts} unused product(s) removed");
             if (dryCfg.Global && prior.Key == null && (empty.Count != 0 || safety.LargeRemoval(actions)))
                 await settings.SetAsync(WriteReview.Setting, new WriteReview("dry", "Loss detected during dry run. Review the first live preview before approval."), "scheduler", ct);
 

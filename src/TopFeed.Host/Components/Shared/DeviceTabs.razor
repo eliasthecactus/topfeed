@@ -1,14 +1,16 @@
 @* The tabs of the Devices section: TOPdesk assets (Inventory page) and the machines a source reports that are not
    linked to one (Review page). Each tab is its own address, so links and the back button work. *@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
-@inject NavigationManager Nav
 
-<FluentTabs Class="tf-tabs tf-tabs-nav" ActiveTabId="@Active" ActiveTabIdChanged="Go">
-    <FluentTab Id="@InTopdesk" Header="@Header("In TOPdesk", _inTopdesk)" />
-    <FluentTab Id="@Decision" Header="@Header("Needs a decision", _decision)" />
-    <FluentTab Id="@NotInTopdesk" Header="@Header("Not in TOPdesk", _notInTopdesk)" />
-    <FluentTab Id="@OutOfScope" Header="@Header("Out of scope", _outOfScope)" />
-</FluentTabs>
+@* Plain links, not FluentTabs: a new FluentTabs reports every tab as selected while it renders them, and following
+   those reports sent the browser through all tabs to the last one ("Out of scope"). *@
+<nav class="tf-tabs tf-tabs-nav" role="tablist" aria-label="Devices">
+    @foreach (var (id, text, count) in new[] { (InTopdesk, "In TOPdesk", _inTopdesk), (Decision, "Needs a decision", _decision), (NotInTopdesk, "Not in TOPdesk", _notInTopdesk), (OutOfScope, "Out of scope", _outOfScope) })
+    {
+        <a href="@Href(id)" role="tab" aria-selected="@(id == Active ? "true" : "false")" aria-current="@(id == Active ? "page" : null)"
+           class="tf-tab-link @(id == Active ? "tf-tab-active" : null)">@Header(text, count)</a>
+    }
+</nav>
 
 @code {
     public const string InTopdesk = "topdesk", Decision = "open", NotInTopdesk = "unknown", OutOfScope = "outofscope";
@@ -43,11 +45,5 @@
         _notInTopdesk = clusters.Count - clustersWithDecision;
         _outOfScope = await db.SourceRecords.CountAsync(x => x.DeviceId == null && !x.IsDeleted && x.MatchOutcome == "OutOfScope");
         StateHasChanged();
-    }
-
-    private void Go(string? tab)
-    {
-        if (string.IsNullOrEmpty(tab) || tab == Active) return;
-        Nav.NavigateTo(Href(tab));
     }
 }

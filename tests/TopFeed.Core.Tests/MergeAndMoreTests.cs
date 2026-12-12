@@ -109,6 +109,28 @@ public class MergeTests
     }
 }
 
+public class HostnameSuffixTests
+{
+    [Theory]
+    [InlineData("1045.ext.net", ".ext.net", "1045")]
+    [InlineData("NB-7.EXT.NET.", "ext.net", "NB-7")]
+    [InlineData("nb-7.corp.example.com", ".ext.net", "nb-7.corp.example.com")]
+    [InlineData("nb-7.corp.example.com", "*", "nb-7")]
+    [InlineData("10.1.2.3", "*", "10.1.2.3")]
+    [InlineData("ext.net", ".ext.net", "ext.net")]
+    public void Suffixes_are_removed(string hostname, string suffix, string expected) =>
+        Assert.Equal(expected, new MergePolicy { HostnameSuffixes = [suffix] }.ShapeHostname(hostname));
+
+    [Fact]
+    public void The_merged_hostname_has_no_suffix_and_says_why()
+    {
+        var merger = new FieldMerger(new MergePolicy { HostnameSuffixes = [".ext.net"] });
+        var m = merger.Merge([new(Rec(SourceKind.ActiveDirectory, "a", b => b.F(FieldKeys.Hostname, "1045.ext.net")))], Now);
+        Assert.Equal("1045", m.Get(FieldKeys.Hostname));
+        Assert.Contains("DNS suffix removed", m.Fields[FieldKeys.Hostname].Reason);
+    }
+}
+
 public class SoftwareTests
 {
     private static readonly SoftwareRules Rules = new();
@@ -118,13 +140,52 @@ public class SoftwareTests
     [InlineData("Mozilla Firefox 115.5.0 ESR (x64 de)", "Mozilla Firefox")]
     [InlineData("7-Zip 24.08 (x64)", "7-Zip")]
     [InlineData("Microsoft 365 Apps for enterprise - de-de", "Microsoft 365 Apps for enterprise")]
+    [InlineData("7-Zip 23.01 (x64 edition)", "7-Zip")]
+    [InlineData("DBeaver 25.0.5 (current user)", "DBeaver")]
+    [InlineData("Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)", "Apache Directory Studio")]
+    [InlineData("Apache Directory Studio - (remove only)", "Apache Directory Studio")]
+    [InlineData("Bruno 1.20.4 (all users)", "Bruno")]
+    [InlineData("Python 3.12.1 (64-bit)", "Python")]
+    [InlineData("Notepad++ (64-bit x64)", "Notepad++")]
+    [InlineData("Git version 2.45.1", "Git version")]
+    [InlineData("Microsoft 365", "Microsoft 365")]
+    [InlineData("Java(TM) SE Development Kit 21.0.2 (64-bit)", "Java(TM) SE Development Kit")]
+    [InlineData("VLC media player", "VLC media player")]
     public void Names_are_cleaned(string raw, string expected) => Assert.Equal(expected, SoftwareNormalizer.CleanName(raw));
 
     [Theory]
     [InlineData("Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135")]
     [InlineData("Realtek Audio Driver")]
     [InlineData("Microsoft.WindowsCalculator")]
+    [InlineData("Microsoft.HEVCVideoExtension")]
+    [InlineData("Microsoft.549981C3F5F10")]
+    [InlineData("MicrosoftWindows.Client.WebExperience")]
     public void Noise_is_excluded(string name) => Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
+
+    [Fact]
+    public void A_store_package_is_excluded_by_its_family_name_too() =>
+        Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem("HEVC Video Extensions from Device Manufacturer", "2.1", PackageFamilyName: "Microsoft.HEVCVideoExtension_8wekyb3d8bbwe"), Rules));
+
+    [Theory]
+    [InlineData("Microsoft.PowerAutomateDesktop")]
+    [InlineData("Microsoft.CompanyPortal")]
+    public void Store_apps_people_use_are_kept(string name) => Assert.False(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
+
+    [Fact]
+    public void Titles_of_an_excluded_publisher_are_left_out()
+    {
+        var rules = Rules with { PublisherExclusions = [new System.Text.RegularExpressions.Regex("^Contoso$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)] };
+        Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem("Contoso Tool", "1", "CN=Contoso, O=Contoso, C=CH"), rules));
+        Assert.False(SoftwareNormalizer.IsExcluded(new SoftwareItem("Other Tool", "1", "Fabrikam"), rules));
+    }
+
+    [Theory]
+    [InlineData("CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US", "Microsoft")]
+    [InlineData("CN=Bruno Software Inc, O=Bruno Software Inc, C=US", "Bruno Software Inc")]
+    [InlineData("CN=4975D7F1-2C5C-4A8C-9F7D-1F5E2C3B0A11", "4975D7F1-2C5C-4A8C-9F7D-1F5E2C3B0A11")]
+    [InlineData("Axis Communications AB", "Axis Communications AB")]
+    public void Store_publishers_are_read_from_the_certificate_subject(string raw, string expected) =>
+        Assert.Equal(expected, SoftwareNormalizer.CanonicalPublisher(raw, Rules));
 
     [Fact]
     public void Freshest_version_per_product_wins_no_duplicates()

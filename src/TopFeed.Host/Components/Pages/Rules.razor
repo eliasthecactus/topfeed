@@ -63,6 +63,11 @@
             </div>
         </SectionCard>
 
+        <SectionCard Title="Hostname written to TOPdesk" Description="Some sources report the full name with the domain, Active Directory for example (1045.ext.net). These DNS suffixes are removed from the hostname TopFeed writes. Enter * to remove any domain. Matching compares names without the domain in any case.">
+            <StringListEditor Items="_v.HostnameSuffixes" ReadOnly="!IsAdmin" ItemLabel="DNS suffix" Placeholder="e.g. .ext.net" Monospace="true" Validate="ValidateSuffix" OnChange="Changed"
+                              EmptyText="No suffixes. The hostname is written as the source reports it." />
+        </SectionCard>
+
         <SectionCard Title="Source timeouts" Description="When a source has not reported a device for longer than this, its values no longer count for that device.">
             @foreach (var s in Display.DataSources)
             {
@@ -262,6 +267,7 @@
         public List<string> SerialBlocklist { get; set; } = [];
         public List<string> MacOuiBlocklist { get; set; } = [];
         public List<string> HostnameBlocklist { get; set; } = [];
+        public List<string> HostnameSuffixes { get; set; } = [];
         public List<string> IgnoredIpRanges { get; set; } = [];
         public int InactiveComputerDays { get; set; }
         public int InactiveMobileDays { get; set; }
@@ -313,6 +319,7 @@
             SerialBlocklist = r.ExtraSerialBlocklist.ToList(),
             MacOuiBlocklist = r.ExtraMacOuiBlocklist.ToList(),
             HostnameBlocklist = r.HostnameBlocklist.ToList(),
+            HostnameSuffixes = r.HostnameSuffixes.ToList(),
             IgnoredIpRanges = r.HostnameScoring.IgnoredIpRanges.ToList(),
             InactiveComputerDays = r.InactiveComputerDays,
             InactiveMobileDays = r.InactiveMobileDays,
@@ -338,7 +345,8 @@
         _valid = _v.HostnameBlocklist.All(p => ValidateRegex(p) is null)
                  && _v.MacOuiBlocklist.All(o => ValidateOui(o) is null)
                  && _v.IgnoredIpRanges.All(c => ValidateCidr(c) is null)
-                 && new[] { _v.SerialBlocklist, _v.MacOuiBlocklist, _v.HostnameBlocklist, _v.IgnoredIpRanges, _v.InUseStatuses, _v.InactiveStatuses, _v.RetiredStatuses }
+                 && _v.HostnameSuffixes.All(x => ValidateSuffix(x) is null)
+                 && new[] { _v.SerialBlocklist, _v.MacOuiBlocklist, _v.HostnameBlocklist, _v.HostnameSuffixes, _v.IgnoredIpRanges, _v.InUseStatuses, _v.InactiveStatuses, _v.RetiredStatuses }
                      .All(StringListEditor.IsValid)
                  && _v.DefaultPriority.Count > 0;
         StateHasChanged();
@@ -358,6 +366,15 @@
         catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
     }
 
+    private static string? ValidateSuffix(string x)
+    {
+        var s = x.Trim();
+        if (s == "*") return null;
+        var labels = s.TrimStart('.').TrimEnd('.').Split('.');
+        return labels.All(l => l.Length is > 0 and <= 63 && l.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            ? null : "Enter a DNS suffix such as .ext.net, or * for any domain.";
+    }
+
     private static string? ValidateOui(string o)
     {
         var hex = new string(o.Where(Uri.IsHexDigit).ToArray());
@@ -371,6 +388,8 @@
         var max = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 128 : 32;
         return bits < 0 || bits > max ? $"The prefix length must be between 0 and {max}." : null;
     }
+
+    private static object MergeInputs(RulesConfig r) => new { r.DefaultPriority, r.FieldPriorities, r.FieldModes, r.SourceTimeoutDays, r.HostnameSuffixes };
 
     private async Task Discard()
     {
@@ -399,6 +418,7 @@
             ExtraSerialBlocklist = v.SerialBlocklist.ToList(),
             ExtraMacOuiBlocklist = v.MacOuiBlocklist.ToList(),
             HostnameBlocklist = v.HostnameBlocklist.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
+            HostnameSuffixes = v.HostnameSuffixes.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
             InactiveComputerDays = v.InactiveComputerDays,
             InactiveMobileDays = v.InactiveMobileDays,
             InactiveBareMetalServerDays = v.InactiveBareMetalServerDays,
@@ -416,6 +436,10 @@
         _ = updated.ToMatchSettings();
         _ = updated.ToMergePolicy();
         await Settings.SetAsync(SettingKeys.Rules, updated, UserName);
+        // A changed source order, timeout or hostname suffix changes merged values: every device is merged again in
+        // the next run instead of at the daily re-merge.
+        if (Json.Write(MergeInputs(current)) != Json.Write(MergeInputs(updated)))
+            await Create<AdminActionsService>().RemergeAllAsync("merge rules changed");
         await LoadAsync();
     }, "Rules saved. They apply from the next sync run.");
 }

@@ -192,6 +192,7 @@ Edited on the **Rules** page.
 | Per field: mode | "By priority" or "Freshest wins" |
 | Per field: own order, or the default order | See [Merging](merging.md#two-kinds-of-fields) |
 | Staleness timeout per source | 14 days, Active Directory 45, Splashtop 30 |
+| Hostname written to TOPdesk: DNS suffixes removed | empty. `*` removes any domain. See [Merging](merging.md#hostname-with-a-domain) |
 
 ### Matching
 

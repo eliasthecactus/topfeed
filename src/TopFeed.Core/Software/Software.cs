@@ -21,6 +21,9 @@ public sealed record SoftwareRules
     /// <summary>Raw names matching any of these are excluded (noise).</summary>
     public IReadOnlyList<Regex> Exclusions { get; init; } = DefaultExclusions;
 
+    /// <summary>Titles whose publisher (as reported or as its canonical name) matches any of these are excluded.</summary>
+    public IReadOnlyList<Regex> PublisherExclusions { get; init; } = [];
+
     /// <summary>Curated mappings: raw name (exact, case-insensitive) → product display name.</summary>
     public IReadOnlyDictionary<string, string> Aliases { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -35,6 +38,9 @@ public sealed record SoftwareRules
         new(@"Update for (Microsoft|Windows)|^Security Update|^Hotfix|\(KB\d+\)", O),
         new(@"\bdriver\b|^Intel\(R\) (Chipset|Management Engine|Serial IO|Rapid Storage)|^Realtek .*(Audio|Card Reader|Ethernet)", O),
         new(@"^Microsoft\.(Windows|Xbox|Zune|Bing|Getstarted|People|YourPhone|GetHelp|MicrosoftSolitaire|WindowsCalculator|Paint|ScreenSketch|StorePurchaseApp|DesktopAppInstaller|VCLibs|UI\.Xaml|NET\.Native|Services\.Store|WindowsStore|HEIFImageExtension|VP9VideoExtensions|WebMediaExtensions|WebpImageExtension|RawImageExtension|SecHealthUI|MicrosoftEdge\.Stable|Winget)", O),
+        // Store packages that come with Windows: codecs, Cortana (549981C3F5F10), compatibility and runtime packages.
+        new(@"^Microsoft\.(AV1VideoExtension|AVCEncoderVideoExtension|HEVCVideoExtension|MPEG2VideoExtension|549981C3F5F10|ApplicationCompatibilityEnhancements|WidgetsPlatformRuntime|WinAppRuntime|WindowsAppRuntime|LanguageExperiencePack|GamingApp|MicrosoftOfficeHub|Edge\.GameAssist|StartExperiencesApp|Copilot|DevHome)", O),
+        new(@"^MicrosoftWindows\.|^MicrosoftCorporationII\.(QuickAssist|WinAppRuntime|MicrosoftFamily)|^Clipchamp\.Clipchamp(_|$)", O),
         new(@"^(lib|python3-|perl-|fonts-|gir1\.2-|linux-(image|headers|modules))", O),
         new(@"^Windows SDK|^Windows Software Development Kit|^vs_|^Microsoft Windows Desktop Runtime|^Microsoft Update Health Tools", O),
     ];
@@ -42,12 +48,22 @@ public sealed record SoftwareRules
 
 public static partial class SoftwareNormalizer
 {
-    public static bool IsExcluded(SoftwareItem item, SoftwareRules rules) => rules.Exclusions.Any(r => r.IsMatch(item.Name));
+    public static bool IsExcluded(SoftwareItem item, SoftwareRules rules)
+    {
+        // A Store package is also checked by its package family name: the agent reports its readable name.
+        if (rules.Exclusions.Any(r => r.IsMatch(item.Name) || (item.PackageFamilyName is { Length: > 0 } pfn && r.IsMatch(pfn)))) return true;
+        if (rules.PublisherExclusions.Count == 0 || string.IsNullOrWhiteSpace(item.Publisher)) return false;
+        var canonical = CanonicalPublisher(item.Publisher, rules);
+        return rules.PublisherExclusions.Any(r => r.IsMatch(item.Publisher) || (canonical is not null && r.IsMatch(canonical)));
+    }
 
     public static string? CanonicalPublisher(string? publisher, SoftwareRules rules)
     {
         if (string.IsNullOrWhiteSpace(publisher)) return null;
         var p = publisher.Trim();
+        // Store packages name their publisher as a certificate subject: "CN=Contoso Ltd., O=Contoso Ltd., C=CH".
+        if (DistinguishedNameRegex().Match(p) is { Success: true } dn) p = dn.Groups["o"].Success ? dn.Groups["o"].Value.Trim() : dn.Groups["cn"].Value.Trim();
+        if (p.Length == 0) return null;
         foreach (var (alias, canonical) in rules.PublisherAliases)
         {
             if (p.Contains(alias, StringComparison.OrdinalIgnoreCase)) return canonical;
@@ -55,12 +71,19 @@ public static partial class SoftwareNormalizer
         return p;
     }
 
-    /// <summary>Strips architecture, locale and embedded version markers from a display name.</summary>
+    /// <summary>
+    /// Strips install scope, architecture, locale and version markers from a display name, so every release of a
+    /// title is one product: "7-Zip 23.01 (x64 edition)", "DBeaver 25.0.5 (current user)" and
+    /// "Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)" become "7-Zip", "DBeaver", "Apache Directory Studio".
+    /// </summary>
     public static string CleanName(string raw)
     {
         var s = raw.Trim();
+        s = ScopeSuffixRegex().Replace(s, " ");
         s = ArchRegex().Replace(s, " ");
+        s = EmptyParensRegex().Replace(s, " ");
         s = LocaleSuffixRegex().Replace(s, " ");
+        s = TrailingDashRegex().Replace(s, " ");
         s = TrailingVersionRegex().Replace(s, " ");
         s = UpdateNRegex().Replace(s, " ");
         s = MultiSpaceRegex().Replace(s, " ").Trim(' ', '-', ',');
@@ -93,11 +116,20 @@ public static partial class SoftwareNormalizer
         };
     }
 
-    [GeneratedRegex(@"\((x64|x86|64-bit|32-bit|amd64|arm64)( [a-z]{2}(-[a-z]{2})?)?\)|\b(x64|x86|64-bit|32-bit)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\((x64|x86|x86_64|64-bit|32-bit|amd64|arm64)(\s+(edition|version|[a-z]{2}(-[a-z]{2})?))?\)|\b(x64|x86|x86_64|64-bit|32-bit)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ArchRegex();
+    /// <summary>Install scope and uninstaller notes at the end: "(current user)", "(all users)", "- (remove only)".</summary>
+    [GeneratedRegex(@"(\s*-?\s*\((current user|all users|per[- ]?user|user|machine|remove only|only remove)\))+\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex ScopeSuffixRegex();
+    [GeneratedRegex(@"^CN=(?<cn>(""[^""]*""|[^,])*)(.*?,\s*O=(?<o>(""[^""]*""|[^,])*))?", RegexOptions.IgnoreCase)]
+    private static partial Regex DistinguishedNameRegex();
+    [GeneratedRegex(@"\(\s*\)")]
+    private static partial Regex EmptyParensRegex();
+    [GeneratedRegex(@"\s+-\s*$")]
+    private static partial Regex TrailingDashRegex();
     [GeneratedRegex(@"\s-\s[a-z]{2}-[a-z]{2}$", RegexOptions.IgnoreCase)]
     private static partial Regex LocaleSuffixRegex();
-    [GeneratedRegex(@"\s\d+(\.\d+){1,3}(\s?ESR)?\s*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\sv?\d+(\.\d+){1,3}([.+-][0-9a-z][0-9a-z.+-]*)?(\s?ESR)?\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex TrailingVersionRegex();
     [GeneratedRegex(@"\bUpdate \d+\b", RegexOptions.IgnoreCase)]
     private static partial Regex UpdateNRegex();

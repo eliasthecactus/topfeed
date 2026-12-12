@@ -73,6 +73,10 @@ Fields with their own order:
 
 A source that is not in a field's list still counts, ranked after all listed sources.
 
+### Hostname with a domain
+
+Active Directory reports the full name with the domain (`dNSHostName`, for example `1045.ext.net`), and vCenter often does for ESXi hosts. Matching compares names without the domain, so this only matters for the value written to TOPdesk. List the DNS suffixes to remove under Rules, Source priority, "Hostname written to TOPdesk" (`.ext.net`, or `*` for any domain). The hostname is then written without it, and its reason ends in "DNS suffix removed". IP addresses are never shortened. Changing the list, the source order or a timeout merges every device again in the next sync run.
+
 ### Freshest-wins fields
 
 Some values change often and the newest observation is the best one, whoever made it. For these fields the non-stale source with the most recent last-seen date wins. The order below is only used to break ties.

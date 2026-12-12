@@ -113,6 +113,8 @@ public sealed record RulesConfig
     public List<string> HostnameBlocklist { get; init; } = HostnameNormalizer.DefaultBlocklist.Select(r => r.ToString()).ToList();
     public int MacStabilityDays { get; init; } = 14;
     public HostnameScoring HostnameScoring { get; init; } = new();
+    /// <summary>DNS suffixes removed from the hostname written to TOPdesk (<see cref="MergePolicy.HostnameSuffixes"/>).</summary>
+    public List<string> HostnameSuffixes { get; init; } = [];
 
     public Dictionary<string, List<SourceKind>> FieldPriorities { get; init; } =
         new MergePolicy().Fields.ToDictionary(kv => kv.Key, kv => kv.Value.Priority.ToList());
@@ -135,6 +137,8 @@ public sealed record RulesConfig
     public int PlacementStableHours { get; init; } = 24;
 
     public List<string> ExtraSoftwareExclusions { get; init; } = [];
+    /// <summary>Patterns for publishers whose titles are left out (<see cref="SoftwareRules.PublisherExclusions"/>).</summary>
+    public List<string> SoftwarePublisherExclusions { get; init; } = [];
     public Dictionary<string, VersionGranularity> SoftwareGranularity { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> SoftwareAliases { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Extra publisher aliases (raw publisher contains → canonical), added to the built-in ones.</summary>
@@ -166,6 +170,7 @@ public sealed record RulesConfig
                 FieldPriorities.TryGetValue(k, out var p) ? p : DefaultPriority,
                 FieldModes.TryGetValue(k, out var m) ? m : MasteringMode.Priority)),
             Timeouts = SourceTimeoutDays.ToDictionary(kv => kv.Key, kv => TimeSpan.FromDays(kv.Value)),
+            HostnameSuffixes = HostnameSuffixes.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList(),
         };
     }
 
@@ -185,6 +190,7 @@ public sealed record RulesConfig
     {
         Exclusions = SoftwareRules.DefaultExclusions
             .Concat(CompileRegexes(ExtraSoftwareExclusions)).ToList(),
+        PublisherExclusions = CompileRegexes(SoftwarePublisherExclusions),
         Granularity = SoftwareGranularity,
         Aliases = SoftwareAliases,
         PublisherAliases = new SoftwareRules().PublisherAliases.Concat(PublisherAliases)
