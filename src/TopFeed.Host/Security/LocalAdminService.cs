@@ -34,8 +34,13 @@ public sealed class LocalAdminService
     private readonly TimeProvider _time;
     private readonly PasswordHasher<string> _hasher = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _verifyLocks = new(StringComparer.OrdinalIgnoreCase);
+    // One sign-in at a time per client address. A fixed set of locks shared by hash: nothing to create, grow or clear.
+    private readonly SemaphoreSlim[] _verifyLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly ConcurrentDictionary<string, (int Count, DateTimeOffset Until)> _failures = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Most client addresses with failed sign-ins that are remembered at the same time.</summary>
+    public const int MaxTrackedAddresses = 10_000;
+    private static readonly TimeSpan PruneEvery = TimeSpan.FromSeconds(30);
+    private long _prunedTicks = DateTimeOffset.MinValue.UtcTicks;
     private readonly string _dummyHash;
     private volatile bool _exists;
     private long _existsCheckedTicks = DateTimeOffset.MinValue.UtcTicks;
@@ -48,15 +53,23 @@ public sealed class LocalAdminService
         _dbFactory = dbFactory;
         _log = log;
         _time = time ?? TimeProvider.System;
-        var entraConfigured = !string.IsNullOrWhiteSpace(config["AzureAd:ClientId"]);
-        Enabled = config.GetValue<bool?>("LocalAdmin:Enabled") ?? !entraConfigured;
+        Enabled = IsEnabled(config);
         SetupWindow = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("LocalAdmin:SetupWindowMinutes", 5), 1, 60));
         StartedAt = _time.GetUtcNow();
         _dummyHash = _hasher.HashPassword("", Guid.NewGuid().ToString());
     }
 
+    /// <summary>
+    /// <c>LocalAdmin:Enabled</c>, on by default, also next to Entra ID: the local administrator is the way back in when
+    /// Entra ID sign-in or its roles do not work. The one place that reads the setting (start-up and this service).
+    /// </summary>
+    public static bool IsEnabled(IConfiguration config) => config.GetValue<bool?>("LocalAdmin:Enabled") ?? true;
+
     /// <summary>False when sign-in is left to Entra ID only (<c>LocalAdmin:Enabled=false</c>).</summary>
     public bool Enabled { get; }
+
+    /// <summary>Number of client addresses with failed sign-ins that are remembered right now.</summary>
+    public int TrackedAddresses => _failures.Count;
     public TimeSpan SetupWindow { get; }
     public DateTimeOffset StartedAt { get; private set; }
     public DateTimeOffset SetupDeadline => StartedAt + SetupWindow;
@@ -163,7 +176,15 @@ public sealed class LocalAdminService
             var state = new LocalAdminState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, PasswordChangedAt = now };
             db.Settings.Add(new SettingEntity { Key = SettingKey, ValueJson = Json.Write(state), UpdatedAt = now, UpdatedBy = "system" });
             db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = "system", Area = "local_admin", Key = "account", OldValue = null, NewValue = $"created from the configuration (user name {username})" });
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Another instance that started at the same moment created the account first.
+                _exists = true;
+                ForgetStamp();
+                _log.LogInformation("The local administrator was created by another instance at the same time; LocalAdmin:Password is ignored here.");
+                return false;
+            }
             _exists = true;
             ForgetStamp();
             _log.LogWarning("Local administrator {Username} created from the configuration. Change the password under Account and remove LocalAdmin:Password from the configuration.", username);
@@ -197,7 +218,14 @@ public sealed class LocalAdminService
             var state = new LocalAdminState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, PasswordChangedAt = now };
             db.Settings.Add(new SettingEntity { Key = SettingKey, ValueJson = Json.Write(state), UpdatedAt = now, UpdatedBy = username });
             db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = username, Area = "local_admin", Key = "account", OldValue = null, NewValue = $"created during first-start setup from {remoteAddress ?? "unknown address"}" });
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+            {
+                // Created through another instance between the check above and the save.
+                _exists = true;
+                ForgetStamp();
+                return "The administrator already exists. Sign in instead.";
+            }
             _exists = true;
             ForgetStamp();
             _log.LogWarning("Local administrator {Username} created from {RemoteAddress}", username, remoteAddress);
@@ -223,8 +251,7 @@ public sealed class LocalAdminService
         // Counted per client address, whatever name is tried: one address cannot guess on, and a stranger cannot lock
         // the administrator out from elsewhere. The rate limit (20 attempts per address in 5 minutes) applies as well.
         var key = string.IsNullOrEmpty(remoteAddress) ? "unknown" : remoteAddress;
-        if (_verifyLocks.Count > 1000) _verifyLocks.Clear();
-        var keyLock = _verifyLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        var keyLock = _verifyLocks[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(key) % (uint)_verifyLocks.Length];
         await keyLock.WaitAsync(ct);
         try
         {
@@ -248,9 +275,7 @@ public sealed class LocalAdminService
                 return (SignInResult.Success, state);
             }
 
-            // Counted per address now, so keep the table small: drop locks that have ended.
-            if (_failures.Count > 1000)
-                foreach (var (k, v) in _failures) if (v.Until <= now) _failures.TryRemove(k, out _);
+            PruneFailures(now);
             var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => old.Until <= now ? (1, now + LockoutTime) : (old.Count + 1, now + LockoutTime));
             _log.LogWarning("Failed sign-in for the local administrator from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
             if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in from {remoteAddress ?? "unknown address"} locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts", ct);
@@ -291,6 +316,37 @@ public sealed class LocalAdminService
             _gate.Release();
         }
     }
+
+    /// <summary>
+    /// Keeps the table of failed sign-ins bounded. Ended entries are dropped at most every 30 seconds (not on every
+    /// failure: with many addresses that was a full pass per attempt), and above <see cref="MaxTrackedAddresses"/> at
+    /// once: first addresses that are not locked, then any, so memory stays bounded whatever arrives.
+    /// </summary>
+    private void PruneFailures(DateTimeOffset now)
+    {
+        var over = _failures.Count >= MaxTrackedAddresses;
+        var last = Interlocked.Read(ref _prunedTicks);
+        if (!over && (_failures.Count <= 1000 || now.UtcTicks - last < PruneEvery.Ticks)) return;
+        // One pass at a time; the others carry on.
+        if (Interlocked.CompareExchange(ref _prunedTicks, now.UtcTicks, last) != last) return;
+        foreach (var (k, v) in _failures)
+            if (v.Until <= now) _failures.TryRemove(k, out _);
+        if (_failures.Count < MaxTrackedAddresses) return;
+        var target = MaxTrackedAddresses * 9 / 10;
+        foreach (var (k, v) in _failures)
+        {
+            if (_failures.Count <= target) return;
+            if (v.Count < MaxFailures) _failures.TryRemove(k, out _);
+        }
+        foreach (var k in _failures.Keys)
+        {
+            if (_failures.Count <= target) return;
+            _failures.TryRemove(k, out _);
+        }
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation };
 
     public static string? ValidateUsername(string username) =>
         username.Length is < 3 or > 64 ? "The user name needs 3 to 64 characters."

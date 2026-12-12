@@ -60,9 +60,16 @@ public static class AccountEndpoints
         {
             if (!admin.Enabled) return Results.NotFound();
             if (await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/login");
-            if (!await antiforgery.IsRequestValidAsync(ctx))
-                return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", "admin"), 400);
-            var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            if (!ctx.Request.HasFormContentType) return Results.Problem("A form is expected (application/x-www-form-urlencoded).", statusCode: StatusCodes.Status415UnsupportedMediaType);
+            IFormCollection form;
+            try
+            {
+                if (!await antiforgery.IsRequestValidAsync(ctx))
+                    return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", "admin"), 400);
+                form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            }
+            catch (InvalidDataException) { return Results.Problem("The form could not be read.", statusCode: StatusCodes.Status400BadRequest); }
+            catch (BadHttpRequestException ex) { return Results.Problem("The form could not be read.", statusCode: ex.StatusCode is >= 400 and < 500 ? ex.StatusCode : StatusCodes.Status400BadRequest); }
             var username = form["username"].ToString();
             var password = form["password"].ToString();
             var error = await admin.CreateAsync(username, password, form["confirm"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
@@ -88,7 +95,12 @@ public static class AccountEndpoints
         app.MapPost("/login", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
         {
             if (!admin.Enabled) return Results.NotFound();
-            var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            // Anything but a form (JSON, no content type) is not a sign-in: 415 instead of an exception in ReadFormAsync.
+            if (!ctx.Request.HasFormContentType) return Results.Problem("A form is expected (application/x-www-form-urlencoded).", statusCode: StatusCodes.Status415UnsupportedMediaType);
+            IFormCollection form;
+            try { form = await ctx.Request.ReadFormAsync(ctx.RequestAborted); }
+            catch (InvalidDataException) { return Results.Problem("The form could not be read.", statusCode: StatusCodes.Status400BadRequest); }
+            catch (BadHttpRequestException ex) { return Results.Problem("The form could not be read.", statusCode: ex.StatusCode is >= 400 and < 500 ? ex.StatusCode : StatusCodes.Status400BadRequest); }
             var username = form["username"].ToString();
             var returnUrl = form["returnUrl"].ToString();
             if (!await antiforgery.IsRequestValidAsync(ctx))
@@ -139,9 +151,13 @@ public static class AccountEndpoints
         return ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
     }
 
-    /// <summary>Only local paths: no open redirect.</summary>
-    private static string SafeReturnUrl(string? url) =>
-        !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || (url[1] != '/' && url[1] != '\\')) && !url.Contains('\r') && !url.Contains('\n') ? url : "/";
+    /// <summary>
+    /// Only local paths: no open redirect. No backslash and no control character anywhere: browsers read "\" as "/"
+    /// and drop tab, line feed and carriage return from a URL, so "/\tevil.example" or "/\t/evil.example" would leave the site.
+    /// </summary>
+    public static string SafeReturnUrl(string? url) =>
+        !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || url[1] != '/')
+        && !url.Any(c => c == '\\' || char.IsControl(c)) ? url : "/";
 
     private static IResult Html(string html, int status = 200) => Results.Content(html, "text/html; charset=utf-8", Encoding.UTF8, status);
 

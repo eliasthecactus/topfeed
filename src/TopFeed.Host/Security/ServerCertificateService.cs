@@ -151,7 +151,17 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
             var reason = loaded is null ? "created" : "renewed (the previous one was about to expire)";
             var next = state with { PfxProtected = Protect(CreateSelfSigned(state.Hostnames)), Source = SelfSigned, InstalledAt = now, InstalledBy = "system" };
             var created = Load(next);
-            await SaveAsync(db, entity, Describe(next, created), "system", $"self-signed certificate {reason}", ct);
+            try { await SaveAsync(db, entity, Describe(next, created), "system", $"self-signed certificate {reason}", ct); }
+            catch (DbUpdateException ex) when (entity is null && ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+            {
+                // Two instances started together and both found no certificate: the other one stored its certificate
+                // first. Use that one, so all instances present the same certificate.
+                await using var again = await dbFactory.CreateDbContextAsync(ct);
+                var (_, stored) = await ReadAsync(again, ct);
+                _current = Load(stored);
+                log.LogInformation("Server certificate created by another instance at the same time: {Subject}, valid until {NotAfter:dd.MM.yyyy}", _current.Info.Subject, _current.Info.NotAfter);
+                return;
+            }
             _current = created;
             log.LogWarning("Self-signed server certificate {Reason}: SHA-256 {Fingerprint}, valid until {NotAfter:dd.MM.yyyy}", reason, _current.Info.Sha256, _current.Info.NotAfter);
         }
@@ -212,8 +222,16 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
     /// </summary>
     public Task InstallAsync(byte[] certificateFile, byte[]? keyFile, string? password, string user, CancellationToken ct = default) => ChangeAsync(state =>
     {
-        var (pfx, usedCsr) = BuildPfx(certificateFile, keyFile, password, state.Csr);
-        var loaded = LoadCollection(pfx);
+        byte[] pfx;
+        bool usedCsr;
+        X509Certificate2Collection loaded;
+        try
+        {
+            (pfx, usedCsr) = BuildPfx(certificateFile, keyFile, password, state.Csr);
+            loaded = LoadCollection(pfx);
+        }
+        // A file that is no certificate at all (or a damaged one) ends in the platform's own error: say what is accepted.
+        catch (CryptographicException) { throw new InvalidOperationException(UnreadableCertificate); }
         try
         {
             var leaf = Leaf(loaded);
@@ -298,12 +316,21 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
     private static X509Certificate2 Leaf(X509Certificate2Collection all) =>
         all.FirstOrDefault(c => c.HasPrivateKey) ?? throw new InvalidOperationException("The certificate has no private key.");
 
+    private const string UnreadableCertificate = "The file contains no certificate. Supported: .pfx/.p12, PEM, DER (.cer/.crt) and PKCS#7 (.p7b).";
+
+    /// <summary>PKCS#12 or not. Bytes that are no certificate format at all make the platform throw: that is a "no".</summary>
+    private static bool IsPkcs12(byte[] content)
+    {
+        try { return X509Certificate2.GetCertContentType(content) == X509ContentType.Pkcs12; }
+        catch (CryptographicException) { return false; }
+    }
+
     private (byte[] Pfx, bool UsedCsr) BuildPfx(byte[] certificateFile, byte[]? keyFile, string? password, PendingCsr? csr)
     {
         if (certificateFile.Length == 0) throw new InvalidOperationException("Choose a certificate file.");
         password = string.IsNullOrEmpty(password) ? null : password;
 
-        if (!CertificateParsing.LooksLikeText(certificateFile) && X509Certificate2.GetCertContentType(certificateFile) == X509ContentType.Pkcs12)
+        if (!CertificateParsing.LooksLikeText(certificateFile) && IsPkcs12(certificateFile))
         {
             X509Certificate2Collection all;
             try { all = X509CertificateLoader.LoadPkcs12Collection(certificateFile, password, X509KeyStorageFlags.Exportable); }
@@ -322,7 +349,7 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
         var certs = CertificateParsing.ReadCertificates(certificateFile);
         try
         {
-            if (certs.Count == 0) throw new InvalidOperationException("The file contains no certificate. Supported: .pfx/.p12, PEM, DER (.cer/.crt) and PKCS#7 (.p7b).");
+            if (certs.Count == 0) throw new InvalidOperationException(UnreadableCertificate);
 
             var keyPem = keyFile is { Length: > 0 } ? System.Text.Encoding.ASCII.GetString(keyFile)
                 : CertificateParsing.LooksLikeText(certificateFile) && System.Text.Encoding.ASCII.GetString(certificateFile) is var t && t.Contains("PRIVATE KEY-----", StringComparison.Ordinal) ? t
@@ -435,10 +462,18 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
         if (Uri.TryCreate(config["Agent:PublicUrl"], UriKind.Absolute, out var publicUrl)) names.Add(publicUrl.Host);
         names.Add(Environment.MachineName);
         names.AddRange(["localhost", "127.0.0.1", "::1"]);
-        return CleanNames(names);
+        // These names come from the environment, not from a form: one that cannot go into a certificate (a machine
+        // name with an underscore, a typing error in Tls:Hostnames) is left out with a warning. Refusing it here would
+        // keep the server from starting at all.
+        var skipped = new List<string>();
+        var clean = CleanNames(names, skipped);
+        if (skipped.Count > 0)
+            log.LogWarning("Left out of the self-signed certificate, not valid host names or IP addresses: {Names}. Check Tls:Hostnames, Agent:PublicUrl and the machine name.", string.Join(", ", skipped));
+        return clean.Count > 50 ? clean[..50] : clean;
     }
 
-    private static List<string> CleanNames(IEnumerable<string> names)
+    /// <summary>Checked, trimmed names without duplicates. Invalid names throw, or go to <paramref name="skipped"/> when given.</summary>
+    private static List<string> CleanNames(IEnumerable<string> names, List<string>? skipped = null)
     {
         var result = new List<string>();
         foreach (var raw in names)
@@ -446,10 +481,14 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
             var n = raw.Trim().Trim('[', ']');
             if (n.Length is 0 or > 253) continue;
             if (!IPAddress.TryParse(n, out _) && Uri.CheckHostName(n.Replace("*.", "", StringComparison.Ordinal)) != UriHostNameType.Dns)
-                throw new InvalidOperationException($"\"{n}\" is not a valid host name or IP address.");
+            {
+                if (skipped is null) throw new InvalidOperationException($"\"{n}\" is not a valid host name or IP address.");
+                skipped.Add(n);
+                continue;
+            }
             if (!result.Contains(n, StringComparer.OrdinalIgnoreCase)) result.Add(n);
         }
-        if (result.Count > 50) throw new InvalidOperationException("At most 50 names.");
+        if (skipped is null && result.Count > 50) throw new InvalidOperationException("At most 50 names.");
         return result;
     }
 
