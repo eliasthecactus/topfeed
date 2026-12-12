@@ -34,4 +34,6 @@ public static class FieldKeys
     public const string Cluster = "cluster";
     public const string HypervisorHost = "hypervisor_host";
     public const string DeviceType = "device_type";
+    /// <summary>Version of the push agent script that sent the inventory.</summary>
+    public const string AgentVersion = "agent_version";
 }

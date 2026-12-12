@@ -548,7 +548,9 @@ if ($risk) { "risk_score=$risk" }</pre>
 
     private Task Save() => AdminAsync(async () =>
     {
-        await Settings.SetAsync(SettingKeys.Fields, Build(), UserName);
+        var cfg = Build();
+        await Settings.SetAsync(SettingKeys.Fields, cfg, UserName);
+        Display.SetCustomFields(cfg.CustomFields);
         await LoadAsync();
     }, "Saved. The records were recalculated; the devices are merged again in the next sync run.");
 }

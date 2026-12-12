@@ -30,6 +30,19 @@
       4. Downloaded script with the server (and optionally an enrollment key) written into the configuration block
          below (the admin UI offers such a download), then simply:  .\topfeed-agent.ps1 -Install
 
+    Schedule: the installed agent checks in with TopFeed every 10 minutes. The check-in is a small request without any
+    inventory; TopFeed answers whether a full report is due (its report interval, "Request data now" or faster reports
+    on the device page) and whether the agent should update itself. When TopFeed cannot be asked, the agent reports on
+    its own every -IntervalHours.
+
+    Update: & "$env:ProgramData\TopFeed\topfeed-agent.ps1" -Update (elevated) downloads the current script from the
+    server and installs it with the same settings. Running the install command again does the same.
+
+    Signature: -Install saves TopFeed's signing key (written into the script by the server). From then on the agent
+    replaces itself only with a script signed with that key, and follows a check-in answer only when it is signed with
+    that key and repeats the check-in's random value. That holds with -Insecure as well, so such agents can update
+    themselves too. TopFeed hands over a new key in an answer signed with the old one.
+
     Own values: put PowerShell scripts (*.ps1) or batch files (*.cmd, *.bat) into %ProgramData%\TopFeed\custom.d.
     Each one prints lines "name=value", for example "risk_score=42"; names are lower-case letters, digits and
     underscores. The agent runs them on every report as SYSTEM (at most 60 seconds each) and sends the values;
@@ -41,7 +54,9 @@
 .PARAMETER Install       Install to %ProgramData%\TopFeed and register a scheduled task running as SYSTEM.
 .PARAMETER Uninstall     Remove the scheduled task and the installation folder.
 .PARAMETER DryRun        Collect and print the payload, send nothing.
-.PARAMETER IntervalHours Report interval for the scheduled task (default 4).
+.PARAMETER Update        Replace the installed script with the current one from the server, keeping the settings.
+.PARAMETER Scheduled     Used by the scheduled task: check in first and report only when TopFeed says so.
+.PARAMETER IntervalHours Report interval when TopFeed cannot be asked (default 4). Normally TopFeed sets the rhythm.
 .PARAMETER NoSoftware    Do not collect installed software. Remembered by -Install.
 .PARAMETER NonPersistentVdi  The device is a non-persistent VDI desktop (reset at logoff, e.g. pooled Citrix MCS/PVS,
                          Horizon instant clones, pooled AVD). TopFeed then leaves it out of matching and alerts.
@@ -57,6 +72,8 @@ param(
     [Alias('ApiKey')][string]$EnrollmentKey,
     [switch]$Install,
     [switch]$Uninstall,
+    [switch]$Update,
+    [switch]$Scheduled,
     [switch]$DryRun,
     [int]$IntervalHours = 0,
     [switch]$NoSoftware,
@@ -71,19 +88,24 @@ $ConfiguredServer = '__TOPFEED_SERVER__'
 $ConfiguredEnrollmentKey = '__TOPFEED_ENROLLMENT_KEY__'
 # Set to '1' to accept a server certificate the device does not trust (same as -Insecure).
 $ConfiguredInsecure = '__TOPFEED_INSECURE__'
+# TopFeed's signing key (filled in by the server). -Install saves it; afterwards the agent replaces itself and follows
+# TopFeed's check-in answers only when they are signed with it.
+$ConfiguredSigningKey = '__TOPFEED_SIGNING_KEY__'
 # ---------------------------------------------------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.2.0'
+$AgentVersion = '1.4.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
+$StatePath = Join-Path $InstallDir 'state.json'
 $LogPath = Join-Path $InstallDir 'agent.log'
 $CustomDir = Join-Path $InstallDir 'custom.d'
 $CustomScriptTimeoutSeconds = 60
 $TaskName = 'TopFeed Agent'
+$CheckInMinutes = 10
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Helpers
@@ -582,24 +604,35 @@ function Test-CertificateError([Exception]$Exception) {
     return $false
 }
 
+# One POST without retries. Returns @{ Code = <int, 0 on network error>; Text; Raw (bytes); Signature; Error; CertError }.
+function Invoke-AgentPost([string]$Uri, [byte[]]$Body, [hashtable]$Headers, [int]$TimeoutSec = 60) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $code = 0; $text = $null; $raw = $null; $sig = $null; $err = $null; $cert = $false
+    try {
+        $r = Invoke-WebRequest -Uri $Uri -Method Post -Body $Body -ContentType 'application/json; charset=utf-8' -Headers $Headers -UseBasicParsing -TimeoutSec $TimeoutSec
+        $code = [int]$r.StatusCode
+        $raw = $r.RawContentStream.ToArray()
+        $text = [Text.Encoding]::UTF8.GetString($raw)
+        $sig = Get-ResponseHeader $r 'X-TopFeed-Signature'
+    } catch {
+        if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+        $text = $_.ErrorDetails.Message
+        $err = $_.Exception.Message
+        if (-not $code) { $cert = Test-CertificateError $_.Exception }
+    }
+    return @{ Code = $code; Text = $text; Raw = $raw; Signature = $sig; Error = $err; CertError = $cert }
+}
+
 function Invoke-AgentRequest([string]$Uri, [string]$Json, [hashtable]$Headers) {
     # Returns @{ Code = <int, 0 on network error>; Status = <server status string>; Message = ... } with retries for
     # network errors, 429 and 5xx.
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $body = [Text.Encoding]::UTF8.GetBytes($Json)
     for ($attempt = 1; $attempt -le 4; $attempt++) {
-        $code = 0; $text = $null; $err = $null
-        try {
-            $r = Invoke-WebRequest -Uri $Uri -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $Headers -UseBasicParsing -TimeoutSec 60
-            $code = [int]$r.StatusCode; $text = [string]$r.Content
-        } catch {
-            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-            $text = $_.ErrorDetails.Message
-            $err = $_.Exception.Message
-            if (-not $code -and (Test-CertificateError $_.Exception)) {
-                $hint = "This device does not trust the certificate of $(([uri]$Uri).GetLeftPart([UriPartial]::Authority)) (for example a self-signed one). Install a certificate from a trusted CA on the server, add its CA to this device, or run the agent with -Insecure."
-                return @{ Code = 0; Status = $null; Message = $hint; Bytes = $body.Length }
-            }
+        $p = Invoke-AgentPost $Uri $body $Headers 60
+        $code = $p.Code; $text = $p.Text; $err = $p.Error
+        if ($p.CertError) {
+            $hint = "This device does not trust the certificate of $(([uri]$Uri).GetLeftPart([UriPartial]::Authority)) (for example a self-signed one). Install a certificate from a trusted CA on the server, add its CA to this device, or run the agent with -Insecure."
+            return @{ Code = 0; Status = $null; Message = $hint; Bytes = $body.Length }
         }
         if ($code -ge 200 -and $code -lt 500 -and $code -ne 429) {
             $parsed = Invoke-Safely { $text | ConvertFrom-Json }
@@ -674,6 +707,280 @@ function Clear-EnrollmentKey {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
+# TopFeed's signature
+# ---------------------------------------------------------------------------------------------------------------------
+
+$ScriptContext = 'topfeed-agent-script-v1'
+$CheckInContext = 'topfeed-agent-checkin-v1'
+
+function Test-SigningKeyFormat([string]$Key) { return ($Key -and $Key -match '^[A-Za-z0-9+/]{100,2000}={0,2}$') }
+
+# The key this installation trusts (saved by -Install, replaced only through an answer signed with the old key).
+function Get-SigningKey {
+    $cfg = Get-InstalledConfig
+    if ($cfg -and $cfg.PSObject.Properties['signing_key'] -and (Test-SigningKeyFormat ([string]$cfg.signing_key))) { return [string]$cfg.signing_key }
+    return $null
+}
+
+function Save-SigningKey([string]$Key) {
+    if (-not (Test-SigningKeyFormat $Key) -or -not (Test-Path $ConfigPath)) { return }
+    $cfg = Invoke-Safely { Get-Content $ConfigPath -Raw | ConvertFrom-Json }
+    if (-not $cfg) { return }
+    $cfg | Add-Member -NotePropertyName signing_key -NotePropertyValue $Key -Force
+    $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
+}
+
+# Same ID as TopFeed shows: the first 16 hex characters of the SHA-256 of the key.
+function Get-KeyId([string]$Key) {
+    if (-not (Test-SigningKeyFormat $Key)) { return '' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    return (ConvertTo-Hex $sha.ComputeHash([Convert]::FromBase64String($Key))).Substring(0, 16)
+}
+
+# Reads modulus and exponent from an RSA SubjectPublicKeyInfo. Windows PowerShell 5.1 (.NET Framework) cannot import
+# that format itself.
+function ConvertFrom-RsaPublicKey([byte[]]$Der) {
+    $read = {
+        param([int]$Pos, [int]$Tag)
+        if ($Der[$Pos] -ne $Tag) { throw 'unexpected key format' }
+        $Pos++
+        $len = [int]$Der[$Pos]; $Pos++
+        if ($len -band 0x80) {
+            $n = $len -band 0x7f; $len = 0
+            for ($i = 0; $i -lt $n; $i++) { $len = ($len * 256) + $Der[$Pos]; $Pos++ }
+        }
+        return @($Pos, $len)
+    }
+    $outer = & $read 0 0x30
+    $alg = & $read $outer[0] 0x30
+    $bits = & $read ($alg[0] + $alg[1]) 0x03
+    $seq = & $read ($bits[0] + 1) 0x30
+    $n = & $read $seq[0] 0x02
+    $e = & $read ($n[0] + $n[1]) 0x02
+    $modulus = [byte[]]$Der[$n[0]..($n[0] + $n[1] - 1)]
+    if ($modulus[0] -eq 0) { $modulus = [byte[]]$modulus[1..($modulus.Length - 1)] }
+    $p = New-Object Security.Cryptography.RSAParameters
+    $p.Modulus = $modulus
+    $p.Exponent = [byte[]]$Der[$e[0]..($e[0] + $e[1] - 1)]
+    return $p
+}
+
+# True when $Signature (base64) is TopFeed's signature over the context line and $Data with $Key.
+function Test-TopFeedSignature([string]$Key, [string]$Context, [byte[]]$Data, [string]$Signature) {
+    if (-not (Test-SigningKeyFormat $Key) -or -not $Signature -or $Signature -notmatch '^[A-Za-z0-9+/]+={0,2}$' -or $null -eq $Data) { return $false }
+    try {
+        $prefix = [Text.Encoding]::ASCII.GetBytes("$Context`n")
+        $message = New-Object byte[] ($prefix.Length + $Data.Length)
+        [Array]::Copy($prefix, 0, $message, 0, $prefix.Length)
+        [Array]::Copy($Data, 0, $message, $prefix.Length, $Data.Length)
+        $sig = [Convert]::FromBase64String($Signature)
+        $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+        $rsa.ImportParameters((ConvertFrom-RsaPublicKey ([Convert]::FromBase64String($Key))))
+        return [bool]$rsa.VerifyData($message, 'SHA256', $sig)
+    } catch {
+        Write-Verbose "signature check failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+# How this installation can replace itself, reported at check-in: with TopFeed's signature, only over a verified
+# connection, or not at all.
+function Get-UpdateMode([bool]$SkipCertificateCheck) {
+    if (Get-SigningKey) { return 'signed' }
+    if (-not $SkipCertificateCheck) { return 'tls' }
+    return 'none'
+}
+
+function Get-ResponseHeader([object]$Response, [string]$Name) {
+    foreach ($k in @($Response.Headers.Keys)) { if ($k -eq $Name) { return [string](@($Response.Headers[$k]) | Select-Object -First 1) } }
+    return $null
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Check-in and update
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Small local state of the installed agent: when the next check-in is due and when the last report went out
+# (Unix seconds). Only used by scheduled runs.
+function Get-AgentState {
+    $s = $null
+    if (Test-Path $StatePath) { $s = Invoke-Safely { Get-Content $StatePath -Raw | ConvertFrom-Json } }
+    if (-not $s) { $s = [pscustomobject]@{} }
+    return $s
+}
+
+function Save-AgentState([hashtable]$Changes) {
+    $s = [ordered]@{}
+    foreach ($p in (Get-AgentState).PSObject.Properties) { $s[$p.Name] = $p.Value }
+    foreach ($k in $Changes.Keys) { $s[$k] = $Changes[$k] }
+    Invoke-Safely { $s | ConvertTo-Json | Set-Content -Path $StatePath -Encoding UTF8 } | Out-Null
+}
+
+function Get-Now { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+
+# The agent's own address first, then the other addresses TopFeed named at the last check-in (e.g. a reverse proxy).
+function Get-ServerList([string]$BaseUrl) {
+    $list = @($BaseUrl.TrimEnd('/'))
+    $cfg = Get-InstalledConfig
+    if ($cfg -and $cfg.PSObject.Properties['fallback_servers']) {
+        foreach ($s in @($cfg.fallback_servers)) { if ($s -and $s -match '^https?://' -and $list -notcontains $s.TrimEnd('/')) { $list += $s.TrimEnd('/') } }
+    }
+    return $list
+}
+
+function Save-FallbackServers([string[]]$Servers) {
+    if (-not (Test-Path $ConfigPath)) { return }
+    $cfg = Invoke-Safely { Get-Content $ConfigPath -Raw | ConvertFrom-Json }
+    if (-not $cfg) { return }
+    $clean = @($Servers | Where-Object { $_ -match '^https?://[A-Za-z0-9.\-:\[\]/_]+$' } | Select-Object -First 5)
+    $old = if ($cfg.PSObject.Properties['fallback_servers']) { @($cfg.fallback_servers) -join ' ' } else { '' }
+    if ($old -eq ($clean -join ' ')) { return }
+    $cfg | Add-Member -NotePropertyName fallback_servers -NotePropertyValue $clean -Force
+    $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
+}
+
+# Asks TopFeed whether a report or an update is due. Tries the addresses one after the other, one attempt each.
+# With a saved TopFeed key an answer counts only when it is signed with that key and repeats this check-in's random
+# value and the agent ID; otherwise the next address is tried. Returns @{ Code; Answer; Server }.
+function Invoke-CheckIn([string[]]$Servers, [string]$AgentId, [string]$Secret, [bool]$SkipCertificateCheck) {
+    $headers = @{ 'X-Agent-Id' = $AgentId; 'X-Agent-Secret' = $Secret }
+    $key = Get-SigningKey
+    foreach ($s in $Servers) {
+        $nonce = ConvertTo-Hex ([guid]::NewGuid().ToByteArray())
+        $json = [ordered]@{
+            agent_version = $AgentVersion; server = $s; nonce = $nonce; key_id = (Get-KeyId $key); update_mode = (Get-UpdateMode $SkipCertificateCheck)
+        } | ConvertTo-Json -Compress
+        $r = Invoke-AgentPost "$s/api/v1/agent/checkin" ([Text.Encoding]::UTF8.GetBytes($json)) $headers 30
+        if ($r.Code -eq 200) {
+            $answer = Invoke-Safely { $r.Text | ConvertFrom-Json }
+            $offered = if ($answer -and $answer.PSObject.Properties['signing_key']) { [string]$answer.signing_key } else { $null }
+            # Without a saved key, a verified connection may hand one over (never with the certificate check off).
+            $trust = if ($key) { $key } elseif (-not $SkipCertificateCheck -and (Test-SigningKeyFormat $offered)) { $offered } else { $null }
+            if ($trust) {
+                $signed = $answer -and (Test-TopFeedSignature $trust $CheckInContext $r.Raw $r.Signature)
+                $valid = $signed -and [string]$answer.nonce -eq $nonce -and [string]$answer.agent_id -eq $AgentId
+                if (-not $valid -and $key) {
+                    if ($signed) { Write-AgentLog "The answer from $s is signed by TopFeed but belongs to another check-in (played again?); it was ignored." 'WARN' }
+                    else { Write-AgentLog "The answer from $s is not signed with the TopFeed key this agent trusts ($(Get-KeyId $key)); it was ignored. If TopFeed got a new key without a handover, run the install command again." 'WARN' }
+                    continue
+                }
+                if ($valid -and (Test-SigningKeyFormat $offered) -and $offered -ne $key) {
+                    Save-SigningKey $offered
+                    if ($key) { Write-AgentLog "TopFeed has a new signing key; the agent now trusts $(Get-KeyId $offered)." }
+                    else { Write-AgentLog "Saved TopFeed's signing key $(Get-KeyId $offered)." }
+                }
+            }
+            return @{ Code = 200; Answer = $answer; Server = $s }
+        }
+        if ($r.Code) { return @{ Code = $r.Code; Answer = $null; Server = $s } }
+        if ($r.CertError) { Write-AgentLog "Check-in at $s failed: this device does not trust the server certificate." 'WARN' }
+    }
+    return @{ Code = 0; Answer = $null; Server = $null }
+}
+
+function Test-OwnScheduleDue([object]$State, [int]$Hours) {
+    if (-not $State.PSObject.Properties['last_report_at'] -or -not $State.last_report_at) { return $true }
+    return ((Get-Now) - [long]$State.last_report_at) -ge ($Hours * 3600 - 300)
+}
+
+# Scheduled run: check in, then report only when TopFeed (or, without an answer, the agent's own interval) says so.
+# Returns $null when nothing was due, otherwise the result of Send-Inventory.
+function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipCertificateCheck) {
+    $state = Get-AgentState
+    $now = Get-Now
+    # TopFeed may ask for fewer check-ins than the task runs; the task itself always runs every 10 minutes.
+    if ($state.PSObject.Properties['next_check_at'] -and $state.next_check_at -and $now -lt [long]$state.next_check_at) { return $null }
+    $target = $BaseUrl
+    $secret = Read-AgentSecret
+    if ($secret) {
+        $c = Invoke-CheckIn (Get-ServerList $BaseUrl) (Get-AgentId) $secret $SkipCertificateCheck
+        switch ($c.Code) {
+            200 {
+                $a = $c.Answer
+                if (-not $a) { if (-not (Test-OwnScheduleDue $state $Hours)) { return $null }; break }
+                $target = $c.Server
+                if ($target -ne $BaseUrl.TrimEnd('/')) { Write-AgentLog "Reached TopFeed at $target ($BaseUrl did not answer)." }
+                $minutes = if ($a.check_minutes) { [math]::Max($CheckInMinutes, [int]$a.check_minutes) } else { $CheckInMinutes }
+                # Two minutes early: the task starts with a random delay, so a 10-minute rhythm must not skip runs.
+                Save-AgentState @{ next_check_at = $now + $minutes * 60 - 120 }
+                if ($null -ne $a.servers) { Save-FallbackServers @($a.servers) }
+                if ($a.update) {
+                    if ((Get-UpdateMode $SkipCertificateCheck) -eq 'none') {
+                        Write-AgentLog "TopFeed offers agent $($a.latest_version), but the certificate check is off and the agent has no TopFeed key, so it does not replace itself. Run the install command again." 'WARN'
+                    } elseif (Update-Agent $target $true) { return $true }
+                }
+                if (-not $a.report) { return $null }
+                Write-AgentLog "Report due: $($a.reason)."
+            }
+            401 { Write-AgentLog 'TopFeed does not know this agent (any more); registering again.' 'WARN' }
+            403 { Write-AgentLog 'This device was rejected by an administrator. No inventory is accepted.' 'ERROR'; return $false }
+            0 {
+                if (-not (Test-OwnScheduleDue $state $Hours)) { return $null }
+                Write-AgentLog "TopFeed not reachable for the check-in; reporting on the agent's own schedule (every $Hours h)."
+            }
+            default {
+                # A server before TopFeed 0.5 has no check-in (404): the agent keeps its own schedule.
+                if (-not (Test-OwnScheduleDue $state $Hours)) { return $null }
+            }
+        }
+    }
+    $payload = Get-Inventory (-not $NoSoftware)
+    return (Send-Inventory $target $Key $payload)
+}
+
+# Replaces the installed script with the one TopFeed hands out and installs it again with the same settings; the new
+# script then sends a report. With a saved TopFeed key the download must carry TopFeed's signature with that key, and
+# it must not be older than the running script (an automatic update needs a newer one). Returns $true when the new
+# script is in place.
+function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
+    if (-not (Test-Admin)) { throw 'Updating needs an elevated PowerShell (Run as administrator).' }
+    $installed = Get-InstalledConfig
+    if (-not $installed) { throw "The agent is not installed on this device ($ConfigPath is missing). Install it with -Install." }
+    $target = Join-Path $InstallDir 'topfeed-agent.ps1'
+    $new = Join-Path $InstallDir 'topfeed-agent.new.ps1'
+    $key = Get-SigningKey
+    $url = "$($BaseUrl.TrimEnd('/'))/agent/windows"
+    if ($key) { $url += "?key=$(Get-KeyId $key)" }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60
+        $bytes = $r.RawContentStream.ToArray()
+        $signature = Get-ResponseHeader $r 'X-TopFeed-Signature'
+    } catch { Write-AgentLog "Downloading the agent from $BaseUrl failed: $($_.Exception.Message)" 'ERROR'; return $false }
+    if ($key -and -not (Test-TopFeedSignature $key $ScriptContext $bytes $signature)) {
+        Write-AgentLog "The downloaded agent is not signed with the TopFeed key this agent trusts ($(Get-KeyId $key)); nothing was changed." 'ERROR'
+        return $false
+    }
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    $m = [regex]::Match($text, "(?m)^\`$AgentVersion = '([0-9.]+)'")
+    $errors = $null
+    [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errors)
+    if (-not $m.Success -or @($errors).Count -gt 0) {
+        Write-AgentLog 'The downloaded file is not a valid TopFeed agent script; nothing was changed.' 'ERROR'
+        return $false
+    }
+    $version = $m.Groups[1].Value
+    if ([version]$version -lt [version]$AgentVersion -or ($Automatic -and [version]$version -le [version]$AgentVersion)) {
+        Write-AgentLog "TopFeed hands out agent $version, not newer than this one ($AgentVersion); nothing was changed." 'WARN'
+        return $false
+    }
+    [IO.File]::WriteAllBytes($new, $bytes)
+    Write-AgentLog "Updating the agent from $AgentVersion to $version."
+    $hours = if ($installed.interval_hours) { [int]$installed.interval_hours } else { 4 }
+    $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $new, '-Install', '-Server', [string]$installed.server, '-IntervalHours', [string]$hours)
+    if ($installed.PSObject.Properties['insecure'] -and $installed.insecure) { $argList += '-Insecure' }
+    if ($installed.PSObject.Properties['no_software'] -and $installed.no_software) { $argList += '-NoSoftware' }
+    if ($installed.PSObject.Properties['non_persistent_vdi'] -and $installed.non_persistent_vdi) { $argList += '-NonPersistentVdi' }
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $ps @argList
+    Remove-Item $new -Force -ErrorAction SilentlyContinue
+    $now = Invoke-Safely { Get-Content $target -Raw }
+    if ($now -and [regex]::IsMatch($now, "(?m)^\`$AgentVersion = '$([regex]::Escape($version))'")) { Write-AgentLog "Agent $version is installed."; return $true }
+    Write-AgentLog 'The update did not complete; the previous script stays installed. See the lines above.' 'ERROR'
+    return $false
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Install / uninstall
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -692,11 +999,19 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
         Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/agent/windows" -UseBasicParsing -OutFile $target
     }
 
+    $previous = Get-InstalledConfig
     $cfg = [ordered]@{
         server         = $BaseUrl.TrimEnd('/')
         interval_hours = $Hours
         installed_at   = (Get-Date).ToUniversalTime().ToString('o')
     }
+    # Learned from TopFeed at check-ins; kept so an update does not forget them.
+    if ($previous -and $previous.PSObject.Properties['fallback_servers']) { $cfg.fallback_servers = @($previous.fallback_servers) }
+    # TopFeed's signing key: the one in this script (an update only runs a script signed with the saved key), else the
+    # saved one.
+    $signingKey = Get-Placeholder $ConfiguredSigningKey
+    if (-not (Test-SigningKeyFormat $signingKey) -and $previous -and $previous.PSObject.Properties['signing_key']) { $signingKey = [string]$previous.signing_key }
+    if (Test-SigningKeyFormat $signingKey) { $cfg.signing_key = $signingKey }
     if ($SkipCertificateCheck) { $cfg.insecure = $true }
     if ($NoSoftware) { $cfg.no_software = $true }
     if ($NonPersistentVdi) { $cfg.non_persistent_vdi = $true }
@@ -706,14 +1021,17 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
     [void](Get-AgentId)
 
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$target`""
-    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) -RepetitionInterval (New-TimeSpan -Hours $Hours) -RandomDelay (New-TimeSpan -Minutes 30)
+    # Every 10 minutes a check-in; TopFeed decides when the full report is due.
+    $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$target`" -Scheduled"
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($CheckInMinutes) -RepetitionInterval (New-TimeSpan -Minutes $CheckInMinutes) -RandomDelay (New-TimeSpan -Minutes 2)
     $boot = New-ScheduledTaskTrigger -AtStartup
-    $boot.Delay = 'PT10M'
+    $boot.Delay = 'PT5M'
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($repeat, $boot) -Principal $principal -Settings $settings -Description 'Sends device inventory to TopFeed.' -Force | Out-Null
-    Write-AgentLog "Installed to $InstallDir; scheduled task '$TaskName' runs every $Hours h as SYSTEM."
+    Write-AgentLog "Installed agent $AgentVersion to $InstallDir; scheduled task '$TaskName' checks in with TopFeed every $CheckInMinutes minutes as SYSTEM (own report interval if TopFeed cannot be asked: $Hours h)."
+    if ($cfg.Contains('signing_key')) { Write-AgentLog "The agent trusts TopFeed's signing key $(Get-KeyId $cfg.signing_key)." }
+    else { Write-AgentLog 'No TopFeed signing key in this script; the agent gets it at its first check-in over a verified connection.' }
 }
 
 function Uninstall-Agent {
@@ -751,7 +1069,8 @@ if (-not $Install -and $installed) {
 
 # Started via "irm | iex" without parameters: install when elevated, otherwise report once.
 $action = 'run'
-if ($Uninstall) { $action = 'uninstall' } elseif ($Install) { $action = 'install' }
+if ($Uninstall) { $action = 'uninstall' } elseif ($Update) { $action = 'update' } elseif ($Install) { $action = 'install' }
+elseif ($Scheduled) { $action = 'scheduled' }
 elseif ($env:TOPFEED_ACTION) { $action = $env:TOPFEED_ACTION.ToLowerInvariant() }
 elseif (-not $PSCommandPath -and -not $installed -and -not $DryRun -and (Test-Admin)) { $action = 'install' }
 
@@ -772,6 +1091,18 @@ if ($Insecure -and $action -ne 'uninstall') {
 try {
     switch ($action) {
         'uninstall' { Uninstall-Agent; return }
+        'update' {
+            if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
+            if (-not (Update-Agent $Server) -and $PSCommandPath) { exit 1 }
+            return
+        }
+        'scheduled' {
+            if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
+            $result = Invoke-ScheduledRun $Server $EnrollmentKey $IntervalHours ([bool]$Insecure)
+            if ($result -eq $true) { Save-AgentState @{ last_report_at = (Get-Now) } }
+            if ($result -eq $false) { exit 1 }
+            return
+        }
         'install' {
             if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
             Install-Agent $Server $EnrollmentKey $IntervalHours ([bool]$Insecure)
@@ -788,7 +1119,8 @@ try {
     if ($Server -notmatch '^https://' -and $Server -notmatch '^http://(localhost|127\.0\.0\.1)(:|/|$)') {
         Write-AgentLog 'The server URL does not use HTTPS; the agent secret is sent unencrypted.' 'WARN'
     }
-    if (-not (Send-Inventory $Server $EnrollmentKey $payload) -and $PSCommandPath) { exit 1 }
+    if (Send-Inventory $Server $EnrollmentKey $payload) { if (Test-Path $ConfigPath) { Save-AgentState @{ last_report_at = (Get-Now) } } }
+    elseif ($PSCommandPath) { exit 1 }
 } catch {
     Write-AgentLog $_.Exception.Message 'ERROR'
     if ($PSCommandPath) { exit 1 }

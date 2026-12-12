@@ -350,4 +350,24 @@ public sealed class AgentEnrollmentEntity
     public bool AssetCreated { get; set; }
     /// <summary>Last time the creation was only planned (dry run); planned again at most once a day.</summary>
     public DateTimeOffset? AssetPlannedAt { get; set; }
+    /// <summary>Last check-in (agent 1.3 and later ask every few minutes whether a report is due).</summary>
+    public DateTimeOffset? LastCheckInAt { get; set; }
+    /// <summary>Last full inventory the server received from this agent.</summary>
+    public DateTimeOffset? LastReportAt { get; set; }
+    /// <summary>An admin asked for a report at the next check-in; cleared when the report arrives.</summary>
+    public DateTimeOffset? ReportRequestedAt { get; set; }
+    public string? ReportRequestedBy { get; set; }
+    /// <summary>Until then the agent reports on every check-in (for example while testing a custom.d script).</summary>
+    public DateTimeOffset? FastUntil { get; set; }
+    /// <summary>An admin asked the agent to update itself at the next check-in; cleared when it reports the new version.</summary>
+    public DateTimeOffset? UpdateRequestedAt { get; set; }
+    /// <summary>Server address the agent used for its last check-in (main address or another one, e.g. a reverse proxy).</summary>
+    public string? LastServerUrl { get; set; }
+    /// <summary>ID of the TopFeed signing key the agent trusts (agent 1.4 and later); null when it has none.</summary>
+    public string? SigningKeyId { get; set; }
+    /// <summary>
+    /// How the agent can replace itself, as it reported: "signed" (checks TopFeed's signature), "tls" (only over a
+    /// verified connection) or "none" (certificate check off and no TopFeed key).
+    /// </summary>
+    public string? UpdateMode { get; set; }
 }

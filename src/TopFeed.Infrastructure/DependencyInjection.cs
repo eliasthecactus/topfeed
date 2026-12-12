@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddSingleton<MatchResolutionService>();
         services.AddSingleton<AdminActionsService>();
         services.AddSingleton<AgentEnrollmentService>();
+        services.AddSingleton<AgentSigning>();
 
         services.AddTopFeedSources();
         services.AddTopFeedTopdesk();

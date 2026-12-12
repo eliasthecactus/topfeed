@@ -66,13 +66,29 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("decision_note");
 
+                    b.Property<DateTimeOffset?>("FastUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fast_until");
+
                     b.Property<string>("Hostname")
                         .HasColumnType("text")
                         .HasColumnName("hostname");
 
+                    b.Property<DateTimeOffset?>("LastCheckInAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_check_in_at");
+
                     b.Property<DateTimeOffset?>("LastContactAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_contact_at");
+
+                    b.Property<DateTimeOffset?>("LastReportAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_report_at");
+
+                    b.Property<string>("LastServerUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("last_server_url");
 
                     b.Property<string>("Manufacturer")
                         .HasColumnType("text")
@@ -98,6 +114,14 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("remote_ip");
 
+                    b.Property<DateTimeOffset?>("ReportRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("report_requested_at");
+
+                    b.Property<string>("ReportRequestedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("report_requested_by");
+
                     b.Property<DateTimeOffset>("RequestedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("requested_at");
@@ -111,6 +135,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("serial");
 
+                    b.Property<string>("SigningKeyId")
+                        .HasColumnType("text")
+                        .HasColumnName("signing_key_id");
+
                     b.Property<string>("SmbiosUuid")
                         .HasColumnType("text")
                         .HasColumnName("smbios_uuid");
@@ -119,6 +147,14 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("status");
+
+                    b.Property<string>("UpdateMode")
+                        .HasColumnType("text")
+                        .HasColumnName("update_mode");
+
+                    b.Property<DateTimeOffset?>("UpdateRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("update_requested_at");
 
                     b.Property<string>("Warning")
                         .HasColumnType("text")

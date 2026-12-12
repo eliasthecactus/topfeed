@@ -39,6 +39,48 @@ public static class SettingKeys
     public const string TopdeskMapping = "topdesk_mapping";
     public const string Notifications = "notifications";
     public const string Fields = "fields";
+    public const string Agent = "agent";
+}
+
+/// <summary>Push agent schedule and server addresses (Agent deployment page).</summary>
+public sealed record AgentConfig
+{
+    public const int DefaultReportHours = 4;
+    public const int DefaultCheckMinutes = 10;
+    public static readonly int[] ReportHourChoices = [1, 2, 4, 8, 12, 24];
+    public static readonly int[] CheckMinuteChoices = [10, 15, 30, 60];
+
+    /// <summary>A full report is due when the last one is this old.</summary>
+    public int ReportIntervalHours { get; init; } = DefaultReportHours;
+    /// <summary>How often the agents ask. They are scheduled every 10 minutes and skip runs until this is due.</summary>
+    public int CheckMinutes { get; init; } = DefaultCheckMinutes;
+    /// <summary>Agents older than the script on the server update themselves at their next check-in.</summary>
+    public bool AutoUpdate { get; init; }
+    /// <summary>More addresses under which devices reach TopFeed, for example through a reverse proxy.</summary>
+    public List<AgentAddress> Addresses { get; init; } = [];
+
+    public int ReportHours => ReportHourChoices.Contains(ReportIntervalHours) ? ReportIntervalHours : DefaultReportHours;
+    public int CheckEvery => CheckMinuteChoices.Contains(CheckMinutes) ? CheckMinutes : DefaultCheckMinutes;
+}
+
+/// <param name="Fallback">Agents also try this address when the one they were installed with does not answer.</param>
+public sealed record AgentAddress
+{
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
+    public bool Fallback { get; set; } = true;
+
+    /// <summary>https://host[:port][/path] without a trailing slash, or an error text.</summary>
+    public static string? Check(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "Enter the address.";
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) || u.Scheme is not ("https" or "http")) return "Enter an address that starts with https://.";
+        if (!string.IsNullOrEmpty(u.Query) || !string.IsNullOrEmpty(u.Fragment) || !string.IsNullOrEmpty(u.UserInfo)) return "Only scheme, host, port and path are allowed.";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(url.Trim(), @"^https?://[A-Za-z0-9.\-:\[\]/_]+$")) return "The address contains characters that are not allowed.";
+        return null;
+    }
+
+    public static string Clean(string url) => url.Trim().TrimEnd('/');
 }
 
 /// <summary>Custom fields and value rules (Fields page).</summary>

@@ -103,7 +103,9 @@ Test and remove:
 | `-Install` | Copies the script to `%ProgramData%\TopFeed`, writes `config.json` and registers the scheduled task. |
 | `-Uninstall` | Removes the task and the installation. |
 | `-DryRun` | Collects and prints the data, sends nothing. |
-| `-IntervalHours <n>` | Report interval, 1 to 24, default 4. |
+| `-Update` | Downloads the current script from the server and installs it with the same settings. See [Update the agent](#update-the-agent). |
+| `-Scheduled` | Used by the scheduled task: checks in first and reports only when TopFeed asks for it. |
+| `-IntervalHours <n>` | Report interval when TopFeed cannot be asked (unreachable, or a TopFeed before 0.5), 1 to 24, default 4. Normally TopFeed sets the rhythm. |
 | `-NoSoftware` | Does not collect software. With `-Install` it is stored in `config.json` and applies to every scheduled run. |
 | `-NonPersistentVdi` | Marks the device as a non-persistent virtual desktop, which is reset at every log-off. TopFeed then treats it like a persistent VDI device (class "VDI"). Stored in `config.json` with `-Install`. |
 | `-Insecure` | Accepts a server certificate the device does not trust, for example the self-signed one. Alias `-SkipCertificateCheck`. See [Untrusted server certificate](#untrusted-server-certificate). |
@@ -115,7 +117,7 @@ What `-Install` creates:
 | --- | --- |
 | Folder | `%ProgramData%\TopFeed` |
 | Configuration | `%ProgramData%\TopFeed\config.json` |
-| Scheduled task | "TopFeed Agent", runs as SYSTEM every N hours with a random delay of up to 30 minutes, and 10 minutes after boot |
+| Scheduled task | "TopFeed Agent", runs as SYSTEM every 10 minutes (random delay up to 2 minutes) and 5 minutes after boot, with `-Scheduled` |
 | Log | `%ProgramData%\TopFeed\agent.log` |
 | Secret | `%ProgramData%\TopFeed\agent-secret`, protected with DPAPI (machine scope). Without administrator rights: `%LOCALAPPDATA%\TopFeed`, DPAPI user scope. |
 
@@ -159,7 +161,9 @@ sudo bash topfeed-agent.sh --uninstall
 | `--install` | Installs the script and schedules runs. |
 | `--uninstall` | Removes the schedule, the installation, the agent ID and the secret. |
 | `--dry-run` | Collects and prints the data, sends nothing. |
-| `--interval HOURS` | Report interval when installed, default 4. |
+| `--update` | Downloads the current script from the server and installs it with the same settings. See [Update the agent](#update-the-agent). |
+| `--scheduled` | Used by the schedule: checks in first and reports only when TopFeed asks for it. |
+| `--interval HOURS` | Report interval when TopFeed cannot be asked (unreachable, or a TopFeed before 0.5), default 4. Normally TopFeed sets the rhythm. |
 | `--no-software` | Does not collect software. With `--install` it is stored in the configuration and applies to every scheduled run. |
 | `--insecure` | Accepts a server certificate the device does not trust. Alias `-k`. See [Untrusted server certificate](#untrusted-server-certificate). |
 | `--no-insecure` | Checks the certificate again, also when the script or the installation has `--insecure` switched on. |
@@ -171,7 +175,7 @@ What `--install` creates:
 | --- | --- | --- |
 | Script | `/usr/local/lib/topfeed/topfeed-agent.sh` | `/Library/Application Support/TopFeed/topfeed-agent.sh` |
 | Configuration (mode 600) | `/etc/topfeed/agent.conf` | `/Library/Application Support/TopFeed/agent.conf` |
-| Schedule | systemd timer `topfeed-agent.timer` (10 minutes after boot, then every N hours, random delay up to 30 minutes). Without systemd: `/etc/cron.d/topfeed-agent`. | LaunchDaemon `ch.topfeed.agent` |
+| Schedule | systemd timer `topfeed-agent.timer` (5 minutes after boot, then every 10 minutes, random delay up to 2 minutes). Without systemd: `/etc/cron.d/topfeed-agent`, every 10 minutes. | LaunchDaemon `ch.topfeed.agent`, every 10 minutes |
 | Agent ID and secret | `/var/lib/topfeed/agent-id`, `/var/lib/topfeed/agent-secret` | `/Library/Application Support/TopFeed/agent-id`, `agent-secret` |
 | Log | `/var/log/topfeed-agent.log` | `/Library/Logs/topfeed-agent.log` |
 
@@ -191,7 +195,7 @@ Until then, or for a test, the agents can skip the check:
 | Linux and macOS | `--insecure` (alias `-k`) |
 | Both | Environment variable `TOPFEED_INSECURE=1` |
 
-The connection stays encrypted, but the device can no longer tell the real server from someone pretending to be it. Use it inside your own network and remove it once the server has a certificate the devices trust.
+The connection stays encrypted, but the device can no longer tell the real server from someone pretending to be it. Use it inside your own network and remove it once the server has a certificate the devices trust. Agents from 1.4 still check TopFeed's signature on updates and check-in answers (see [Signed updates and answers](#signed-updates-and-answers)), but the inventory and the agent secret are only as safe as the connection.
 
 - The **Agent deployment** page has a switch "Agents accept an untrusted server certificate". It is on while the server uses its self-signed certificate. The install commands and the downloadable scripts on that page then contain the option.
 - An installation remembers the option (`config.json` on Windows, `agent.conf` on Linux and macOS), so the scheduled runs use it too. Every run writes a warning to the agent log.
@@ -267,6 +271,111 @@ Safety:
 - Updating the agent (installing it again) keeps the folder. Uninstalling removes it.
 - `-DryRun` or `--dry-run` shows the values under `custom_values`, so you can check a script before the values reach TopFeed.
 
+## Schedule and check-in
+
+From agent 1.3 the installed agent checks in with TopFeed every 10 minutes. A check-in is a small request without any inventory (`POST /api/v1/agent/checkin`). TopFeed answers whether a full report is due, and the agent collects and sends everything only then. So TopFeed keeps the rhythm, and you change it without touching the devices.
+
+```mermaid
+flowchart TD
+    T["Schedule, every 10 minutes"] --> G{"Next check-in due?"}
+    G -->|"no"| X["Nothing to do"]
+    G -->|"yes"| C["Check in with TopFeed"]
+    C -->|"report due"| R["Collect and send the inventory"]
+    C -->|"update offered"| U["Update the script, then report"]
+    C -->|"nothing due"| X
+    C -->|"no answer"| O{"Own interval passed?"}
+    O -->|"yes"| R
+    O -->|"no"| X
+```
+
+A full report is due when:
+
+| Reason | Where you set it |
+| --- | --- |
+| The agent has not reported yet. | |
+| The last report is older than the report interval (default 4 hours). | Agent deployment page, "Report schedule" |
+| An admin requested data. The request ends when the report arrives. | Device page, panel "Push agent", "Request data now" |
+| The device is in faster reports: a report on every check-in for 2 hours, then back to normal by itself. Useful while you test a script in `custom.d`. | Device page, "Report on every check-in for 2 hours" |
+
+More details:
+
+- **Check-in interval.** The schedule on the device always runs every 10 minutes. With a longer interval on the Agent deployment page (15, 30 or 60 minutes) the agent skips runs until the next check-in is due, so you can reduce the load without reinstalling.
+- **Without an answer.** When TopFeed cannot be reached, or is older than 0.5 and has no check-in, the agent reports on its own every `-IntervalHours` / `--interval` hours, as before.
+- **A report still running.** On Linux and macOS a check-in that finds the previous run still going is skipped. On Windows the task does not start a second instance.
+- **Data arrives in the next sync run.** The agent sends within one check-in interval; TopFeed merges the data in its next sync run.
+- **Agents before 1.3** do not check in. They report on their own timer until they are updated. The device page shows this.
+
+The device page also shows the version of the agent, its last check-in and last full report, when the next report is expected and which server address it used. The version of each report is stored as the value "Agent version" of the push agent record, so you see which script sent the data, and you can map it to TOPdesk.
+
+## Update the agent
+
+The Agent deployment page shows which script version the server hands out and how many agents run an older one. There are three ways to update:
+
+| Way | How |
+| --- | --- |
+| By hand on the device | Windows (elevated): `& "$env:ProgramData\TopFeed\topfeed-agent.ps1" -Update`. Linux: `sudo bash /usr/local/lib/topfeed/topfeed-agent.sh --update`. macOS: `sudo bash '/Library/Application Support/TopFeed/topfeed-agent.sh' --update`. |
+| For one device from TopFeed | Device page, "Update the agent". The agent updates itself at its next check-in. |
+| For all devices | Agent deployment page, "Update older agents automatically". Every agent older than the server's script updates itself at its next check-in. |
+
+The update downloads the script from the address the agent uses and checks it: TopFeed's signature (agents from 1.4, see below), a valid TopFeed agent script (version line, syntax) and a version that is not older than the running one. Then it installs the script again with the same settings: server, report interval, certificate setting and software option. The registration, the `custom.d` folder and the other addresses stay. The new script then sends a full report at once, so TopFeed shows the new version right away.
+
+The device page shows under "Replaces itself" whether an agent can update itself and how it checks the download.
+
+!!! warning "Agents before 1.4 that skip the certificate check"
+    An agent before 1.4 installed with `-Insecure` / `--insecure` never replaces itself on its own: without TopFeed's signature it cannot tell the real server from someone pretending to be it, and the script runs as SYSTEM or root. Run the install command on those devices once more; from 1.4 on they update themselves.
+
+Agents before 1.3 do not know `-Update` / `--update`. Run the install command from the Agent deployment page on the device again: it replaces the script and keeps the registration.
+
+## Signed updates and answers
+
+TopFeed has its own signing key (RSA 3072, created on the first start). It signs every agent script it hands out and every check-in answer. Agents from 1.4 save the public key when they are installed and from then on:
+
+- install an update only when the script carries TopFeed's signature with that key,
+- follow a check-in answer (report due, update, other addresses, check-in interval) only when it is signed with that key and repeats the random value and the agent ID the agent sent. An old answer played again does not count.
+
+This holds also for agents that skip the certificate check, so they update themselves as well. It also protects against anything between the agent and TopFeed that could change traffic, for example a reverse proxy.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent (key K saved)
+    participant T as TopFeed
+    A->>T: check-in (random value, key ID of K)
+    T-->>A: answer, signed with K
+    Note over A: wrong signature or wrong random value: ignore, try the next address, else own schedule
+    A->>T: GET /agent/windows?key=ID of K
+    T-->>A: script, signed with K
+    Note over A: install only with a valid signature and a newer version
+```
+
+Where the key comes from:
+
+| Case | The agent gets the key |
+| --- | --- |
+| Install command or downloaded script | Written into the script by TopFeed; `-Install` / `--install` saves it. |
+| Update from 1.3 to 1.4 | The 1.3 agent updates only over a verified connection; the new script saves the key. |
+| Agent without a key that checks the certificate | From its next check-in answer. |
+| Agent without a key that skips the certificate check | Not from a check-in. Run the install command again. |
+
+The **Agent deployment** page shows the key ID, its fingerprint and how many agents trust it.
+
+**Creating a new key.** "Create a new key" on that page makes a new current key. TopFeed keeps the older keys: an agent with an older key receives the new one in its next check-in answer, signed with the key it trusts, and saves it. Agents that are offline for a while switch when they come back. A new key does not help if the private key was stolen, because whoever has it can sign a handover as well. Then run the install command on the devices again.
+
+**Limits.**
+
+- The first installation trusts what it downloads. If someone can change the traffic during an installation that skips the certificate check, they can hand over a script with their own key. Install over a verified connection where you can.
+- The signature does not encrypt. With the certificate check off, the inventory and the agent secret can be read on the way. A certificate the devices trust stays the proper fix.
+- The private key is stored in the database, protected with the server's Data Protection keys. Back up both together (see [Deployment](deployment.md)). If TopFeed loses the key, it creates a new one, and the agents reject its answers until the install command runs on them again. The device page says so.
+- Linux and macOS need `openssl` to check the signature. Without it the agent works like an agent without a key: it updates only over a verified connection.
+
+## Several server addresses
+
+Some devices reach TopFeed under another address, for example through a reverse proxy from outside the network. Add such addresses on the Agent deployment page under "Server address":
+
+- Choose the address above the commands. The install commands and downloads then use it, and the agents on those devices are installed with it.
+- **Also as fallback** (on by default): every agent receives the address at its check-in and tries it when its own address does not answer. A notebook installed in the office then still reports from home through the proxy. The agent sends its secret to these addresses as well, so list only addresses that lead to this TopFeed.
+- The device page shows under "Reaches TopFeed at" which address the agent used last.
+- Behind a reverse proxy, set `ForwardedHeaders` in the [configuration](configuration.md), so TopFeed sees the address of each device and not only the proxy's. Rate limits and the address on the Agent approvals page depend on it.
+
 ## Agent dry run and server dry run
 
 These are two different things.
@@ -282,6 +391,8 @@ These are two different things.
 | --- | --- |
 | Request body | 10 MB |
 | Reports per agent | 10 per hour by default (`Ingest:PerAgentPerHour`) |
+| Check-ins per agent | 30 per hour by default (`Ingest:CheckInsPerAgentPerHour`); every 10 minutes is 6 |
+| Check-ins per client address | 20'000 per hour by default (`Ingest:CheckInPerAddressPerHour`), for many devices behind one NAT address |
 | Clock | `collected_at` at most 5 minutes in the future and at most 30 days old |
 | Software entries | 5'000 |
 | Network adapters | 32, each with at most 16 IP addresses |
@@ -299,6 +410,14 @@ The full payload format is in the [API reference](api.md#post-apiv1ingestdevice)
 | "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
+| "TopFeed not reachable for the check-in; reporting on the agent's own schedule" | No address answered the check-in. | The agent reports on its own interval until TopFeed answers again. Check the network, or add another address (see [Several server addresses](#several-server-addresses)). |
+| "Reached TopFeed at ... (... did not answer)" | The agent's own address did not answer, another one did. | Nothing, if that is expected (for example a notebook outside the office). |
+| "TopFeed offers agent ..., but the certificate check is off and the agent has no TopFeed key" | An update is available, but the agent can check neither the server nor the script. | Run the install command on the device again. |
+| "The answer from ... is not signed with the TopFeed key this agent trusts" | The check-in answer had no valid signature: something changed it on the way, or TopFeed has a different key (for example a new database). The agent ignores it and reports on its own schedule. | Check the device page, "Replaces itself". With a key TopFeed does not have, run the install command again. |
+| "The answer from ... belongs to another check-in" | A correctly signed but old answer came back (played again). The agent ignores it. | Check what is between the device and TopFeed. |
+| "The downloaded agent is not signed with the TopFeed key this agent trusts" | The update download had no valid signature. Nothing was changed. | As above. |
+| "TopFeed has a new signing key; the agent now trusts ..." | An admin created a new key; the agent took it over. | Nothing. |
+| "The downloaded file is not a valid TopFeed agent script" | The update download was not the agent script (for example a proxy login page). | Nothing was changed. Check the address, then update by hand. |
 | "This device does not trust the certificate of ..." | The server still uses its self-signed certificate, or one from an authority this device does not know. The run stops at once. | Install a trusted certificate on the server, or see [Untrusted server certificate](#untrusted-server-certificate). |
 | HTTP 422 `identity_missing` | The device is approved, but the report has no serial number or UUID (Linux and macOS: run without root). It is not processed; the approval stays. | Run the agent as root or administrator. The installed schedule does that already. |
 | HTTP 429 | The rate limit was reached. | Do not run the agent more often than the limit allows. |

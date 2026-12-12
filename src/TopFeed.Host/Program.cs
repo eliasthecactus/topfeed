@@ -109,11 +109,19 @@ builder.Services.AddRateLimiter(o =>
     // The agent header is not authenticated at this point, so a sender that changes it gets a new window each time.
     // A generous limit per client address on the same path catches that (devices behind one NAT share it).
     var ingestPerAddress = builder.Configuration.GetValue("Ingest:PerAddressPerHour", 1000);
+    // Check-ins come every 10 minutes from every device: 6 per hour and device, so a generous limit per address.
+    var checkInPerAddress = builder.Configuration.GetValue("Ingest:CheckInPerAddressPerHour", 20000);
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
         ctx.Request.Path.StartsWithSegments("/api/v1/ingest")
             ? RateLimitPartition.GetFixedWindowLimiter("ingest:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = ingestPerAddress, Window = TimeSpan.FromHours(1) })
-            : RateLimitPartition.GetNoLimiter("other"));
+            : ctx.Request.Path.StartsWithSegments("/api/v1/agent/checkin")
+                ? RateLimitPartition.GetFixedWindowLimiter("checkin:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = checkInPerAddress, Window = TimeSpan.FromHours(1) })
+                : RateLimitPartition.GetNoLimiter("other"));
+    o.AddPolicy(Endpoints.CheckInRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "checkin:" + (ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:CheckInsPerAgentPerHour", 30), Window = TimeSpan.FromHours(1) }));
     o.AddPolicy(Endpoints.IngestRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:PerAgentPerHour", 10), Window = TimeSpan.FromHours(1) }));
@@ -186,10 +194,15 @@ if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>(
 {
     var settingsStore = app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.SettingsStore>();
     TopFeed.Host.Components.Shared.Display.SetCustomFields((await settingsStore.FieldsAsync()).CustomFields);
+    // The event is raised on the saving page's circuit: never block it (waiting here deadlocked the save).
     settingsStore.Changed += key =>
     {
-        if (key == TopFeed.Infrastructure.Sync.SettingKeys.Fields)
-            TopFeed.Host.Components.Shared.Display.SetCustomFields(settingsStore.FieldsAsync().GetAwaiter().GetResult().CustomFields);
+        if (key != TopFeed.Infrastructure.Sync.SettingKeys.Fields) return;
+        _ = Task.Run(async () =>
+        {
+            try { TopFeed.Host.Components.Shared.Display.SetCustomFields((await settingsStore.FieldsAsync()).CustomFields); }
+            catch (Exception ex) { app.Logger.LogWarning(ex, "Reading the custom fields failed"); }
+        });
     };
 }
 

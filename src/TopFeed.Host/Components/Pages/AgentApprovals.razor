@@ -97,7 +97,7 @@
                 <div><dt>SMBIOS UUID</dt><dd class="tf-mono">@(s.SmbiosUuid ?? "-")</dd></div>
                 <div><dt>Manufacturer and model</dt><dd>@Model(s)</dd></div>
                 <div><dt>Operating system</dt><dd>@(s.OsName ?? "-")</dd></div>
-                <div><dt>Agent</dt><dd><span class="tf-mono tf-small">@s.AgentId</span><div class="tf-muted tf-small">Version @(s.AgentVersion ?? "-")</div></dd></div>
+                <div><dt>Agent</dt><dd><span class="tf-mono tf-small">@s.AgentId</span><div class="tf-muted tf-small">Version @(s.AgentVersion ?? "-")@(AgentVersions.IsOlder(s.AgentVersion, TopFeed.Host.Agent.AgentScripts.Version) ? $" ({TopFeed.Host.Agent.AgentScripts.Version} is available)" : "")</div></dd></div>
                 <div><dt>Address</dt><dd class="tf-mono">@(s.RemoteIp ?? "-")</dd></div>
                 <div><dt>Last contact</dt><dd>@Fmt.Ago(s.LastContactAt)</dd></div>
                 @if (s.DecidedAt is not null)

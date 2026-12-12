@@ -7,6 +7,7 @@ Base URL in the examples: `https://topfeed.example.com`.
 | Endpoint | Purpose | Authentication |
 | --- | --- | --- |
 | `POST /api/v1/agent/enroll` | Register a push agent | None, or an enrollment key |
+| `POST /api/v1/agent/checkin` | Ask whether a report or an update is due (agent 1.3 and later) | Agent ID and secret |
 | `POST /api/v1/ingest/device` | Deliver an inventory | Agent ID and secret |
 | `GET /agent/windows`, `GET /agent/topfeed-agent.ps1` | Download the Windows agent script | None |
 | `GET /agent/unix`, `GET /agent/topfeed-agent.sh` | Download the Linux and macOS agent script | None |
@@ -71,6 +72,62 @@ All bodies have the form:
 Sending the same agent ID and secret again returns the current state and creates nothing new.
 
 Rate limit: 30 requests per source address per hour by default (`Ingest:EnrollPerAddressPerHour`).
+
+## POST /api/v1/agent/checkin
+
+The installed agent (1.3 and later) asks every 10 minutes whether it should send its inventory. Headers `X-Agent-Id` and `X-Agent-Secret`, as for the inventory. The body is optional:
+
+```json
+{
+  "agent_version": "1.4.0",
+  "server": "https://topfeed.example.com",
+  "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
+  "key_id": "c504c2b334b5787e",
+  "update_mode": "signed"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `server` | The address the agent used. The device page shows it under "Reaches TopFeed at". |
+| `nonce` | Random value (16 to 64 letters and digits) the signed answer repeats, so an old answer cannot be played again (agent 1.4+) |
+| `key_id` | ID of the TopFeed signing key the agent trusts, empty without one (agent 1.4+) |
+| `update_mode` | `signed` (checks TopFeed's signature), `tls` (no key: updates only over a verified connection) or `none` (no key and the certificate check is off) (agent 1.4+) |
+
+Answer (200):
+
+```json
+{
+  "status": "ok",
+  "report": true,
+  "reason": "requested by admin",
+  "check_minutes": 10,
+  "update": false,
+  "latest_version": "1.4.0",
+  "servers": ["https://proxy.example.com"],
+  "agent_id": "e316a9fb-72b9-4b07-9bf6-9de62c5bb165",
+  "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
+  "signing_key": null
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `ok`, or `pending_approval` while the device waits for approval |
+| `report` | Collect and send the inventory now (no report received yet, report interval passed, data requested on the device page, or faster reports) |
+| `reason` | Why, for the agent's log |
+| `check_minutes` | The agent skips scheduled runs until this many minutes have passed |
+| `update` | Replace the script with the one from `GET /agent/windows` or `/agent/unix`, then report |
+| `latest_version` | Version of the script the server hands out |
+| `servers` | Other addresses the agent tries when its own does not answer (Agent deployment page, "Also as fallback") |
+| `agent_id`, `nonce` | Repeated from the request; the agent checks both |
+| `signing_key` | TopFeed's current public key (base64 SubjectPublicKeyInfo) when the agent sent another key ID or none; otherwise `null` |
+
+The answer is signed: header `X-TopFeed-Signature` holds an RSA signature (PKCS#1 v1.5, SHA-256, base64) over the line `topfeed-agent-checkin-v1`, a line feed, and the exact bytes of the body. TopFeed signs with the key named in `key_id` while it still has that key, otherwise with its current key; `X-TopFeed-Key-Id` names the key used. See [Signed updates and answers](agent.md#signed-updates-and-answers).
+
+Other answers: 401 `enrollment_required` or `revoked` (the agent sends its inventory, which registers it again), 403 `rejected`, 429 when the rate limit is hit: 30 check-ins per agent and hour (`Ingest:CheckInsPerAgentPerHour`) and 20'000 per client address and hour (`Ingest:CheckInPerAddressPerHour`).
+
+A check-in also sets the agent's last contact. A server before TopFeed 0.5 answers 404; the agent then reports on its own interval.
 
 ## POST /api/v1/ingest/device
 
@@ -204,7 +261,7 @@ An accepted inventory is processed in the next sync run, not at once.
 | `GET /agent/unix` | The bash script as `text/plain`, for `curl ... | bash` |
 | `GET /agent/topfeed-agent.sh` | The same script under its file name |
 
-The server writes its own address into the script: the value of `Agent:PublicUrl` if set, otherwise the address of the request. These anonymous downloads never contain an enrollment key.
+The server writes its own address into the script: an address from the Agent deployment page if the download came in under it (for example through a reverse proxy, with `ForwardedHeaders` set), otherwise the value of `Agent:PublicUrl` if set, otherwise the address of the request. These anonymous downloads never contain an enrollment key. They contain TopFeed's current public signing key, and the response is signed: `X-TopFeed-Signature` over the line `topfeed-agent-script-v1`, a line feed and the exact bytes of the script, with the key given as `?key=<key ID>` while TopFeed has it, otherwise with the current key (`X-TopFeed-Key-Id`). The one-liners on the Agent deployment page also pass the address to the script (`TOPFEED_SERVER`, `--server`), so it does not depend on this.
 
 ## Health
 

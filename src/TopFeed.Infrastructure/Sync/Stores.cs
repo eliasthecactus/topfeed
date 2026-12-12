@@ -78,6 +78,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     public async Task<TopdeskMappingConfig> MappingAsync(CancellationToken ct = default) => (await GetAsync<TopdeskMappingConfig>(SettingKeys.TopdeskMapping, ct)).Upgraded();
     public Task<FieldsConfig> FieldsAsync(CancellationToken ct = default) => GetAsync<FieldsConfig>(SettingKeys.Fields, ct);
     public Task<NotificationConfig> NotificationsAsync(CancellationToken ct = default) => GetAsync<NotificationConfig>(SettingKeys.Notifications, ct);
+    public Task<AgentConfig> AgentAsync(CancellationToken ct = default) => GetAsync<AgentConfig>(SettingKeys.Agent, ct);
 }
 
 /// <summary>CRUD for integrations. Secrets are write-only from the UI's perspective.</summary>

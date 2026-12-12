@@ -61,6 +61,8 @@ Filters:
 
 Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
 
+Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected, whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself). See [Schedule and check-in](agent.md#schedule-and-check-in).
+
 | Tab | Content |
 | --- | --- |
 | Properties | Every merged field with its value, the source that supplied it and the [reason](merging.md#the-reason-column). |
@@ -162,7 +164,7 @@ Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, dig
 
 ## Agent deployment
 
-Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), then copy the install command or download the script for Windows or for Linux and macOS. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
+Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), then copy the install command or download the script for Windows or for Linux and macOS. "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
 
 ## API keys
 

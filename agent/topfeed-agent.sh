@@ -14,13 +14,25 @@
 #   3. Downloaded script with the server (and optionally an enrollment key) written into the configuration block
 #      below (the admin UI offers such a download), then simply:  sudo bash topfeed-agent.sh --install
 #
+# Schedule: the installed agent checks in with TopFeed every 10 minutes. The check-in is a small request without any
+# inventory; TopFeed answers whether a full report is due (its report interval, "Request data now" or faster reports on
+# the device page) and whether the agent should update itself. When TopFeed cannot be asked, the agent reports on its
+# own every --interval hours.
+#
+# Signature: --install saves TopFeed's signing key. From then on the agent replaces itself only with a script signed
+# with that key, and follows a check-in answer only when it is signed with that key and repeats the check-in's random
+# value; also with --insecure, so such agents can update themselves too. Needs openssl; without it the agent behaves
+# like an agent without a key.
+#
 # Options:
 #   --server URL            Base URL of the TopFeed server
 #   --enrollment-key KEY    Optional: approve this device without waiting for an admin (alias --api-key)
 #   --install           Install to /usr/local/lib/topfeed and schedule runs (systemd timer, cron or launchd)
 #   --uninstall         Remove the schedule and the installation
+#   --update            Replace the installed script with the current one from the server, keeping the settings
+#   --scheduled         Used by the schedule: check in first and report only when TopFeed says so
 #   --dry-run           Collect and print the payload, send nothing
-#   --interval HOURS    Report interval when installed (default 4)
+#   --interval HOURS    Report interval when TopFeed cannot be asked (default 4). Normally TopFeed sets the rhythm.
 #   --no-software       Do not collect installed software. Remembered by --install.
 #   --insecure          Accept a server certificate the device does not trust (self-signed). Alias -k.
 #                       The connection is still encrypted, but the server is not verified. Remembered by --install.
@@ -41,12 +53,15 @@ CONFIGURED_SERVER='__TOPFEED_SERVER__'
 CONFIGURED_ENROLLMENT_KEY='__TOPFEED_ENROLLMENT_KEY__'
 # Set to 1 to accept a server certificate the device does not trust (same as --insecure).
 CONFIGURED_INSECURE='__TOPFEED_INSECURE__'
+# TopFeed's signing key (filled in by the server). --install saves it; afterwards the agent replaces itself and follows
+# TopFeed's check-in answers only when they are signed with it (checked with openssl).
+CONFIGURED_SIGNING_KEY='__TOPFEED_SIGNING_KEY__'
 # -----------------------------------------------------------------------------------------------------------------------
 
 set -u
 umask 077
 
-AGENT_VERSION="1.2.0"
+AGENT_VERSION="1.4.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -64,11 +79,15 @@ CUSTOM_DIR="/etc/topfeed/custom.d"
 CUSTOM_TIMEOUT=60
 AGENT_ID_FILE="$STATE_DIR/agent-id"
 SECRET_FILE="$STATE_DIR/agent-secret"
+# When the next check-in is due and when the last report went out (Unix seconds); used by scheduled runs.
+STATE_FILE="$STATE_DIR/state"
 # Without root the ID and secret are kept in the user's home so repeated runs report as the same agent.
 if [ "$(id -u)" != "0" ] && [ -n "${HOME:-}" ]; then
     AGENT_ID_FILE="$HOME/.topfeed-agent-id"
     SECRET_FILE="$HOME/.topfeed-agent-secret"
+    STATE_FILE="$HOME/.topfeed-agent-state"
 fi
+CHECKIN_MINUTES=10
 LAUNCHD_LABEL="ch.topfeed.agent"
 
 SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1; INSECURE=""
@@ -616,6 +635,264 @@ send_payload() {
     return 1
 }
 
+# -----------------------------------------------------------------------------------------------------------------------
+# TopFeed's signature
+# -----------------------------------------------------------------------------------------------------------------------
+
+SCRIPT_CONTEXT="topfeed-agent-script-v1"
+CHECKIN_CONTEXT="topfeed-agent-checkin-v1"
+SIGNING_KEY=""
+
+# Base64, 100 to 2002 characters (checked without a regex: BSD grep allows at most 255 repetitions).
+key_format_ok() {
+    local k="${1:-}"
+    [ "${#k}" -ge 100 ] && [ "${#k}" -le 2002 ] || return 1
+    case "$k" in *[!A-Za-z0-9+/=]*) return 1 ;; esac
+    return 0
+}
+
+# The key this installation uses: only with openssl at hand, otherwise the agent works as one without a key.
+signing_key() { have openssl && key_format_ok "$SIGNING_KEY" && printf '%s' "$SIGNING_KEY"; }
+
+# Same ID as TopFeed shows: the first 16 hex characters of the SHA-256 of the key.
+key_id() {
+    key_format_ok "${1:-}" && have openssl || return 0
+    printf '%s' "$1" | openssl base64 -d -A 2>/dev/null | openssl dgst -sha256 2>/dev/null | sed 's/^.*= *//' | cut -c1-16
+}
+
+save_signing_key() {
+    key_format_ok "$1" && [ -w "$CONFIG_FILE" ] || return 0
+    { grep -v '^SIGNING_KEY=' "$CONFIG_FILE"; echo "SIGNING_KEY='$1'"; } > "$CONFIG_FILE.tmp" && mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
+    chmod 600 "$CONFIG_FILE"
+    SIGNING_KEY="$1"
+}
+
+# verify_signature KEY CONTEXT FILE SIGNATURE: succeeds when SIGNATURE (base64) is TopFeed's signature over the context
+# line and FILE with KEY.
+verify_signature() {
+    local key="$1" context="$2" file="$3" sig="$4" dir rc=1
+    key_format_ok "$key" && have openssl || return 1
+    printf '%s' "$sig" | grep -Eq '^[A-Za-z0-9+/]+={0,2}$' || return 1
+    dir="$(mktemp -d)" || return 1
+    {
+        echo "-----BEGIN PUBLIC KEY-----"
+        printf '%s' "$key" | fold -w 64
+        echo
+        echo "-----END PUBLIC KEY-----"
+    } > "$dir/key.pem"
+    { printf '%s\n' "$context"; cat "$file"; } > "$dir/message"
+    if printf '%s' "$sig" | openssl base64 -d -A > "$dir/sig" 2>/dev/null \
+        && openssl dgst -sha256 -verify "$dir/key.pem" -signature "$dir/sig" "$dir/message" >/dev/null 2>&1; then rc=0; fi
+    rm -rf "$dir"
+    return $rc
+}
+
+# Signature header of a response (curl -D file); the last one counts when there were redirects.
+signature_header() { grep -i '^x-topfeed-signature:' "$1" 2>/dev/null | tail -n 1 | cut -d: -f2- | tr -d ' \r\n'; }
+
+# How this installation can replace itself, reported at check-in.
+update_mode() {
+    if [ -n "$(signing_key)" ]; then echo signed
+    elif [ "$INSECURE" != 1 ]; then echo tls
+    else echo none
+    fi
+}
+
+# -----------------------------------------------------------------------------------------------------------------------
+# Check-in and update
+# -----------------------------------------------------------------------------------------------------------------------
+
+now_s() { date +%s; }
+
+state_get() { [ -r "$STATE_FILE" ] && sed -n "s/^$1=\([0-9]*\)$/\1/p" "$STATE_FILE" | head -n 1; }
+
+state_set() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp)" || return 0
+    { [ -r "$STATE_FILE" ] && grep -v "^$key=" "$STATE_FILE"; echo "$key=$value"; } > "$tmp" 2>/dev/null
+    mv "$tmp" "$STATE_FILE" 2>/dev/null || rm -f "$tmp"
+    chmod 600 "$STATE_FILE" 2>/dev/null || true
+}
+
+# Values from the check-in answer (flat JSON written by TopFeed).
+json_raw() { tr -d '\n' < "$RESPONSE_FILE" | sed -n "s/.*\"$1\" *: *\([^,}]*\).*/\1/p" | head -n 1; }
+json_str() { tr -d '\n' < "$RESPONSE_FILE" | sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+json_servers() {
+    tr -d '\n' < "$RESPONSE_FILE" | sed -n 's/.*"servers" *: *\[\("[^"]*"\(,"[^"]*"\)*\)\].*/\1/p' | tr ',' '\n' | tr -d '" ' \
+        | grep -E '^https?://[]A-Za-z0-9.:/_[-]+$' | head -n 5 | tr '\n' ' '
+}
+
+# The agent's own address first, then the other addresses TopFeed named at the last check-in (e.g. a reverse proxy).
+server_list() {
+    local s list="${SERVER%/}"
+    for s in $FALLBACK_SERVERS; do
+        case " $list " in *" ${s%/} "*) ;; *) list="$list ${s%/}" ;; esac
+    done
+    echo "$list"
+}
+
+save_fallback_servers() {
+    local servers="$1"
+    servers="$(trim "$servers")"
+    [ "$servers" = "$FALLBACK_SERVERS" ] && return 0
+    [ -w "$CONFIG_FILE" ] || return 0
+    { grep -v '^FALLBACK_SERVERS=' "$CONFIG_FILE"; echo "FALLBACK_SERVERS='$servers'"; } > "$CONFIG_FILE.tmp" && mv "$CONFIG_FILE.tmp" "$CONFIG_FILE"
+    chmod 600 "$CONFIG_FILE"
+    FALLBACK_SERVERS="$servers"
+}
+
+own_schedule_due() {
+    local last
+    last="$(state_get LAST_REPORT_AT)"
+    [ -z "$last" ] && return 0
+    [ $(( $(now_s) - last )) -ge $(( INTERVAL * 3600 - 300 )) ]
+}
+
+# Asks TopFeed whether a report or an update is due; one attempt per address. Sets CHECKIN_CODE (000 when no address
+# answered) and CHECKIN_SERVER; the answer is in $RESPONSE_FILE. With a saved TopFeed key an answer counts only when it
+# is signed with that key and repeats this check-in's random value and the agent ID; otherwise the next address is tried.
+CHECKIN_CODE="000"; CHECKIN_SERVER=""
+check_in() {
+    local agent="$1" secret="$2" s req hdr key trust offered nonce valid
+    req="$(mktemp)"; hdr="$(mktemp)"
+    key="$(signing_key)"
+    for s in $(server_list); do
+        nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s"}' \
+            "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode)" > "$req"
+        CHECKIN_CODE="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -D "$hdr" -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json; charset=utf-8' \
+            -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" --data-binary "@$req" "$s/api/v1/agent/checkin" 2>/dev/null)" || CHECKIN_CODE="000"
+        [ "$CHECKIN_CODE" = "000" ] && continue
+        CHECKIN_SERVER="$s"
+        if [ "$CHECKIN_CODE" = 200 ]; then
+            offered="$(json_str signing_key)"
+            # Without a saved key, a verified connection may hand one over (never with the certificate check off).
+            trust="$key"
+            if [ -z "$trust" ] && [ "$INSECURE" != 1 ] && have openssl && key_format_ok "$offered"; then trust="$offered"; fi
+            if [ -n "$trust" ]; then
+                valid=0
+                if verify_signature "$trust" "$CHECKIN_CONTEXT" "$RESPONSE_FILE" "$(signature_header "$hdr")"; then
+                    if [ "$(json_str nonce)" = "$nonce" ] && [ "$(json_str agent_id)" = "$agent" ]; then valid=1
+                    elif [ -n "$key" ]; then log WARN "The answer from $s is signed by TopFeed but belongs to another check-in (played again?); it was ignored."
+                    fi
+                elif [ -n "$key" ]; then
+                    log WARN "The answer from $s is not signed with the TopFeed key this agent trusts ($(key_id "$key")); it was ignored. If TopFeed got a new key without a handover, run the install command again."
+                fi
+                if [ "$valid" = 0 ] && [ -n "$key" ]; then CHECKIN_CODE="000"; continue; fi
+                if [ "$valid" = 1 ] && key_format_ok "$offered" && [ "$offered" != "$key" ]; then
+                    save_signing_key "$offered"
+                    if [ -n "$key" ]; then log INFO "TopFeed has a new signing key; the agent now trusts $(key_id "$offered")."
+                    else log INFO "Saved TopFeed's signing key $(key_id "$offered")."; fi
+                fi
+            fi
+        fi
+        rm -f "$req" "$hdr"; return 0
+    done
+    rm -f "$req" "$hdr"
+    CHECKIN_CODE="000"; CHECKIN_SERVER=""
+}
+
+# Scheduled run: check in, then decide. Exit codes: 0 report due (SERVER may now be the address that answered),
+# 10 nothing due, 11 updated (the new script already reported), 1 error.
+scheduled_decision() {
+    local agent="$1" secret="" next minutes reason latest
+    next="$(state_get NEXT_CHECK_AT)"
+    # TopFeed may ask for fewer check-ins than the schedule runs; the schedule itself always runs every 10 minutes.
+    if [ -n "$next" ] && [ "$(now_s)" -lt "$next" ]; then return 10; fi
+    [ -r "$SECRET_FILE" ] && secret="$(trim "$(cat "$SECRET_FILE")")"
+    [ -z "$secret" ] && return 0   # not registered yet: the report registers
+    RESPONSE_FILE="$(mktemp)"
+    check_in "$agent" "$secret"
+    case "$CHECKIN_CODE" in
+        200)
+            minutes="$(json_raw check_minutes)"
+            case "$minutes" in ''|*[!0-9]*) minutes=$CHECKIN_MINUTES ;; esac
+            [ "$minutes" -lt "$CHECKIN_MINUTES" ] && minutes=$CHECKIN_MINUTES
+            # Two minutes early: the schedule starts with a random delay, so a 10-minute rhythm must not skip runs.
+            state_set NEXT_CHECK_AT $(( $(now_s) + minutes * 60 - 120 ))
+            if grep -q '"servers"' "$RESPONSE_FILE"; then save_fallback_servers "$(json_servers)"; fi
+            if [ "$CHECKIN_SERVER" != "${SERVER%/}" ]; then
+                log INFO "Reached TopFeed at $CHECKIN_SERVER ($SERVER did not answer)."
+                SERVER="$CHECKIN_SERVER"
+            fi
+            reason="$(json_str reason)"; latest="$(json_str latest_version)"
+            if [ "$(json_raw update)" = true ]; then
+                if [ "$(update_mode)" = none ]; then
+                    log WARN "TopFeed offers agent $latest, but the certificate check is off and the agent has no TopFeed key (or no openssl), so it does not replace itself. Run the install command again."
+                elif update_agent auto; then
+                    rm -f "$RESPONSE_FILE"; return 11
+                fi
+            fi
+            if [ "$(json_raw report)" != true ]; then rm -f "$RESPONSE_FILE"; return 10; fi
+            log INFO "Report due: ${reason:-requested by TopFeed}."
+            ;;
+        401) log WARN "TopFeed does not know this agent (any more); registering again." ;;
+        403) log ERROR "This device was rejected by an administrator. No inventory is accepted."; rm -f "$RESPONSE_FILE"; return 1 ;;
+        000)
+            own_schedule_due || { rm -f "$RESPONSE_FILE"; return 10; }
+            log INFO "TopFeed not reachable for the check-in; reporting on the agent's own schedule (every ${INTERVAL}h)."
+            ;;
+        *)
+            # A server before TopFeed 0.5 has no check-in (404): the agent keeps its own schedule.
+            own_schedule_due || { rm -f "$RESPONSE_FILE"; return 10; }
+            ;;
+    esac
+    rm -f "$RESPONSE_FILE"
+    return 0
+}
+
+# version_ge A B: succeeds when version A >= B (numeric, dot-separated).
+version_ge() {
+    local IFS=. i a b
+    # shellcheck disable=SC2206
+    a=($1); b=($2)
+    for i in 0 1 2 3; do
+        [ "${a[i]:-0}" -gt "${b[i]:-0}" ] 2>/dev/null && return 0
+        [ "${a[i]:-0}" -lt "${b[i]:-0}" ] 2>/dev/null && return 1
+    done
+    return 0
+}
+
+# Replaces the installed script with the one TopFeed hands out and installs it again with the same settings; the new
+# script then sends a report. With a saved TopFeed key the download must carry TopFeed's signature with that key, and it
+# must not be older than the running script ("auto": it must be newer). Succeeds when the new script is in place.
+update_agent() {
+    [ "$(id -u)" = "0" ] || die "Updating needs root (run with sudo)."
+    [ -r "$CONFIG_FILE" ] || die "The agent is not installed on this device ($CONFIG_FILE is missing). Install it with --install."
+    local target="$INSTALL_DIR/topfeed-agent.sh" new="$INSTALL_DIR/topfeed-agent.new.sh" version args key url hdr
+    key="$(signing_key)"
+    url="${SERVER%/}/agent/unix"
+    [ -n "$key" ] && url="$url?key=$(key_id "$key")"
+    hdr="$(mktemp)"
+    if ! curl -fsSL $CURL_TLS --max-time 60 -D "$hdr" "$url" -o "$new"; then
+        log ERROR "Downloading the agent from $SERVER failed."; rm -f "$new" "$hdr"; return 1
+    fi
+    if [ -n "$key" ] && ! verify_signature "$key" "$SCRIPT_CONTEXT" "$new" "$(signature_header "$hdr")"; then
+        log ERROR "The downloaded agent is not signed with the TopFeed key this agent trusts ($(key_id "$key")); nothing was changed."
+        rm -f "$new" "$hdr"; return 1
+    fi
+    rm -f "$hdr"
+    version="$(sed -n 's/^AGENT_VERSION="\([0-9.]*\)"$/\1/p' "$new" | head -n 1)"
+    if [ -z "$version" ] || ! bash -n "$new" 2>/dev/null; then
+        log ERROR "The downloaded file is not a valid TopFeed agent script; nothing was changed."; rm -f "$new"; return 1
+    fi
+    if ! version_ge "$version" "$AGENT_VERSION" || { [ "${1:-}" = auto ] && [ "$version" = "$AGENT_VERSION" ]; }; then
+        log WARN "TopFeed hands out agent $version, not newer than this one ($AGENT_VERSION); nothing was changed."; rm -f "$new"; return 1
+    fi
+    log INFO "Updating the agent from $AGENT_VERSION to $version."
+    # The new script takes the run lock for its own report.
+    if [ -n "$LOCK_DIR" ]; then rm -rf "$LOCK_DIR"; LOCK_DIR=""; fi
+    args="--install --server $INSTALLED_SERVER --interval ${INSTALLED_INTERVAL:-4}"
+    [ "$INSTALLED_INSECURE" = 1 ] && args="$args --insecure"
+    grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && args="$args --no-software"
+    # $args is split on purpose; the server URL cannot contain spaces (checked when it was installed).
+    /bin/bash "$new" $args || true
+    rm -f "$new"
+    if grep -q "^AGENT_VERSION=\"$version\"$" "$target" 2>/dev/null; then log INFO "Agent $version is installed."; return 0; fi
+    log ERROR "The update did not complete; the previous script stays installed. See the lines above."
+    return 1
+}
+
 acquire_lock() {
     local lock waited=0 pid
     if [ "$(id -u)" = "0" ]; then mkdir -p "$STATE_DIR" 2>/dev/null || true; lock="$STATE_DIR/run.lock"
@@ -658,9 +935,21 @@ install_agent() {
         [ "$WITH_SOFTWARE" = 0 ] && echo "NO_SOFTWARE='1'"
         # Kept only until the first registration succeeds.
         [ -n "$ENROLL_KEY" ] && [ ! -s "$SECRET_FILE" ] && echo "ENROLLMENT_KEY='$ENROLL_KEY'"
+        # Learned from TopFeed at check-ins; kept so an update does not forget them.
+        [ -n "$FALLBACK_SERVERS" ] && echo "FALLBACK_SERVERS='$FALLBACK_SERVERS'"
+        # TopFeed's signing key: the one in this script (an update only runs a script signed with the saved key), else
+        # the saved one.
+        key_format_ok "$SIGNING_KEY" && echo "SIGNING_KEY='$SIGNING_KEY'"
     } > "$CONFIG_FILE"
     chmod 600 "$CONFIG_FILE"
     agent_id > /dev/null
+    if ! key_format_ok "$SIGNING_KEY"; then
+        log INFO "No TopFeed signing key in this script; the agent gets it at its first check-in over a verified connection."
+    elif have openssl; then
+        log INFO "The agent trusts TopFeed's signing key $(key_id "$SIGNING_KEY")."
+    else
+        log WARN "openssl is missing, so the agent cannot check TopFeed's signature: it replaces itself only over a verified connection."
+    fi
 
     if [ "$OS_KIND" = "Darwin" ]; then
         local plist="/Library/LaunchDaemons/$LAUNCHD_LABEL.plist"
@@ -670,8 +959,8 @@ install_agent() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$LAUNCHD_LABEL</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$target</string></array>
-  <key>StartInterval</key><integer>$(( INTERVAL * 3600 ))</integer>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$target</string><string>--scheduled</string></array>
+  <key>StartInterval</key><integer>$(( CHECKIN_MINUTES * 60 ))</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardErrorPath</key><string>$LOG_FILE</string>
 </dict>
@@ -680,7 +969,7 @@ PLIST
         chmod 644 "$plist"
         launchctl bootout system "$plist" 2>/dev/null || true
         launchctl bootstrap system "$plist" || die "launchctl bootstrap failed."
-        log INFO "Installed; launchd job $LAUNCHD_LABEL runs every ${INTERVAL}h."
+        log INFO "Installed agent $AGENT_VERSION; launchd job $LAUNCHD_LABEL checks in with TopFeed every $CHECKIN_MINUTES minutes (own report interval if TopFeed cannot be asked: ${INTERVAL}h)."
     elif have systemctl && [ -d /run/systemd/system ]; then
         cat > /etc/systemd/system/topfeed-agent.service <<UNIT
 [Unit]
@@ -690,30 +979,29 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash $target
+ExecStart=/bin/bash $target --scheduled
 Nice=10
 UNIT
         cat > /etc/systemd/system/topfeed-agent.timer <<UNIT
 [Unit]
-Description=Run the TopFeed inventory agent every ${INTERVAL}h
+Description=TopFeed agent check-in every ${CHECKIN_MINUTES} minutes
 
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=${INTERVAL}h
-RandomizedDelaySec=30min
-Persistent=true
+OnBootSec=5min
+OnUnitActiveSec=${CHECKIN_MINUTES}min
+RandomizedDelaySec=2min
 
 [Install]
 WantedBy=timers.target
 UNIT
         systemctl daemon-reload
         systemctl enable --now topfeed-agent.timer >/dev/null 2>&1 || die "Could not enable the systemd timer."
-        log INFO "Installed; systemd timer topfeed-agent.timer runs every ${INTERVAL}h."
+        log INFO "Installed agent $AGENT_VERSION; systemd timer topfeed-agent.timer checks in with TopFeed every $CHECKIN_MINUTES minutes (own report interval if TopFeed cannot be asked: ${INTERVAL}h)."
     elif [ -d /etc/cron.d ] && { have cron || have crond || [ -x /usr/sbin/cron ] || [ -x /usr/sbin/crond ]; }; then
-        local minute=$(( RANDOM % 60 ))
-        echo "$minute */$INTERVAL * * * root /bin/bash $target >/dev/null 2>&1" > /etc/cron.d/topfeed-agent
+        local minute=$(( RANDOM % CHECKIN_MINUTES ))
+        echo "$minute-59/$CHECKIN_MINUTES * * * * root /bin/bash $target --scheduled >/dev/null 2>&1" > /etc/cron.d/topfeed-agent
         chmod 644 /etc/cron.d/topfeed-agent
-        log INFO "Installed; cron job /etc/cron.d/topfeed-agent runs every ${INTERVAL}h."
+        log INFO "Installed agent $AGENT_VERSION; cron job /etc/cron.d/topfeed-agent checks in with TopFeed every $CHECKIN_MINUTES minutes (own report interval if TopFeed cannot be asked: ${INTERVAL}h)."
     else
         die "No scheduler found (neither systemd nor cron). Install cron, or run $target regularly yourself."
     fi
@@ -751,6 +1039,8 @@ while [ $# -gt 0 ]; do
         --enrollment-key=*|--api-key=*) ENROLL_KEY="${1#*=}"; shift ;;
         --install) ACTION=install; shift ;;
         --uninstall) ACTION=uninstall; shift ;;
+        --update) ACTION=update; shift ;;
+        --scheduled) ACTION=scheduled; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         --interval) INTERVAL="${2:-}"; shift 2 ;;
         --interval=*) INTERVAL="${1#*=}"; shift ;;
@@ -763,12 +1053,14 @@ while [ $# -gt 0 ]; do
 done
 
 # Parameters win over environment variables, then the installed config, then the configuration block above.
-INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""; INSTALLED_INSECURE=""
+INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""; INSTALLED_INSECURE=""; FALLBACK_SERVERS=""
 if [ -r "$CONFIG_FILE" ]; then
+    SIGNING_KEY="$(sed -n "s/^SIGNING_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_SERVER="$(sed -n "s/^SERVER='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_KEY="$(sed -n "s/^ENROLLMENT_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_INTERVAL="$(sed -n "s/^INTERVAL='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_INSECURE="$(sed -n "s/^INSECURE='\(.*\)'$/\1/p" "$CONFIG_FILE")"
+    FALLBACK_SERVERS="$(sed -n "s/^FALLBACK_SERVERS='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     # Remembered by --install: scheduled runs start the script without options.
     [ "$ACTION" != install ] && grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && WITH_SOFTWARE=0
 fi
@@ -789,6 +1081,8 @@ if [ "$INSECURE" = 1 ]; then
     CURL_TLS="-k"
     log WARN "The server certificate is not verified (--insecure). Install a trusted certificate on the server and remove this option."
 fi
+# A new installation (or an update, which runs the new script with --install) takes the key written into this script.
+if [ "$ACTION" = install ] && key_format_ok "$(placeholder "$CONFIGURED_SIGNING_KEY")"; then SIGNING_KEY="$(placeholder "$CONFIGURED_SIGNING_KEY")"; fi
 [ -z "$INTERVAL" ] && INTERVAL="${TOPFEED_INTERVAL_HOURS:-}"
 [ -z "$INTERVAL" ] && INTERVAL="$INSTALLED_INTERVAL"
 [ -z "$INTERVAL" ] && INTERVAL=4
@@ -799,14 +1093,33 @@ case "$ENROLL_KEY" in *"'"*|*'"'*|*' '*) die "The enrollment key contains invali
 # Both values end up in single quotes in agent.conf, which is sourced as shell code.
 case "$SERVER" in *"'"*|*'"'*|*' '*|*'`'*|*'$'*|*'\'*) die "The server URL contains invalid characters." ;; esac
 
-case "$ACTION" in
-    uninstall) uninstall_agent; exit 0 ;;
-    install) install_agent ;;
-esac
-
 PAYLOAD_FILE="$(mktemp)"
 LOCK_DIR=""
 trap 'rm -f "$PAYLOAD_FILE"; [ -n "$LOCK_DIR" ] && rm -rf "$LOCK_DIR"' EXIT
+
+case "$ACTION" in
+    uninstall) uninstall_agent; exit 0 ;;
+    install) install_agent ;;
+    update)
+        [ -n "$SERVER" ] || die "The server is required: --server https://..."
+        have curl || die "curl is required."
+        update_agent; exit $? ;;
+    scheduled)
+        [ -n "$SERVER" ] || die "The server is required: --server https://..."
+        have curl || die "curl is required."
+        # A report still running (software inventory can take a while): this check-in is simply skipped.
+        lock_pid="$(cat "$STATE_DIR/run.lock/pid" 2>/dev/null || true)"
+        case "$lock_pid" in ''|*[!0-9]*) ;; *) kill -0 "$lock_pid" 2>/dev/null && exit 0 ;; esac
+        acquire_lock
+        rc=0; scheduled_decision "$(agent_id)" || rc=$?
+        case "$rc" in
+            10|11) exit 0 ;;
+            0) ;;
+            *) exit 1 ;;
+        esac
+        ;;
+esac
+
 build_payload > "$PAYLOAD_FILE" || die "Collecting the inventory failed."
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -819,5 +1132,6 @@ fi
 # One run at a time: after an install, launchd (RunAtLoad) or a timer can start a run while this one is still going.
 # Two parallel first runs would register twice with different secrets.
 check_server_certificate
-acquire_lock
-send_payload "$PAYLOAD_FILE" "$(agent_id)"
+[ -n "$LOCK_DIR" ] || acquire_lock
+send_payload "$PAYLOAD_FILE" "$(agent_id)" || exit 1
+state_set LAST_REPORT_AT "$(now_s)"

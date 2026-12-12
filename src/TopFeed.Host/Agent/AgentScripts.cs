@@ -1,3 +1,4 @@
+using TopFeed.Infrastructure.Sync;
 using System.Reflection;
 using System.Text.RegularExpressions;
 
@@ -20,11 +21,30 @@ public sealed partial class AgentScripts(IConfiguration config)
     public const string ServerPlaceholder = "__TOPFEED_SERVER__";
     public const string ApiKeyPlaceholder = "__TOPFEED_ENROLLMENT_KEY__";
     public const string InsecurePlaceholder = "__TOPFEED_INSECURE__";
+    public const string SigningKeyPlaceholder = "__TOPFEED_SIGNING_KEY__";
 
     private static readonly Lazy<string> Windows = new(() => Load("topfeed-agent.ps1"));
     private static readonly Lazy<string> Unix = new(() => Load("topfeed-agent.sh"));
 
     public static string FileName(AgentPlatform p) => p == AgentPlatform.Windows ? "topfeed-agent.ps1" : "topfeed-agent.sh";
+
+    /// <summary>Version of the scripts this server hands out (both scripts carry the same one; a test checks it).</summary>
+    public static string Version => VersionOf(AgentPlatform.Windows);
+
+    public static string VersionOf(AgentPlatform p) => p == AgentPlatform.Windows
+        ? WindowsVersion().Match(Windows.Value).Groups[1].Value
+        : UnixVersion().Match(Unix.Value).Groups[1].Value;
+
+    /// <summary>
+    /// Address written into a served script: an address from the Agent deployment page when the download came in under it
+    /// (for example through a reverse proxy), otherwise <see cref="PublicUrl"/>.
+    /// </summary>
+    public string ServerFor(HttpRequest request, IEnumerable<string> addresses)
+    {
+        var origin = $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
+        var match = addresses.FirstOrDefault(a => string.Equals(a.TrimEnd('/'), origin, StringComparison.OrdinalIgnoreCase));
+        return match?.TrimEnd('/') ?? PublicUrl(request);
+    }
 
     /// <summary>Public base URL the agents use (config <c>Agent:PublicUrl</c>, otherwise the URL of the current request).</summary>
     public string PublicUrl(HttpRequest? request)
@@ -34,15 +54,21 @@ public sealed partial class AgentScripts(IConfiguration config)
         return request is null ? "" : $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
     }
 
-    /// <summary>Script text with server URL and (optionally) API key filled in.</summary>
+    /// <summary>Script text with server URL, TopFeed's signing key and (optionally) API key filled in.</summary>
+    /// <param name="signingKey">Public key the agent pins when it is installed (base64 SubjectPublicKeyInfo).</param>
     /// <param name="insecure">The script accepts a server certificate the device does not trust.</param>
-    public string Render(AgentPlatform platform, string serverUrl, string? apiKey = null, bool insecure = false)
+    public string Render(AgentPlatform platform, string serverUrl, string? signingKey, string? apiKey = null, bool insecure = false)
     {
         if (!SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
         if (apiKey is not null && !SafeKey().IsMatch(apiKey)) throw new ArgumentException("API key has an unexpected format.", nameof(apiKey));
+        if (signingKey is not null && !SafeBase64().IsMatch(signingKey)) throw new ArgumentException("Signing key has an unexpected format.", nameof(signingKey));
         var text = platform == AgentPlatform.Windows ? Windows.Value : Unix.Value;
-        return text.Replace(ServerPlaceholder, serverUrl).Replace(ApiKeyPlaceholder, apiKey ?? "").Replace(InsecurePlaceholder, insecure ? "1" : "");
+        return text.Replace(ServerPlaceholder, serverUrl).Replace(ApiKeyPlaceholder, apiKey ?? "").Replace(InsecurePlaceholder, insecure ? "1" : "")
+            .Replace(SigningKeyPlaceholder, signingKey ?? "");
     }
+
+    /// <summary>The rendered script as UTF-8 bytes (no BOM): exactly what is served and signed.</summary>
+    public static byte[] Bytes(string script) => new System.Text.UTF8Encoding(false).GetBytes(script);
 
     /// <summary>
     /// Copy-paste one-liners for the admin UI. Without an enrollment key the device waits for approval; with one it is
@@ -56,7 +82,9 @@ public sealed partial class AgentScripts(IConfiguration config)
     {
         var hasKey = !string.IsNullOrEmpty(enrollmentKey);
         var url = $"{serverUrl}/agent/windows";
-        var windows = (hasKey ? $"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; " : "")
+        // The server goes into the environment as well: it wins over the address the server writes into the script,
+        // which matters when the download comes through a reverse proxy the server does not know about.
+        var windows = $"$env:TOPFEED_SERVER='{serverUrl}'; " + (hasKey ? $"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; " : "")
             + (insecure
                 ? $"$env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) {{ irm -SkipCertificateCheck {url} | iex }} else {{ [Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }}; irm {url} | iex }}"
                 : $"irm {url} | iex");
@@ -64,7 +92,7 @@ public sealed partial class AgentScripts(IConfiguration config)
         // (ps) for the whole run. echo is a shell builtin, so no process gets it as an argument.
         var download = $"curl -fsSL{(insecure ? "k" : "")} {serverUrl}/agent/unix";
         var unix = (hasKey ? $"(echo \"TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'\"; {download})" : download)
-            + " | sudo bash -s -- --install" + (insecure ? " --insecure" : "");
+            + $" | sudo bash -s -- --install --server {serverUrl}" + (insecure ? " --insecure" : "");
         return (windows, unix);
     }
 
@@ -82,22 +110,41 @@ public sealed partial class AgentScripts(IConfiguration config)
 
     [GeneratedRegex(@"^tf_[a-z0-9]+_[A-Za-z0-9_\-]+$")]
     private static partial Regex SafeKey();
+
+    [GeneratedRegex(@"^[A-Za-z0-9+/]{100,2000}={0,2}$")]
+    private static partial Regex SafeBase64();
+
+    [GeneratedRegex(@"(?m)^\$AgentVersion = '([0-9.]+)'")]
+    private static partial Regex WindowsVersion();
+
+    [GeneratedRegex(@"(?m)^AGENT_VERSION=""([0-9.]+)""")]
+    private static partial Regex UnixVersion();
 }
 
 public static class AgentEndpoints
 {
     /// <summary>
-    /// Anonymous script download with the server URL filled in. Never contains an API key.
-    /// <c>/agent/windows</c> and <c>/agent/unix</c> are short aliases for one-liners.
+    /// Anonymous script download with the server URL and TopFeed's signing key filled in. Never contains an API key.
+    /// <c>/agent/windows</c> and <c>/agent/unix</c> are short aliases for one-liners. The response is signed
+    /// (<see cref="AgentSigning.SignatureHeader"/>) with the key named in <c>?key=</c> when TopFeed has it, otherwise
+    /// with the current key: an installed agent asks for the key it trusts before it replaces itself.
     /// </summary>
     public static void MapAgentScripts(this WebApplication app)
     {
-        IResult Serve(HttpRequest req, AgentScripts scripts, AgentPlatform p) =>
-            Results.Text(scripts.Render(p, scripts.PublicUrl(req)), "text/plain; charset=utf-8");
+        async Task<IResult> Serve(HttpRequest req, AgentScripts scripts, SettingsStore settings, AgentSigning signing, AgentPlatform p)
+        {
+            var ct = req.HttpContext.RequestAborted;
+            var addresses = (await settings.AgentAsync(ct)).Addresses.Select(a => a.Url);
+            var bytes = AgentScripts.Bytes(scripts.Render(p, scripts.ServerFor(req, addresses), (await signing.CurrentAsync(ct)).PublicKey));
+            var (keyId, signature) = await signing.SignAsync(AgentSigning.ScriptContext, bytes, req.Query["key"].FirstOrDefault(), ct);
+            req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = keyId;
+            req.HttpContext.Response.Headers[AgentSigning.SignatureHeader] = signature;
+            return Results.Bytes(bytes, "text/plain; charset=utf-8");
+        }
 
-        app.MapGet("/agent/windows", (HttpRequest r, AgentScripts s) => Serve(r, s, AgentPlatform.Windows)).AllowAnonymous();
-        app.MapGet("/agent/topfeed-agent.ps1", (HttpRequest r, AgentScripts s) => Serve(r, s, AgentPlatform.Windows)).AllowAnonymous();
-        app.MapGet("/agent/unix", (HttpRequest r, AgentScripts s) => Serve(r, s, AgentPlatform.Unix)).AllowAnonymous();
-        app.MapGet("/agent/topfeed-agent.sh", (HttpRequest r, AgentScripts s) => Serve(r, s, AgentPlatform.Unix)).AllowAnonymous();
+        app.MapGet("/agent/windows", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).AllowAnonymous();
+        app.MapGet("/agent/topfeed-agent.ps1", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).AllowAnonymous();
+        app.MapGet("/agent/unix", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).AllowAnonymous();
+        app.MapGet("/agent/topfeed-agent.sh", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).AllowAnonymous();
     }
 }

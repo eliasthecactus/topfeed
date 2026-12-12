@@ -8,6 +8,8 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject SettingsStore Settings
+@inject AgentSigning Signing
 <PageTitle>Agent deployment · TopFeed</PageTitle>
 
 <PageHeader Title="Agent deployment" Description="Install the push agent on Windows, Linux and macOS devices. It reports hardware, software and security settings straight from the device." />
@@ -25,8 +27,81 @@
     <ol class="tf-steps">
         <li><strong>Collects</strong> hardware, operating system, security settings, network adapters and installed software on the device itself. It is the most accurate source TopFeed has.</li>
         <li><strong>Registers</strong> the device with TopFeed on its first run. With an enrollment key the device is accepted at once; without one it waits on the <a href="agent-approvals">Agent approvals</a> page until an admin approves it.</li>
-        <li><strong>Reports</strong> every few hours (every 4 hours by default) through a scheduled task (Windows) or a systemd timer / launchd job (Linux, macOS).</li>
+        <li><strong>Checks in</strong> every @_checkMinutes minutes through a scheduled task (Windows) or a systemd timer / launchd job (Linux, macOS). The check-in is a small request without any inventory: TopFeed answers whether a full report is due.</li>
+        <li><strong>Reports</strong> everything when TopFeed says so: every @_hours hours, or at the next check-in when you request data on the device page.</li>
     </ol>
+</SectionCard>
+
+<SectionCard Title="Report schedule" Description="TopFeed keeps the rhythm, so you change it here without touching the devices. Agents before 1.3 report on their own timer until they are updated.">
+    <div class="tf-row">
+        <FluentSelect TOption="Opt" TValue="string" Label="Full report every" Items="HourOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@_hours.ToString()" ValueChanged="v => _hours = int.TryParse(v, out var h) ? h : AgentConfig.DefaultReportHours" Disabled="!IsAdmin" Width="200px" />
+        <FluentSelect TOption="Opt" TValue="string" Label="Agents check in every" Items="MinuteOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@_checkMinutes.ToString()" ValueChanged="v => _checkMinutes = int.TryParse(v, out var m) ? m : AgentConfig.DefaultCheckMinutes" Disabled="!IsAdmin" Width="200px" />
+    </div>
+    <p class="tf-help">The schedule on the devices runs every 10 minutes; a longer check-in interval makes the agents skip runs. On a device page you can request data at once or switch a device to a report on every check-in for two hours, for example while you test a script in custom.d.</p>
+    <div class="tf-switch-row tf-mt-s">
+        <FluentSwitch Label="Update older agents automatically" Value="_autoUpdate" ValueChanged="v => _autoUpdate = v" Disabled="!IsAdmin" />
+    </div>
+    <p class="tf-help">
+        At their next check-in, agents older than @AgentScripts.Version download the script from this server and install it with their current settings. Without this you update single devices on their device page, or run the update command below.
+        Agents from 1.4 install only a script signed with TopFeed's key, also when they skip the certificate check. Older agents that skip it do not replace themselves: run the install command on those devices again.
+    </p>
+    <dl class="tf-props tf-mt-s">
+        <div><dt>Script version on this server</dt><dd>@AgentScripts.Version</dd></div>
+        <div><dt>Approved agents</dt><dd>@_agentCount</dd></div>
+        <div><dt>On @AgentScripts.Version</dt><dd>@_latestCount</dd></div>
+        <div><dt>Older version</dt><dd>@(_olderCount == 0 ? "None" : $"{_olderCount} (agents before 1.3 do not check in yet)")</dd></div>
+    </dl>
+</SectionCard>
+
+<SectionCard Title="Signing key" Description="TopFeed signs the agent script and its check-in answers. Agents from 1.4 save this key when they are installed and then follow only what is signed with it, also where they skip the certificate check.">
+    @if (_signingKey is { } sk)
+    {
+        <dl class="tf-props">
+            <div><dt>Key ID</dt><dd><code>@sk.Id</code></dd></div>
+            <div><dt>Fingerprint (SHA-256)</dt><dd><code>@sk.Fingerprint</code></dd></div>
+            <div><dt>Created</dt><dd>@Fmt.Time(sk.CreatedAt) by @sk.CreatedBy</dd></div>
+            <div><dt>Agents with this key</dt><dd>@Count(AgentUpdatePath.Signed)</dd></div>
+            @if (Count(AgentUpdatePath.OlderKey) > 0)
+            {
+                <div><dt>With an older key</dt><dd>@Count(AgentUpdatePath.OlderKey) (they switch to this key at their next check-in)</dd></div>
+            }
+            @if (Count(AgentUpdatePath.UnknownKey) > 0)
+            {
+                <div><dt>With a key TopFeed does not have</dt><dd>@Count(AgentUpdatePath.UnknownKey) (run the install command on those devices again)</dd></div>
+            }
+            @if (Count(AgentUpdatePath.VerifiedConnection) + Count(AgentUpdatePath.NotPossible) > 0)
+            {
+                <div><dt>Without a key</dt><dd>@(Count(AgentUpdatePath.VerifiedConnection) + Count(AgentUpdatePath.NotPossible))@(Count(AgentUpdatePath.NotPossible) > 0 ? $", {Count(AgentUpdatePath.NotPossible)} of them skip the certificate check and cannot update (run the install command again)" : "")</dd></div>
+            }
+            @if (Count(AgentUpdatePath.NotReported) > 0)
+            {
+                <div><dt>Not known yet</dt><dd>@Count(AgentUpdatePath.NotReported) (agents from 1.4 that have not checked in since they were installed or updated)</dd></div>
+            }
+            <div><dt>Agents before 1.4</dt><dd>@(Count(AgentUpdatePath.BeforeSigning) + Count(AgentUpdatePath.NoCheckIn))</dd></div>
+        </dl>
+        @if (IsAdmin)
+        {
+            @if (!_confirmNewKey)
+            {
+                <div class="tf-row tf-mt-s">
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Key())" Disabled="Busy" OnClick="() => _confirmNewKey = true">Create a new key</FluentButton>
+                </div>
+            }
+            else
+            {
+                <p class="tf-help">
+                    Agents switch to the new key at their next check-in: TopFeed hands it over in an answer signed with the key they trust. The older keys stay, so agents that are offline for a while can still switch.
+                    A new key does not help if the private key was stolen, because whoever has it can sign a handover too. In that case run the install command on the devices again.
+                </p>
+                <div class="tf-row">
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="CreateSigningKey">Create the new key</FluentButton>
+                    <FluentButton Disabled="Busy" OnClick="() => _confirmNewKey = false">Cancel</FluentButton>
+                </div>
+            }
+        }
+    }
 </SectionCard>
 
 <SectionCard Title="1. Enrollment key (optional)" Description="Use a key for mass rollouts (Intune, GPO, Ansible). Anyone with the key can register devices, so treat it like a password. Keys are stored only as a hash and cannot be shown again after creation.">
@@ -72,7 +147,46 @@
 </SectionCard>
 
 <SectionCard Title="2. Server address" Description="The address devices use to reach TopFeed. Set Agent:PublicUrl in the configuration if devices reach the server under a different name than your browser.">
+    @if (_addresses.Count > 0)
+    {
+        <FluentSelect TOption="Opt" TValue="string" Label="The commands and downloads below use" Items="AddressOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@_serverUrl" ValueChanged="SetServer" Width="min(520px, 100%)" />
+    }
     <CopyField Value="@_serverUrl" />
+    <h3>More addresses</h3>
+    <p class="tf-help">For devices that reach TopFeed another way, for example through a reverse proxy from outside or from another network. Choose the address above, then install those devices with the commands below. With "Also as fallback" the other agents try the address when their own does not answer, which helps notebooks that are sometimes inside and sometimes outside.</p>
+    @if (_addresses.Count > 0)
+    {
+        <table class="tf-table tf-table-compact">
+            <thead><tr><th style="width:26%">Name</th><th>Address</th><th style="width:170px">Also as fallback</th><th style="width:44px"></th></tr></thead>
+            <tbody>
+                @for (var i = 0; i < _addresses.Count; i++)
+                {
+                    var index = i;
+                    var a = _addresses[i];
+                    var urlError = AgentAddress.Check(a.Url);
+                    <tr @key="a">
+                        <td><FluentTextInput @bind-Value="a.Name" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Name" Placeholder="For example Reverse proxy"
+                                             Message="@(string.IsNullOrWhiteSpace(a.Name) ? "Enter a name." : null)" MessageState="@(string.IsNullOrWhiteSpace(a.Name) ? MessageState.Error : null)" /></td>
+                        <td><FluentTextInput @bind-Value="a.Url" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Address" Placeholder="https://topfeed.example.ch"
+                                             Message="@urlError" MessageState="@(urlError is null ? null : MessageState.Error)" /></td>
+                        <td><FluentSwitch Value="a.Fallback" ValueChanged="v => a.Fallback = v" Disabled="!IsAdmin" AriaLabel="Also as fallback" /></td>
+                        <td>
+                            @if (IsAdmin)
+                            {
+                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove address" OnClick="() => RemoveAddress(index)" />
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (IsAdmin)
+    {
+        <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddAddress">Add address</FluentButton>
+    }
+    <p class="tf-help">Behind a reverse proxy, set ForwardedHeaders in the configuration so TopFeed sees the address of each device and not only the proxy's (rate limits and the address on Agent approvals depend on it).</p>
 </SectionCard>
 
 <SectionCard Title="3. Server certificate" Description="Devices only talk to a server whose certificate they trust.">
@@ -103,6 +217,9 @@
             <CopyField Label="Install (registers a scheduled task running as SYSTEM)" Value="@WinCommand("-Install")" />
             <CopyField Label="Test: collect and print the data, send nothing" Value="@WinCommand("-DryRun")" />
             <CopyField Label="Remove the agent" Value=".\topfeed-agent.ps1 -Uninstall" />
+            <h3>Update an installed agent</h3>
+            <p class="tf-help">Downloads the current script (@AgentScripts.Version) from the server and installs it with the same settings. Run it as administrator. Agents before 1.3 do not know -Update: run the install command above again instead, it keeps the registration.</p>
+            <CopyField Label="Update" Value="@WinUpdate" />
         </FluentTab>
         <FluentTab Header="Linux and macOS">
             <p class="tf-help">Run as root (sudo). Requires bash and curl.</p>
@@ -114,6 +231,10 @@
             <CopyField Label="Install (systemd timer on Linux, launchd job on macOS)" Value="@UnixCommand("--install")" />
             <CopyField Label="Test: collect and print the data, send nothing" Value="@UnixCommand("--dry-run")" />
             <CopyField Label="Remove the agent" Value="sudo bash topfeed-agent.sh --uninstall" />
+            <h3>Update an installed agent</h3>
+            <p class="tf-help">Downloads the current script (@AgentScripts.Version) from the server and installs it with the same settings. Agents before 1.3 do not know --update: run the install command above again instead, it keeps the registration.</p>
+            <CopyField Label="Update on Linux" Value="sudo bash /usr/local/lib/topfeed/topfeed-agent.sh --update" />
+            <CopyField Label="Update on macOS" Value="sudo bash '/Library/Application Support/TopFeed/topfeed-agent.sh' --update" />
         </FluentTab>
     </FluentTabs>
 </SectionCard>
@@ -129,6 +250,8 @@ $risk = (Get-ItemProperty 'HKLM:\SOFTWARE\Vendor\Agent' -ErrorAction SilentlyCon
 if ($risk) { "risk_score=$risk" }</pre>
     <p class="tf-help">The folder stays when the agent is updated, but is removed by uninstalling. Updating the script does not change your own scripts.</p>
 </SectionCard>
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="LoadScheduleAsync" SavedText="All changes saved. The agents pick them up at their next check-in." />
 
 @code {
     private static readonly List<Opt> _keyModes =
@@ -147,16 +270,90 @@ if ($risk) { "risk_score=$risk" }</pre>
 
     private int _pendingCount;
 
+    // Schedule and addresses (setting "agent"), saved with the save bar.
+    private int _hours = AgentConfig.DefaultReportHours, _checkMinutes = AgentConfig.DefaultCheckMinutes;
+    private bool _autoUpdate;
+    private List<AgentAddress> _addresses = [];
+    private string _snapshot = "";
+    private string _mainUrl = "";
+    private int _agentCount, _latestCount, _olderCount;
+
+    // Signing key and how the approved agents can update themselves.
+    private AgentSigningKeyInfo? _signingKey;
+    private Dictionary<AgentUpdatePath, int> _paths = [];
+    private bool _confirmNewKey;
+    private int Count(AgentUpdatePath p) => _paths.GetValueOrDefault(p);
+
+    private static readonly List<Opt> HourOptions = AgentConfig.ReportHourChoices.Select(h => new Opt(h.ToString(), h == 1 ? "1 hour" : $"{h} hours")).ToList();
+    private static readonly List<Opt> MinuteOptions = AgentConfig.CheckMinuteChoices.Select(m => new Opt(m.ToString(), $"{m} minutes")).ToList();
+
+    private List<Opt> AddressOptions => new[] { new Opt(_mainUrl, $"Main address ({_mainUrl})") }
+        .Concat(_addresses.Where(a => AgentAddress.Check(a.Url) is null).Select(a => new Opt(AgentAddress.Clean(a.Url), $"{(string.IsNullOrWhiteSpace(a.Name) ? "Address" : a.Name.Trim())} ({AgentAddress.Clean(a.Url)})")))
+        .DistinctBy(o => o.Value).ToList();
+
+    private const string WinUpdate = "& \"$env:ProgramData\\TopFeed\\topfeed-agent.ps1\" -Update";
+
+    private AgentConfig Build() => new()
+    {
+        ReportIntervalHours = _hours, CheckMinutes = _checkMinutes, AutoUpdate = _autoUpdate,
+        Addresses = _addresses.Select(a => new AgentAddress { Name = a.Name.Trim(), Url = AgentAddress.Clean(a.Url), Fallback = a.Fallback }).ToList(),
+    };
+
+    private bool IsDirty => Json.Write(Build()) != _snapshot;
+    private bool CanSave => _addresses.All(a => AgentAddress.Check(a.Url) is null && !string.IsNullOrWhiteSpace(a.Name));
+
+    private void AddAddress() => _addresses.Add(new AgentAddress());
+
+    private void RemoveAddress(int index)
+    {
+        if (AgentAddress.Clean(_addresses[index].Url) == _serverUrl) SetServer(_mainUrl);
+        _addresses.RemoveAt(index);
+    }
+
+    private void SetServer(string? url)
+    {
+        _serverUrl = string.IsNullOrWhiteSpace(url) ? _mainUrl : url;
+        UpdateCommands();
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        var cfg = Build();
+        await Settings.SetAsync(SettingKeys.Agent, cfg, UserName);
+        _snapshot = Json.Write(cfg);
+    }, "Saved. The agents pick it up at their next check-in.");
+
+    private async Task LoadScheduleAsync()
+    {
+        var cfg = await Settings.AgentAsync();
+        _hours = cfg.ReportHours;
+        _checkMinutes = cfg.CheckEvery;
+        _autoUpdate = cfg.AutoUpdate;
+        _addresses = cfg.Addresses.Select(a => new AgentAddress { Name = a.Name, Url = a.Url, Fallback = a.Fallback }).ToList();
+        _snapshot = Json.Write(Build());
+        if (_serverUrl == "" || !AddressOptions.Any(o => o.Value == _serverUrl)) SetServer(_mainUrl);
+    }
+
     protected override async Task LoadAsync()
     {
         var configured = Scripts.PublicUrl(null);
-        _serverUrl = string.IsNullOrWhiteSpace(configured) ? Nav.BaseUri.TrimEnd('/') : configured;
+        _mainUrl = string.IsNullOrWhiteSpace(configured) ? Nav.BaseUri.TrimEnd('/') : configured;
+        await LoadScheduleAsync();
         // With the built-in self-signed certificate the commands would simply fail, so the switch starts on.
         _selfSigned = Certificates.Enabled && Certificates.Info is { IsSelfSigned: true };
         _insecure = _selfSigned;
         UpdateCommands();
         await using var db = await DbFactory.CreateDbContextAsync();
         _pendingCount = await db.AgentEnrollments.CountAsync(x => x.Status == "pending");
+        var approved = await db.AgentEnrollments.AsNoTracking().Where(x => x.Status == "approved").ToListAsync();
+        var versions = approved.Select(x => x.AgentVersion).ToList();
+        _agentCount = versions.Count;
+        var keys = await Signing.AllAsync();
+        _signingKey = keys[^1];
+        var known = keys.Select(k => k.Id).ToList();
+        _paths = approved.GroupBy(a => AgentTrust.Path(a, _signingKey.Id, known)).ToDictionary(g => g.Key, g => g.Count());
+        _olderCount = versions.Count(v => AgentVersions.IsOlder(v, AgentScripts.Version));
+        _latestCount = versions.Count(v => v == AgentScripts.Version);
     }
 
     private void UpdateCommands()
@@ -233,11 +430,19 @@ if ($risk) { "risk_score=$risk" }</pre>
         UpdateCommands();
     }
 
+    private Task CreateSigningKey() => AdminAsync(async () =>
+    {
+        var key = await Signing.CreateNewKeyAsync(UserName);
+        _confirmNewKey = false;
+        await ToastSuccess($"New signing key {key.Id} created. Agents switch to it at their next check-in.");
+        await LoadAsync();
+    });
+
     private async Task Download(AgentPlatform platform)
     {
         try
         {
-            var text = Scripts.Render(platform, _serverUrl, _key, _insecure);
+            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, _key, _insecure);
             if (_key is not null)
             {
                 // A script with an embedded key is a credential: record who downloaded it.

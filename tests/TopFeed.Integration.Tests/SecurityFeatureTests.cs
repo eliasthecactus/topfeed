@@ -586,10 +586,19 @@ public sealed class AgentOneLinerTests
     {
         var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
         var (_, unix) = scripts.OneLiners("https://topfeed.example.ch", "tf_secret_key", insecure: false);
-        Assert.Equal("(echo \"TOPFEED_ENROLLMENT_KEY='tf_secret_key'\"; curl -fsSL https://topfeed.example.ch/agent/unix) | sudo bash -s -- --install", unix);
+        Assert.Equal("(echo \"TOPFEED_ENROLLMENT_KEY='tf_secret_key'\"; curl -fsSL https://topfeed.example.ch/agent/unix) | sudo bash -s -- --install --server https://topfeed.example.ch", unix);
         Assert.DoesNotContain("--enrollment-key", unix);
 
         var (_, insecure) = scripts.OneLiners("https://topfeed.example.ch", null, insecure: true);
-        Assert.Equal("curl -fsSLk https://topfeed.example.ch/agent/unix | sudo bash -s -- --install --insecure", insecure);
+        Assert.Equal("curl -fsSLk https://topfeed.example.ch/agent/unix | sudo bash -s -- --install --server https://topfeed.example.ch --insecure", insecure);
+    }
+
+    [Fact]
+    public void One_liners_name_the_chosen_address_so_a_reverse_proxy_works()
+    {
+        var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
+        var (windows, unix) = scripts.OneLiners("https://proxy.example.ch", null);
+        Assert.Equal("$env:TOPFEED_SERVER='https://proxy.example.ch'; irm https://proxy.example.ch/agent/windows | iex", windows);
+        Assert.EndsWith("--install --server https://proxy.example.ch", unix);
     }
 }

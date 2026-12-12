@@ -15,7 +15,7 @@
             else
             {
                 <FluentIcon Value="@(new Icons.Regular.Size20.CheckmarkCircle())" Color="Color.Success" />
-                <span>All changes saved. They apply from the next sync run.</span>
+                <span>@SavedText</span>
             }
         </div>
         <div class="tf-savebar-actions">
@@ -32,6 +32,7 @@
     /// <summary>False while the form has validation errors.</summary>
     [Parameter] public bool CanSave { get; set; } = true;
     [Parameter] public EventCallback OnSave { get; set; }
+    [Parameter] public string SavedText { get; set; } = "All changes saved. They apply from the next sync run.";
     [Parameter] public EventCallback OnDiscard { get; set; }
 
     private async Task OnBeforeNavigation(LocationChangingContext context)

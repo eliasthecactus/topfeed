@@ -112,6 +112,7 @@ public static class Display
         [FieldKeys.IsEncrypted] = "Disk encrypted",
         [FieldKeys.IsVirtual] = "Virtual machine",
         [FieldKeys.ServerType] = "Server type",
+        [FieldKeys.AgentVersion] = "Agent version",
         [FieldKeys.ServerRole] = "Server role",
         [FieldKeys.PowerState] = "Power state",
         [FieldKeys.Cluster] = "Cluster",

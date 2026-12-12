@@ -146,6 +146,7 @@ public static class PushIngest
         if (p.Security?.Tpm is not null) Put(FieldKeys.Tpm, Json.Write(p.Security.Tpm));
         if (p.Security?.BiosPassword is not null) Put(FieldKeys.BiosPassword, Json.Write(p.Security.BiosPassword));
         if (p.Vdi is not null) Put("vdi", p.Vdi);
+        Put(FieldKeys.AgentVersion, p.AgentVersion);
         var ip = p.NetworkAdapters.SelectMany(a => a.Ips ?? []).FirstOrDefault();
         Put(FieldKeys.IpAddress, ip);
         foreach (var (key, value) in p.CustomValues ?? [])

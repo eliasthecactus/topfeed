@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TopFeed.Host.Agent;
 using TopFeed.Host.Security;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
@@ -12,6 +13,7 @@ public static class Endpoints
 {
     public const string IngestRateLimit = "ingest";
     public const string EnrollRateLimit = "enroll";
+    public const string CheckInRateLimit = "checkin";
 
     /// <summary>Agent payloads use snake_case (spec 8.2).</summary>
     private static readonly JsonSerializerOptions IngestJson = new()
@@ -21,6 +23,12 @@ public static class Endpoints
         MaxDepth = 16,
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
     };
+
+    /// <summary>
+    /// Check-in answers: snake_case without escaping "+" and "/" as \u002B. The bash agent reads the base64 signing key
+    /// with a simple pattern, and the answer is JSON for agents only, never embedded in a page.
+    /// </summary>
+    public static readonly JsonSerializerOptions AgentAnswerJson = new(IngestJson) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static void MapTopFeedApi(this WebApplication app)
     {
@@ -52,6 +60,50 @@ public static class Endpoints
                 };
             })
             .RequireRateLimiting(EnrollRateLimit)
+            .DisableAntiforgery()
+            .AllowAnonymous();
+
+        // Check-in (agent 1.3+): the agent asks every few minutes whether a full report or an update is due. Small and
+        // cheap on both sides; the server keeps the rhythm (Agent deployment page and device page).
+        // The answer is signed with the TopFeed key the agent trusts (agent 1.4+) and repeats its nonce and ID, so the
+        // agent can tell it came from TopFeed and is not an old answer played again.
+        api.MapPost("/agent/checkin", async (HttpRequest req, AgentEnrollmentService enrollments, AgentSigning signing, CancellationToken ct) =>
+            {
+                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
+                switch (auth.Status)
+                {
+                    case AgentAuthStatus.Unknown:
+                        return Results.Json(new { status = "enrollment_required", message = "Unknown agent credential. Send the inventory to register again." }, statusCode: 401);
+                    case AgentAuthStatus.Revoked:
+                        return Results.Json(new { status = "revoked", message = "The credential was revoked. Send the inventory to register again." }, statusCode: 401);
+                    case AgentAuthStatus.Rejected:
+                        return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
+                }
+                CheckInRequest? body = null;
+                if (req.ContentLength is > 0 || req.Headers.TransferEncoding.Count > 0)
+                {
+                    if (req.ContentLength > 4096) return Results.Problem("body too large", statusCode: 413);
+                    try { body = await JsonSerializer.DeserializeAsync<CheckInRequest>(req.Body, IngestJson, ct); }
+                    catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
+                }
+                body ??= new CheckInRequest(null, null);
+                var a = await enrollments.CheckInAsync(auth.Enrollment!.Id, body, AgentScripts.Version, ct);
+                var current = await signing.CurrentAsync(ct);
+                var json = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    status = auth.Status == AgentAuthStatus.Pending ? "pending_approval" : "ok",
+                    report = a.Report, reason = a.Reason, check_minutes = a.CheckMinutes, update = a.Update, latest_version = a.LatestVersion,
+                    servers = a.Servers,
+                    agent_id = auth.Enrollment.AgentId, nonce = body.SafeNonce,
+                    // An agent with an older key (or none) learns the current one; the signature with the key it trusts vouches for it.
+                    signing_key = body.SafeKeyId == current.Id ? null : current.PublicKey,
+                }, AgentAnswerJson);
+                var (keyId, signature) = await signing.SignAsync(AgentSigning.CheckInContext, json, body.SafeKeyId, ct);
+                req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = keyId;
+                req.HttpContext.Response.Headers[AgentSigning.SignatureHeader] = signature;
+                return Results.Bytes(json, "application/json; charset=utf-8");
+            })
+            .RequireRateLimiting(CheckInRateLimit)
             .DisableAntiforgery()
             .AllowAnonymous();
 
@@ -95,11 +147,13 @@ public static class Endpoints
                 if (auth.Status == AgentAuthStatus.Pending)
                 {
                     await enrollments.HoldPayloadAsync(auth.Enrollment.Id, payload, ct);
+                    await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct);
                     return Results.Json(new { status = "pending_approval", message = "Received. The device waits for approval by an administrator." }, statusCode: 202);
                 }
 
                 await using var db = await dbf.CreateDbContextAsync(ct);
                 var agent = payload.AgentId.ToString();
+                await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct);
                 if (await db.IngestQueue.AnyAsync(q => q.AgentId == agent && q.CollectedAt == payload.CollectedAt, ct))
                     return Results.Accepted(value: new { status = "duplicate" });
                 var entry = new IngestQueueEntity

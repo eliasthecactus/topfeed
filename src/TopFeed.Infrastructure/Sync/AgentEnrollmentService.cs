@@ -36,7 +36,7 @@ public enum AgentIdentityCheck
 /// itself and waits for an admin; an agent with a valid enrollment key is approved at once. Afterwards the agent authenticates
 /// with its agent ID and secret. Only SHA-256 hashes of secrets are stored.
 /// </summary>
-public sealed class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> dbFactory, SettingsStore settings)
+public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbContext> dbFactory, SettingsStore settings)
 {
     public const int MaxPendingTotal = 2000;
     public const int MaxPendingPerIp = 50;
