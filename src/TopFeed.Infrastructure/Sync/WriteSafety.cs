@@ -44,7 +44,8 @@ internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Cr
     // are pulled again before the approved run, so its plan is never exactly the one that was shown. An approval
     // covers a plan that is not larger than the reviewed one.
     internal WriteReview Review(WriteReview prior, ActionDispatcher preview, int fleet, List<string> empty,
-        DryRunSettings dry, IntegrationConfig target, string? softwareTemplateId, TopdeskMappingConfig mapping, DateTimeOffset now)
+        DryRunSettings dry, IntegrationConfig target, string? softwareTemplateId, TopdeskMappingConfig mapping, DateTimeOffset now,
+        IReadOnlyDictionary<string, (int Records, int Devices)>? emptyImpact = null)
     {
         if (prior.Key == null && empty.Count == 0 && Harmless(preview.Serials, preview.Creates, preview.Removed, preview.Previous, fleet))
             return prior;
@@ -63,7 +64,13 @@ internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Cr
             return prior.ApprovedUntil > now ? new WriteReview() : prior with { ApprovedUntil = null };
         var summary = $"{preview.Serials} serial replacements, {preview.Creates} creates, " +
             $"{preview.Removed} fewer installations out of {preview.Previous}.";
-        if (sources.Count > 0) summary += $" Empty sources include {string.Join(", ", sources)}: approving accepts their empty result.";
+        // The figures above do not show what an empty source costs: its records are still there while its result is
+        // refused, and after the approval they go two runs later (deletion guard), when no review is open any more.
+        if (sources.Count > 0)
+            summary += $" Empty sources include {string.Join(", ", sources.Select(Named))}: approving accepts their empty result" +
+                (emptyImpact is null ? "." : " and removes these records, with what the devices have from them.");
+        string Named(string id) => emptyImpact is null || !emptyImpact.TryGetValue(id, out var hit) ? id
+            : $"{id} ({hit.Records} records, {hit.Devices} linked devices)";
         return new WriteReview(key, summary, null, preview.Serials, preview.Creates, preview.Removed, string.Join(',', sources));
     }
 }

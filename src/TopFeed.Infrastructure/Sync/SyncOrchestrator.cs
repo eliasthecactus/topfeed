@@ -249,12 +249,15 @@ public sealed class SyncOrchestrator(
                 await SoftwarePublisher.PublishAsync(simulation, topdesk, preview, mapping, rules, softwareTemplateId, bySource, now, ct);
                 var fleet = await simulation.Devices.CountAsync(x => x.TopdeskReadAt != null && !x.TopdeskArchived, ct);
                 await tx.RollbackAsync(ct);
-                var hold = safety.Review(prior, preview, fleet, empty, dry, topdeskCfg, softwareTemplateId, mapping, now);
-                if (hold != prior)
-                    await settings.SetAsync(WriteReview.Setting, hold, "scheduler", ct);
-                if (hold.Key != null)
+                var hold = safety.Review(prior, preview, fleet, empty, dry, topdeskCfg, softwareTemplateId, mapping, now,
+                    await EmptyImpactAsync(db, empty, ct));
+                // The verdict rests on the review as it was read before the simulation. If it was approved (or replaced)
+                // in the meantime, the stored one stays and this run writes nothing: the next run decides on it.
+                var overtaken = hold != prior && !await settings.TrySetReviewAsync(prior, hold, "scheduler", ct);
+                if (hold.Key != null || overtaken)
                 {
-                    summary.Add("Writes paused. " + hold.Summary);
+                    summary.Add(overtaken ? "Writes paused. The write review changed during this run; the next run decides on it."
+                        : "Writes paused. " + hold.Summary);
                     partial = true;
                     run.DryRun = true;
                     dry = Paused(dry);
@@ -388,6 +391,17 @@ public sealed class SyncOrchestrator(
         return creates > 0 && creates >= safety.Creates;
     }
 
+    /// <summary>What accepting the empty result of a source removes: its stored records and the devices they are linked to.</summary>
+    private static async Task<Dictionary<string, (int Records, int Devices)>> EmptyImpactAsync(TopFeedDbContext db, List<string> empty, CancellationToken ct)
+    {
+        if (empty.Count == 0) return [];
+        var rows = await db.SourceRecords.AsNoTracking().Where(r => empty.Contains(r.IntegrationId) && !r.IsDeleted)
+            .GroupBy(r => r.IntegrationId)
+            .Select(g => new { Id = g.Key, Records = g.Count(), Devices = g.Where(r => r.DeviceId != null).Select(r => r.DeviceId).Distinct().Count() })
+            .ToListAsync(ct);
+        return empty.ToDictionary(id => id, id => rows.FirstOrDefault(r => r.Id == id) is { } hit ? (hit.Records, hit.Devices) : (0, 0));
+    }
+
     private bool IsInOutage(TopFeedDbContext db, IntegrationConfig c, DateTimeOffset now)
     {
         var e = db.Integrations.Local.FirstOrDefault(i => i.Id == c.Id) ?? db.Integrations.AsNoTracking().FirstOrDefault(i => i.Id == c.Id);
@@ -452,6 +466,13 @@ public sealed class SyncOrchestrator(
                 {
                     log.LogWarning("Creating the TOPdesk asset for agent {Agent} failed: {Message}", e.AgentId, r.Message);
                     await actions.HoldAsync(plan, slot, r.Message);
+                    continue;
+                }
+                // Ok also stands for a creation that was only planned: the service reads the dry run settings itself, and
+                // they may have been switched on since this run started. A real creation resolves the unknown device.
+                if (!await db.UnknownClusters.AsNoTracking().AnyAsync(c => c.Id == clusterId && c.Resolved, ct))
+                {
+                    await actions.HoldAsync(plan, slot);
                     continue;
                 }
                 e.AssetCreated = true;

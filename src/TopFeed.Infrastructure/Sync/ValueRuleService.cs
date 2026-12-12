@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using TopFeed.Core.Model;
 using TopFeed.Core.Transformation;
@@ -54,7 +55,8 @@ public static class ValueRuleService
                 var (result, changes) = ValueRuleEngine.Apply(rules, original);
                 var json = Json.Write(result);
                 var rawJson = changes.Count == 0 ? null : Json.Write(original.Fields);
-                if (json == e.NormalizedJson && rawJson == e.RawFieldsJson) continue;
+                // jsonb does not keep key order or whitespace, so the stored text never equals the serializer's: compare content.
+                if (SameJson(json, e.NormalizedJson) && SameJson(rawJson, e.RawFieldsJson)) continue;
                 var hashes = RecordStore.Hashes(result);
                 if (hashes.Split('|')[0] != e.ContentHash.Split('|').FirstOrDefault()) e.NeedsMatch = true;
                 e.NormalizedJson = json;
@@ -74,6 +76,15 @@ public static class ValueRuleService
             await DeviceDirty.MarkAsync(db, db.Devices.Where(d => ids.Contains(d.Id)), d => dirty.Contains(d.Id), "value rules changed", ct);
         }
         return changed;
+    }
+
+    /// <summary>Same JSON content: the order of object members and the whitespace do not count.</summary>
+    internal static bool SameJson(string? a, string? b)
+    {
+        if (a is null || b is null) return a is null && b is null;
+        if (a == b) return true;
+        try { return JsonNode.DeepEquals(JsonNode.Parse(a), JsonNode.Parse(b)); }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     /// <summary>What the rules would do to the most recently received records. Stores nothing.</summary>

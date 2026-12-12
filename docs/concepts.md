@@ -41,7 +41,7 @@ flowchart TD
 
 ### 1. Read TOPdesk
 
-By default TopFeed reads all assets of the mapped hardware templates, including archived ones. With optional incremental reads, scheduled runs request changes since the previous read with a five-minute overlap. A full read reconciles removals at least daily while syncs are running. Assets that leave the mapped inventory retain their history and links but are excluded from matching and publishing until they return. For every asset it creates or updates a device and stores:
+By default TopFeed reads all assets of the mapped hardware templates, including archived ones. With optional incremental reads, scheduled runs request changes since the previous read with a five-minute overlap. A full read reconciles removals at least daily while syncs are running. Assets that leave the mapped inventory because their template is no longer mapped retain their history and links but are excluded from matching and publishing until they return. An asset that was deleted in TOPdesk keeps its history only: its records are free again, and its MAC addresses, software list and hypervisor links are removed, so an asset created again for the same machine starts clean. For every asset it creates or updates a device and stores:
 
 - the asset ID, name, template, status and the archived flag
 - the current values of the fields that TopFeed maintains

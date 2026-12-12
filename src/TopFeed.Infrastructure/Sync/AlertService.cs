@@ -24,10 +24,12 @@ public static class AlertService
 
         // Device rules (inactivity, TOPdesk only, ghost)
         var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).ToListAsync(ct);
-        // A record in an open identity conflict is still linked: it counts for "is the device in a source", so the
-        // device does not look abandoned while the decision is open. Its values are not trusted (IsWeakLink below).
+        // A record in an open identity conflict is still linked: it counts for "is the device in a source" and for how
+        // long it has been in one, so the device does not look abandoned while the decision is open. Nothing else of
+        // it counts: it may belong to another device, so what it says (disabled, last seen, join type, encryption) is
+        // not taken for this one.
         var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
-            .Select(r => new { r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, IsWeakLink = r.IsWeakLink || r.MatchOutcome == "Conflict", r.NormalizedJson }).ToListAsync(ct);
+            .Select(r => new { r.Id, r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, InConflict = r.MatchOutcome == "Conflict", r.NormalizedJson }).ToListAsync(ct);
         // Records of a source this version no longer knows are left out instead of stopping the alert step.
         var byDevice = records.Where(r => Enum.TryParse<SourceKind>(r.Source, out _)).GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
         // Last delivery per device, deleted records included: tells how long a device has been in no source.
@@ -38,20 +40,22 @@ public static class AlertService
         foreach (var d in devices)
         {
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
-            var signals = recs.Where(r => r.IsDisabled || r.IsHidden)
-                .Select(r =>
-                {
-                    var rec = Json.Read<SourceRecord>(r.NormalizedJson);
-                    return (Enum.Parse<SourceKind>(r.Source), rec.Disabled ?? new DisableSignal(r.IsHidden ? "hidden" : "disabled", null));
-                }).ToList();
-            var expectedAdJoined = recs.Any(r => r.Source == nameof(SourceKind.PushAgent) && Json.Read<SourceRecord>(r.NormalizedJson).Field(FieldKeys.Domain) is not null)
-                                   || recs.Any(r => r.Source == nameof(SourceKind.Intune) && Json.Read<SourceRecord>(r.NormalizedJson).Field("join_type") is { } jt && jt.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
-                                   || !recs.Any(r => r.Source == nameof(SourceKind.Intune));
+            // Everything below that reads what a record says uses these; `recs` only tells where the device is listed.
+            var trusted = recs.Where(r => !r.InConflict).ToList();
+            // Each record is read at most once per device, and only when a rule needs its values.
+            var read = new Dictionary<Guid, SourceRecord>();
+            SourceRecord Parsed(Guid id, string json) => read.TryGetValue(id, out var rec) ? rec : read[id] = Json.Read<SourceRecord>(json);
+            var signals = trusted.Where(r => r.IsDisabled || r.IsHidden)
+                .Select(r => (Enum.Parse<SourceKind>(r.Source), Parsed(r.Id, r.NormalizedJson).Disabled ?? new DisableSignal(r.IsHidden ? "hidden" : "disabled", null)))
+                .ToList();
+            var expectedAdJoined = trusted.Any(r => r.Source == nameof(SourceKind.PushAgent) && Parsed(r.Id, r.NormalizedJson).Field(FieldKeys.Domain) is not null)
+                                   || trusted.Any(r => r.Source == nameof(SourceKind.Intune) && Parsed(r.Id, r.NormalizedJson).Field("join_type") is { } jt && jt.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
+                                   || !trusted.Any(r => r.Source == nameof(SourceKind.Intune));
             var merged = Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson) ?? new();
             // Only strong links count for posture: a weak link may belong to another device.
-            string? Reported(SourceKind source, string key) => recs.Where(r => r.Source == source.ToString() && !r.IsWeakLink)
-                .OrderByDescending(r => r.LastSeenAt).Select(r => Json.Read<SourceRecord>(r.NormalizedJson).Field(key)).FirstOrDefault(v => v is not null);
-            DateTimeOffset? LastSeen(SourceKind source) => recs.Where(r => r.Source == source.ToString() && !r.IsWeakLink).Max(r => r.LastSeenAt);
+            string? Reported(SourceKind source, string key) => trusted.Where(r => r.Source == source.ToString() && !r.IsWeakLink)
+                .OrderByDescending(r => r.LastSeenAt).Select(r => Parsed(r.Id, r.NormalizedJson).Field(key)).FirstOrDefault(v => v is not null);
+            DateTimeOffset? LastSeen(SourceKind source) => trusted.Where(r => r.Source == source.ToString() && !r.IsWeakLink).Max(r => r.LastSeenAt);
             var activity = new DeviceActivity
             {
                 DeviceId = d.Id,
@@ -66,7 +70,7 @@ public static class AlertService
                 LastStrongSeen = d.LastStrongSeenAt,
                 DisableSignals = signals,
                 ExpectedAdJoined = expectedAdJoined,
-                LastSeenBySource = recs.Where(r => r.LastSeenAt is not null)
+                LastSeenBySource = trusted.Where(r => r.LastSeenAt is not null)
                     .GroupBy(r => Enum.Parse<SourceKind>(r.Source))
                     .ToDictionary(g => g.Key, g => g.Max(r => r.LastSeenAt!.Value)),
                 // Only CrowdStrike, vCenter and the push agent report an OS family; AD and Intune report the OS name.
@@ -178,8 +182,10 @@ public static class AlertService
         if (pendingAgents.Count > 0)
         {
             var candidateKey = $"agent_pending:{pendingAgents[0].RequestedAt:yyyyMMddHHmmss}";
+            // An acknowledged alert is current as well: without it, approving the newest request would raise a new
+            // alert under the older timestamp, and the admins who acknowledged the batch would be told again.
             var latestOpenPendingKey = await db.Alerts.AsNoTracking()
-                .Where(a => a.Type == nameof(AlertType.AgentApprovalPending) && a.Status == "open")
+                .Where(a => a.Type == nameof(AlertType.AgentApprovalPending) && a.Status != "resolved")
                 .Select(a => a.DedupKey)
                 .OrderByDescending(k => k)
                 .FirstOrDefaultAsync(ct);

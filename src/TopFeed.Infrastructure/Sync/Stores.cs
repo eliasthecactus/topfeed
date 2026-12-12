@@ -42,17 +42,27 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
         if (preview.Key is null or "dry" || preview.ApprovedUntil > DateTimeOffset.UtcNow)
             throw new InvalidOperationException("No preview awaiting approval.");
         var approved = preview with { ApprovedUntil = DateTimeOffset.UtcNow.AddHours(1) };
-        await SaveAsync(WriteReview.Setting, approved, user, preview, ct);
+        if (!await SaveAsync(WriteReview.Setting, approved, user, preview, ct))
+            throw new InvalidOperationException("Preview changed. Reload before approving.");
         return approved;
     }
 
-    private async Task SaveAsync<T>(string key, T value, string user, WriteReview? expected, CancellationToken ct)
+    /// <summary>
+    /// Stores the write review only when the stored one is still <paramref name="expected"/>, the one the new value
+    /// was derived from. A sync run reads the review, simulates for a while and then stores its verdict: an approval
+    /// given in between must not be overwritten. Returns false, and stores nothing, when the review has changed.
+    /// </summary>
+    public Task<bool> TrySetReviewAsync(WriteReview expected, WriteReview value, string user, CancellationToken ct = default) =>
+        SaveAsync(WriteReview.Setting, value, user, expected, ct);
+
+    /// <returns>False when <paramref name="expected"/> is given and the stored review is another one: nothing is stored then.</returns>
+    private async Task<bool> SaveAsync<T>(string key, T value, string user, WriteReview? expected, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var e = await db.Settings.FromSql($"SELECT * FROM settings WHERE key = {key} FOR UPDATE").SingleOrDefaultAsync(ct);
-        if (expected != null && Json.TryRead<WriteReview>(e?.ValueJson) != expected)
-            throw new InvalidOperationException("Preview changed. Reload before approving.");
+        // No stored review is the empty one.
+        if (expected != null && (Json.TryRead<WriteReview>(e?.ValueJson) ?? new WriteReview()) != expected) return false;
         var json = Json.Write(value);
         var old = e?.ValueJson;
         if (e is null) db.Settings.Add(e = new SettingEntity { Key = key });
@@ -65,6 +75,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
         await tx.CommitAsync(ct);
         try { Changed?.Invoke(key); }
         catch (Exception ex) { log?.LogWarning(ex, "A listener for setting changes failed"); }
+        return true;
     }
 
     /// <summary>
