@@ -1366,6 +1366,22 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.ToTable("source_records", (string)null);
                 });
 
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SourceRecordSoftwareEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("SoftwareJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("software_json");
+
+                    b.HasKey("Id")
+                        .HasName("pk_source_records");
+
+                    b.ToTable("source_records", (string)null);
+                });
+
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SyncRunEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1538,6 +1554,16 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasFilter("not resolved");
 
                     b.ToTable("unknown_clusters", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SourceRecordSoftwareEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SourceRecordEntity", null)
+                        .WithOne()
+                        .HasForeignKey("TopFeed.Infrastructure.Persistence.SourceRecordSoftwareEntity", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_source_records_source_records_id");
                 });
 #pragma warning restore 612, 618
         }

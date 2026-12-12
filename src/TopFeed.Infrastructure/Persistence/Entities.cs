@@ -106,7 +106,7 @@ public sealed class SourceRecordEntity
     public string? Serial { get; set; }
     public string? Manufacturer { get; set; }
     public string? SmbiosUuid { get; set; }
-    /// <summary>The normalized <c>SourceRecord</c> as JSON.</summary>
+    /// <summary>The normalized <c>SourceRecord</c> as JSON, without its software report (<see cref="SourceRecordSoftwareEntity"/>).</summary>
     public string NormalizedJson { get; set; } = "{}";
     /// <summary>The fields as the source sent them, when value rules changed any (null otherwise). <see cref="NormalizedJson"/> holds the result.</summary>
     public string? RawFieldsJson { get; set; }
@@ -123,6 +123,19 @@ public sealed class SourceRecordEntity
     public Guid? SupersededBy { get; set; }
     public bool IdentityUnstable { get; set; }
     public string Ownership { get; set; } = "Unknown";
+}
+
+/// <summary>
+/// The software report of a source record (<c>SourceRecord.Software</c> as JSON): the column <c>software_json</c> of
+/// <c>source_records</c>, mapped as an entity of its own. A report holds up to thousands of titles, and only the
+/// software steps need it: nothing that loads a <see cref="SourceRecordEntity"/> reads this column.
+/// </summary>
+public sealed class SourceRecordSoftwareEntity
+{
+    /// <summary>ID of the source record.</summary>
+    public Guid Id { get; set; }
+    /// <summary>Null when the record has no software report.</summary>
+    public string? SoftwareJson { get; set; }
 }
 
 public sealed class MacEntryEntity

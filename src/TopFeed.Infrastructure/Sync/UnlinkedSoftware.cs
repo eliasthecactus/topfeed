@@ -22,8 +22,9 @@ public static class UnlinkedSoftware
         var clusterIds = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.Id).ToListAsync(ct);
         var records = clusterIds.Count == 0 ? [] : await db.SourceRecords.AsNoTracking()
             .Where(r => r.ClusterId != null && clusterIds.Contains(r.ClusterId.Value) && r.DeviceId == null && !r.IsDeleted && r.SupersededBy == null)
-            .Select(r => new { ClusterId = r.ClusterId!.Value, r.NormalizedJson })
+            .Select(r => new { r.Id, ClusterId = r.ClusterId!.Value, r.NormalizedJson })
             .ToListAsync(ct);
+        var software = await SourceRecordJson.SoftwareOfAsync(db, records.Select(r => r.Id).ToList(), ct);
 
         // The catalog and the stored rows are read without tracking: only what changes is tracked and saved.
         var products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, StringComparer.Ordinal, ct);
@@ -32,7 +33,7 @@ public static class UnlinkedSoftware
         var now = DateTimeOffset.UtcNow;
         foreach (var cluster in records.GroupBy(r => r.ClusterId))
         {
-            var parsed = cluster.Select(r => Json.TryRead<Core.Model.SourceRecord>(r.NormalizedJson)).OfType<Core.Model.SourceRecord>()
+            var parsed = cluster.Select(r => Read(r.NormalizedJson, software.GetValueOrDefault(r.Id))).OfType<Core.Model.SourceRecord>()
                 .Where(r => r.Software is not null && (r.Software.IsComplete || r.Software.Items.Count > 0)).ToList();
             if (parsed.Count == 0) continue;
             var freshest = parsed.Select(p => p.LastSeen).Max();
@@ -62,6 +63,13 @@ public static class UnlinkedSoftware
                 rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen };
             }
         }
+        // A record that cannot be read is left out, as before.
+        static Core.Model.SourceRecord? Read(string normalizedJson, string? softwareJson)
+        {
+            try { return SourceRecordJson.Read(normalizedJson, softwareJson); }
+            catch (System.Text.Json.JsonException) { return null; }
+        }
+
         // Persist the delta together with any new products and versions in one SaveChanges transaction.
         var count = rows.Keys.Select(k => k.Item1).Distinct().Count();
         foreach (var old in await db.ClusterSoftware.AsNoTracking().ToListAsync(ct))

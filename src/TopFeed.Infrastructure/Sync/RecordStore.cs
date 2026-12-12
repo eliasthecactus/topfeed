@@ -11,6 +11,37 @@ namespace TopFeed.Infrastructure.Sync;
 
 public sealed record UpsertStats(int Returned, int New, int Changed, int Missing, int Deleted, bool DeletionGuardTriggered);
 
+/// <summary>
+/// A <see cref="SourceRecord"/> as it is stored: the record without its software report in
+/// <see cref="SourceRecordEntity.NormalizedJson"/>, the report in its own column
+/// (<see cref="SourceRecordSoftwareEntity.SoftwareJson"/>). In memory the report stays a part of the record; it is split
+/// off when the record is written and put back by who reads it and needs it. Matching, alerts, the pages and
+/// everything else read the record without it.
+/// </summary>
+public static class SourceRecordJson
+{
+    public static (string Normalized, string? Software) Write(SourceRecord r) =>
+        (Json.Write(r with { Software = null }), r.Software is null ? null : Json.Write(r.Software));
+
+    /// <summary>The record with its software report. A report still inside the record's own JSON is kept when the column is empty.</summary>
+    public static SourceRecord Read(string normalizedJson, string? softwareJson)
+    {
+        var r = Json.Read<SourceRecord>(normalizedJson);
+        return Json.TryRead<SoftwareReport>(softwareJson) is { } software ? r with { Software = software } : r;
+    }
+
+    /// <summary>The stored software reports of the given records, by record ID. Records without a report are not in it.</summary>
+    public static async Task<Dictionary<Guid, string>> SoftwareOfAsync(TopFeedDbContext db, IReadOnlyCollection<Guid> recordIds, CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, string>();
+        foreach (var chunk in recordIds.Chunk(1000))
+            foreach (var s in await db.SourceRecordSoftware.AsNoTracking().Where(s => chunk.Contains(s.Id) && s.SoftwareJson != null)
+                         .Select(s => new { s.Id, s.SoftwareJson }).ToListAsync(ct))
+                result[s.Id] = s.SoftwareJson!;
+        return result;
+    }
+}
+
 /// <summary>Stores normalized source records (spec 4.2, 6.4, 5.6).</summary>
 public static class RecordStore
 {
@@ -55,6 +86,7 @@ public static class RecordStore
         var distinct = incoming.Where(raw => seen.Add(raw.RecordId)).ToList();
         var guard = false;
         var batch = new Dictionary<string, SourceRecordEntity>();
+        var reports = new List<SourceRecordSoftwareEntity>();
 
         await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         try
@@ -65,8 +97,7 @@ public static class RecordStore
                 batch = await db.SourceRecords.Where(r => r.IntegrationId == integrationId && ids.Contains(r.RecordId)).ToDictionaryAsync(r => r.RecordId, ct);
                 foreach (var raw in round) Store(raw, batch);
                 await db.SaveChangesAsync(ct);
-                foreach (var e in batch.Values) db.Entry(e).State = EntityState.Detached;
-                batch.Clear();
+                Release();
             }
 
             if (isFullSnapshot)
@@ -115,16 +146,24 @@ public static class RecordStore
         catch
         {
             // Nothing of a failed call may reach the database with a later save of the same context.
-            foreach (var e in batch.Values) db.Entry(e).State = EntityState.Detached;
+            Release();
             throw;
         }
         return new UpsertStats(incoming.Count, created, changed, missing, deleted, guard);
+
+        void Release()
+        {
+            foreach (var s in reports) db.Entry(s).State = EntityState.Detached;
+            foreach (var e in batch.Values) db.Entry(e).State = EntityState.Detached;
+            reports.Clear();
+            batch.Clear();
+        }
 
         void Store(SourceRecord raw, Dictionary<string, SourceRecordEntity> existing)
         {
             var enriched = Enrich(raw with { IntegrationId = integrationId });
             var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
-            var normalizedJson = Json.Write(r);
+            var (normalizedJson, softwareJson) = SourceRecordJson.Write(r);
             var identityHash = Hash(IdentityPart(r));
             var contentHash = Hash(ContentPart(r));
             var facts = RecordFacts.From(r, settings);
@@ -139,6 +178,12 @@ public static class RecordStore
                 db.SourceRecords.Add(e);
                 existing[r.RecordId] = e;
                 created++;
+                if (softwareJson is not null)
+                {
+                    var report = new SourceRecordSoftwareEntity { Id = e.Id, SoftwareJson = softwareJson };
+                    db.SourceRecordSoftware.Add(report);
+                    reports.Add(report);
+                }
             }
             else
             {
@@ -156,6 +201,15 @@ public static class RecordStore
                 {
                     changed++;
                     if (e.DeviceId is { } d) dirtyDevices.Add(d);
+                }
+                // The software report is part of the content hash: while that is unchanged the stored report is
+                // current and is neither read nor written again.
+                if (oldContent != contentHash)
+                {
+                    var report = db.SourceRecordSoftware.Attach(new SourceRecordSoftwareEntity { Id = e.Id });
+                    report.Entity.SoftwareJson = softwareJson;
+                    report.Property(x => x.SoftwareJson).IsModified = true;
+                    reports.Add(report.Entity);
                 }
                 if (e.IsDeleted)
                 {

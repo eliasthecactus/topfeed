@@ -8,6 +8,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<SettingEntity> Settings => Set<SettingEntity>();
     public DbSet<DeviceEntity> Devices => Set<DeviceEntity>();
     public DbSet<SourceRecordEntity> SourceRecords => Set<SourceRecordEntity>();
+    public DbSet<SourceRecordSoftwareEntity> SourceRecordSoftware => Set<SourceRecordSoftwareEntity>();
     public DbSet<MacEntryEntity> MacEntries => Set<MacEntryEntity>();
     public DbSet<DeviceFieldHistoryEntity> FieldHistory => Set<DeviceFieldHistoryEntity>();
     public DbSet<TopdeskPushedStateEntity> PushedState => Set<TopdeskPushedStateEntity>();
@@ -27,6 +28,11 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<IngestQueueEntity> IngestQueue => Set<IngestQueueEntity>();
     public DbSet<ConfigAuditEntity> ConfigAudit => Set<ConfigAuditEntity>();
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder options) =>
+        // SourceRecordSoftwareEntity shares the row of its record and has one nullable column. That a record without a
+        // software report yields no instance is what is wanted, so the model warning about it says nothing new.
+        options.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.OptionalDependentWithoutIdentifyingPropertyWarning));
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -68,6 +74,15 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.Property(x => x.RawFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MatchEvidenceJson).HasColumnType("jsonb");
             e.Property(x => x.IdentityHistoryJson).HasColumnType("jsonb");
+        });
+        // The software report shares the row of its record (table splitting): a column of source_records that only
+        // queries on this entity select.
+        b.Entity<SourceRecordSoftwareEntity>(e =>
+        {
+            e.ToTable("source_records");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SoftwareJson).HasColumnType("jsonb");
+            e.HasOne<SourceRecordEntity>().WithOne().HasForeignKey<SourceRecordSoftwareEntity>(x => x.Id);
         });
         b.Entity<MacEntryEntity>(e =>
         {

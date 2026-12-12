@@ -382,6 +382,9 @@ public sealed class DeviceProcessor
         var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted)
             .OrderBy(r => r.Id).ToListAsync(ct);
         var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        // The software reports are stored apart from the records: loaded for the records whose report counts (UpdateSoftware).
+        var software = await SourceRecordJson.SoftwareOfAsync(db,
+            records.Where(r => r.SupersededBy is null && !r.IsWeakLink && !r.IdentityUnstable).Select(r => r.Id).ToList(), ct);
         // Preload per-device state to avoid N+1 queries and O(N²) ChangeTracker.Local scans.
         var pushedByAsset = (await db.PushedState.Where(p => assetIds.Contains(p.TopdeskAssetId)).ToListAsync(ct))
             .GroupBy(p => p.TopdeskAssetId).ToDictionary(g => g.Key, g => g.ToDictionary(p => p.FieldId));
@@ -402,7 +405,7 @@ public sealed class DeviceProcessor
             // so staleness calculations do not treat years-old null-date records as permanently fresh.
             var parsed = recs.Select(r =>
             {
-                var rec = Json.Read<SourceRecord>(r.NormalizedJson);
+                var rec = SourceRecordJson.Read(r.NormalizedJson, software.GetValueOrDefault(r.Id));
                 if (rec.LastSeen is null && r.LastSeenAt is not null) rec = rec with { LastSeen = r.LastSeenAt };
                 return (Entity: r, Record: rec);
             }).ToList();
