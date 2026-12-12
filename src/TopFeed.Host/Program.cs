@@ -24,14 +24,14 @@ builder.Host.UseSerilog((ctx, cfg) => cfg.ReadFrom.Configuration(ctx.Configurati
 var connectionString = builder.Configuration.GetConnectionString("TopFeed")
                        ?? throw new InvalidOperationException("Connection string 'TopFeed' is missing.");
 
-// Secrets at rest: Data Protection key ring (protect with a certificate or Key Vault in production, spec 12).
-var keyDir = builder.Configuration["DataProtection:KeyDirectory"] ?? Path.Combine(builder.Environment.ContentRootPath, ".keys");
-var dp = builder.Services.AddDataProtection().SetApplicationName("TopFeed").PersistKeysToFileSystem(new DirectoryInfo(keyDir));
-if (builder.Configuration["DataProtection:CertificateThumbprint"] is { Length: > 0 } thumb) dp.ProtectKeysWithCertificate(thumb);
+// Secrets at rest: Data Protection key ring (protect with a certificate in production, spec 12). The warnings (key ring
+// in the default folder, or not encrypted) are logged after the build, in Production only.
+var dataProtectionWarnings = DataProtectionSetup.Configure(builder.Services.AddDataProtection(), builder.Configuration, builder.Environment.ContentRootPath);
 
 builder.Services.AddTopFeedInfrastructure(connectionString);
 builder.Services.AddSingleton<ApiKeyService>();
 builder.Services.AddSingleton<AgentScripts>();
+builder.Services.AddSingleton<AgentRateLimiter>();
 builder.Services.AddSingleton<LocalAdminService>();
 builder.Services.AddSingleton<ServerCertificateService>();
 builder.Services.AddHostedService<ServerCertificateRenewal>();
@@ -42,8 +42,8 @@ builder.Services.AddHostedService<SchedulerService>();
 var entraConfigured = !string.IsNullOrWhiteSpace(builder.Configuration["AzureAd:ClientId"]);
 // The local administrator stays on by default, also next to Entra ID (the way back in when Entra ID sign-in or its roles
 // are not working). /setup is not offered while Entra ID is configured (see UseFirstStartSetup). Turn it off with
-// LocalAdmin__Enabled=false once Entra ID works.
-var localAdminEnabled = builder.Configuration.GetValue("LocalAdmin:Enabled", true);
+// LocalAdmin__Enabled=false once Entra ID works. LocalAdminService reads the setting through the same method.
+var localAdminEnabled = LocalAdminService.IsEnabled(builder.Configuration);
 var devAuth = builder.Environment.IsDevelopment() && !entraConfigured && builder.Configuration.GetValue("DevAuth:Enabled", true);
 if (devAuth)
 {
@@ -54,12 +54,18 @@ else
 {
     if (!localAdminEnabled && !entraConfigured)
         throw new InvalidOperationException("LocalAdmin:Enabled=false needs Entra ID sign-in (AzureAd:ClientId).");
+    // Entra ID only: pages go straight to Microsoft, but /api must answer 401/403 and never a redirect to the identity
+    // provider. Its challenge goes to the cookie scheme, which answers 401 for /api (OnRedirectToLogin below).
+    const string entraOnlyChallenge = "TopFeed.EntraOnlyChallenge";
     var auth = builder.Services.AddAuthentication(o =>
     {
         o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
         // With the local administrator the sign-in page offers both ways; without it, go straight to Entra ID.
-        o.DefaultChallengeScheme = localAdminEnabled ? CookieAuthenticationDefaults.AuthenticationScheme : OpenIdConnectDefaults.AuthenticationScheme;
+        o.DefaultChallengeScheme = localAdminEnabled ? CookieAuthenticationDefaults.AuthenticationScheme : entraOnlyChallenge;
     });
+    if (!localAdminEnabled)
+        auth.AddPolicyScheme(entraOnlyChallenge, null, o => o.ForwardDefaultSelector = ctx =>
+            ctx.Request.Path.StartsWithSegments("/api") ? CookieAuthenticationDefaults.AuthenticationScheme : OpenIdConnectDefaults.AuthenticationScheme);
     if (entraConfigured)
     {
         auth.AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"), OpenIdConnectDefaults.AuthenticationScheme, CookieAuthenticationDefaults.AuthenticationScheme);
@@ -129,23 +135,17 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.Viewer, p => p.RequireRole(Roles.Admin, Roles.Viewer));
 builder.Services.AddCascadingAuthenticationState();
 
-// Per-agent rate limit on ingest (spec 8.1): 10 payloads per hour and agent, partitioned by agent header or IP.
+// Rate limits. This middleware runs before the agent's credential is checked, so it only limits per client address.
+// The limits per agent (spec 8.1: 10 payloads per hour and agent) are counted in the endpoints after authentication
+// (AgentRateLimiter): the X-Agent-Id header alone must not open or use up a window.
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    // The agent header is not authenticated at this point, so a sender that changes it gets a new window each time.
-    // A generous limit per client address on the same path catches that (devices behind one NAT share it).
+    // A generous limit per client address (devices behind one NAT share it).
     var ingestPerAddress = builder.Configuration.GetValue("Ingest:PerAddressPerHour", 1000);
     // Check-ins come every 10 minutes from every device: 6 per hour and device, so a generous limit per address.
     var checkInPerAddress = builder.Configuration.GetValue("Ingest:CheckInPerAddressPerHour", 20000);
     var extensionPerAddress = builder.Configuration.GetValue("Ingest:ExtensionDownloadsPerAddressPerHour", 20000);
-    static string AgentKey(HttpContext ctx, string prefix)
-    {
-        var raw = ctx.Request.Headers["X-Agent-Id"].FirstOrDefault();
-        return Guid.TryParse(raw, out var g)
-            ? prefix + g.ToString("N")
-            : prefix + "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown");
-    }
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
         ctx.Request.Path.StartsWithSegments("/api/v1/ingest")
             ? RateLimitPartition.GetFixedWindowLimiter("ingest:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
@@ -157,16 +157,6 @@ builder.Services.AddRateLimiter(o =>
                     ? RateLimitPartition.GetFixedWindowLimiter("extension:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
                         _ => new FixedWindowRateLimiterOptions { PermitLimit = extensionPerAddress, Window = TimeSpan.FromHours(1) })
                     : RateLimitPartition.GetNoLimiter("other"));
-    o.AddPolicy(Endpoints.CheckInRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        AgentKey(ctx, "checkin:"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:CheckInsPerAgentPerHour", 30), Window = TimeSpan.FromHours(1) }));
-    // Extension downloads: only when an extension changed, so a generous limit per agent.
-    o.AddPolicy(Endpoints.ExtensionRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        AgentKey(ctx, "extension:"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:ExtensionDownloadsPerAgentPerHour", 120), Window = TimeSpan.FromHours(1) }));
-    o.AddPolicy(Endpoints.IngestRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        AgentKey(ctx, "ingest:"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:PerAgentPerHour", 10), Window = TimeSpan.FromHours(1) }));
     // Agent script downloads: per client address (protects RSA signing from anonymous floods).
     o.AddPolicy(AgentEndpoints.ScriptRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "script:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
@@ -232,6 +222,8 @@ builder.Services.AddFluentUIComponents();
 
 var app = builder.Build();
 
+if (app.Environment.IsProduction())
+    foreach (var warning in dataProtectionWarnings) app.Logger.LogWarning("{Warning}", warning);
 app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.IntegrationStore>().FakeAllowed = !app.Environment.IsProduction();
 await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 await app.Services.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().WarmAsync();
@@ -240,16 +232,30 @@ if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>(
 // Names of the custom fields for the pages; kept current when the Fields page is saved.
 {
     var settingsStore = app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.SettingsStore>();
-    TopFeed.Host.Components.Shared.Display.SetCustomFields((await settingsStore.FieldsAsync()).CustomFields);
+    // One refresh at a time, each reading the stored fields after it got its turn: two saves shortly after each other
+    // cannot leave the names of the earlier one in place (the refreshes ran side by side and the last to finish won).
+    // Stored fields with the same key twice must not stop the server (the names are for display only): the first
+    // one counts, and a failure is logged instead of thrown.
+    var customFieldsGate = new SemaphoreSlim(1, 1);
+    async Task RefreshCustomFieldsAsync()
+    {
+        await customFieldsGate.WaitAsync();
+        try
+        {
+            var fields = (await settingsStore.FieldsAsync()).CustomFields
+                .Where(f => !string.IsNullOrWhiteSpace(f.Key))
+                .GroupBy(f => f.FieldKey, StringComparer.Ordinal).Select(g => g.First()).ToList();
+            TopFeed.Host.Components.Shared.Display.SetCustomFields(fields);
+        }
+        catch (Exception ex) { app.Logger.LogWarning(ex, "Reading the custom fields failed; the pages show the field keys instead of the names"); }
+        finally { customFieldsGate.Release(); }
+    }
+    await RefreshCustomFieldsAsync();
     // The event is raised on the saving page's circuit: never block it (waiting here deadlocked the save).
     settingsStore.Changed += key =>
     {
         if (key != TopFeed.Infrastructure.Sync.SettingKeys.Fields) return;
-        _ = Task.Run(async () =>
-        {
-            try { TopFeed.Host.Components.Shared.Display.SetCustomFields((await settingsStore.FieldsAsync()).CustomFields); }
-            catch (Exception ex) { app.Logger.LogWarning(ex, "Reading the custom fields failed"); }
-        });
+        _ = Task.Run(RefreshCustomFieldsAsync);
     };
 }
 
@@ -298,7 +304,11 @@ app.MapTopFeedApi();
 app.MapAgentScripts();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);
 // Target of UseExceptionHandler: a plain answer without details.
-app.Map("/error", () => Results.Problem("Something went wrong. The error is in the server log.", statusCode: 500)).AllowAnonymous();
+// A request the server could not read (body over the size limit, broken chunking, ...) is the client's error: 4xx.
+app.Map("/error", (HttpContext ctx) =>
+    ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error is BadHttpRequestException { StatusCode: >= 400 and < 500 } bad
+        ? Results.Problem(bad.StatusCode == StatusCodes.Status413PayloadTooLarge ? "The request body is too large." : "The request could not be read.", statusCode: bad.StatusCode)
+        : Results.Problem("Something went wrong. The error is in the server log.", statusCode: 500)).AllowAnonymous();
 if (entraConfigured) app.MapControllers();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

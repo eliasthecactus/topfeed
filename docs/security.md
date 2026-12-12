@@ -58,7 +58,8 @@ flowchart LR
 - Creation, password changes, a lock and a reset are written to the audit log.
 - `LocalAdmin__Reset=true` removes the account at start. Whoever can change the container's configuration can therefore take over the administrator. That is the same level of access as reading the database and the key ring.
 - `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) creates the account at start without the browser setup, for unattended installations. It only applies while no administrator exists and never replaces a password that was changed later. The password is then readable by everyone who can read the container's configuration, so prefer the file form with a container secret, change the password after the first sign-in and remove the setting.
-- `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only.
+- `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only. Without the setting the account stays on, also when Entra ID is configured: it is the way back in when Entra ID sign-in or its roles do not work.
+- With Entra ID as the only sign-in, `/api/*` answers 401 or 403 and never a redirect to Microsoft.
 - Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once.
 - With Entra ID configured, the pages are not forced to the setup form while no local administrator exists: Entra ID users can sign in even if nobody chose a local password in time.
 
@@ -104,7 +105,7 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 | Integration passwords, tokens, client secrets, the SMTP password | Encrypted with ASP.NET Data Protection in the database. Write-only in the UI. Masked in the audit log. |
 | Private key of the HTTPS certificate, and the key of a pending signing request | Encrypted with ASP.NET Data Protection in the database. Never shown and never written to the audit log. |
 | Password of the local administrator | Salted hash only |
-| Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificateThumbprint`). |
+| Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificatePath` or `DataProtection:CertificateThumbprint`). In production TopFeed writes a warning to the log at start while the key ring is not encrypted or lies in the default folder. |
 | Agent secrets | SHA-256 hash only |
 | API keys | SHA-256 hash and a visible prefix |
 | Database password, Entra ID client secret (if used) | The `.env` file on the host. Keep it at mode 600. The all-in-one image has no database password: its PostgreSQL only accepts the container's own user on a unix socket. |

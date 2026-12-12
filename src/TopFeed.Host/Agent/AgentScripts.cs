@@ -16,7 +16,8 @@ public enum AgentPlatform
 /// Serves the push-agent scripts (repo folder <c>agent/</c>, embedded at build time). The server URL and optionally an
 /// enrollment key are written into the script's configuration placeholders, so a downloaded copy runs without parameters.
 /// </summary>
-public sealed partial class AgentScripts(IConfiguration config)
+public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment? environment = null,
+    TopFeed.Host.Security.ServerCertificateService? certificates = null)
 {
     public const string ServerPlaceholder = "__TOPFEED_SERVER__";
     public const string ApiKeyPlaceholder = "__TOPFEED_ENROLLMENT_KEY__";
@@ -39,7 +40,12 @@ public sealed partial class AgentScripts(IConfiguration config)
 
     /// <summary>
     /// Address written into a served script: an address from the Agent deployment page when the download came in under it
-    /// (for example through a reverse proxy), otherwise <see cref="PublicUrl"/>.
+    /// (for example through a reverse proxy), otherwise <c>Agent:PublicUrl</c>, otherwise the address of the request when
+    /// its host is one this server is known under (<see cref="IsKnownHost"/>). Empty for any other host: the download is
+    /// anonymous and signed, so a made-up <c>Host</c> header must not end up in a signed script. A script without an
+    /// address asks for <c>-Server</c> / <c>--server</c>, which the one-liners of the Agent deployment page always pass.
+    /// In Development the address of the request is used as it is; so it is when the service is built by hand without
+    /// a host environment (tests). The application always gets the environment from the container.
     /// </summary>
     public string ServerFor(HttpRequest request, IEnumerable<string> addresses)
     {
@@ -51,7 +57,39 @@ public sealed partial class AgentScripts(IConfiguration config)
         if (!string.IsNullOrWhiteSpace(configured)) return configured.TrimEnd('/');
         // The extra addresses are alternatives (an external proxy, say), not the primary address: a script fetched over
         // another address keeps that address (configuration.md). Set Agent:PublicUrl to pin one address for all scripts.
-        return origin;
+        if (environment is null || environment.IsDevelopment() || IsKnownHost(request.Host.Host, list)) return origin;
+        return "";
+    }
+
+    /// <summary>
+    /// True for a host name this server is configured for: <c>localhost</c> and the loopback addresses, the machine name,
+    /// <c>Tls:Hostnames</c>, the names in the server certificate (self-signed or uploaded), and the hosts of the addresses
+    /// on the Agent deployment page.
+    /// </summary>
+    public bool IsKnownHost(string? host, IEnumerable<string> addresses)
+    {
+        host = (host ?? "").Trim().Trim('[', ']').TrimEnd('.');
+        if (host.Length == 0) return false;
+        if (System.Net.IPAddress.TryParse(host, out var ip) && System.Net.IPAddress.IsLoopback(ip)) return true;
+        var known = new List<string> { "localhost", Environment.MachineName };
+        known.AddRange((config["Tls:Hostnames"] ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (certificates?.Info is { } certificate) known.AddRange(certificate.Names);
+        foreach (var a in addresses)
+            if (Uri.TryCreate(a, UriKind.Absolute, out var uri)) known.Add(uri.Host);
+        foreach (var raw in known)
+        {
+            var name = raw.Trim().Trim('[', ']').TrimEnd('.');
+            if (name.Length == 0) continue;
+            if (string.Equals(name, host, StringComparison.OrdinalIgnoreCase)) return true;
+            if (ip is not null && System.Net.IPAddress.TryParse(name, out var knownIp) && knownIp.Equals(ip)) return true;
+            // "*.example.ch" in a certificate covers exactly one more label.
+            if (name.StartsWith("*.", StringComparison.Ordinal) && ip is null)
+            {
+                var dot = host.IndexOf('.');
+                if (dot > 0 && string.Equals(host[dot..], name[1..], StringComparison.OrdinalIgnoreCase)) return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Public base URL the agents use (config <c>Agent:PublicUrl</c>, otherwise the URL of the current request).</summary>
@@ -63,6 +101,7 @@ public sealed partial class AgentScripts(IConfiguration config)
     }
 
     /// <summary>Script text with server URL, TopFeed's signing key and (optionally) API key filled in.</summary>
+    /// <param name="serverUrl">Address for the script; empty leaves it out (the script then needs -Server / --server).</param>
     /// <param name="signingKey">Public key the agent pins when it is installed (base64 SubjectPublicKeyInfo).</param>
     /// <param name="insecure">The script accepts a server certificate the device does not trust.</param>
     /// <param name="allowUpdate">An installation from this script allows updates started by TopFeed.</param>
@@ -70,7 +109,7 @@ public sealed partial class AgentScripts(IConfiguration config)
     public string Render(AgentPlatform platform, string serverUrl, string? signingKey, string? apiKey = null, bool insecure = false,
         bool allowUpdate = false, bool allowExtensions = false)
     {
-        if (!SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
+        if (serverUrl.Length > 0 && !SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
         if (apiKey is not null && !SafeKey().IsMatch(apiKey)) throw new ArgumentException("API key has an unexpected format.", nameof(apiKey));
         if (signingKey is not null && !SafeBase64().IsMatch(signingKey)) throw new ArgumentException("Signing key has an unexpected format.", nameof(signingKey));
         var text = platform == AgentPlatform.Windows ? Windows.Value : Unix.Value;
@@ -145,7 +184,27 @@ public static class AgentEndpoints
     public const string ScriptRateLimit = "agent-script";
 
     private sealed record CachedScript(byte[] Bytes, string KeyId, string Signature);
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(AgentPlatform Platform, string Server, string CurrentKey, string RequestedKey), CachedScript> Cache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(AgentPlatform Platform, string Server, string CurrentKey, string SigningKeyId), CachedScript> Cache = new();
+    private const int MaxCachedScripts = 128;
+
+    /// <summary>Key IDs are 16 hex characters (<see cref="AgentSigning.IdOf"/>); anything else is not looked up.</summary>
+    public static bool LooksLikeKeyId(string? value) => value is { Length: 16 } && value.All(char.IsAsciiHexDigitLower);
+
+    /// <summary>
+    /// Keeps the cache at its size without emptying it: entries for an older signing key go first, then any other.
+    /// The entries are few by design (platforms x known addresses x signing keys TopFeed has).
+    /// </summary>
+    private static void MakeRoom(string currentKey)
+    {
+        if (Cache.Count < MaxCachedScripts) return;
+        foreach (var k in Cache.Keys)
+            if (k.CurrentKey != currentKey) Cache.TryRemove(k, out _);
+        foreach (var k in Cache.Keys)
+        {
+            if (Cache.Count < MaxCachedScripts) break;
+            Cache.TryRemove(k, out _);
+        }
+    }
 
     /// <summary>
     /// Anonymous script download with the server URL and TopFeed's signing key filled in. Never contains an API key.
@@ -160,18 +219,22 @@ public static class AgentEndpoints
             var ct = req.HttpContext.RequestAborted;
             var addresses = (await settings.AgentAsync(ct)).Addresses.Select(a => a.Url).ToList();
             var serverUrl = scripts.ServerFor(req, addresses);
-            var currentKey = (await signing.CurrentAsync(ct)).PublicKey;
-            var requestedKey = req.Query["key"].FirstOrDefault() ?? "";
-            var cacheKey = (p, serverUrl, currentKey, requestedKey);
+            var current = await signing.CurrentAsync(ct);
+            var currentKey = current.PublicKey;
+            // The key the caller names is checked before it is used for anything: only a key TopFeed has gets its own
+            // signature (and cache entry); every other value is answered like no value, with the current key.
+            var requestedKey = req.Query["key"].FirstOrDefault();
+            var signingKeyId = LooksLikeKeyId(requestedKey) && await signing.KnowsAsync(requestedKey, ct) ? requestedKey! : current.Id;
+            var cacheKey = (p, serverUrl, currentKey, signingKeyId);
             if (!Cache.TryGetValue(cacheKey, out var cached))
             {
                 string rendered;
                 try { rendered = scripts.Render(p, serverUrl, currentKey); }
                 catch (ArgumentException) { return Results.Problem("Invalid server host.", statusCode: 400); }
                 var bytes = AgentScripts.Bytes(rendered);
-                var (keyId, signature) = await signing.SignAsync(AgentSigning.ScriptContext, bytes, string.IsNullOrEmpty(requestedKey) ? null : requestedKey, ct);
+                var (keyId, signature) = await signing.SignAsync(AgentSigning.ScriptContext, bytes, signingKeyId, ct);
                 cached = new CachedScript(bytes, keyId, signature);
-                if (Cache.Count > 128) Cache.Clear();
+                MakeRoom(currentKey);
                 Cache[cacheKey] = cached;
             }
             req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = cached.KeyId;

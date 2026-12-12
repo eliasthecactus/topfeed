@@ -54,7 +54,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Tls__HttpsPort` | `8443` | HTTPS port the application listens on |
 | `Tls__HttpPort` | `8080` | Plain HTTP port the application listens on (redirects to HTTPS, except `/health/*`) |
 | `Tls__PublicPort` | not set | The HTTPS port clients use from outside, for example `443`. Target of the redirect from plain HTTP. Without it the redirect goes to the listening port. |
-| `Tls__Hostnames` | empty | Names and IP addresses for the self-signed certificate, separated by commas. The host of `Agent__PublicUrl`, the machine name, `localhost`, `127.0.0.1` and `::1` are always included. |
+| `Tls__Hostnames` | empty | Names and IP addresses for the self-signed certificate, separated by commas. The host of `Agent__PublicUrl`, the machine name, `localhost`, `127.0.0.1` and `::1` are always included. A name that is not a valid host name or IP address is left out with a warning in the log. The names also count as known host names for the agent scripts (see `Agent__PublicUrl`). |
 | `ASPNETCORE_HTTP_PORTS` | `8080` in the image | Only used when built-in HTTPS is off: the plain HTTP port |
 | `AzureAd__Instance` | `https://login.microsoftonline.com/` | Entra ID authority. All `AzureAd__` settings are optional: Entra ID is a second way to sign in. |
 | `AzureAd__TenantId` | empty | Tenant ID |
@@ -64,11 +64,14 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `AzureAd__ClientCredentials__0__SourceType` | not set (`ClientSecret` in the commented example of `.env.example`) | `ClientSecret`, `StoreWithThumbprint` or `Path` |
 | `AzureAd__ClientCredentials__0__ClientSecret` | empty | Client secret of the app registration |
 | `DataProtection__KeyDirectory` | `/keys` in the standard image, `/data/keys` in the all-in-one image, `<content root>/.keys` otherwise | Folder of the key ring |
-| `DataProtection__CertificateThumbprint` | empty | Certificate that encrypts the key ring at rest |
+| `DataProtection__CertificatePath` | empty | PFX (PKCS#12) file with an RSA certificate and its key that encrypts the key ring at rest. Works in every container and with a self-signed certificate. See [Encrypting the key ring](deployment.md#encrypting-the-key-ring). |
+| `DataProtection__CertificatePassword` | empty | Password of that PFX file |
+| `DataProtection__CertificatePasswordFile` | empty | Path of a file with the password (container secret). Used when `DataProtection__CertificatePassword` is empty. A line break at the end is ignored. |
+| `DataProtection__CertificateThumbprint` | empty | Certificate from the certificate store of the application user that encrypts the key ring at rest. It must chain to a trusted CA. Not together with `DataProtection__CertificatePath`. |
 | `ForwardedHeaders__Enabled` | `false` | Trust `X-Forwarded-*` headers from a reverse proxy. Only needed with a proxy in front. |
 | `ForwardedHeaders__KnownNetworks__N` | none | Trusted proxy networks (CIDR) |
 | `ForwardedHeaders__KnownProxies__N` | none | Trusted proxy addresses |
-| `Agent__PublicUrl` | empty | Address written into the agent scripts. Without it the address of the request is used. |
+| `Agent__PublicUrl` | empty | Address written into the agent scripts. Without it the address of the request is used, but only when its host name is known: `localhost`, the machine name, a name from `Tls__Hostnames`, a name in the server certificate, or the host of an address on the Agent deployment page. Under any other name the downloaded script contains no address and needs `-Server` or `--server` (the commands on the Agent deployment page always pass it). |
 | `Scheduler__Enabled` | `true` | Run sync cycles automatically |
 | `Scheduler__IntervalMinutes` | `15` | Minutes between runs |
 | `Scheduler__StartDelaySeconds` | `10` | Delay before the first run after start |
@@ -78,8 +81,8 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Safety__Creates` | `100` | Pause at this many proposed live software and approved agent asset creations in one run. |
 | `Safety__AbsentPercent` | `20` | Fail the TOPdesk read when a full read misses more than this percentage (and at least 10) of the known assets of the mapped templates. Guards against a read that returns only part of the inventory. Raise it for one run after deleting many assets on purpose; `100` switches the check off. |
 | `Safety__HistoryDays` | `0` | Keep all history by default. A value from 1 to 36500 deletes older finished runs, action logs and field history on scheduled live runs. The settings audit and pending changes are retained. |
-| `Ingest__PerAgentPerHour` | `10` | Inventory reports per agent and hour |
-| `Ingest__PerAddressPerHour` | `1000` | Inventory reports per client address and hour, on all ingest paths. Catches a sender that changes the agent header; devices behind one NAT address share it |
+| `Ingest__PerAgentPerHour` | `10` | Inventory reports per agent and hour. The limits per agent count only requests with a valid agent ID and secret. |
+| `Ingest__PerAddressPerHour` | `1000` | Inventory reports per client address and hour, on all ingest paths, also for requests without a valid agent credential; devices behind one NAT address share it |
 | `Ingest__EnrollPerAddressPerHour` | `30` | Registrations per source address and hour |
 | `Ingest__CheckInsPerAgentPerHour` | `30` | Agent check-ins per agent and hour (agents check in every 10 minutes, 6 per hour) |
 | `Ingest__ExtensionDownloadsPerAgentPerHour` | `120` | Extension downloads per agent and hour (only new and changed extensions are downloaded) |

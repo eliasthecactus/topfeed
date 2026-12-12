@@ -11,10 +11,7 @@ namespace TopFeed.Host.Api;
 
 public static class Endpoints
 {
-    public const string IngestRateLimit = "ingest";
     public const string EnrollRateLimit = "enroll";
-    public const string CheckInRateLimit = "checkin";
-    public const string ExtensionRateLimit = "extension";
 
     /// <summary>Agent payloads use snake_case (spec 8.2).</summary>
     private static readonly JsonSerializerOptions IngestJson = new()
@@ -41,8 +38,7 @@ public static class Endpoints
             {
                 EnrollRequest? body;
                 try { body = await ReadJsonAsync<EnrollRequest>(req.Body, MaxSmallBodyBytes, ct); }
-                catch (PayloadTooLargeException) { return Results.Problem("body too large", statusCode: 413); }
-                catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
+                catch (Exception ex) when (BodyProblem(ex) is { } problem) { return problem; }
                 if (body is null) return Results.Problem("body is required", statusCode: 400);
                 var presented = req.Headers["X-Enrollment-Key"].FirstOrDefault() ?? req.Headers["X-API-Key"].FirstOrDefault();
                 string? via = null;
@@ -69,7 +65,7 @@ public static class Endpoints
         // cheap on both sides; the server keeps the rhythm (Agent deployment page and device page).
         // The answer is signed with the TopFeed key the agent trusts (agent 1.4+) and repeats its nonce and ID, so the
         // agent can tell it came from TopFeed and is not an old answer played again.
-        api.MapPost("/agent/checkin", async (HttpRequest req, AgentEnrollmentService enrollments, AgentSigning signing, CancellationToken ct) =>
+        api.MapPost("/agent/checkin", async (HttpRequest req, AgentEnrollmentService enrollments, AgentSigning signing, AgentRateLimiter limits, CancellationToken ct) =>
             {
                 var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
                 switch (auth.Status)
@@ -81,16 +77,15 @@ public static class Endpoints
                     case AgentAuthStatus.Rejected:
                         return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
                 }
-                CheckInRequest? body = null;
-                if (req.ContentLength is > 0 || req.Headers.TransferEncoding.Count > 0)
-                {
-                    if (req.ContentLength > MaxSmallBodyBytes) return Results.Problem("body too large", statusCode: 413);
-                    try { body = await ReadJsonAsync<CheckInRequest>(req.Body, MaxSmallBodyBytes, ct); }
-                    catch (PayloadTooLargeException) { return Results.Problem("body too large", statusCode: 413); }
-                    catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
-                }
+                if (!limits.TryAcquire(AgentLimit.CheckIn, auth.Enrollment!.AgentId)) return TooManyRequests();
+                // The body is optional (agents before 1.4 send none), but whether there is one cannot be told from the
+                // headers: HTTP/2 needs neither Content-Length nor Transfer-Encoding. So read, and take "no bytes" as no body.
+                CheckInRequest? body;
+                if (req.ContentLength > MaxSmallBodyBytes) return Results.Problem("body too large", statusCode: 413);
+                try { body = await ReadOptionalJsonAsync<CheckInRequest>(req.Body, MaxSmallBodyBytes, ct); }
+                catch (Exception ex) when (BodyProblem(ex) is { } problem) { return problem; }
                 body ??= new CheckInRequest(null, null);
-                var a = await enrollments.CheckInAsync(auth.Enrollment!.Id, body, AgentScripts.Version, ct);
+                var a = await enrollments.CheckInAsync(auth.Enrollment.Id, body, AgentScripts.Version, ct);
                 var current = await signing.CurrentAsync(ct);
                 var json = JsonSerializer.SerializeToUtf8Bytes(new
                 {
@@ -107,26 +102,25 @@ public static class Endpoints
                 req.HttpContext.Response.Headers[AgentSigning.SignatureHeader] = signature;
                 return Results.Bytes(json, "application/json; charset=utf-8");
             })
-            .RequireRateLimiting(CheckInRateLimit)
             .DisableAntiforgery()
             .AllowAnonymous();
 
         // Extension download (agent 1.5+): the script of one extension the check-in answer listed. The agent checks it
         // against the SHA-256 in the signed answer, so the download itself needs no signature.
-        api.MapGet("/agent/extensions/{name}", async (string name, HttpRequest req, AgentEnrollmentService enrollments, CancellationToken ct) =>
+        api.MapGet("/agent/extensions/{name}", async (string name, HttpRequest req, AgentEnrollmentService enrollments, AgentRateLimiter limits, CancellationToken ct) =>
             {
                 var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
                 if (auth.Status is AgentAuthStatus.Unknown or AgentAuthStatus.Revoked) return Results.Json(new { status = "enrollment_required" }, statusCode: 401);
                 if (auth.Status != AgentAuthStatus.Approved) return Results.Json(new { status = "not_approved" }, statusCode: 403);
-                var ext = await enrollments.ExtensionForAsync(auth.Enrollment!.Id, name, ct);
+                if (!limits.TryAcquire(AgentLimit.Extension, auth.Enrollment!.AgentId)) return TooManyRequests();
+                var ext = await enrollments.ExtensionForAsync(auth.Enrollment.Id, name, ct);
                 return ext is null ? Results.NotFound() : Results.Bytes(AgentExtensions.Bytes(ext), "text/plain; charset=utf-8");
             })
-            .RequireRateLimiting(ExtensionRateLimit)
             .AllowAnonymous();
 
         // Push agent ingest (spec 8.2): authenticated with the agent's own credential (X-Agent-Id + X-Agent-Secret).
         // Approved: queued, processed in the sync cycle. Pending: kept on the request so the admin sees where it would go.
-        api.MapPost("/ingest/device", async (HttpRequest req, AgentEnrollmentService enrollments, IDbContextFactory<TopFeedDbContext> dbf, CancellationToken ct) =>
+        api.MapPost("/ingest/device", async (HttpRequest req, AgentEnrollmentService enrollments, IDbContextFactory<TopFeedDbContext> dbf, AgentRateLimiter limits, CancellationToken ct) =>
             {
                 var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
                 switch (auth.Status)
@@ -138,12 +132,16 @@ public static class Endpoints
                     case AgentAuthStatus.Rejected:
                         return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
                 }
+                if (!limits.TryAcquire(AgentLimit.Ingest, auth.Enrollment!.AgentId)) return TooManyRequests();
                 PushPayload? payload;
                 try { payload = await ReadJsonAsync<PushPayload>(req.Body, MaxIngestBodyBytes, ct); }
-                catch (PayloadTooLargeException) { return Results.Problem("body too large", statusCode: 413); }
-                catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
+                catch (Exception ex) when (BodyProblem(ex) is { } problem) { return problem; }
                 if (payload is null || payload.AgentId == Guid.Empty) return Results.Problem("agent_id is required", statusCode: 400);
-                if (payload.AgentId.ToString() != auth.Enrollment!.AgentId) return Results.Problem("agent_id does not match the credential", statusCode: 400);
+                if (payload.AgentId.ToString() != auth.Enrollment.AgentId) return Results.Problem("agent_id does not match the credential", statusCode: 400);
+                // An explicit null is read as "no value" over the default (an empty list): take it as that. Null entries
+                // in lists that are processed later without a check are refused here.
+                if (payload.NetworkAdapters is null) payload = payload with { NetworkAdapters = [] };
+                if (payload.Hardware?.Disks?.Any(d => d is null) == true) return Results.Problem("hardware.disks must not contain null", statusCode: 400);
                 if (payload.NetworkAdapters.Count > 32 || payload.Software?.Count > 5000 || payload.Hardware?.Disks?.Count > 16 || payload.CustomValues?.Count > PushIngest.MaxCustomValues)
                     return Results.Problem("too many adapters, disks, custom values or software entries", statusCode: 400);
                 if (PushIngest.Validate(payload) is { Count: > 0 } errors) return Results.ValidationProblem(errors);
@@ -187,7 +185,6 @@ public static class Endpoints
                 await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname);
                 return Results.Accepted(value: new { status = "accepted", ingest_id = entry.Id });
             })
-            .RequireRateLimiting(IngestRateLimit)
             .DisableAntiforgery()
             .AllowAnonymous();
 
@@ -250,7 +247,36 @@ public static class Endpoints
         return await JsonSerializer.DeserializeAsync<T>(limited, IngestJson, ct);
     }
 
-    private sealed class PayloadTooLargeException : Exception;
+    /// <summary>Like <see cref="ReadJsonAsync"/> for a small body that may be missing: no bytes (or only white space) is null.</summary>
+    private static async Task<T?> ReadOptionalJsonAsync<T>(Stream body, long maxBytes, CancellationToken ct)
+    {
+        await using var limited = new LimitedReadStream(body, maxBytes);
+        using var buffer = new MemoryStream();
+        await limited.CopyToAsync(buffer, ct);
+        var bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) bytes = bytes[3..];
+        foreach (var b in bytes)
+            if (b is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')) return JsonSerializer.Deserialize<T>(bytes, IngestJson);
+        return default;
+    }
+
+    /// <summary>429 without a body, as the rate limiter middleware answers.</summary>
+    private static IResult TooManyRequests() => Results.StatusCode(StatusCodes.Status429TooManyRequests);
+
+    /// <summary>
+    /// The answer for a request body that cannot be read, or null when the exception is something else: too large
+    /// (413, also from Kestrel's and the decompression's own limit), not JSON, damaged gzip, or a body that ended early (400).
+    /// </summary>
+    public static IResult? BodyProblem(Exception ex) => ex switch
+    {
+        PayloadTooLargeException => Results.Problem("body too large", statusCode: 413),
+        BadHttpRequestException bad => Results.Problem(bad.StatusCode == 413 ? "body too large" : "the request body could not be read", statusCode: bad.StatusCode is >= 400 and < 500 ? bad.StatusCode : 400),
+        JsonException json => Results.Problem($"invalid JSON: {json.Message}", statusCode: 400),
+        InvalidDataException => Results.Problem("the compressed body is damaged", statusCode: 400),
+        _ => null,
+    };
+
+    public sealed class PayloadTooLargeException : Exception;
 
     /// <summary>Caps decompressed bytes read from a request stream (protects against gzip bombs and chunked bypasses).</summary>
     private sealed class LimitedReadStream(Stream inner, long maxBytes) : Stream

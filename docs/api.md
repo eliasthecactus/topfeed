@@ -134,7 +134,7 @@ Answer (200):
 
 The answer is signed: header `X-TopFeed-Signature` holds an RSA signature (PKCS#1 v1.5, SHA-256, base64) over the line `topfeed-agent-checkin-v1`, a line feed, and the exact bytes of the body. TopFeed signs with the key named in `key_id` while it still has that key, otherwise with its current key; `X-TopFeed-Key-Id` names the key used. See [Signed updates and answers](agent.md#signed-updates-and-answers).
 
-Other answers: 401 `enrollment_required` or `revoked` (the agent sends its inventory, which registers it again), 403 `rejected`, 429 when the rate limit is hit: 30 check-ins per agent and hour (`Ingest:CheckInsPerAgentPerHour`) and 20'000 per client address and hour (`Ingest:CheckInPerAddressPerHour`).
+Other answers: 401 `enrollment_required` or `revoked` (the agent sends its inventory, which registers it again), 403 `rejected`, 413 when the body is larger than 16 KB, 400 when it is not valid JSON, 429 when the rate limit is hit: 30 check-ins per agent and hour (`Ingest:CheckInsPerAgentPerHour`) and 20'000 per client address and hour (`Ingest:CheckInPerAddressPerHour`). The limit per agent counts only requests with a valid agent ID and secret; requests without one are held by the limit per address, so nobody can use up an agent's check-ins by sending its ID.
 
 A check-in also sets the agent's last contact.
 
@@ -243,11 +243,12 @@ No API key is needed or used.
 | 202 | `duplicate` | The same payload (agent ID and `collected_at`) was already received, also when two copies arrive at the same moment. |
 | 202 | `pending_approval` | Received and held. The agent is not approved yet, or it reports another serial number or UUID than the approved one. |
 | 422 | `identity_missing` | The agent is approved, but the payload has neither the serial number nor the UUID of the approved machine (both missing or placeholders). Not processed; the approval stays. Run the agent as root or administrator. |
-| 400 | (problem details) | Invalid JSON, missing or wrong `agent_id`, validation errors, too many entries, or `collected_at` out of range. |
+| 400 | (problem details) | Invalid JSON, a damaged gzip body, missing or wrong `agent_id`, validation errors, too many entries, or `collected_at` out of range. |
+| 413 | (problem details) | The body is larger than 10 MB (after decompression). |
 | 401 | `enrollment_required` | Unknown agent ID or secret. Register first. |
 | 401 | `revoked` | The credential was revoked. Register again. |
 | 403 | `rejected` | The agent was rejected by an admin. |
-| 429 | | Rate limit: 10 requests per agent and hour by default (`Ingest:PerAgentPerHour`), and 1'000 per client address and hour on all ingest paths (`Ingest:PerAddressPerHour`). |
+| 429 | | Rate limit: 10 requests per agent and hour by default (`Ingest:PerAgentPerHour`), and 1'000 per client address and hour on all ingest paths (`Ingest:PerAddressPerHour`). The limit per agent counts only requests with a valid agent ID and secret. |
 
 Example:
 
@@ -274,7 +275,7 @@ An accepted inventory is processed in the next sync run, not at once.
 | `GET /agent/unix` | The bash script as `text/plain`, for `curl ... | bash` |
 | `GET /agent/topfeed-agent.sh` | The same script under its file name |
 
-The server writes its own address into the script: an address from the Agent deployment page if the download came in under it (for example through a reverse proxy, with `ForwardedHeaders` set), otherwise the value of `Agent:PublicUrl` if set, otherwise the address of the request. These anonymous downloads never contain an enrollment key. They contain TopFeed's current public signing key, and the response is signed: `X-TopFeed-Signature` over the line `topfeed-agent-script-v1`, a line feed and the exact bytes of the script, with the key given as `?key=<key ID>` while TopFeed has it, otherwise with the current key (`X-TopFeed-Key-Id`). The one-liners on the Agent deployment page also pass the address to the script (`TOPFEED_SERVER`, `--server`), so it does not depend on this.
+The server writes its own address into the script: an address from the Agent deployment page if the download came in under it (for example through a reverse proxy, with `ForwardedHeaders` set), otherwise the value of `Agent:PublicUrl` if set, otherwise the address of the request when its host name is one the server is known under: `localhost`, the machine name, a name from `Tls:Hostnames`, a name in the server certificate, or the host of an address on the Agent deployment page. For any other host name the script is served without an address and asks for `-Server` or `--server`. The downloads are anonymous and signed, so a made-up `Host` header never ends up in a signed script. These anonymous downloads never contain an enrollment key. They contain TopFeed's current public signing key, and the response is signed: `X-TopFeed-Signature` over the line `topfeed-agent-script-v1`, a line feed and the exact bytes of the script, with the key given as `?key=<key ID>` while TopFeed has it, otherwise (also for a value that is not a key ID) with the current key (`X-TopFeed-Key-Id`). The one-liners on the Agent deployment page also pass the address to the script (`TOPFEED_SERVER`, `--server`), so it does not depend on this.
 
 ## Health
 
