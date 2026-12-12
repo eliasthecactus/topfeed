@@ -12,7 +12,7 @@
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 <PushAgentNotice />
 
-<FluentTabs Class="tf-tabs" @bind-ActiveTabId="_tab">
+<FluentTabs Class="tf-tabs" ActiveTabId="@_tab" ActiveTabIdChanged="OnTabChanged">
     @foreach (var (status, label) in _tabs)
     {
         var count = _rows.Count(r => r.Status == status);
@@ -166,11 +166,22 @@
     protected override async Task LoadAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        var list = await db.AgentEnrollments.AsNoTracking().OrderByDescending(e => e.RequestedAt).Take(5000).ToListAsync();
+        var list = await db.AgentEnrollments.AsNoTracking().OrderByDescending(e => e.RequestedAt).Take(5000)
+            .Select(e => new
+            {
+                e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
+                e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning, e.PreviewJson,
+            }).ToListAsync();
         _rows = list.Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
             e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
             Json.TryRead<AgentPreview>(e.PreviewJson))).ToList();
         if (_selected is not null) _selected = _rows.FirstOrDefault(r => r.Id == _selected.Id);
+    }
+
+    private async Task OnTabChanged(string? tab)
+    {
+        _tab = string.IsNullOrEmpty(tab) ? "pending" : tab;
+        await _page.SetCurrentPageIndexAsync(0);
     }
 
     private IQueryable<Row> Filtered(string status) => _rows.Where(r => r.Status == status && (string.IsNullOrWhiteSpace(_filter)

@@ -71,25 +71,35 @@ public static class SoftwarePublisher
             else
             {
                 v.EmptySince = null;
-                if (v.Status == "unused") v.Status = "active";
+                if (v.Status == "unused")
+                {
+                    if (v.TopdeskAssetId is { } activeAssetId)
+                    {
+                        var activeStatus = rules.InUseStatuses.FirstOrDefault() ?? "active";
+                        if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetStatus, activeAssetId, $"Set {name} to '{activeStatus}'",
+                                v.Status, activeStatus, $"{rows.Count} active installation(s)", CausingIntegrations: causing),
+                                () => client.SetStatusAsync(activeAssetId, activeStatus, ct), PendingSlot.Software(v.Id, "status"), ct))
+                            v.Status = "active";
+                    }
+                    else v.Status = "active";
+                }
             }
 
             // Untrusted input guard: push-only titles need at least N devices.
-            var pushOnly = v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).All(s => s == "PushAgent");
+            var sourcesList = v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            var pushOnly = sourcesList.Length > 0 && sourcesList.All(s => s == "PushAgent");
             if (v.TopdeskAssetId is null && pushOnly && rows.Count < rules.PushOnlySoftwareMinDevices) continue;
 
             if (v.TopdeskAssetId is null)
             {
-                var fields = new Dictionary<string, string?>
-                {
-                    [mapping.SoftwareProductFieldId] = Sanitize(product.DisplayName, 200),
-                    [mapping.SoftwareVersionFieldId] = Sanitize(v.Version, 100),
-                    [mapping.SoftwarePublisherFieldId] = Sanitize(product.Publisher, 200),
-                };
+                var fields = new Dictionary<string, string?>();
+                if (!string.IsNullOrWhiteSpace(mapping.SoftwareProductFieldId)) fields[mapping.SoftwareProductFieldId] = Sanitize(product.DisplayName, 200);
+                if (!string.IsNullOrWhiteSpace(mapping.SoftwareVersionFieldId)) fields[mapping.SoftwareVersionFieldId] = Sanitize(v.Version, 100);
+                if (!string.IsNullOrWhiteSpace(mapping.SoftwarePublisherFieldId)) fields[mapping.SoftwarePublisherFieldId] = Sanitize(product.Publisher, 200);
                 string? newId = null;
                 if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetCreate, name, $"Create software asset {name}", null,
                         Json.Write(fields), $"{rows.Count} device(s)", CausingIntegrations: causing),
-                        async () => newId = await client.CreateAssetAsync(softwareTemplate, Sanitize(name, 250)!, fields, ct), PendingSlot.Software(v.Id, "create")))
+                        async () => newId = await client.CreateAssetAsync(softwareTemplate, Sanitize(name, 250)!, fields, ct), PendingSlot.Software(v.Id, "create"), ct))
                 {
                     v.TopdeskAssetId = newId;
                     created++;
@@ -103,11 +113,22 @@ public static class SoftwarePublisher
                 ["device"] = r.TopdeskAssetName, ["hostname"] = r.Hostname, ["source"] = r.Source, ["last_seen"] = r.LastSeen?.ToString("yyyy-MM-dd"),
             }).ToList();
             var target = v.TopdeskAssetId ?? name;
-            if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
-                    string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
-                    CausingIntegrations: causing),
-                    () => v.TopdeskAssetId is null ? Task.CompletedTask : client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct),
-                    PendingSlot.Software(v.Id, "grid")))
+            var gridPlan = new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
+                string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
+                CausingIntegrations: causing);
+            var gridSlot = PendingSlot.Software(v.Id, "grid");
+            if (v.TopdeskAssetId is null)
+            {
+                // Asset was not created yet (dry run or failed): hold the grid as planned/pending, never mark GridHash as written.
+                if (actions.IsDry(WriteKind.TopdeskSoftwareGrid, causing))
+                    await actions.RunAsync(gridPlan, () => Task.CompletedTask, gridSlot, ct);
+                else
+                    await actions.HoldAsync(gridPlan, gridSlot);
+                continue;
+            }
+            if (await actions.RunAsync(gridPlan,
+                    () => client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct),
+                    gridSlot, ct))
             {
                 v.GridHash = hash; // only when really written (dry run never marks state as pushed)
                 grids++;

@@ -1,4 +1,5 @@
 @page "/review"
+@using TopFeed.Core.Reconciliation
 @page "/unknown-devices"
 @page "/mappings"
 @inherits AppPage
@@ -30,7 +31,7 @@
     {
         <div class="tf-grid-scroll">
             <FluentDataGrid TGridItem="ReviewRow" Items="Filtered" Pagination="_page" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
-                            OnRowClick="r => { if (r.Item is { } c) _ = Open(c); }" RowClass="@(_ => "tf-row-link")">
+                            OnRowClick="async r => { if (r.Item is { } c) await Open(c); }" RowClass="@(_ => "tf-row-link")">
                 <ChildContent>
                     <TemplateColumn Title="Machine" SortBy="_byHost">
                         <strong>@(context.Hostname ?? "No hostname")</strong>
@@ -178,7 +179,21 @@
                                     {
                                         <tr>
                                             <td>@f.Label<div class="tf-muted tf-small">TOPdesk field @f.FieldId</div></td>
-                                            <td><FluentTextInput @bind-Value="f.Value" AriaLabel="@f.Label" Width="100%" /></td>
+                                            <td>
+                                                @if (f.Options is { } opts)
+                                                {
+                                                    <FluentSelect TOption="Opt" TValue="string" Items="opts" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                                                  @bind-Value="f.Value" AriaLabel="@f.Label" Width="100%" />
+                                                    @if (f.Unmatched is not null && string.IsNullOrEmpty(f.Value))
+                                                    {
+                                                        <div class="tf-help">"@f.Unmatched" is not an option of this TOPdesk field. Choose one or leave it empty.</div>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    <FluentTextInput @bind-Value="f.Value" AriaLabel="@f.Label" Width="100%" />
+                                                }
+                                            </td>
                                         </tr>
                                     }
                                 </tbody>
@@ -226,7 +241,16 @@
         string State, string? SuggestedTemplate, ClusterDetails? Details, List<CandidateRow> Candidates);
 
     public sealed record DeviceOption(Guid Id, string Label);
-    private sealed class FieldValueRow { public string FieldId { get; init; } = ""; public string Label { get; init; } = ""; public string? Value { get; set; } }
+    private sealed class FieldValueRow
+    {
+        public string FieldId { get; init; } = "";
+        public string Label { get; init; } = "";
+        public string? Value { get; set; }
+        /// <summary>Options of a TOPdesk dropdown field; null for a text field.</summary>
+        public List<Opt>? Options { get; init; }
+        /// <summary>The TopFeed value for which the dropdown field has no option.</summary>
+        public string? Unmatched { get; init; }
+    }
 
     [SupplyParameterFromQuery(Name = "cluster")] public Guid? ClusterParam { get; set; }
     [SupplyParameterFromQuery(Name = "state")] public string? StateParam { get; set; }
@@ -249,6 +273,7 @@
 
     private ReviewRow? _sel;
     private bool _panelOpen;
+    private int _openSeq;
     private List<SourceRecordEntity> _records = [];
     private DeviceOption? _bindDevice;
     private TopdeskMappingConfig _mapping = new();
@@ -373,8 +398,10 @@
 
     private async Task Open(ReviewRow row)
     {
+        var seq = ++_openSeq;
         _sel = row;
         _bindDevice = null;
+        _records = [];
         _newFields = [];
         _newName = null;
         _newTemplate = null;
@@ -382,22 +409,30 @@
         var q = row.ClusterId is { } cid
             ? db.SourceRecords.AsNoTracking().Where(x => x.ClusterId == cid && !x.IsDeleted)
             : db.SourceRecords.AsNoTracking().Where(x => x.Id == row.RecordId);
-        _records = await q.Select(x => new SourceRecordEntity
+        var records = await q.Select(x => new SourceRecordEntity
         {
             Id = x.Id, Source = x.Source, IntegrationId = x.IntegrationId, RecordId = x.RecordId, Hostname = x.Hostname, Serial = x.Serial,
             MatchOutcome = x.MatchOutcome, MatchReason = x.MatchReason, LastSeenAt = x.LastSeenAt, DeviceId = x.DeviceId,
         }).ToListAsync();
+        if (seq != _openSeq) return;
+        _records = records;
         var linked = _records.Select(x => x.DeviceId).OfType<Guid>().Where(id => !_names.ContainsKey(id)).ToList();
-        foreach (var d in await db.Devices.AsNoTracking().Where(d => linked.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync())
-            _names[d.Id] = d.TopdeskName;
+        var deviceNames = await db.Devices.AsNoTracking().Where(d => linked.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync();
+        if (seq != _openSeq) return;
+        foreach (var d in deviceNames) _names[d.Id] = d.TopdeskName;
 
         if (IsAdmin && row.ClusterId is { } clusterId)
         {
-            var (name, template, fields) = await Create<MatchResolutionService>().ProposeAssetAsync(clusterId);
+            var svc = Create<MatchResolutionService>();
+            var options = await svc.DropdownOptionsAsync();
+            var (name, template, fields) = await svc.ProposeAssetAsync(clusterId);
+            if (seq != _openSeq) return;
+            _options = options;
             _newName = name;
             _newTemplate = template?.Key;
             FillFields(template, fields);
         }
+        if (seq != _openSeq) return;
         _panelOpen = true;
         StateHasChanged();
     }
@@ -419,7 +454,26 @@
         var map = template?.Fields ?? [];
         var labels = map.GroupBy(m => m.TopdeskFieldId).ToDictionary(g => g.Key, g => Display.Field(g.First().FieldKey));
         var ids = map.Select(m => m.TopdeskFieldId).Concat(values.Keys).Distinct();
-        _newFields = ids.Select(id => new FieldValueRow { FieldId = id, Label = labels.GetValueOrDefault(id) ?? id, Value = values.GetValueOrDefault(id) }).ToList();
+        _newFields = ids.Select(id => Row(id, labels.GetValueOrDefault(id) ?? id, values.GetValueOrDefault(id), map.FirstOrDefault(m => m.TopdeskFieldId == id))).ToList();
+    }
+
+    private Dictionary<string, List<(string Id, string Name)>> _options = [];
+
+    /// <summary>A dropdown field (known options or translations) gets a selection list, its value the option ID.</summary>
+    private FieldValueRow Row(string id, string label, string? value, FieldMapping? mapping)
+    {
+        var known = _options.GetValueOrDefault(id) ?? [];
+        var table = (mapping ?? new FieldMapping("", id)).WithOptions(known).DropdownOptions;
+        if (table is null || table.Count == 0) return new FieldValueRow { FieldId = id, Label = label, Value = value };
+        var opts = known.Select(o => new Opt(o.Id, o.Name))
+            .Concat(table.Values.Distinct().Where(v => known.All(o => o.Id != v)).Select(v => new Opt(v, v))) // translations to options not seen yet
+            .OrderBy(o => o.Text, StringComparer.OrdinalIgnoreCase).ToList();
+        var resolved = string.IsNullOrWhiteSpace(value) ? null : DropdownValue.Resolve(value, table);
+        return new FieldValueRow
+        {
+            FieldId = id, Label = label, Value = resolved ?? "", Options = [new("", "(empty)"), .. opts],
+            Unmatched = resolved is null && !string.IsNullOrWhiteSpace(value) ? value : null,
+        };
     }
 
     private async Task SearchDevices(OptionsSearchEventArgs<DeviceOption> e)

@@ -38,50 +38,91 @@ public static class TopdeskReader
         var softwareId = Resolve(mapping.SoftwareTemplate)?.Id;
 
         var existing = await db.Devices.ToDictionaryAsync(d => d.TopdeskAssetId, ct);
+        // Dropdown options from the template definitions and from the values on the assets.
+        var options = new Dictionary<(string Field, string Id), string>();
+        foreach (var f in templates.Where(t => hardware.ContainsKey(t.Id)).SelectMany(t => t.Fields))
+            foreach (var (oid, oname) in f.Options) options.TryAdd((f.Id, oid), oname);
         int count = 0, created = 0, changed = 0;
+        var seenAssets = new List<Guid>();
         await foreach (var a in client.GetAssetsAsync(hardware.Keys, null, ct))
         {
             count++;
-            var fieldsJson = Json.Write(a.Fields);
-            if (!existing.TryGetValue(a.Id, out var d))
+            foreach (var (field, opt) in a.Options) options.TryAdd((field, opt.Id), opt.Name);
+            var isNew = !existing.TryGetValue(a.Id, out var d);
+            var assetChanged = false;
+            if (isNew)
             {
                 d = new DeviceEntity { Id = Guid.CreateVersion7(), TopdeskAssetId = a.Id, CreatedAt = now, Dirty = true, DirtyReason = "new TOPdesk asset" };
                 db.Devices.Add(d);
                 existing[a.Id] = d;
                 created++;
             }
-            else if (!SameFields(d.TopdeskFieldsJson, a.Fields) || d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived || d.TopdeskName != a.Name)
+            else if (!SameFields(d!.TopdeskFieldsJson, a.Fields) || d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived || d.TopdeskName != a.Name)
             {
                 d.Dirty = true;
                 d.DirtyReason = "TOPdesk asset changed";
                 if (d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
                 changed++;
+                assetChanged = true;
             }
-            d.TopdeskName = a.Name;
-            d.TopdeskTemplateId = a.TemplateId;
             var template = hardware.GetValueOrDefault(a.TemplateId);
+            var templateChanged = d!.TemplateKey != template?.Key || d.TopdeskTemplateId != a.TemplateId;
             if (d.TemplateKey != template?.Key)
             {
                 d.Dirty = true;
                 d.DirtyReason ??= "template changed";
             }
-            d.TemplateKind = (template?.Kind ?? TemplateKind.Computer).ToString();
-            d.TemplateKey = template?.Key;
-            d.TopdeskStatus = a.Status;
-            d.TopdeskArchived = a.Archived;
-            d.TopdeskFieldsJson = fieldsJson;
-            d.IgnoreDynamicSync = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
-            d.SuppressAlertsUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
-            d.TopdeskReadAt = now;
-            d.UpdatedAt = now;
+            var ignore = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
+            var suppressUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
+            if (isNew || assetChanged || templateChanged || d.IgnoreDynamicSync != ignore || d.SuppressAlertsUntil != suppressUntil)
+            {
+                d.TopdeskName = a.Name;
+                d.TopdeskTemplateId = a.TemplateId;
+                d.TemplateKind = (template?.Kind ?? TemplateKind.Computer).ToString();
+                d.TemplateKey = template?.Key;
+                d.TopdeskStatus = a.Status;
+                d.TopdeskArchived = a.Archived;
+                d.TopdeskFieldsJson = Json.Write(a.Fields);
+                d.IgnoreDynamicSync = ignore;
+                d.SuppressAlertsUntil = suppressUntil;
+                d.TopdeskReadAt = now;
+                d.UpdatedAt = now;
+            }
+            else
+            {
+                seenAssets.Add(d.Id);
+            }
         }
+        await SaveOptionsAsync(db, options, now, ct);
         await db.SaveChangesAsync(ct);
+        if (seenAssets.Count > 0)
+            await db.Devices.Where(d => seenAssets.Contains(d.Id)).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskReadAt, now), ct);
 
         // New assets may match previously unlinked records.
         if (created > 0 || changed > 0)
             await db.SourceRecords.Where(r => r.DeviceId == null && !r.IsDeleted).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
         return (new TopdeskReadStats(count, created, changed), softwareId);
     }
+
+    /// <summary>Adds new options and renames changed ones; options no longer seen are kept (they may still be valid).</summary>
+    private static async Task SaveOptionsAsync(TopFeedDbContext db, Dictionary<(string Field, string Id), string> seen, DateTimeOffset now, CancellationToken ct)
+    {
+        if (seen.Count == 0) return;
+        var stored = await db.TopdeskOptions.ToDictionaryAsync(o => (o.FieldId, o.OptionId), ct);
+        foreach (var ((field, id), name) in seen)
+        {
+            if (field.Length > 200 || id.Length > 200) continue;
+            var clean = name.Length > 500 ? name[..500] : name;
+            if (!stored.TryGetValue((field, id), out var o))
+                db.TopdeskOptions.Add(new TopdeskOptionEntity { FieldId = field, OptionId = id, Name = clean, SeenAt = now });
+            else if (o.Name != clean) { o.Name = clean; o.SeenAt = now; }
+        }
+    }
+
+    /// <summary>Known options per TOPdesk field ID.</summary>
+    public static async Task<Dictionary<string, List<(string Id, string Name)>>> OptionsAsync(TopFeedDbContext db, CancellationToken ct) =>
+        (await db.TopdeskOptions.AsNoTracking().ToListAsync(ct))
+            .GroupBy(o => o.FieldId).ToDictionary(g => g.Key, g => g.Select(o => (o.OptionId, o.Name)).ToList());
 
     public static bool IsTrue(string? v) => v is not null && (v.Equals("true", StringComparison.OrdinalIgnoreCase) || v == "1"
         || v.Equals("yes", StringComparison.OrdinalIgnoreCase) || v.Equals("ja", StringComparison.OrdinalIgnoreCase));
@@ -98,6 +139,9 @@ public sealed record ProcessContext(
 {
     /// <summary>Name and base URL per integration ID, for the sources grid.</summary>
     public IReadOnlyDictionary<string, (string Name, string? BaseUrl)> Integrations { get; init; } = new Dictionary<string, (string, string?)>();
+
+    /// <summary>Known options of TOPdesk dropdown fields, per field ID.</summary>
+    public IReadOnlyDictionary<string, List<(string Id, string Name)>> DropdownOptions { get; init; } = new Dictionary<string, List<(string, string)>>();
 }
 
 /// <summary>Merges dirty devices and reconciles their fields, software and hypervisor relation with TOPdesk.</summary>
@@ -108,8 +152,18 @@ public sealed class DeviceProcessor
         var dirty = await db.Devices.Where(d => d.Dirty).ToListAsync(ct);
         if (dirty.Count == 0) return 0;
         var ids = dirty.Select(d => d.Id).ToList();
+        var assetIds = dirty.Select(d => d.TopdeskAssetId).ToList();
         var records = await db.SourceRecords.Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted).ToListAsync(ct);
         var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        // Preload per-device state and software catalogs to avoid N+1 queries and O(N²) ChangeTracker.Local scans.
+        var pushedByAsset = (await db.PushedState.Where(p => assetIds.Contains(p.TopdeskAssetId)).ToListAsync(ct))
+            .GroupBy(p => p.TopdeskAssetId).ToDictionary(g => g.Key, g => g.ToDictionary(p => p.FieldId));
+        var relationsByDevice = await db.Relations.Where(r => ids.Contains(r.ChildDeviceId)).ToDictionaryAsync(r => r.ChildDeviceId, ct);
+        var deviceSwByDevice = (await db.DeviceSoftware.Where(s => ids.Contains(s.DeviceId)).ToListAsync(ct))
+            .GroupBy(s => s.DeviceId).ToDictionary(g => g.Key, g => g.ToList());
+        var productsByKey = await db.SoftwareProducts.ToDictionaryAsync(p => p.ProductKey, ct);
+        var versionsByKey = await db.SoftwareVersions.ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
+        var productByVersionId = versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId);
         var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
         var softwareRules = ctx.Rules.ToSoftwareRules();
         var mergePolicy = ctx.Rules.ToMergePolicy();
@@ -117,7 +171,14 @@ public sealed class DeviceProcessor
         foreach (var d in dirty)
         {
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
-            var parsed = recs.Select(r => (Entity: r, Record: Json.Read<SourceRecord>(r.NormalizedJson))).ToList();
+            // Carry forward the persisted LastSeenAt when the source payload omitted a date (e.g. powered-off vCenter VM)
+            // so staleness calculations do not treat years-old null-date records as permanently fresh.
+            var parsed = recs.Select(r =>
+            {
+                var rec = Json.Read<SourceRecord>(r.NormalizedJson);
+                if (rec.LastSeen is null && r.LastSeenAt is not null) rec = rec with { LastSeen = r.LastSeenAt };
+                return (Entity: r, Record: rec);
+            }).ToList();
             var linked = parsed.Select(p => new LinkedRecord(p.Record, p.Entity.SupersededBy is not null, p.Entity.IdentityUnstable, p.Entity.IsWeakLink)).ToList();
             var previous = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson);
             var outage = parsed.Where(p => ctx.IntegrationsInOutage.Contains(p.Entity.IntegrationId)).Select(p => p.Record.Source).ToHashSet();
@@ -151,12 +212,15 @@ public sealed class DeviceProcessor
             // The agent reports the VDI vendor (citrix, horizon, avd). Non-persistent desktops never link (out of scope),
             // so a linked device with a vendor is a persistent VDI desktop.
             var vdi = parsed.Where(p => p.Entity.SupersededBy is null).Select(p => p.Record.Field("vdi")).FirstOrDefault(v => v is not null);
+            var isVirtualClient = cls.ServerType == ServerType.Virtual
+                || string.Equals(merged.Get(FieldKeys.IsVirtual), "true", StringComparison.OrdinalIgnoreCase)
+                || Core.Normalization.ManufacturerNormalizer.IsHypervisorVendor(Core.Normalization.ManufacturerNormalizer.Normalize(merged.Get(FieldKeys.Manufacturer)));
             d.DeviceClass = cls.Template switch
             {
                 TemplateKind.Phone or TemplateKind.Tablet => nameof(DeviceClass.Mobile),
                 TemplateKind.Server => nameof(DeviceClass.Server),
                 _ when vdi is not null => nameof(DeviceClass.VdiPersistent),
-                _ => cls.ServerType == ServerType.Virtual ? nameof(DeviceClass.Virtual) : nameof(DeviceClass.Physical),
+                _ => isVirtualClient ? nameof(DeviceClass.Virtual) : nameof(DeviceClass.Physical),
             };
             d.LastSeenAt = parsed.Where(p => p.Entity.SupersededBy is null).Select(p => p.Entity.LastSeenAt).Max();
             d.LastStrongSeenAt = parsed
@@ -169,17 +233,22 @@ public sealed class DeviceProcessor
             var causing = parsed.Select(p => p.Entity.IntegrationId).Distinct().ToList();
             // Everything pending for this device is computed again now: what is not confirmed below leaves the list.
             ctx.Actions.Cover(PendingSlot.DeviceScope(d.Id));
+            var executedBefore = ctx.Actions.Executed;
             if (d.IgnoreDynamicSync || d.TopdeskArchived) d.ManualConflictsJson = null;
             else
             {
-                await ReconcileFieldsAsync(db, d, merged, causing, ctx, ct);
-                await ReconcileRelationAsync(db, d, parsed.Select(p => (p.Entity, p.Record)).ToList(), ctx, ct);
-                await ReconcileSourcesGridAsync(d, parsed.Select(p => (p.Entity, p.Record)).ToList(), causing, ctx, ct);
+                var pushed = pushedByAsset.TryGetValue(d.TopdeskAssetId, out var pm) ? pm : pushedByAsset[d.TopdeskAssetId] = new();
+                await ReconcileFieldsAsync(db, d, merged, pushed, causing, ctx, ct);
+                await ReconcileRelationAsync(db, d, parsed, relationsByDevice, ctx, ct);
+                await ReconcileSourcesGridAsync(d, parsed, causing, ctx, ct);
             }
-            await UpdateSoftwareAsync(db, d, parsed, mergePolicy, softwareRules, ctx.Now, ct);
+            var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
+            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, mergePolicy, softwareRules, ctx.Now);
             d.Dirty = false;
             d.DirtyReason = null;
             d.UpdatedAt = ctx.Now;
+            // Persist immediately whenever a live TOPdesk write happened so PushedState/Hashes never drift on a later failure.
+            if (ctx.Actions.Executed > executedBefore) await db.SaveChangesAsync(ct);
         }
         await db.SaveChangesAsync(ct);
         return dirty.Count;
@@ -198,22 +267,37 @@ public sealed class DeviceProcessor
         }
     }
 
-    private static async Task ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, MergedDevice merged, IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
+    private static async Task ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, MergedDevice merged,
+        Dictionary<string, TopdeskPushedStateEntity> pushed, IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
     {
         d.ManualConflictsJson = null;
         if (!Enum.TryParse<TemplateKind>(d.TemplateKind, out var kind) || ctx.Mapping.For(d.TemplateKey, kind) is not { } template) return;
-        var mappings = template.Fields;
+        // Dropdown fields take an option ID: translate the value by the mapping's translations or the option names.
+        var mappings = template.Fields.Select(m => m.WithOptions(ctx.DropdownOptions.GetValueOrDefault(m.TopdeskFieldId))).ToList();
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
-        var pushed = await db.PushedState.Where(p => p.TopdeskAssetId == d.TopdeskAssetId).ToDictionaryAsync(p => p.FieldId, ct);
         var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
         d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
         if (diff.IsEmpty) return;
 
+        var slot = PendingSlot.Device(d.Id, "fields");
         var live = !ctx.Actions.IsDry(WriteKind.TopdeskFieldUpdate, causing);
         if (live)
         {
             // Live check right before writing: ignore flag and current values (spec 5.9, 7.2).
-            var asset = await ctx.Topdesk.GetAssetAsync(d.TopdeskAssetId, ct);
+            TopdeskAsset? asset;
+            try { asset = await ctx.Topdesk.GetAssetAsync(d.TopdeskAssetId, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                var failedPayload = diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => (string?)c.NewValue);
+                await ctx.Actions.RecordFailureAsync(new PlannedAction(
+                    WriteKind.TopdeskFieldUpdate, d.TopdeskAssetId,
+                    $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Select(c => c.FieldKey))}",
+                    Json.Write(diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => c.CurrentValue)),
+                    Json.Write(failedPayload),
+                    string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
+                    d.Id, causing), ex.Message, slot);
+                return;
+            }
             if (asset is null || TopdeskReader.IsTrue(asset.Fields.GetValueOrDefault(ctx.Mapping.IgnoreFieldId))) return;
             current = asset.Fields.ToDictionary(kv => kv.Key, kv => kv.Value);
             diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
@@ -229,12 +313,17 @@ public sealed class DeviceProcessor
                 Json.Write(payload),
                 string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
                 d.Id, causing),
-            () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct), PendingSlot.Device(d.Id, "fields"));
+            () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct), slot, ct);
         if (!ok) return;
         foreach (var c in diff.Changes)
         {
             if (pushed.TryGetValue(c.TopdeskFieldId, out var p)) { p.Value = c.NewValue; p.PushedAt = ctx.Now; }
-            else db.PushedState.Add(new TopdeskPushedStateEntity { TopdeskAssetId = d.TopdeskAssetId, FieldId = c.TopdeskFieldId, Value = c.NewValue, PushedAt = ctx.Now });
+            else
+            {
+                p = new TopdeskPushedStateEntity { TopdeskAssetId = d.TopdeskAssetId, FieldId = c.TopdeskFieldId, Value = c.NewValue, PushedAt = ctx.Now };
+                db.PushedState.Add(p);
+                pushed[c.TopdeskFieldId] = p;
+            }
             current[c.TopdeskFieldId] = c.NewValue;
         }
         d.TopdeskFieldsJson = Json.Write(current);
@@ -262,23 +351,25 @@ public sealed class DeviceProcessor
                 rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
                 null, Json.Write(rows), "the list of sources changed", d.Id, causing),
             () => ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct),
-            PendingSlot.Device(d.Id, "sources"));
+            PendingSlot.Device(d.Id, "sources"), ct);
         if (ok) d.SourcesGridHash = hash; // only when really written
     }
 
     /// <summary>Hypervisor (parent) → VM (child) link from vCenter placement, debounced (spec 16.3).</summary>
-    private static async Task ReconcileRelationAsync(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs, ProcessContext ctx, CancellationToken ct)
+    private static async Task ReconcileRelationAsync(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs,
+        Dictionary<Guid, DeviceRelationEntity> relationsByDevice, ProcessContext ctx, CancellationToken ct)
     {
         var vm = recs.Where(r => r.Record.Source == SourceKind.VCenter && r.Record.ParentRecordId is not null && r.Entity.SupersededBy is null)
             .OrderByDescending(r => r.Entity.LastSeenAt).FirstOrDefault();
         if (vm.Record is null) return;
 
-        var rel = await db.Relations.FirstOrDefaultAsync(x => x.ChildDeviceId == d.Id, ct);
+        relationsByDevice.TryGetValue(d.Id, out var rel);
         var cluster = vm.Record.Field(FieldKeys.Cluster);
         if (rel is null)
         {
             rel = new DeviceRelationEntity { ChildDeviceId = d.Id, PlacementSince = ctx.Now };
             db.Relations.Add(rel);
+            relationsByDevice[d.Id] = rel;
         }
         if (rel.ParentHostRecordId != vm.Record.ParentRecordId)
         {
@@ -310,15 +401,18 @@ public sealed class DeviceProcessor
             {
                 if (old is not null) await ctx.Topdesk.UnlinkAsync(old, d.TopdeskAssetId, ct);
                 await ctx.Topdesk.LinkAsync(desired, d.TopdeskAssetId, ct);
-            }, PendingSlot.Device(d.Id, "relation"));
+            }, PendingSlot.Device(d.Id, "relation"), ct);
         if (ok) rel.LinkedParentTopdeskId = desired;
     }
 
     /// <summary>Effective software per device (spec 11.3), stored as device ↔ version rows.</summary>
-    private static async Task UpdateSoftwareAsync(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> parsed,
-        MergePolicy policy, SoftwareRules rules, DateTimeOffset now, CancellationToken ct)
+    private static void UpdateSoftware(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> parsed,
+        List<DeviceSoftwareEntity> current,
+        Dictionary<string, SoftwareProductEntity> productsByKey,
+        Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> versionsByKey,
+        Dictionary<Guid, Guid> productByVersionId,
+        MergePolicy policy, SoftwareRules rules, DateTimeOffset now)
     {
-        var current = await db.DeviceSoftware.Where(s => s.DeviceId == d.Id).ToListAsync(ct);
         var withSw = parsed.Where(p => p.Record.Software is not null && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
         if (withSw.Count == 0 && parsed.Count > 0) return; // no software data at all: keep what we have
         var freshest = withSw.Select(p => p.Record.LastSeen).Max();
@@ -327,29 +421,32 @@ public sealed class DeviceProcessor
             .Select(p => new SoftwareInput(p.Record.Source, p.Record.LastSeen, p.Record.Software!,
                 freshest is not null && p.Record.LastSeen is not null && freshest.Value - p.Record.LastSeen.Value > policy.TimeoutFor(p.Record.Source)))
             .ToList();
+        // An incomplete empty report must not wipe existing installations (SourceRecord.SoftwareReport contract).
+        if (inputs.Count == 0 && parsed.Count > 0) return;
         var installs = EffectiveSoftwareCalculator.Calculate(inputs, rules);
 
         var keep = new HashSet<Guid>();
+        var keptProducts = new HashSet<Guid>();
         foreach (var i in installs)
         {
-            var product = db.SoftwareProducts.Local.FirstOrDefault(p => p.ProductKey == i.Product.Key)
-                          ?? await db.SoftwareProducts.FirstOrDefaultAsync(p => p.ProductKey == i.Product.Key, ct);
-            if (product is null)
+            if (!productsByKey.TryGetValue(i.Product.Key, out var product))
             {
                 product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = i.Product.Key, DisplayName = i.Product.DisplayName, Publisher = i.Product.Publisher, CreatedAt = now };
                 db.SoftwareProducts.Add(product);
+                productsByKey[i.Product.Key] = product;
             }
             if (product.Excluded) continue;
-            var version = db.SoftwareVersions.Local.FirstOrDefault(v => v.ProductId == product.Id && v.Version == i.Version)
-                          ?? await db.SoftwareVersions.FirstOrDefaultAsync(v => v.ProductId == product.Id && v.Version == i.Version, ct);
-            if (version is null)
+            if (!versionsByKey.TryGetValue((product.Id, i.Version), out var version))
             {
                 version = new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = product.Id, Version = i.Version, CreatedAt = now };
                 db.SoftwareVersions.Add(version);
+                versionsByKey[(product.Id, i.Version)] = version;
+                productByVersionId[version.Id] = product.Id;
             }
             var src = i.Source.ToString();
             if (!version.SourcesCsv.Split(',').Contains(src)) version.SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
             keep.Add(version.Id);
+            keptProducts.Add(product.Id);
             var row = current.FirstOrDefault(c => c.VersionId == version.Id);
             if (row is null)
             {
@@ -363,21 +460,24 @@ public sealed class DeviceProcessor
             row.MissingCount = 0;
         }
 
+        // Only advance missing-software hysteresis when at least one non-stale source delivered a complete software list
+        // (or all sources were unlinked from the device).
+        if (parsed.Count > 0 && !inputs.Any(i => !i.IsStale && i.Report.IsComplete)) return;
+
         // Hysteresis: remove a missing install only after >= 2 reports in a row and >= 7 days,
         // unless another version of the same product is present now (upgrade: move at once).
         var missing = current.Where(c => !keep.Contains(c.VersionId)).ToList();
         if (missing.Count == 0) return;
-        var keptProducts = await db.SoftwareVersions.Where(v => keep.Contains(v.Id)).Select(v => v.ProductId).ToListAsync(ct);
-        keptProducts.AddRange(db.SoftwareVersions.Local.Where(v => keep.Contains(v.Id)).Select(v => v.ProductId));
-        var missingIds = missing.Select(m => m.VersionId).ToList();
-        var productOf = await db.SoftwareVersions.Where(v => missingIds.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => v.ProductId, ct);
         foreach (var gone in missing)
         {
-            var upgraded = productOf.TryGetValue(gone.VersionId, out var pid) && keptProducts.Contains(pid);
+            var upgraded = productByVersionId.TryGetValue(gone.VersionId, out var pid) && keptProducts.Contains(pid);
             gone.MissingSince ??= now;
             gone.MissingCount++;
             if (upgraded || (gone.MissingCount >= 2 && now - gone.MissingSince.Value >= TimeSpan.FromDays(7)))
+            {
                 db.DeviceSoftware.Remove(gone);
+                current.Remove(gone);
+            }
         }
     }
 }

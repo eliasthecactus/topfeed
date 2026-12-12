@@ -38,6 +38,19 @@ elif [ "$(cat "$PGDATA/PG_VERSION")" != "$PG_MAJOR" ]; then
   exit 1
 fi
 
+pg_pid=""
+app_pid=""
+
+stop() {
+  trap - TERM INT
+  log "stopping"
+  [ -n "$app_pid" ] && kill -TERM "$app_pid" 2>/dev/null || true
+  [ -n "$app_pid" ] && wait "$app_pid" 2>/dev/null || true
+  [ -n "$pg_pid" ] && kill -INT "$pg_pid" 2>/dev/null || true   # INT = fast shutdown: disconnect clients, write a clean checkpoint
+  [ -n "$pg_pid" ] && wait "$pg_pid" 2>/dev/null || true
+}
+trap 'stop; exit 0' TERM INT
+
 postgres -D "$PGDATA" -c listen_addresses='' -c unix_socket_directories="$SOCKET_DIR" \
          -c logging_collector=off -c log_min_messages=warning &
 pg_pid=$!
@@ -56,16 +69,6 @@ fi
 
 dotnet /app/TopFeed.Host.dll &
 app_pid=$!
-
-stop() {
-  trap - TERM INT
-  log "stopping"
-  kill -TERM "$app_pid" 2>/dev/null || true
-  wait "$app_pid" 2>/dev/null || true
-  kill -INT "$pg_pid" 2>/dev/null || true   # INT = fast shutdown: disconnect clients, write a clean checkpoint
-  wait "$pg_pid" 2>/dev/null || true
-}
-trap 'stop; exit 0' TERM INT
 
 # Wait until one of the two ends.
 code=0

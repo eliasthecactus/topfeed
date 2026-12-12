@@ -100,10 +100,20 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         if (e.Status == "approved")
             foreach (var old in await SameMachineAsync(db, e, ct)) { old.Status = "revoked"; old.DecidedAt = now; old.DecisionNote = "replaced: the device was set up again"; }
         // One waiting request per device: an agent that registers again (reinstall, lost credential) replaces its
-        // older requests, so the admin decides once.
-        CloseOtherRequests(db, e, await OtherRequestsAsync(db, e, ct), "revoked", "replaced by a newer request from the same device", now);
+        // older requests, so the admin decides once. Flag a replaced waiting request on unauthenticated enrolments so
+        // an admin notices if another machine substituted a pending request.
+        var others = await OtherRequestsAsync(db, e, ct);
+        if (approvedVia is null && others.Count > 0)
+            e.Warning ??= "This request replaced an earlier waiting request for the same device. Expected after a reinstall; otherwise another machine may be impersonating it.";
+        CloseOtherRequests(db, e, others, "revoked", "replaced by a newer request from the same device", now);
         db.AgentEnrollments.Add(e);
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            var raced = await db.AgentEnrollments.AsNoTracking().FirstOrDefaultAsync(x => x.AgentId == agentId && x.SecretHash == hash, ct);
+            if (raced is not null) return new(raced.Status, Describe(raced.Status));
+            throw;
+        }
         return new(e.Status, Describe(e.Status));
     }
 
@@ -261,9 +271,13 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         var serial = SerialNormalizer.Normalize(e.Serial);
         var uuid = UuidNormalizer.Normalize(e.SmbiosUuid);
         if (serial is null || uuid is null) return [];
-        var candidates = await db.AgentEnrollments
-            .Where(x => x.Status == "approved" && x.AgentId != e.AgentId && x.Serial != null && x.SmbiosUuid != null).ToListAsync(ct);
-        return candidates.Where(x => SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
+        // Project only identity columns (never load PendingPayloadJson blobs into memory).
+        var candidates = await db.AgentEnrollments.AsNoTracking()
+            .Where(x => x.Status == "approved" && x.AgentId != e.AgentId && x.Serial != null && x.SmbiosUuid != null)
+            .Select(x => new { x.Id, x.Serial, x.SmbiosUuid }).ToListAsync(ct);
+        var ids = candidates.Where(x => SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid)
+            .Select(x => x.Id).ToList();
+        return ids.Count == 0 ? [] : await db.AgentEnrollments.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
     }
 
     /// <summary>
@@ -273,9 +287,14 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
     {
         var serial = SerialNormalizer.Normalize(e.Serial);
         var uuid = UuidNormalizer.Normalize(e.SmbiosUuid);
-        var pending = await db.AgentEnrollments.Where(x => x.Status == "pending" && x.Id != e.Id).ToListAsync(ct);
-        return pending.Where(x => x.AgentId == e.AgentId
-            || serial is not null && uuid is not null && SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
+        // Project only identity columns so large PendingPayloadJson blobs are not loaded on anonymous enrolments.
+        var pending = await db.AgentEnrollments.AsNoTracking()
+            .Where(x => x.Status == "pending" && x.Id != e.Id)
+            .Select(x => new { x.Id, x.AgentId, x.Serial, x.SmbiosUuid }).ToListAsync(ct);
+        var ids = pending.Where(x => x.AgentId == e.AgentId
+                || serial is not null && uuid is not null && SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid)
+            .Select(x => x.Id).ToList();
+        return ids.Count == 0 ? [] : await db.AgentEnrollments.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
     }
 
     private static void CloseOtherRequests(TopFeedDbContext db, AgentEnrollmentEntity e, List<AgentEnrollmentEntity> others, string status, string note, DateTimeOffset now)
@@ -335,7 +354,8 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         var record = PushIngest.ToRecord(payload, now);
         var existing = await db.SourceRecords.AsNoTracking()
             .FirstOrDefaultAsync(r => r.IntegrationId == PushIngest.IntegrationId && r.RecordId == record.RecordId, ct);
-        var index = await new MatchingService(matchSettings, rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase), mapping).BuildIndexAsync(db, now, ct);
+        var index = await new MatchingService(matchSettings, rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase), mapping)
+            .BuildPreviewIndexAsync(db, record, now, ct);
         var result = new DeviceMatcher(matchSettings).Match(record, index, new MatchContext { Now = now, CurrentDeviceId = existing?.DeviceId });
         string? Name(Guid? id) => id is null ? null : db.Devices.AsNoTracking().Where(d => d.Id == id).Select(d => d.TopdeskName).FirstOrDefault();
 

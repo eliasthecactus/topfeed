@@ -1,9 +1,10 @@
 # TLS-terminating reverse proxy for TopFeed (compose profile "proxy").
 # Caddy obtains and renews a certificate for TOPFEED_DOMAIN automatically (ports 80 and 443 must be reachable
 # for the ACME HTTP/TLS challenge). Use "tls internal" for an internal-only name without public DNS.
-{
-	email {$ACME_EMAIL}
-}
+# Uncomment the email block when using public Let's Encrypt certificates and set ACME_EMAIL in .env:
+# {
+# 	email {$ACME_EMAIL}
+# }
 
 {$TOPFEED_DOMAIN} {
 	encode zstd gzip
@@ -13,7 +14,7 @@
 	reverse_proxy topfeed:8080
 
 	# Spec 12.4: admin UI internal only. To expose only the agent endpoints to the outside, replace the line above with:
-	#   @agent path /api/v1/ingest/* /api/v1/agent/enroll /agent/*
+	#   @agent path /api/v1/ingest/* /api/v1/agent/* /agent/*
 	#   handle @agent {
 	#       reverse_proxy topfeed:8080
 	#   }

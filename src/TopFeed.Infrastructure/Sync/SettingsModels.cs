@@ -151,7 +151,7 @@ public sealed record RulesConfig
             .ToHashSet(StringComparer.Ordinal),
         MacOuiBlocklist = MacAddressNormalizer.DefaultOuiBlocklist.Concat(ExtraMacOuiBlocklist.Select(o => new string(o.Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant()))
             .ToHashSet(StringComparer.Ordinal),
-        HostnameBlocklist = HostnameBlocklist.Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).ToList(),
+        HostnameBlocklist = CompileRegexes(HostnameBlocklist),
         MacStabilityPeriod = TimeSpan.FromDays(MacStabilityDays),
         Hostname = HostnameScoring,
     };
@@ -184,12 +184,26 @@ public sealed record RulesConfig
     public SoftwareRules ToSoftwareRules() => new()
     {
         Exclusions = SoftwareRules.DefaultExclusions
-            .Concat(ExtraSoftwareExclusions.Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))).ToList(),
+            .Concat(CompileRegexes(ExtraSoftwareExclusions)).ToList(),
         Granularity = SoftwareGranularity,
         Aliases = SoftwareAliases,
         PublisherAliases = new SoftwareRules().PublisherAliases.Concat(PublisherAliases)
             .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.OrdinalIgnoreCase),
     };
+
+    private static readonly TimeSpan UserRegexTimeout = TimeSpan.FromMilliseconds(200);
+
+    private static List<Regex> CompileRegexes(IEnumerable<string> patterns)
+    {
+        var list = new List<Regex>();
+        foreach (var raw in patterns)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            try { list.Add(new Regex(raw.Trim(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, UserRegexTimeout)); }
+            catch (ArgumentException) { }
+        }
+        return list;
+    }
 }
 
 /// <summary>

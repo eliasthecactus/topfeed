@@ -119,6 +119,12 @@ public static class AccountEndpoints
             <p>You are signed out of TopFeed.</p>
             <p class="alt"><a href="/">Sign in again</a></p>
             """))).AllowAnonymous();
+
+        app.MapGet("/access-denied", () => Html(Page("Access denied", """
+            <h1>Access denied</h1>
+            <p>Your account is signed in, but it does not have a TopFeed role (<code>TopFeed.Admin</code> or <code>TopFeed.Viewer</code>).</p>
+            <form method="post" action="/logout"><button type="submit">Sign out</button></form>
+            """), 403)).AllowAnonymous();
     }
 
     private static Task SignInAsync(HttpContext ctx, LocalAdminState state)

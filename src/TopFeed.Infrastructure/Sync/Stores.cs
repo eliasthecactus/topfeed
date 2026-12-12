@@ -201,9 +201,19 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var e = await db.Integrations.FirstOrDefaultAsync(i => i.Id == id, ct);
         if (e is null) return;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var affectedDevices = await db.SourceRecords.AsNoTracking()
+            .Where(r => r.IntegrationId == id && r.DeviceId != null && !r.IsDeleted)
+            .Select(r => r.DeviceId!.Value).Distinct().ToListAsync(ct);
+        await db.SourceRecords.Where(r => r.IntegrationId == id && !r.IsDeleted)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.IsDeleted, true).SetProperty(r => r.NeedsMatch, false), ct);
+        if (affectedDevices.Count > 0)
+            await db.Devices.Where(d => affectedDevices.Contains(d.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "integration deleted"), ct);
         db.Integrations.Remove(e);
         db.ConfigAudit.Add(new ConfigAuditEntity { At = DateTimeOffset.UtcNow, User = user, Area = "integration", Key = id, OldValue = e.Name, NewValue = "(deleted)" });
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 }
 
@@ -244,7 +254,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public void Cover(string scope) => _covered.Add(scope);
 
     /// <returns>True if the action was executed successfully; false when only planned or failed.</returns>
-    public async Task<bool> RunAsync(PlannedAction action, Func<Task> execute, PendingSlot? slot = null)
+    public async Task<bool> RunAsync(PlannedAction action, Func<Task> execute, PendingSlot? slot = null, CancellationToken ct = default)
     {
         var entity = new PlannedActionEntity
         {
@@ -269,7 +279,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             if (slot is not null) await ResolveAsync(slot);
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Also a timeout (TaskCanceledException): the write did not happen, so it is recorded as failed.
             entity.Status = "Failed";
@@ -278,6 +288,21 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             if (slot is not null) await HoldAsync(action, slot, entity.Error);
             return false;
         }
+    }
+
+    /// <summary>Records an action that failed before execution (e.g. live pre-write GET failed) and keeps it pending.</summary>
+    public async Task RecordFailureAsync(PlannedAction action, string error, PendingSlot? slot = null)
+    {
+        var err = Truncate(error, 2000);
+        db.PlannedActions.Add(new PlannedActionEntity
+        {
+            RunId = runId, Kind = action.Kind.ToString(), Target = action.Target, Summary = Truncate(action.Summary, 500)!,
+            Before = Truncate(action.Before, 4000), After = Truncate(action.After, 4000), Reason = Truncate(action.Reason, 1000),
+            DeviceId = action.DeviceId, CausingIntegrations = action.CausingIntegrations is null ? null : string.Join(",", action.CausingIntegrations),
+            Status = "Failed", Error = err, CreatedAt = DateTimeOffset.UtcNow,
+        });
+        Failed++;
+        if (slot is not null) await HoldAsync(action, slot, err);
     }
 
     /// <summary>

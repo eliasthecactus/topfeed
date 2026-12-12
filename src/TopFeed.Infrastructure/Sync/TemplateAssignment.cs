@@ -53,7 +53,12 @@ public static class TemplateAssignment
         var unknown = new Dictionary<string, int>();
         foreach (var g in records.GroupBy(r => r.ClusterId!.Value))
         {
-            var recs = g.Select(r => Json.Read<Core.Model.SourceRecord>(r.NormalizedJson)).ToList();
+            var recs = g.Select(r => Json.Read<Core.Model.SourceRecord>(r.NormalizedJson))
+                .OrderBy(r => r.Source switch
+                {
+                    Core.Model.SourceKind.PushAgent => 0, Core.Model.SourceKind.VCenter => 1,
+                    Core.Model.SourceKind.Intune => 2, Core.Model.SourceKind.CrowdStrike => 3, _ => 9,
+                }).ToList();
             var cls = DeviceClassifier.Classify(recs[0]);
             IReadOnlyList<string> Values(string field) => field == RuleFields.Source
                 ? recs.Select(r => r.Source.ToString()).Distinct().ToList()

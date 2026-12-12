@@ -25,11 +25,20 @@ public sealed class TopdeskIncidentNotifier
         var brief = NotificationRenderer.SanitizeSubject(message.Subject);
         if (brief.Length > MaxBriefDescription) brief = brief[..(MaxBriefDescription - 3)] + "...";
 
+        var suffix = message.Attachments is { Count: > 0 } att
+            ? $"\n\n{att.Count} attachment(s) not transferred to TOPdesk ({string.Join(", ", att.Select(a => a.FileName))}). See the e-mail or the TopFeed alerts page."
+            : "";
         var request = message.TextBody;
-        if (message.Attachments is { Count: > 0 } att)
-            request += $"\n\n{att.Count} attachment(s) not transferred to TOPdesk ({string.Join(", ", att.Select(a => a.FileName))}). See the e-mail or the TopFeed alerts page.";
-        if (request.Length > MaxRequestLength)
-            request = request[..(MaxRequestLength - 40)] + "\n\n[truncated, see TopFeed alerts page]";
+        if (request.Length + suffix.Length > MaxRequestLength)
+        {
+            const string marker = "\n\n[truncated, see TopFeed alerts page]";
+            var budget = Math.Max(0, MaxRequestLength - marker.Length - suffix.Length);
+            request = (request.Length > budget ? request[..budget] : request) + marker + suffix;
+        }
+        else
+        {
+            request += suffix;
+        }
 
         return new TopdeskIncidentRequest(brief, request, Blank(options.CallerEmail), Blank(options.Category), Blank(options.OperatorGroup));
     }

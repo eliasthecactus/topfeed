@@ -81,7 +81,7 @@ public sealed record RecordFacts
                 Manufacturer = manufacturer,
                 ModelFamily = ModelNormalizer.Family(r.Field(FieldKeys.Model)),
                 OsFamily = osFamily,
-                OsBuild = OsNormalizer.Build(r.Field(FieldKeys.OsVersion) ?? r.Field(FieldKeys.OsBuild)),
+                OsBuild = OsNormalizer.Build(r.Field(FieldKeys.OsBuild) ?? r.Field(FieldKeys.OsVersion)),
                 Domain = r.Field(FieldKeys.Domain)?.ToLowerInvariant(),
                 OuPath = r.Field(FieldKeys.OuPath)?.ToLowerInvariant(),
                 PrimaryUser = r.Field(FieldKeys.PrimaryUser)?.ToLowerInvariant(),

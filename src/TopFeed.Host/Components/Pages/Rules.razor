@@ -351,7 +351,8 @@
 
     private static string? ValidateRegex(string p)
     {
-        try { _ = new Regex(p); return null; }
+        if (string.IsNullOrWhiteSpace(p)) return "Enter a pattern, or remove the entry.";
+        try { _ = new Regex(p, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); return null; }
         catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
     }
 
@@ -395,7 +396,7 @@
             MacStabilityDays = v.MacStabilityDays,
             ExtraSerialBlocklist = v.SerialBlocklist.ToList(),
             ExtraMacOuiBlocklist = v.MacOuiBlocklist.ToList(),
-            HostnameBlocklist = v.HostnameBlocklist.ToList(),
+            HostnameBlocklist = v.HostnameBlocklist.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
             InactiveComputerDays = v.InactiveComputerDays,
             InactiveMobileDays = v.InactiveMobileDays,
             InactiveBareMetalServerDays = v.InactiveBareMetalServerDays,

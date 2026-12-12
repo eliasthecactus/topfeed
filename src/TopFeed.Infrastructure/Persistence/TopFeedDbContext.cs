@@ -22,6 +22,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<SyncRunEntity> SyncRuns => Set<SyncRunEntity>();
     public DbSet<PlannedActionEntity> PlannedActions => Set<PlannedActionEntity>();
     public DbSet<PendingChangeEntity> PendingChanges => Set<PendingChangeEntity>();
+    public DbSet<TopdeskOptionEntity> TopdeskOptions => Set<TopdeskOptionEntity>();
     public DbSet<IngestQueueEntity> IngestQueue => Set<IngestQueueEntity>();
     public DbSet<ConfigAuditEntity> ConfigAudit => Set<ConfigAuditEntity>();
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
@@ -123,6 +124,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.RunId);
             e.HasIndex(x => x.CreatedAt);
         });
+        b.Entity<TopdeskOptionEntity>(e => e.HasKey(x => new { x.FieldId, x.OptionId }));
         b.Entity<PendingChangeEntity>(e =>
         {
             e.HasKey(x => x.Id);

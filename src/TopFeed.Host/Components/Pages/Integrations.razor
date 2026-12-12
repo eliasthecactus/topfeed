@@ -3,6 +3,7 @@
 @using TopFeed.Infrastructure.Topdesk
 @using System.Text.RegularExpressions
 @inject IntegrationStore Store
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject ISourceAdapterFactory Adapters
 @inject ITopdeskClientFactory TopdeskFactory
 @inject SyncOrchestrator Orchestrator
@@ -335,19 +336,23 @@
 
     private async Task Toggle(IntegrationEntity e, Action<IntegrationEntity> change)
     {
-        var copy = new IntegrationEntity
+        var preview = new IntegrationEntity
         {
             Id = e.Id, Type = e.Type, Name = e.Name, Enabled = e.Enabled, DryRun = e.DryRun, UseFake = e.UseFake, IntervalMinutes = e.IntervalMinutes, SettingsJson = e.SettingsJson,
         };
-        change(copy);
-        if (!copy.DryRun && e.DryRun && !await ConfirmAsync("Leave dry run", $"Switch {e.Name} to live? Changes caused by its data are written to TOPdesk, unless dry run is on globally or for that kind of change.", "Go live", destructive: true))
+        change(preview);
+        if (!preview.DryRun && e.DryRun && !await ConfirmAsync("Leave dry run", $"Switch {e.Name} to live? Changes caused by its data are written to TOPdesk, unless dry run is on globally or for that kind of change.", "Go live", destructive: true))
         {
             StateHasChanged();
             return;
         }
         await AdminAsync(async () =>
         {
-            await Store.SaveAsync(copy, new Dictionary<string, string>(), UserName);
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var fresh = await db.Integrations.AsNoTracking().FirstOrDefaultAsync(i => i.Id == e.Id);
+            if (fresh is null) throw new InvalidOperationException($"{e.Name} no longer exists.");
+            change(fresh);
+            await Store.SaveAsync(fresh, new Dictionary<string, string>(), UserName);
             await LoadAsync();
         }, $"{e.Name} updated.");
     }

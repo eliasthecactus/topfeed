@@ -133,7 +133,9 @@ After merging, the values are compared with the TOPdesk asset. The **TOPdesk map
 | Server | plus `cpu`, `ram_mb`, `server_type`, `server_role` |
 | Phone, Tablet | no `hostname`, plus `primary_user` |
 
-For dropdown fields you can add a **value translation** that maps a TopFeed value to a TOPdesk option ID. If a value has no matching option, the field is skipped.
+TOPdesk dropdown fields take only one of their options. TopFeed knows the options from the template and from the values on the assets it reads in every run, and translates a value into the option with the same name, ignoring case: `HP` becomes the option "HP". For values that differ from the option name, add a **value translation** on the TOPdesk mapping page, for example `Hewlett-Packard` to the ID of the option "HP"; a translation wins over the name. If a value has no matching option, the field is skipped instead of sending a value TOPdesk refuses.
+
+When TopFeed creates an asset, the same translation applies. A dropdown value without a matching option is left empty, and if TOPdesk still refuses a field value, the asset is created without that field. The message after creating, and the audit log, name the fields that were left empty.
 
 ### Protection of manual changes
 

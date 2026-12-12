@@ -43,9 +43,15 @@ public sealed partial class AgentScripts(IConfiguration config)
     /// </summary>
     public string ServerFor(HttpRequest request, IEnumerable<string> addresses)
     {
+        var list = addresses.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.TrimEnd('/')).ToList();
         var origin = $"{request.Scheme}://{request.Host}{request.PathBase}".TrimEnd('/');
-        var match = addresses.FirstOrDefault(a => string.Equals(a.TrimEnd('/'), origin, StringComparison.OrdinalIgnoreCase));
-        return match?.TrimEnd('/') ?? PublicUrl(request);
+        var match = list.FirstOrDefault(a => string.Equals(a, origin, StringComparison.OrdinalIgnoreCase));
+        if (match is not null) return match;
+        var configured = config["Agent:PublicUrl"];
+        if (!string.IsNullOrWhiteSpace(configured)) return configured.TrimEnd('/');
+        // Once addresses are configured on the Agent deployment page, never sign an arbitrary Host header.
+        if (list.Count > 0) return list[0];
+        return origin;
     }
 
     /// <summary>Public base URL the agents use (config <c>Agent:PublicUrl</c>, otherwise the URL of the current request).</summary>
@@ -89,6 +95,8 @@ public sealed partial class AgentScripts(IConfiguration config)
     public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null, bool insecure = false,
         bool allowUpdate = false, bool allowExtensions = false)
     {
+        if (!SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
+        if (!string.IsNullOrEmpty(enrollmentKey) && !SafeKey().IsMatch(enrollmentKey)) throw new ArgumentException("API key has an unexpected format.", nameof(enrollmentKey));
         var hasKey = !string.IsNullOrEmpty(enrollmentKey);
         var url = $"{serverUrl}/agent/windows";
         // The server goes into the environment as well: it wins over the address the server writes into the script,
@@ -134,6 +142,11 @@ public sealed partial class AgentScripts(IConfiguration config)
 
 public static class AgentEndpoints
 {
+    public const string ScriptRateLimit = "agent-script";
+
+    private sealed record CachedScript(byte[] Bytes, string KeyId, string Signature);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(AgentPlatform Platform, string Server, string CurrentKey, string RequestedKey), CachedScript> Cache = new();
+
     /// <summary>
     /// Anonymous script download with the server URL and TopFeed's signing key filled in. Never contains an API key.
     /// <c>/agent/windows</c> and <c>/agent/unix</c> are short aliases for one-liners. The response is signed
@@ -145,17 +158,30 @@ public static class AgentEndpoints
         async Task<IResult> Serve(HttpRequest req, AgentScripts scripts, SettingsStore settings, AgentSigning signing, AgentPlatform p)
         {
             var ct = req.HttpContext.RequestAborted;
-            var addresses = (await settings.AgentAsync(ct)).Addresses.Select(a => a.Url);
-            var bytes = AgentScripts.Bytes(scripts.Render(p, scripts.ServerFor(req, addresses), (await signing.CurrentAsync(ct)).PublicKey));
-            var (keyId, signature) = await signing.SignAsync(AgentSigning.ScriptContext, bytes, req.Query["key"].FirstOrDefault(), ct);
-            req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = keyId;
-            req.HttpContext.Response.Headers[AgentSigning.SignatureHeader] = signature;
-            return Results.Bytes(bytes, "text/plain; charset=utf-8");
+            var addresses = (await settings.AgentAsync(ct)).Addresses.Select(a => a.Url).ToList();
+            var serverUrl = scripts.ServerFor(req, addresses);
+            var currentKey = (await signing.CurrentAsync(ct)).PublicKey;
+            var requestedKey = req.Query["key"].FirstOrDefault() ?? "";
+            var cacheKey = (p, serverUrl, currentKey, requestedKey);
+            if (!Cache.TryGetValue(cacheKey, out var cached))
+            {
+                string rendered;
+                try { rendered = scripts.Render(p, serverUrl, currentKey); }
+                catch (ArgumentException) { return Results.Problem("Invalid server host.", statusCode: 400); }
+                var bytes = AgentScripts.Bytes(rendered);
+                var (keyId, signature) = await signing.SignAsync(AgentSigning.ScriptContext, bytes, string.IsNullOrEmpty(requestedKey) ? null : requestedKey, ct);
+                cached = new CachedScript(bytes, keyId, signature);
+                if (Cache.Count > 128) Cache.Clear();
+                Cache[cacheKey] = cached;
+            }
+            req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = cached.KeyId;
+            req.HttpContext.Response.Headers[AgentSigning.SignatureHeader] = cached.Signature;
+            return Results.Bytes(cached.Bytes, "text/plain; charset=utf-8");
         }
 
-        app.MapGet("/agent/windows", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).AllowAnonymous();
-        app.MapGet("/agent/topfeed-agent.ps1", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).AllowAnonymous();
-        app.MapGet("/agent/unix", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).AllowAnonymous();
-        app.MapGet("/agent/topfeed-agent.sh", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).AllowAnonymous();
+        app.MapGet("/agent/windows", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
+        app.MapGet("/agent/topfeed-agent.ps1", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
+        app.MapGet("/agent/unix", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
+        app.MapGet("/agent/topfeed-agent.sh", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
     }
 }

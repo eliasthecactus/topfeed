@@ -230,16 +230,17 @@ public static partial class OsNormalizer
         var s = osName.ToLowerInvariant();
         if (s.Contains("esxi") || s.Contains("vmkernel")) return OsFamily.Esxi;
         if (s.Contains("windows")) return OsFamily.Windows;
-        if (s.Contains("ios") || s.Contains("ipados")) return OsFamily.Ios;
+        if (s.Contains("ipados") || (!s.Contains("cisco") && IosWordRegex().IsMatch(s))) return OsFamily.Ios;
         if (s.Contains("android")) return OsFamily.Android;
-        if (s.Contains("mac") || s.Contains("darwin")) return OsFamily.MacOs;
+        if (s.Contains("macos") || s.Contains("mac os") || OsXWordRegex().IsMatch(s) || DarwinWordRegex().IsMatch(s) || s.Trim() == "mac")
+            return OsFamily.MacOs;
         if (s.Contains("linux") || s.Contains("ubuntu") || s.Contains("debian") || s.Contains("red hat") || s.Contains("rhel")
             || s.Contains("suse") || s.Contains("centos") || s.Contains("rocky") || s.Contains("alma") || s.Contains("fedora"))
             return OsFamily.Linux;
         return OsFamily.Other;
     }
 
-    /// <summary>Extracts the build number: "10.0 (26100)" → 26100, "10.0.26100.2605" → 26100, "26100" → 26100.</summary>
+    /// <summary>Extracts the build number: "10.0 (26100)" → 26100, "10.0.26100.2605" → 26100, "26100.2605" → 26100, "26100" → 26100.</summary>
     public static string? Build(string? version)
     {
         if (string.IsNullOrWhiteSpace(version)) return null;
@@ -247,6 +248,7 @@ public static partial class OsNormalizer
         if (m.Success) return m.Groups[1].Value;
         var parts = version.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length >= 3) return parts[2];
+        if (parts.Length == 2 && parts[0].Length >= 4 && parts[0].All(char.IsDigit) && parts[1].All(char.IsDigit)) return parts[0];
         return parts.Length == 1 && parts[0].All(char.IsDigit) ? parts[0] : null;
     }
 
@@ -255,6 +257,15 @@ public static partial class OsNormalizer
 
     [GeneratedRegex(@"\((\d{4,6})\)")]
     private static partial Regex BuildRegex();
+
+    [GeneratedRegex(@"\bios\b")]
+    private static partial Regex IosWordRegex();
+
+    [GeneratedRegex(@"\bdarwin\b")]
+    private static partial Regex DarwinWordRegex();
+
+    [GeneratedRegex(@"\bos\s?x\b")]
+    private static partial Regex OsXWordRegex();
 }
 
 public static class ModelNormalizer

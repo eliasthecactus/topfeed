@@ -200,6 +200,30 @@ public class DiffAndDryRunTests
     }
 
     [Fact]
+    public void A_dropdown_value_is_written_as_the_option_with_that_name()
+    {
+        var options = new[] { ("opt-hp", "HP"), ("opt-dell", "Dell") };
+        var mapping = new FieldMapping(FieldKeys.Model, "f_model").WithOptions(options);
+        var cs = TopdeskDiff.Compute(Desired("hp"), new Dictionary<string, string?>(), new Dictionary<string, string?>(), [mapping]);
+        Assert.Equal("opt-hp", Assert.Single(cs.Changes).NewValue);
+
+        // TOPdesk already holds that option: nothing to write.
+        Assert.True(TopdeskDiff.Compute(Desired("HP"), new Dictionary<string, string?> { ["f_model"] = "opt-hp" }, new Dictionary<string, string?>(), [mapping]).IsEmpty);
+
+        // No option for the value: skipped instead of a write that TOPdesk refuses.
+        var none = TopdeskDiff.Compute(Desired("Lenovo"), new Dictionary<string, string?>(), new Dictionary<string, string?>(), [mapping]);
+        Assert.True(none.IsEmpty);
+        Assert.Single(none.Skipped);
+
+        // A translation on the mapping wins over the option names.
+        var translated = new FieldMapping(FieldKeys.Model, "f_model", DropdownOptions: new Dictionary<string, string> { ["Hewlett-Packard"] = "opt-hp" }).WithOptions(options);
+        Assert.Equal("opt-hp", Assert.Single(TopdeskDiff.Compute(Desired("Hewlett-Packard"), new Dictionary<string, string?>(), new Dictionary<string, string?>(), [translated]).Changes).NewValue);
+
+        // A text field (no options, no translations) takes the value as it is.
+        Assert.Equal("Lenovo", DropdownValue.Resolve("Lenovo", new FieldMapping(FieldKeys.Model, "f_model").WithOptions([]).DropdownOptions));
+    }
+
+    [Fact]
     public void Manual_change_in_topdesk_is_respected()
     {
         var cs = TopdeskDiff.Compute(Desired("EliteBook G10"),

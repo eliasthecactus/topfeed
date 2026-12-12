@@ -167,7 +167,7 @@ agent_id() {
     esac
     if have uuidgen; then id="$(uuidgen | tr 'A-Z' 'a-z')"
     elif [ -r /proc/sys/kernel/random/uuid ]; then id="$(cat /proc/sys/kernel/random/uuid)"
-    else id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | sed 's/\(........\)\(....\)\(....\)\(....\)\(............\)/\1-\2-4\3-\4-\5/' | cut -c1-36)"
+    else id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | sed 's/^\(........\)\(....\).\(...\).\(...\)\(............\).*/\1-\2-4\3-8\4-\5/')"
     fi
     mkdir -p "$(dirname "$AGENT_ID_FILE")" 2>/dev/null && echo "$id" > "$AGENT_ID_FILE" 2>/dev/null
     echo "$id"
@@ -269,6 +269,7 @@ EOF
     LAST_USER="$(last -w -n 20 2>/dev/null | awk '$1 != "reboot" && $1 != "wtmp" && $1 != "" { print $1; exit }')"
 
     ADAPTERS_JSON=""
+    local phys_adapters="" virt_adapters="" phys_count=0 virt_count=0 entry
     for dev in /sys/class/net/*; do
         [ -e "$dev" ] || continue
         name="$(basename "$dev")"
@@ -288,6 +289,11 @@ EOF
         elif [ "$bus" = usb ]; then type=usb_dock
         else type=ethernet
         fi
+        if [ "$physical" = true ]; then
+            [ "$phys_count" -ge 32 ] && continue
+        else
+            [ $(( phys_count + virt_count )) -ge 32 ] && continue
+        fi
         desc="$name"
         [ -r "$dev/device/uevent" ] && d="$(sed -n 's/^DRIVER=//p' "$dev/device/uevent")" && [ -n "$d" ] && desc="$name ($d)"
         ips=""
@@ -296,8 +302,33 @@ EOF
                 ips="${ips:+$ips,}$(js "$a")"
             done
         fi
-        ADAPTERS_JSON="${ADAPTERS_JSON:+$ADAPTERS_JSON,}{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips]}"
+        entry="{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips]}"
+        if [ "$physical" = true ]; then
+            phys_adapters="${phys_adapters:+$phys_adapters,}$entry"
+            phys_count=$(( phys_count + 1 ))
+        else
+            virt_adapters="${virt_adapters:+$virt_adapters,}$entry"
+            virt_count=$(( virt_count + 1 ))
+        fi
     done
+    ADAPTERS_JSON="$phys_adapters"
+    if [ -n "$virt_adapters" ] && [ "$phys_count" -lt 32 ]; then
+        local rem=$(( 32 - phys_count ))
+        if [ "$virt_count" -le "$rem" ]; then
+            ADAPTERS_JSON="${ADAPTERS_JSON:+$ADAPTERS_JSON,}$virt_adapters"
+        else
+            local trimmed="" n=0
+            while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                trimmed="${trimmed:+$trimmed,}$entry"
+                n=$(( n + 1 ))
+                [ "$n" -ge "$rem" ] && break
+            done <<EOF_VIRT
+$(printf '%s' "$virt_adapters" | sed 's/},{/}\n{/g')
+EOF_VIRT
+            ADAPTERS_JSON="${ADAPTERS_JSON:+$ADAPTERS_JSON,}$trimmed"
+        fi
+    fi
 }
 
 linux_software() {
@@ -380,12 +411,13 @@ mac_collect() {
     [ "$LAST_USER" = "root" ] && LAST_USER="$(last -20 2>/dev/null | awk '$1 != "reboot" && $1 != "shutdown" && $1 != "root" && $1 != "" { print $1; exit }')"
 
     ADAPTERS_JSON=""
-    local port="" devname=""
+    local port="" devname="" adapter_count=0
     while IFS= read -r line; do
         case "$line" in
             "Hardware Port: "*) port="${line#Hardware Port: }" ;;
             "Device: "*) devname="${line#Device: }" ;;
             "Ethernet Address: "*)
+                [ "$adapter_count" -ge 32 ] && continue
                 mac="$(printf '%s' "${line#Ethernet Address: }" | tr 'a-f' 'A-F')"
                 case "$mac" in ""|N/A) continue ;; esac
                 case "$port" in
@@ -403,6 +435,7 @@ mac_collect() {
                 ips=""
                 a="$(ipconfig getifaddr "$devname" 2>/dev/null)"; [ -n "$a" ] && ips="$(js "$a")"
                 ADAPTERS_JSON="${ADAPTERS_JSON:+$ADAPTERS_JSON,}{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips]}"
+                adapter_count=$(( adapter_count + 1 ))
                 ;;
         esac
     done <<EOF
@@ -433,6 +466,25 @@ mac_software() {
 # be writable by root only; anything else is skipped.
 # run_value_scripts DIR LABEL OUT: runs the executable scripts in DIR (owned by root, not writable by group or others)
 # and appends what they print to OUT.
+run_with_timeout() {
+    local secs="$1" script="$2" out="$3"
+    if have timeout; then
+        timeout -k 5 "$secs" "$script" >> "$out" 2>/dev/null
+        return $?
+    fi
+    # Fallback for macOS (no GNU timeout): run with a watchdog subshell.
+    local pid watchdog rc=0
+    "$script" >> "$out" 2>/dev/null &
+    pid=$!
+    ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null; sleep 5; kill -KILL "$pid" 2>/dev/null ) &
+    watchdog=$!
+    wait "$pid" 2>/dev/null || rc=$?
+    kill "$watchdog" 2>/dev/null || true
+    wait "$watchdog" 2>/dev/null || true
+    [ "$rc" = 143 ] || [ "$rc" = 137 ] && return 124
+    return "$rc"
+}
+
 run_value_scripts() {
     local dir="$1" label="$2" out="$3" f rc
     if [ -z "$(find "$dir" -maxdepth 0 -user root ! -perm -g+w ! -perm -o+w 2>/dev/null)" ]; then
@@ -441,7 +493,7 @@ run_value_scripts() {
     fi
     while IFS= read -r f; do
         [ -n "$f" ] || continue
-        if have timeout; then timeout "$CUSTOM_TIMEOUT" "$f" >> "$out" 2>/dev/null; else "$f" >> "$out" 2>/dev/null; fi
+        run_with_timeout "$CUSTOM_TIMEOUT" "$f" "$out"
         rc=$?
         printf '\n' >> "$out"
         [ "$rc" = 0 ] || log WARN "$label $f ended with exit code $rc (124: stopped after ${CUSTOM_TIMEOUT}s)."
@@ -715,10 +767,18 @@ verify_signature() {
 # Signature header of a response (curl -D file); the last one counts when there were redirects.
 signature_header() { grep -i '^x-topfeed-signature:' "$1" 2>/dev/null | tail -n 1 | cut -d: -f2- | tr -d ' \r\n'; }
 
+# True only when the connection uses HTTPS with certificate verification enabled.
+is_verified_https() {
+    local url="${1:-$SERVER}"
+    [ "$INSECURE" != 1 ] && case "$url" in https://*) return 0 ;; esac
+    return 1
+}
+
 # How this installation can replace itself, reported at check-in.
 update_mode() {
+    local url="${1:-$SERVER}"
     if [ -n "$(signing_key)" ]; then echo signed
-    elif [ "$INSECURE" != 1 ]; then echo tls
+    elif is_verified_https "$url"; then echo tls
     else echo none
     fi
 }
@@ -785,7 +845,7 @@ check_in() {
     for s in $(server_list); do
         nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s","platform":"%s","allow_update":%s,"allow_extensions":%s}' \
-            "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode)" "$(platform_name)" \
+            "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode "$s")" "$(platform_name)" \
             "$([ "$ALLOW_UPDATE" = 1 ] && echo true || echo false)" "$([ "$ALLOW_EXTENSIONS" = 1 ] && echo true || echo false)" > "$req"
         CHECKIN_CODE="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -D "$hdr" -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json; charset=utf-8' \
             -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" --data-binary "@$req" "$s/api/v1/agent/checkin" 2>/dev/null)" || CHECKIN_CODE="000"
@@ -793,9 +853,9 @@ check_in() {
         CHECKIN_SERVER="$s"; CHECKIN_VERIFIED=0
         if [ "$CHECKIN_CODE" = 200 ]; then
             offered="$(json_str signing_key)"
-            # Without a saved key, a verified connection may hand one over (never with the certificate check off).
+            # Without a saved key, only a verified HTTPS connection may hand one over (never plain HTTP or --insecure).
             trust="$key"
-            if [ -z "$trust" ] && [ "$INSECURE" != 1 ] && have openssl && key_format_ok "$offered"; then trust="$offered"; fi
+            if [ -z "$trust" ] && is_verified_https "$s" && have openssl && key_format_ok "$offered"; then trust="$offered"; fi
             if [ -n "$trust" ]; then
                 valid=0
                 if verify_signature "$trust" "$CHECKIN_CONTEXT" "$RESPONSE_FILE" "$(signature_header "$hdr")"; then
@@ -893,7 +953,7 @@ sync_extensions() {
         count=$(( count + 1 )); wanted="$wanted$name "
         path="$MANAGED_DIR/$name"
         [ -f "$path" ] && [ "$(sha256_of "$path")" = "$sum" ] && continue
-        tmp="$(mktemp)"
+        tmp="$(mktemp "$MANAGED_DIR/.tmp.XXXXXX")" || continue
         if ! curl -fsS $CURL_TLS --max-time 60 -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" -o "$tmp" "${base%/}/api/v1/agent/extensions/$name" 2>/dev/null; then
             log WARN "Extension $name could not be downloaded."; rm -f "$tmp"; continue
         fi
@@ -928,7 +988,7 @@ version_ge() {
 update_agent() {
     [ "$(id -u)" = "0" ] || die "Updating needs root (run with sudo)."
     [ -r "$CONFIG_FILE" ] || die "The agent is not installed on this device ($CONFIG_FILE is missing). Install it with --install."
-    local target="$INSTALL_DIR/topfeed-agent.sh" new="$INSTALL_DIR/topfeed-agent.new.sh" version args key url hdr
+    local target="$INSTALL_DIR/topfeed-agent.sh" new="$INSTALL_DIR/topfeed-agent.new.sh" version key url hdr
     key="$(signing_key)"
     url="${SERVER%/}/agent/unix"
     [ -n "$key" ] && url="$url?key=$(key_id "$key")"
@@ -951,13 +1011,12 @@ update_agent() {
     log INFO "Updating the agent from $AGENT_VERSION to $version."
     # The new script takes the run lock for its own report.
     if [ -n "$LOCK_DIR" ]; then rm -rf "$LOCK_DIR"; LOCK_DIR=""; fi
-    args="--install --server $INSTALLED_SERVER --interval ${INSTALLED_INTERVAL:-4}"
-    [ "$INSTALLED_INSECURE" = 1 ] && args="$args --insecure"
-    if [ "$ALLOW_UPDATE" = 1 ]; then args="$args --allow-update"; else args="$args --no-allow-update"; fi
-    if [ "$ALLOW_EXTENSIONS" = 1 ]; then args="$args --allow-extensions"; else args="$args --no-allow-extensions"; fi
-    grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && args="$args --no-software"
-    # $args is split on purpose; the server URL cannot contain spaces (checked when it was installed).
-    /bin/bash "$new" $args || true
+    local -a args=(--install --server "$INSTALLED_SERVER" --interval "${INSTALLED_INTERVAL:-4}")
+    [ "$INSTALLED_INSECURE" = 1 ] && args+=(--insecure)
+    if [ "$ALLOW_UPDATE" = 1 ]; then args+=(--allow-update); else args+=(--no-allow-update); fi
+    if [ "$ALLOW_EXTENSIONS" = 1 ]; then args+=(--allow-extensions); else args+=(--no-allow-extensions); fi
+    grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && args+=(--no-software)
+    TOPFEED_IN_PLACE_UPDATE=1 /bin/bash "$new" "${args[@]}" || true
     rm -f "$new"
     if grep -q "^AGENT_VERSION=\"$version\"$" "$target" 2>/dev/null; then log INFO "Agent $version is installed."; return 0; fi
     log ERROR "The update did not complete; the previous script stays installed. See the lines above."
@@ -1029,7 +1088,9 @@ install_agent() {
 
     if [ "$OS_KIND" = "Darwin" ]; then
         local plist="/Library/LaunchDaemons/$LAUNCHD_LABEL.plist"
-        cat > "$plist" <<PLIST
+        local plist_tmp
+        plist_tmp="$(mktemp)"
+        cat > "$plist_tmp" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1042,9 +1103,16 @@ install_agent() {
 </dict>
 </plist>
 PLIST
+        local plist_changed=1
+        [ -f "$plist" ] && cmp -s "$plist" "$plist_tmp" && plist_changed=0
+        mv "$plist_tmp" "$plist"
         chmod 644 "$plist"
-        launchctl bootout system "$plist" 2>/dev/null || true
-        launchctl bootstrap system "$plist" || die "launchctl bootstrap failed."
+        # During an automatic in-place update triggered by launchd itself, bootout would kill this process before
+        # bootstrap runs. Since $target is updated in place and the plist is unchanged, keep the running job loaded.
+        if [ "${TOPFEED_IN_PLACE_UPDATE:-0}" != "1" ] || [ "$plist_changed" = "1" ]; then
+            launchctl bootout system "$plist" 2>/dev/null || true
+            launchctl bootstrap system "$plist" || die "launchctl bootstrap failed."
+        fi
         log INFO "Installed agent $AGENT_VERSION; launchd job $LAUNCHD_LABEL checks in with TopFeed every $CHECKIN_MINUTES minutes (own report interval if TopFeed cannot be asked: ${INTERVAL}h)."
     elif have systemctl && [ -d /run/systemd/system ]; then
         cat > /etc/systemd/system/topfeed-agent.service <<UNIT
@@ -1070,6 +1138,7 @@ RandomizedDelaySec=2min
 [Install]
 WantedBy=timers.target
 UNIT
+        chmod 644 /etc/systemd/system/topfeed-agent.service /etc/systemd/system/topfeed-agent.timer
         systemctl daemon-reload
         systemctl enable --now topfeed-agent.timer >/dev/null 2>&1 || die "Could not enable the systemd timer."
         log INFO "Installed agent $AGENT_VERSION; systemd timer topfeed-agent.timer checks in with TopFeed every $CHECKIN_MINUTES minutes (own report interval if TopFeed cannot be asked: ${INTERVAL}h)."
@@ -1194,7 +1263,9 @@ case "$INTERVAL" in ''|*[!0-9]*) die "--interval must be a whole number of hours
 case "$SERVER" in ""|https://*|http://localhost*|http://127.0.0.1*) ;; http://*) log WARN "The server URL does not use HTTPS; the agent secret is sent unencrypted." ;; *) die "Server URL must start with https://" ;; esac
 case "$ENROLL_KEY" in *"'"*|*'"'*|*' '*) die "The enrollment key contains invalid characters." ;; esac
 # Both values end up in single quotes in agent.conf, which is sourced as shell code.
-case "$SERVER" in *"'"*|*'"'*|*' '*|*'`'*|*'$'*|*'\'*) die "The server URL contains invalid characters." ;; esac
+if [ -n "$SERVER" ] && ! printf '%s\n' "$SERVER" | grep -Eq '^https?://[]A-Za-z0-9.:/_[-]+$'; then
+    die "The server URL contains invalid characters."
+fi
 
 PAYLOAD_FILE="$(mktemp)"
 LOCK_DIR=""

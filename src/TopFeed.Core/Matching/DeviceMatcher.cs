@@ -86,6 +86,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
             if (fresh.Outcome is MatchOutcome.Linked && fresh.DeviceId == current) return fresh;
             if (fresh.Outcome is MatchOutcome.Linked && fresh.DeviceId != current)
                 return MatchResult.Conflict("record now matches a different device", [current, fresh.DeviceId!.Value]);
+            if (fresh.Outcome is MatchOutcome.Conflict) return fresh;
             // Stable source ID unchanged, hardware keys changed and nothing else claims it: keep link (motherboard swap).
             return MatchResult.Link(current, MatchMethod.Existing, 90, "hardware identifiers changed") with { HardwareChanged = true };
         }

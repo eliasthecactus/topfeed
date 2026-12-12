@@ -40,7 +40,8 @@ builder.Services.AddHostedService<SchedulerService>();
 // Authentication. Production: the local administrator (created during the first-start setup window) signs in with a
 // cookie; Entra ID is an optional second way in. Development without Entra ID: every request is an admin.
 var entraConfigured = !string.IsNullOrWhiteSpace(builder.Configuration["AzureAd:ClientId"]);
-var localAdminEnabled = builder.Configuration.GetValue("LocalAdmin:Enabled", true);
+// When Entra ID is configured, require explicit opt-in for the local administrator so restarts never silently open /setup.
+var localAdminEnabled = builder.Configuration.GetValue<bool?>("LocalAdmin:Enabled") ?? !entraConfigured;
 var devAuth = builder.Environment.IsDevelopment() && !entraConfigured && builder.Configuration.GetValue("DevAuth:Enabled", true);
 if (devAuth)
 {
@@ -66,19 +67,43 @@ else
     {
         auth.AddCookie();
     }
+    var tlsCookieSecure = !builder.Environment.IsDevelopment()
+        && (ServerCertificateService.IsEnabled(builder.Configuration, builder.Environment) || builder.Configuration.GetValue("ForwardedHeaders:Enabled", false));
     builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o =>
     {
         o.Cookie.Name = "topfeed_session";
         o.Cookie.HttpOnly = true;
         o.Cookie.SameSite = SameSiteMode.Lax;
-        o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        o.Cookie.SecurePolicy = tlsCookieSecure ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
         o.ExpireTimeSpan = TimeSpan.FromHours(12);
         o.SlidingExpiration = true;
+        o.AccessDeniedPath = "/access-denied";
         if (localAdminEnabled)
         {
             o.LoginPath = "/login";
             o.ReturnUrlParameter = "returnUrl";
         }
+        // API endpoints return 401/403 instead of redirecting to HTML sign-in / access-denied pages.
+        var prevLoginRedirect = o.Events.OnRedirectToLogin;
+        o.Events.OnRedirectToLogin = ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api"))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            }
+            return prevLoginRedirect(ctx);
+        };
+        var prevDeniedRedirect = o.Events.OnRedirectToAccessDenied;
+        o.Events.OnRedirectToAccessDenied = ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api"))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return Task.CompletedTask;
+            }
+            return prevDeniedRedirect(ctx);
+        };
         // Local sessions end when the password changes, the account is reset, or local sign-in is switched off.
         var previous = o.Events.OnValidatePrincipal;
         o.Events.OnValidatePrincipal = async ctx =>
@@ -111,6 +136,14 @@ builder.Services.AddRateLimiter(o =>
     var ingestPerAddress = builder.Configuration.GetValue("Ingest:PerAddressPerHour", 1000);
     // Check-ins come every 10 minutes from every device: 6 per hour and device, so a generous limit per address.
     var checkInPerAddress = builder.Configuration.GetValue("Ingest:CheckInPerAddressPerHour", 20000);
+    var extensionPerAddress = builder.Configuration.GetValue("Ingest:ExtensionDownloadsPerAddressPerHour", 20000);
+    static string AgentKey(HttpContext ctx, string prefix)
+    {
+        var raw = ctx.Request.Headers["X-Agent-Id"].FirstOrDefault();
+        return Guid.TryParse(raw, out var g)
+            ? prefix + g.ToString("N")
+            : prefix + "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+    }
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
         ctx.Request.Path.StartsWithSegments("/api/v1/ingest")
             ? RateLimitPartition.GetFixedWindowLimiter("ingest:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
@@ -118,17 +151,24 @@ builder.Services.AddRateLimiter(o =>
             : ctx.Request.Path.StartsWithSegments("/api/v1/agent/checkin")
                 ? RateLimitPartition.GetFixedWindowLimiter("checkin:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = checkInPerAddress, Window = TimeSpan.FromHours(1) })
-                : RateLimitPartition.GetNoLimiter("other"));
+                : ctx.Request.Path.StartsWithSegments("/api/v1/agent/extensions")
+                    ? RateLimitPartition.GetFixedWindowLimiter("extension:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                        _ => new FixedWindowRateLimiterOptions { PermitLimit = extensionPerAddress, Window = TimeSpan.FromHours(1) })
+                    : RateLimitPartition.GetNoLimiter("other"));
     o.AddPolicy(Endpoints.CheckInRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        "checkin:" + (ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        AgentKey(ctx, "checkin:"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:CheckInsPerAgentPerHour", 30), Window = TimeSpan.FromHours(1) }));
     // Extension downloads: only when an extension changed, so a generous limit per agent.
     o.AddPolicy(Endpoints.ExtensionRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        "extension:" + (ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        AgentKey(ctx, "extension:"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:ExtensionDownloadsPerAgentPerHour", 120), Window = TimeSpan.FromHours(1) }));
     o.AddPolicy(Endpoints.IngestRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        AgentKey(ctx, "ingest:"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:PerAgentPerHour", 10), Window = TimeSpan.FromHours(1) }));
+    // Agent script downloads: per client address (protects RSA signing from anonymous floods).
+    o.AddPolicy(AgentEndpoints.ScriptRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "script:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:ScriptDownloadsPerAddressPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
     // Sign-in and first-start setup: per client address (the account itself is also locked after repeated failures).
     o.AddPolicy(AccountEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -192,6 +232,7 @@ var app = builder.Build();
 
 app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.IntegrationStore>().FakeAllowed = !app.Environment.IsProduction();
 await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
+await app.Services.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().WarmAsync();
 if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>().EnsureAsync();
 
 // Names of the custom fields for the pages; kept current when the Fields page is saved.
@@ -226,6 +267,13 @@ if (firstStartSetup)
 }
 
 if (forwarded.GetValue("Enabled", false)) app.UseForwardedHeaders();
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers["X-Frame-Options"] = "DENY";
+    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/error", createScopeForErrors: true);

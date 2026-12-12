@@ -16,6 +16,18 @@ public sealed class TopdeskApiException(HttpStatusCode status, string method, st
     : Exception($"TOPdesk {method} {path} failed with {(int)status} {status}." + (string.IsNullOrEmpty(responseExcerpt) ? "" : $" Response: {responseExcerpt}"))
 {
     public HttpStatusCode StatusCode { get; } = status;
+    public string? ResponseExcerpt { get; } = responseExcerpt;
+
+    /// <summary>The fields TOPdesk refused, from a 400 response like <c>{"errors":[{"fieldName":"x","message":"..."}]}</c>.</summary>
+    public IReadOnlyList<(string Field, string? Message)> FieldErrors()
+    {
+        if (StatusCode != HttpStatusCode.BadRequest || string.IsNullOrEmpty(ResponseExcerpt)) return [];
+        // The excerpt may be cut off, so read the pairs one by one instead of parsing the whole document.
+        return System.Text.RegularExpressions.Regex.Matches(ResponseExcerpt,
+                "\"fieldName\"\\s*:\\s*\"(?<f>[^\"]+)\"(?:(?:(?!\"fieldName\").)*?\"message\"\\s*:\\s*\"(?<m>[^\"]*)\")?",
+                System.Text.RegularExpressions.RegexOptions.Singleline)
+            .Select(m => (m.Groups["f"].Value, m.Groups["m"].Success ? m.Groups["m"].Value : null)).ToList();
+    }
 }
 
 /// <summary>
@@ -33,7 +45,7 @@ public sealed class TopdeskClient : ITopdeskClient
     public const string HttpClientName = "TopFeed.Topdesk";
     private const string AssetApi = "tas/api/assetmgmt/";
     private const string IncidentApi = "tas/api/incidents";
-    private const int MaxErrorExcerpt = 300;
+    private const int MaxErrorExcerpt = 600;
 
     private static readonly HashSet<string> MetaKeys = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -51,7 +63,7 @@ public sealed class TopdeskClient : ITopdeskClient
     private readonly string _statusFieldId;
     private readonly string? _archiveReasonId;
     private readonly SemaphoreSlim _templateLock = new(1, 1);
-    private IReadOnlyList<TopdeskTemplate>? _templates;
+    private volatile IReadOnlyList<TopdeskTemplate>? _templates;
 
     public TopdeskClient(HttpClient http, IntegrationConfig config, TopdeskRequestThrottle throttle, ILogger<TopdeskClient>? logger = null)
     {
@@ -93,7 +105,8 @@ public sealed class TopdeskClient : ITopdeskClient
         {
             return new ConnectionTestResult(false, $"TOPdesk rejected the credentials ({(int)ex.StatusCode}). Check operator login, application password and its expiry, and the REST API / asset management permissions.");
         }
-        catch (Exception ex) when (ex is TopdeskApiException or HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception ex) when (ex is TopdeskApiException or HttpRequestException or TaskCanceledException or JsonException
+            or Polly.Timeout.TimeoutRejectedException or Polly.CircuitBreaker.BrokenCircuitException)
         {
             return new ConnectionTestResult(false, $"TOPdesk connection failed: {ex.Message}");
         }
@@ -185,7 +198,7 @@ public sealed class TopdeskClient : ITopdeskClient
             {
                 for (var pageStart = 0; ; pageStart += _pageSize)
                 {
-                    var path = BuildAssetListQuery(templateId, archived, fields, modifiedSince, pageStart, _pageSize);
+                    var path = BuildAssetListQuery(templateId, archived, fields, modifiedSince, pageStart, _pageSize, _statusFieldId);
                     var node = await SendAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false);
                     var items = DataSet(node);
                     foreach (var item in items.OfType<JsonObject>())
@@ -205,7 +218,7 @@ public sealed class TopdeskClient : ITopdeskClient
     /// <c>pageStart</c>/<c>pageSize</c> (offset paging) and <c>$filter=modificationDate gt '...'</c> for the delta read.
     /// </summary>
     internal static string BuildAssetListQuery(string templateId, bool archived, IReadOnlyList<string>? fields,
-        DateTimeOffset? modifiedSince, int pageStart, int pageSize)
+        DateTimeOffset? modifiedSince, int pageStart, int pageSize, string statusFieldId = "@status")
     {
         var q = new List<string>
         {
@@ -216,7 +229,8 @@ public sealed class TopdeskClient : ITopdeskClient
         };
         if (fields is { Count: > 0 })
         {
-            var all = new[] { "name", "archived" }.Concat(fields).Distinct(StringComparer.OrdinalIgnoreCase);
+            var all = new[] { "name", "archived" }.Concat(fields).Concat([statusFieldId, "modificationDate"])
+                .Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase);
             q.Add("fields=" + Uri.EscapeDataString(string.Join(',', all)));
         }
         if (modifiedSince is { } since)
@@ -250,8 +264,14 @@ public sealed class TopdeskClient : ITopdeskClient
         if (id.Length == 0 && templateId is not null) return null;
 
         var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var options = new Dictionary<string, (string Id, string Name)>(StringComparer.Ordinal);
         foreach (var (key, value) in data)
-            if (!MetaKeys.Contains(key) || key == "@status") fields[key] = FieldValueToString(value);
+        {
+            if (MetaKeys.Contains(key) && key != "@status") continue;
+            fields[key] = FieldValueToString(value);
+            // A dropdown value is an object with the option ID and its name: remember both, to translate values later.
+            if (value is JsonObject o && Str(o, "id") is { } oid && (Str(o, "name") ?? Str(o, "text")) is { } oname) options[key] = (oid, oname);
+        }
 
         var name = Str(data, "name") ?? Str(item, "text") ?? Str(data, "text") ?? id;
         fields.Remove("name");
@@ -260,7 +280,7 @@ public sealed class TopdeskClient : ITopdeskClient
         var tplName = Str(meta, "templateName") ?? Str(data, "templateName") ?? templateName;
         fields.TryGetValue(_statusFieldId, out var status);
         var modified = Date(meta, "modificationDate") ?? Date(data, "modificationDate") ?? Date(data, "@modificationDate");
-        return new TopdeskAsset(id, name, tplId, tplName, status, archived, fields, modified);
+        return new TopdeskAsset(id, name, tplId, tplName, status, archived, fields, modified) { Options = options };
     }
 
     internal static string? FieldValueToString(JsonNode? value) => value switch
@@ -412,7 +432,7 @@ public sealed class TopdeskClient : ITopdeskClient
         var body = new JsonObject
         {
             ["briefDescription"] = Truncate(StripControl(r.BriefDescription), 80),
-            ["request"] = WebUtility.HtmlEncode(Truncate(r.Request, 20_000)).Replace("\r\n", "\n").Replace("\n", "<br>"),
+            ["request"] = EncodeHtmlMax(r.Request, 20_000),
         };
         if (!string.IsNullOrWhiteSpace(r.CallerEmail)) body["callerLookup"] = new JsonObject { ["email"] = r.CallerEmail };
         else body["caller"] = new JsonObject { ["dynamicName"] = "TopFeed" };
@@ -475,6 +495,20 @@ public sealed class TopdeskClient : ITopdeskClient
     private static bool IsGridType(string type) => type.Contains("grid", StringComparison.OrdinalIgnoreCase);
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    /// <summary>HTML-encodes text with <c>&lt;br&gt;</c> line breaks and enforces <paramref name="max"/> on the encoded output without splitting entities or tags.</summary>
+    private static string EncodeHtmlMax(string text, int max)
+    {
+        var encoded = WebUtility.HtmlEncode(text).Replace("\r\n", "\n").Replace("\n", "<br>");
+        if (encoded.Length <= max) return encoded;
+        var cut = max;
+        // Avoid slicing inside an HTML entity (&...;) or <br> tag.
+        var lastAmp = encoded.LastIndexOf('&', cut - 1, Math.Min(cut, 10));
+        if (lastAmp >= 0 && encoded.IndexOf(';', lastAmp, cut - lastAmp) < 0) cut = lastAmp;
+        var lastLt = encoded.LastIndexOf('<', cut - 1, Math.Min(cut, 4));
+        if (lastLt >= 0 && encoded.IndexOf('>', lastLt, cut - lastLt) < 0) cut = lastLt;
+        return encoded[..cut];
+    }
 
     private static string StripControl(string s) =>
         new(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());

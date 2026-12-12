@@ -41,7 +41,7 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
     private sealed record Loaded(AgentSigningKeyEntry Entry, byte[] Pkcs8);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private List<Loaded>? _keys;
+    private volatile List<Loaded>? _keys;
 
     /// <summary>Key ID: the first 16 hex characters of the SHA-256 of the public key (DER).</summary>
     public static string IdOf(string publicKey) => Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(publicKey)))[..16];
@@ -123,6 +123,28 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
         finally { _gate.Release(); }
     }
 
+    /// <summary>
+    /// Removes an older signing key (for example after a compromise or once all agents moved to the current key).
+    /// The current key cannot be revoked directly; rotate to a new key first.
+    /// </summary>
+    public async Task<bool> RevokeOldKeyAsync(string keyId, string user, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(keyId)) return false;
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var (entity, state) = await ReadAsync(db, ct);
+            if (state.Keys.Count <= 1 || state.Keys[^1].Id == keyId) return false;
+            var removed = state.Keys.RemoveAll(k => k.Id == keyId);
+            if (removed == 0) return false;
+            await SaveAsync(db, entity, state, user, $"revoked older signing key {keyId}", ct);
+            _keys = Load(state);
+            return true;
+        }
+        finally { _gate.Release(); }
+    }
+
     private async Task<List<Loaded>> KeysAsync(CancellationToken ct)
     {
         if (_keys is { Count: > 0 } cached) return cached;
@@ -140,8 +162,18 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
                 var why = state.Keys.Count == 0 ? "signing key created" : "the stored signing key could not be read; new signing key created";
                 var created = NewKey("system");
                 state.Keys.Add(created.Entry);
-                await SaveAsync(db, entity, state, "system", $"{why}: {created.Entry.Id} ({Fingerprint(created.Entry.PublicKey)})", ct);
-                loaded.Add(created);
+                try
+                {
+                    await SaveAsync(db, entity, state, "system", $"{why}: {created.Entry.Id} ({Fingerprint(created.Entry.PublicKey)})", ct);
+                    loaded.Add(created);
+                }
+                catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+                {
+                    // Another instance created the initial key concurrently; reload it.
+                    await using var reloadDb = await dbFactory.CreateDbContextAsync(ct);
+                    var (_, reloaded) = await ReadAsync(reloadDb, ct);
+                    loaded = Load(reloaded);
+                }
             }
             return _keys = loaded;
         }

@@ -11,7 +11,11 @@ public sealed record TopdeskAsset(
     string? Status,
     bool Archived,
     IReadOnlyDictionary<string, string?> Fields,
-    DateTimeOffset? ModifiedAt = null);
+    DateTimeOffset? ModifiedAt = null)
+{
+    /// <summary>Dropdown fields: field ID → (option ID, option name) of the value, as TOPdesk returned it.</summary>
+    public IReadOnlyDictionary<string, (string Id, string Name)> Options { get; init; } = new Dictionary<string, (string, string)>();
+}
 
 public sealed record TopdeskTemplate(string Id, string Name, IReadOnlyList<TopdeskTemplateField> Fields);
 

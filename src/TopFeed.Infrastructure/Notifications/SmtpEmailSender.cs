@@ -35,24 +35,40 @@ public sealed class SmtpEmailSender : IEmailSender
         foreach (var r in skipped) _logger.LogWarning("Skipping invalid notification recipient address ({Length} characters)", r.Length);
 
         using var client = _clientFactory();
+        if (client is SmtpClient realClient) realClient.Timeout = 30_000;
         if (CertificateValidation is not null) client.ServerCertificateValidationCallback = CertificateValidation;
-        var security = smtp.StartTls ? SecureSocketOptions.StartTls : smtp.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.None;
+        // Port 465 uses implicit TLS (SslOnConnect), even when StartTls stays at its default true.
+        var security = SecurityFor(smtp);
         if (security == SecureSocketOptions.None)
             _logger.LogWarning("SMTP connection to {Host}:{Port} is not encrypted", smtp.Host, smtp.Port);
 
         await client.ConnectAsync(smtp.Host, smtp.Port, security, ct).ConfigureAwait(false);
+        var sent = false;
         try
         {
             if (!string.IsNullOrEmpty(smtp.Username))
                 await client.AuthenticateAsync(smtp.Username, smtp.Password ?? "", ct).ConfigureAwait(false);
             await client.SendAsync(new MailKit.SendRequest(mime), ct).ConfigureAwait(false);
+            sent = true;
             _logger.LogInformation("Sent {Type} notification to {Count} recipient(s)", message.Type, mime.To.Count);
         }
         finally
         {
-            await client.DisconnectAsync(true, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                using var disconnectCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await client.DisconnectAsync(sent, disconnectCts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "SMTP disconnect after send failed");
+            }
         }
     }
+
+    /// <summary>TLS mode for the given SMTP settings. Port 465 always uses implicit TLS.</summary>
+    public static SecureSocketOptions SecurityFor(SmtpSettings smtp) =>
+        smtp.Port == 465 ? SecureSocketOptions.SslOnConnect : smtp.StartTls ? SecureSocketOptions.StartTls : SecureSocketOptions.None;
 
     /// <summary>Builds the MIME message (HTML + plain-text alternative + attachments). Invalid recipients are skipped.</summary>
     public static MimeMessage BuildMimeMessage(NotificationMessage message, SmtpSettings smtp, out IReadOnlyList<string> skippedRecipients)

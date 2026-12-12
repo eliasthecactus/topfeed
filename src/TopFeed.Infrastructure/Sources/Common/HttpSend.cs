@@ -16,7 +16,8 @@ internal static class HttpSend
     {
         for (var attempt = 1; ; attempt++)
         {
-            var response = await http.SendAsync(request(), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var req = request();
+            var response = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt >= MaxAttempts) return response;
             var wait = RetryAfter(response) ?? TimeSpan.FromSeconds(Math.Pow(2, attempt));
             response.Dispose();

@@ -55,9 +55,11 @@ public static class TopdeskServiceCollectionExtensions
                 o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(30);
                 o.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(2);
                 o.CircuitBreaker.SamplingDuration = TimeSpan.FromMinutes(2);
-                // 429 is handled by TopdeskRequestThrottle (so retries also pass the token bucket). Transient errors are
-                // retried only for safe methods: POST create/incident is not idempotent.
+                // 429 is handled by TopdeskRequestThrottle (so retries also pass the token bucket, and 429 bursts do
+                // not trip Polly's circuit breaker). Transient errors are retried only for safe methods: POST create/incident is not idempotent.
                 o.Retry.ShouldHandle = args => ValueTask.FromResult(
+                    args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
+                o.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(
                     args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
                 o.Retry.DisableForUnsafeHttpMethods();
             });

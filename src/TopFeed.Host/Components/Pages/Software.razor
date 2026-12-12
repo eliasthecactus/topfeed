@@ -123,7 +123,8 @@
 
     private static string? ValidateRegex(string p)
     {
-        try { _ = new Regex(p); return null; }
+        if (string.IsNullOrWhiteSpace(p)) return "Enter a pattern, or remove the entry.";
+        try { _ = new Regex(p, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); return null; }
         catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
     }
 
@@ -160,7 +161,7 @@
         {
             SoftwareAliases = ToMap(v.Aliases),
             PublisherAliases = ToMap(v.Publishers),
-            ExtraSoftwareExclusions = v.Exclusions.ToList(),
+            ExtraSoftwareExclusions = v.Exclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
         }, UserName);
         await LoadRulesAsync();
     }, "Software rules saved. They apply from the next sync run.");

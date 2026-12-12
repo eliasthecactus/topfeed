@@ -44,10 +44,19 @@ public sealed class AdminActionsService(
             At = DateTimeOffset.UtcNow, User = user, Area = "software", Key = p.ProductKey, OldValue = $"excluded={p.Excluded}", NewValue = $"excluded={excluded}",
         });
         p.Excluded = excluded;
-        // Devices with this product get their software list recalculated.
-        var versionIds = await db.SoftwareVersions.Where(v => v.ProductId == p.Id).Select(v => v.Id).ToListAsync(ct);
-        await db.Devices.Where(d => db.DeviceSoftware.Any(s => s.DeviceId == d.Id && versionIds.Contains(s.VersionId)))
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "software exclusion changed"), ct);
+        // Devices with this product get their software list recalculated. When un-excluding, existing rows may already
+        // have been aged out, so re-evaluate all devices that have linked records.
+        if (excluded)
+        {
+            var versionIds = await db.SoftwareVersions.Where(v => v.ProductId == p.Id).Select(v => v.Id).ToListAsync(ct);
+            await db.Devices.Where(d => db.DeviceSoftware.Any(s => s.DeviceId == d.Id && versionIds.Contains(s.VersionId)))
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "software exclusion changed"), ct);
+        }
+        else
+        {
+            await db.Devices.Where(d => db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted))
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "software exclusion removed"), ct);
+        }
         await db.SaveChangesAsync(ct);
         return true;
     }

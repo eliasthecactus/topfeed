@@ -126,32 +126,33 @@ public static class Display
         .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!)
         .OrderBy(k => Field(k), StringComparer.OrdinalIgnoreCase).ToList();
 
-    private static IReadOnlyDictionary<string, string> _customNames = new Dictionary<string, string>();
-    private static IReadOnlyList<string> _customKeys = [];
+    private sealed record CustomFieldCache(IReadOnlyDictionary<string, string> Names, IReadOnlyList<string> Keys);
+    private static volatile CustomFieldCache _custom = new(new Dictionary<string, string>(), []);
 
     /// <summary>Called at start and whenever the Fields page is saved.</summary>
     public static void SetCustomFields(IEnumerable<TopFeed.Core.Transformation.CustomField> fields)
     {
         var list = fields.Where(f => !string.IsNullOrWhiteSpace(f.Key)).ToList();
-        _customNames = list.ToDictionary(f => f.FieldKey, f => string.IsNullOrWhiteSpace(f.Name) ? f.Key : f.Name, StringComparer.Ordinal);
-        _customKeys = list.Select(f => f.FieldKey).OrderBy(k => _customNames[k], StringComparer.OrdinalIgnoreCase).ToList();
+        var names = list.ToDictionary(f => f.FieldKey, f => string.IsNullOrWhiteSpace(f.Name) ? f.Key : f.Name, StringComparer.Ordinal);
+        var keys = list.Select(f => f.FieldKey).OrderBy(k => names[k], StringComparer.OrdinalIgnoreCase).ToList();
+        _custom = new CustomFieldCache(names, keys);
     }
 
     /// <summary>The custom fields' keys (custom_...), sorted by name.</summary>
-    public static IReadOnlyList<string> CustomFieldKeys => _customKeys;
+    public static IReadOnlyList<string> CustomFieldKeys => _custom.Keys;
 
     /// <summary>Built-in and custom fields, sorted by display name.</summary>
     public static IReadOnlyList<string> AllFieldKeysWithCustom =>
-        AllFieldKeys.Concat(_customKeys).OrderBy(k => Field(k), StringComparer.OrdinalIgnoreCase).ToList();
+        AllFieldKeys.Concat(_custom.Keys).OrderBy(k => Field(k), StringComparer.OrdinalIgnoreCase).ToList();
 
     public static string Field(string? key)
     {
         if (string.IsNullOrEmpty(key)) return "-";
         if (FieldNames.TryGetValue(key, out var n)) return n;
-        if (_customNames.TryGetValue(key, out var c)) return c;
+        if (_custom.Names.TryGetValue(key, out var c)) return c;
         if (key.StartsWith(TopFeed.Core.Transformation.CustomFields.Prefix, StringComparison.Ordinal)) key = key[TopFeed.Core.Transformation.CustomFields.Prefix.Length..];
-        var s = key.Replace('_', ' ');
-        return char.ToUpperInvariant(s[0]) + s[1..];
+        var s = key.Replace('_', ' ').Trim();
+        return s.Length == 0 ? "-" : char.ToUpperInvariant(s[0]) + s[1..];
     }
 
     // ---------- Mastering ----------

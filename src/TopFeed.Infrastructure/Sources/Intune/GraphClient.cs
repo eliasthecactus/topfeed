@@ -32,21 +32,37 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
         return doc.RootElement.Clone();
     }
 
+    private const long MaxDownloadBytes = 512L * 1024 * 1024;
+
     /// <summary>Downloads a pre-signed URL (report export). No Authorization header: the URL carries its own SAS.</summary>
     public async Task<Stream> DownloadAsync(Uri uri, CancellationToken ct)
     {
-        var res = await HttpSend.WithRetryAfterAsync(http, () => new HttpRequestMessage(HttpMethod.Get, uri), ct).ConfigureAwait(false);
+        if (uri.Scheme != Uri.UriSchemeHttps)
+            throw new SourceApiException("Report download URL must use https.");
+        using var res = await HttpSend.WithRetryAfterAsync(http, () => new HttpRequestMessage(HttpMethod.Get, uri), ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
+            throw new SourceApiException($"Report download failed with HTTP {(int)res.StatusCode}.", res.StatusCode);
+        var tempPath = Path.Combine(Path.GetTempPath(), $"topfeed-report-{Guid.NewGuid():N}.zip");
+        var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        try
         {
-            var code = (int)res.StatusCode;
-            res.Dispose();
-            throw new SourceApiException($"Report download failed with HTTP {code}.");
+            await using var src = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            var buffer = new byte[81920];
+            long total = 0;
+            int n;
+            while ((n = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                if ((total += n) > MaxDownloadBytes) throw new SourceApiException("Report download exceeded size limit.");
+                await fs.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+            }
+            fs.Position = 0;
+            return fs;
         }
-        var ms = new MemoryStream();
-        await (await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false)).CopyToAsync(ms, ct).ConfigureAwait(false);
-        res.Dispose();
-        ms.Position = 0;
-        return ms;
+        catch
+        {
+            await fs.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task<string> TokenAsync(CancellationToken ct)

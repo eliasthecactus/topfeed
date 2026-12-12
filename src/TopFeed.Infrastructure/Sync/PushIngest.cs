@@ -133,7 +133,8 @@ public static class PushIngest
         Put(FieldKeys.ChassisType, ChassisNormalizer.Normalize(p.ChassisType));
         Put(FieldKeys.OsFamily, p.Os?.Family);
         Put(FieldKeys.OsName, p.Os?.Name);
-        Put(FieldKeys.OsVersion, p.Os?.Build ?? p.Os?.Version);
+        Put(FieldKeys.OsVersion, p.Os?.Version ?? p.Os?.Build);
+        Put(FieldKeys.OsBuild, p.Os?.Build);
         Put(FieldKeys.Cpu, p.Hardware?.Cpu);
         if (p.Hardware?.RamMb is > 0) Put(FieldKeys.RamMb, p.Hardware.RamMb.Value.ToString());
         var disk = p.Hardware?.Disks?.Sum(d => d.SizeGb ?? 0);
@@ -199,7 +200,7 @@ public static class PushIngest
     {
         var pending = await db.IngestQueue.Where(q => q.Status == "pending").OrderBy(q => q.ReceivedAt).Take(QueueBatchSize).ToListAsync(ct);
         if (pending.Count == 0) return (0, 0);
-        var latestPerAgent = pending.GroupBy(q => q.AgentId).Select(g => g.OrderByDescending(q => q.ReceivedAt).First()).ToList();
+        var latestPerAgent = pending.GroupBy(q => q.AgentId).Select(g => g.OrderByDescending(q => q.CollectedAt).ThenByDescending(q => q.ReceivedAt).First()).ToList();
         foreach (var q in pending.Except(latestPerAgent)) q.Status = "superseded";
         var records = new List<SourceRecord>();
         foreach (var q in latestPerAgent)

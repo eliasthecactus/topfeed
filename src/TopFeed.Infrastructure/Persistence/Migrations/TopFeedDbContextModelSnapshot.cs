@@ -1352,6 +1352,31 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.ToTable("sync_runs", (string)null);
                 });
 
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.TopdeskOptionEntity", b =>
+                {
+                    b.Property<string>("FieldId")
+                        .HasColumnType("text")
+                        .HasColumnName("field_id");
+
+                    b.Property<string>("OptionId")
+                        .HasColumnType("text")
+                        .HasColumnName("option_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset>("SeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("seen_at");
+
+                    b.HasKey("FieldId", "OptionId")
+                        .HasName("pk_topdesk_options");
+
+                    b.ToTable("topdesk_options", (string)null);
+                });
+
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.TopdeskPushedStateEntity", b =>
                 {
                     b.Property<string>("TopdeskAssetId")

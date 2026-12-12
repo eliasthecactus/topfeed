@@ -40,7 +40,8 @@ public static class Endpoints
         api.MapPost("/agent/enroll", async (HttpRequest req, ApiKeyService keys, AgentEnrollmentService enrollments, CancellationToken ct) =>
             {
                 EnrollRequest? body;
-                try { body = await JsonSerializer.DeserializeAsync<EnrollRequest>(req.Body, IngestJson, ct); }
+                try { body = await ReadJsonAsync<EnrollRequest>(req.Body, MaxSmallBodyBytes, ct); }
+                catch (PayloadTooLargeException) { return Results.Problem("body too large", statusCode: 413); }
                 catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
                 if (body is null) return Results.Problem("body is required", statusCode: 400);
                 var presented = req.Headers["X-Enrollment-Key"].FirstOrDefault() ?? req.Headers["X-API-Key"].FirstOrDefault();
@@ -83,8 +84,9 @@ public static class Endpoints
                 CheckInRequest? body = null;
                 if (req.ContentLength is > 0 || req.Headers.TransferEncoding.Count > 0)
                 {
-                    if (req.ContentLength > 4096) return Results.Problem("body too large", statusCode: 413);
-                    try { body = await JsonSerializer.DeserializeAsync<CheckInRequest>(req.Body, IngestJson, ct); }
+                    if (req.ContentLength > MaxSmallBodyBytes) return Results.Problem("body too large", statusCode: 413);
+                    try { body = await ReadJsonAsync<CheckInRequest>(req.Body, MaxSmallBodyBytes, ct); }
+                    catch (PayloadTooLargeException) { return Results.Problem("body too large", statusCode: 413); }
                     catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
                 }
                 body ??= new CheckInRequest(null, null);
@@ -137,13 +139,14 @@ public static class Endpoints
                         return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
                 }
                 PushPayload? payload;
-                try { payload = await JsonSerializer.DeserializeAsync<PushPayload>(req.Body, IngestJson, ct); }
+                try { payload = await ReadJsonAsync<PushPayload>(req.Body, MaxIngestBodyBytes, ct); }
+                catch (PayloadTooLargeException) { return Results.Problem("body too large", statusCode: 413); }
                 catch (JsonException ex) { return Results.Problem($"invalid JSON: {ex.Message}", statusCode: 400); }
                 if (payload is null || payload.AgentId == Guid.Empty) return Results.Problem("agent_id is required", statusCode: 400);
                 if (payload.AgentId.ToString() != auth.Enrollment!.AgentId) return Results.Problem("agent_id does not match the credential", statusCode: 400);
+                if (payload.NetworkAdapters.Count > 32 || payload.Software?.Count > 5000 || payload.Hardware?.Disks?.Count > 16 || payload.CustomValues?.Count > PushIngest.MaxCustomValues)
+                    return Results.Problem("too many adapters, disks, custom values or software entries", statusCode: 400);
                 if (PushIngest.Validate(payload) is { Count: > 0 } errors) return Results.ValidationProblem(errors);
-                if (payload.NetworkAdapters.Count > 32 || payload.Software?.Count > 5000)
-                    return Results.Problem("too many adapters or software entries", statusCode: 400);
                 var now = DateTimeOffset.UtcNow;
                 if (PushIngest.ValidateTiming(payload, now) is { } timingError) return Results.Problem(timingError, statusCode: 400);
 
@@ -162,13 +165,12 @@ public static class Endpoints
                 if (auth.Status == AgentAuthStatus.Pending)
                 {
                     await enrollments.HoldPayloadAsync(auth.Enrollment.Id, payload, ct);
-                    await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct);
+                    await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname);
                     return Results.Json(new { status = "pending_approval", message = "Received. The device waits for approval by an administrator." }, statusCode: 202);
                 }
 
                 await using var db = await dbf.CreateDbContextAsync(ct);
                 var agent = payload.AgentId.ToString();
-                await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct);
                 if (await db.IngestQueue.AnyAsync(q => q.AgentId == agent && q.CollectedAt == payload.CollectedAt, ct))
                     return Results.Accepted(value: new { status = "duplicate" });
                 var entry = new IngestQueueEntity
@@ -182,6 +184,7 @@ public static class Endpoints
                 {
                     return Results.Accepted(value: new { status = "duplicate" });
                 }
+                await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname);
                 return Results.Accepted(value: new { status = "accepted", ingest_id = entry.Id });
             })
             .RequireRateLimiting(IngestRateLimit)
@@ -230,7 +233,49 @@ public static class Endpoints
 
         // Admin API
         var admin = api.MapGroup("/admin").RequireAuthorization(Policies.Admin);
-        admin.MapPost("/run", async (SyncOrchestrator orch, string? integration, CancellationToken ct) =>
-            Results.Ok(await orch.RunAsync("manual (API)", integration, ct)));
+        admin.MapPost("/run", async (HttpContext ctx, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery, SyncOrchestrator orch, string? integration, CancellationToken ct) =>
+        {
+            if (!ctx.Request.Headers.ContainsKey("X-Requested-With") && !await antiforgery.IsRequestValidAsync(ctx))
+                return Results.Problem("Missing CSRF token or X-Requested-With header.", statusCode: 400);
+            return Results.Ok(await orch.RunAsync("manual (API)", integration, ct));
+        });
+    }
+
+    private const long MaxSmallBodyBytes = 16 * 1024;
+    private const long MaxIngestBodyBytes = 10 * 1024 * 1024;
+
+    private static async Task<T?> ReadJsonAsync<T>(Stream body, long maxBytes, CancellationToken ct)
+    {
+        await using var limited = new LimitedReadStream(body, maxBytes);
+        return await JsonSerializer.DeserializeAsync<T>(limited, IngestJson, ct);
+    }
+
+    private sealed class PayloadTooLargeException : Exception;
+
+    /// <summary>Caps decompressed bytes read from a request stream (protects against gzip bombs and chunked bypasses).</summary>
+    private sealed class LimitedReadStream(Stream inner, long maxBytes) : Stream
+    {
+        private long _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = inner.Read(buffer, offset, count);
+            if ((_read += n) > maxBytes) throw new PayloadTooLargeException();
+            return n;
+        }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            var n = await inner.ReadAsync(buffer, ct);
+            if ((_read += n) > maxBytes) throw new PayloadTooLargeException();
+            return n;
+        }
     }
 }

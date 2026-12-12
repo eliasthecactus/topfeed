@@ -83,6 +83,7 @@ public static class RecordStore
                 {
                     e.IsDeleted = false;
                     e.NeedsMatch = true;
+                    if (e.DeviceId is { } d) dirtyDevices.Add(d);
                 }
             }
 
@@ -129,8 +130,9 @@ public static class RecordStore
             guard = !isComplete || bigDrop;
             foreach (var m in missingRecords)
             {
+                if (!isComplete) continue;
                 m.MissingRuns++;
-                if (isComplete && (!bigDrop || m.MissingRuns >= 2))
+                if (!bigDrop || m.MissingRuns >= 2)
                 {
                     m.IsDeleted = true;
                     deleted++;

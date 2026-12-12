@@ -49,6 +49,7 @@
 @code {
     private ThemeMode _mode = ThemeMode.System;
     private bool _dryRun;
+    private bool _disposed;
 
     private string ThemeTitle => _mode switch
     {
@@ -104,27 +105,31 @@
         catch (Exception) { _dryRun = false; }
     }
 
-    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => UpdateDryRunPill();
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = UpdateDryRunPillAsync();
 
-    private async void UpdateDryRunPill()
+    private async Task UpdateDryRunPillAsync()
     {
+        if (_disposed) return;
         try
         {
             var before = _dryRun;
             await RefreshDryRunAsync();
-            if (before != _dryRun) await InvokeAsync(StateHasChanged);
+            if (!_disposed && before != _dryRun) await InvokeAsync(StateHasChanged);
         }
         catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+        catch (TaskCanceledException) { }
     }
 
     // Dry run switched on the dry-run page (or in another browser): update the header pill without a page change.
     private void OnSettingChanged(string key)
     {
-        if (key == SettingKeys.DryRun) UpdateDryRunPill();
+        if (key == SettingKeys.DryRun) _ = UpdateDryRunPillAsync();
     }
 
     public void Dispose()
     {
+        _disposed = true;
         Nav.LocationChanged -= OnLocationChanged;
         Settings.Changed -= OnSettingChanged;
     }

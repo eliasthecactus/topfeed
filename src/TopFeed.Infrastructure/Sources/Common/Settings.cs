@@ -17,12 +17,20 @@ internal static class SettingsExtensions
     public static string IntegrationIdOrKind(this IntegrationConfig config) =>
         string.IsNullOrWhiteSpace(config.Id) ? config.SourceKind.ToString() : config.Id;
 
-    /// <summary>Base URL without trailing slash; adds https:// when the scheme is missing.</summary>
+    /// <summary>Base URL without trailing slash; adds https:// when the scheme is missing. Rejects non-HTTPS and embedded credentials.</summary>
     public static Uri BaseUri(string raw)
     {
         var s = raw.Trim().TrimEnd('/');
         if (!s.Contains("://", StringComparison.Ordinal)) s = "https://" + s;
-        return new Uri(s + "/");
+        if (!Uri.TryCreate(s + "/", UriKind.Absolute, out var uri))
+            throw new InvalidOperationException("Base URL is not a valid absolute URL.");
+        if (uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("Base URL must use https.");
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+            throw new InvalidOperationException("Base URL must not contain credentials.");
+        if (!string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            throw new InvalidOperationException("Base URL must not contain query or fragment parts.");
+        return uri;
     }
 }
 

@@ -262,6 +262,18 @@ public sealed class SyncRunEntity
 }
 
 /// <summary>
+/// An option of a TOPdesk dropdown field, as seen on the template or on an asset. TOPdesk accepts only option IDs, so
+/// TopFeed translates a value like "HP" into the ID of the option named "HP".
+/// </summary>
+public sealed class TopdeskOptionEntity
+{
+    public string FieldId { get; set; } = "";
+    public string OptionId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public DateTimeOffset SeenAt { get; set; }
+}
+
+/// <summary>
 /// A change TopFeed would make in TOPdesk and has not made yet: held back by dry run, or failed and retried. One row per
 /// change (Key); each sync run replaces the rows of what it looked at (Scope), so the list is the current state, not a
 /// per-run log.

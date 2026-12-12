@@ -49,6 +49,7 @@ else
 
     private async Task Change()
     {
+        if (Busy) return;
         Busy = true;
         try
         {
@@ -61,6 +62,11 @@ else
             _current = _new = _confirm = null;
             // The old session is no longer valid: go to the sign-in page.
             Nav.NavigateTo("/login?changed=1", forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "Password change failed");
+            await ToastError("Could not change password: " + ex.Message);
         }
         finally
         {

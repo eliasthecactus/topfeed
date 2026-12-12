@@ -117,7 +117,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         lock (_lock)
         {
             var asset = Get(id);
-            ValidateFields(asset.TemplateId, fields.Keys);
+            ValidateFields(asset.TemplateId, fields);
             foreach (var (k, v) in fields)
             {
                 if (k == "name") asset.Name = v ?? asset.Name;
@@ -135,7 +135,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         {
             var tpl = Templates.FirstOrDefault(t => t.Id == templateId)
                 ?? throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets", $"Unknown template '{templateId}'.");
-            ValidateFields(tpl.Id, fields.Keys);
+            ValidateFields(tpl.Id, fields);
             var id = AssetIdFor(_nextAssetNumber++);
             var asset = new FakeAsset(id, name, tpl.Id, "in use", _time.GetUtcNow());
             foreach (var (k, v) in fields) if (k != "name") asset.Fields[k] = v;
@@ -229,20 +229,33 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     private FakeAsset Get(string id) =>
         _assets.TryGetValue(id, out var a) ? a : throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "/tas/api/assetmgmt/assets/{id}", null);
 
-    private void ValidateFields(string templateId, IEnumerable<string> keys)
+    private void ValidateFields(string templateId, IReadOnlyDictionary<string, string?> fields)
     {
         var tpl = Templates.First(t => t.Id == templateId);
-        var unknown = keys.Where(k => k != "name" && !tpl.Fields.Any(f => f.Id == k && f.Type != "grid")).ToList();
+        var unknown = fields.Keys.Where(k => k != "name" && !tpl.Fields.Any(f => f.Id == k && f.Type != "grid")).ToList();
         if (unknown.Count > 0)
             throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets", $"Unknown field(s) for template {tpl.Name}: {string.Join(", ", unknown)}");
+        // Like TOPdesk: a dropdown field takes only the ID of one of its options.
+        var invalid = fields.Where(kv => kv.Value is not null && tpl.Fields.FirstOrDefault(f => f.Id == kv.Key) is { Options.Count: > 0 } f
+                                         && f.Options.All(o => o.Id != kv.Value)).Select(kv => kv.Key).ToList();
+        if (invalid.Count > 0)
+            throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets",
+                "{\"errors\":[" + string.Join(",", invalid.Select(k => $"{{\"fieldName\":\"{k}\",\"fieldTitle\":\"{{assetmgmt.overview.column.{k}}}\",\"message\":\"Drop-down-Wert ist ungültig.\"}}")) + "]}");
     }
 
     private void Record(string kind, string target, IReadOnlyDictionary<string, string?> payload) =>
         _writes.Add(new FakeTopdeskWrite(kind, target, new Dictionary<string, string?>(payload), _time.GetUtcNow()));
 
-    private TopdeskAsset ToAsset(FakeAsset a) => new(
-        a.Id, a.Name, a.TemplateId, Templates.First(t => t.Id == a.TemplateId).Name,
-        a.Archived ? "archived" : a.Status, a.Archived, new Dictionary<string, string?>(a.Fields), a.ModifiedAt);
+    private TopdeskAsset ToAsset(FakeAsset a)
+    {
+        var tpl = Templates.First(t => t.Id == a.TemplateId);
+        // Dropdown values come with the option name, as TOPdesk returns them.
+        var options = a.Fields.Where(kv => kv.Value is not null)
+            .Select(kv => (kv.Key, Option: tpl.Fields.FirstOrDefault(f => f.Id == kv.Key)?.Options.FirstOrDefault(o => o.Id == kv.Value)))
+            .Where(x => x.Option is { Id: not null }).ToDictionary(x => x.Key, x => x.Option!.Value);
+        return new(a.Id, a.Name, a.TemplateId, tpl.Name, a.Archived ? "archived" : a.Status, a.Archived, new Dictionary<string, string?>(a.Fields), a.ModifiedAt)
+            { Options = options };
+    }
 
     private void Seed()
     {

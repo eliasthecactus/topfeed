@@ -10,6 +10,7 @@ DATA=${TOPFEED_DATA:-/data}
 DIR=${1:-$DATA/backups}
 KEYS=${DataProtection__KeyDirectory:-$DATA/keys}
 RETENTION=${BACKUP_RETENTION_DAYS:-14}
+[ "$RETENTION" -ge 1 ] 2>/dev/null || RETENTION=1
 ts=$(date +%Y%m%d-%H%M%S)
 
 umask 077

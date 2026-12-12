@@ -34,11 +34,14 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
     {
         var integrationId = config.IntegrationIdOrKind();
-        var now = DateTimeOffset.UtcNow;
-        var rows = config.Setting("csvPath") is { } path
-            ? await ReadCsvAsync(path, ct).ConfigureAwait(false)
+        var csvPath = config.Setting("csvPath");
+        var observedAt = csvPath is not null && File.Exists(csvPath)
+            ? new DateTimeOffset(File.GetLastWriteTimeUtc(csvPath), TimeSpan.Zero)
+            : DateTimeOffset.UtcNow;
+        var rows = csvPath is not null
+            ? await ReadCsvAsync(csvPath, ct).ConfigureAwait(false)
             : await ReadApiAsync(config, ct).ConfigureAwait(false);
-        var records = rows.Select(r => SplashtopMapper.Map(integrationId, r, now)).OfType<SourceRecord>()
+        var records = rows.Select(r => SplashtopMapper.Map(integrationId, r, observedAt)).OfType<SourceRecord>()
             .GroupBy(r => r.RecordId, StringComparer.Ordinal).Select(g => g.First()).ToList();
         logger.LogInformation("Splashtop {Integration}: {Count} computers", config.Name, records.Count);
         return SourceFetchResult.Complete(records);
@@ -87,37 +90,54 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
         var paged = template.Contains("{page}", StringComparison.Ordinal);
 
         var rows = new List<IReadOnlyDictionary<string, string?>>();
+        var seenRowHashes = new HashSet<string>(StringComparer.Ordinal);
         for (var page = 1; page <= maxPages; page++)
         {
             var path = template.Replace("{page}", page.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal).TrimStart('/');
+            if (Uri.TryCreate(path, UriKind.Absolute, out _))
+                throw new InvalidOperationException("Splashtop pathTemplate must be a relative path, not an absolute URL.");
+            var requestUri = new Uri(baseUri, path);
+            if (!string.Equals(requestUri.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase) || requestUri.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidOperationException("Splashtop pathTemplate must stay on the configured HTTPS host.");
             using var res = await HttpSend.WithRetryAfterAsync(http, () =>
             {
-                var req = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, path));
+                var req = new HttpRequestMessage(HttpMethod.Get, requestUri);
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 return req;
             }, ct).ConfigureAwait(false);
             HttpSend.EnsureSuccess(res, "Splashtop computer list");
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
             var items = Items(doc.RootElement).ToList();
-            rows.AddRange(items.Select(Flatten));
-            if (!paged || items.Count < pageSize) break;
+            var addedNew = 0;
+            foreach (var item in items)
+            {
+                var flat = Flatten(item);
+                rows.Add(flat);
+                if (seenRowHashes.Add(item.GetRawText())) addedNew++;
+            }
+            if (!paged || items.Count < pageSize || addedNew == 0) break;
         }
         return rows;
     }
 
     /// <summary>Accepts a bare array or an envelope (<c>data</c>, <c>computers</c>, <c>items</c>, <c>results</c>, nested once).</summary>
-    internal static IEnumerable<JsonElement> Items(JsonElement root)
+    internal static IEnumerable<JsonElement> Items(JsonElement root) =>
+        TryFindItems(root, 0, out var arr) ? arr.EnumerateArray() : [];
+
+    private static bool TryFindItems(JsonElement root, int depth, out JsonElement array)
     {
-        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
-        foreach (var key in new[] { "data", "computers", "items", "results" })
+        if (root.ValueKind == JsonValueKind.Array) { array = root; return true; }
+        if (root.ValueKind == JsonValueKind.Object && depth <= 1)
         {
-            if (root.Prop(key) is { } v)
+            foreach (var key in new[] { "data", "computers", "items", "results" })
             {
-                if (v.ValueKind == JsonValueKind.Array) return v.EnumerateArray();
-                if (v.ValueKind == JsonValueKind.Object) return Items(v);
+                if (root.Prop(key) is not { } v) continue;
+                if (v.ValueKind == JsonValueKind.Array) { array = v; return true; }
+                if (v.ValueKind == JsonValueKind.Object && TryFindItems(v, depth + 1, out array)) return true;
             }
         }
-        return [];
+        array = default;
+        return false;
     }
 
     internal static IReadOnlyDictionary<string, string?> Flatten(JsonElement e)

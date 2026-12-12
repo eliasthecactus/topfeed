@@ -65,6 +65,8 @@ public static class FalconMapper
         var aid = host?.Str("aid") ?? host?.Str("id");
         var name = a.Str("name");
         if (aid is null || name is null) return null;
-        return (aid, new SoftwareItem(name, a.Str("version"), a.Str("vendor"), Architecture: a.Str("architectures")));
+        var arch = a.Str("architectures")
+            ?? a.Array("architectures").Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+        return (aid, new SoftwareItem(name, a.Str("version"), a.Str("vendor"), Architecture: arch));
     }
 }

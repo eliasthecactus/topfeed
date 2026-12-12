@@ -2,6 +2,7 @@ using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Matching;
 using TopFeed.Core.Model;
+using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Topdesk;
@@ -147,11 +148,15 @@ public sealed class MatchResolutionService(
     public async Task<ResolutionResult> MarkSerialSharedAsync(string serial, string user, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(serial)) return new(false, "Serial is empty.");
+        var normalized = Core.Normalization.SerialNormalizer.Normalize(serial, new HashSet<string>()) ?? serial.Trim().ToUpperInvariant();
         var rules = await settings.RulesAsync(ct);
-        if (rules.ExtraSerialBlocklist.Contains(serial, StringComparer.OrdinalIgnoreCase)) return new(true, "Serial is already on the blocklist.");
-        await settings.SetAsync(SettingKeys.Rules, rules with { ExtraSerialBlocklist = [.. rules.ExtraSerialBlocklist, serial.Trim()] }, user, ct);
+        if (rules.ExtraSerialBlocklist.Contains(serial.Trim(), StringComparer.OrdinalIgnoreCase)
+            || rules.ExtraSerialBlocklist.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+            return new(true, "Serial is already on the blocklist.");
+        await settings.SetAsync(SettingKeys.Rules, rules with { ExtraSerialBlocklist = [.. rules.ExtraSerialBlocklist, normalized] }, user, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await db.SourceRecords.Where(r => r.Serial == serial).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+        await db.SourceRecords.Where(r => r.Serial == normalized || r.Serial == serial.Trim())
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true).SetProperty(r => r.NeedsRevalidation, true), ct);
         return new(true, "Serial added to the blocklist; affected records are re-matched in the next run.");
     }
 
@@ -236,30 +241,57 @@ public sealed class MatchResolutionService(
         if (t is null) return new(false, $"TOPdesk template '{templateRef}' not found.");
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var cluster = await db.UnknownClusters.FirstOrDefaultAsync(x => x.Id == clusterId, ct);
+        var cluster = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct);
         if (cluster is null) return new(false, "Unknown device not found.");
         if (cluster.Resolved) return new(false, "Unknown device is already resolved.");
         var causing = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == clusterId).Select(r => r.IntegrationId).Distinct().ToListAsync(ct);
+
+        var isLive = !dry.IsDry(WriteKind.TopdeskAssetCreate, causing);
+        // Atomically claim the cluster before calling TOPdesk so concurrent clicks or sync runs cannot create duplicate assets.
+        if (isLive)
+        {
+            var claimed = await db.UnknownClusters.Where(x => x.Id == clusterId && !x.Resolved)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Resolved, true), ct);
+            if (claimed == 0) return new(false, "Unknown device is already resolved.");
+        }
 
         var now = DateTimeOffset.UtcNow;
         var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = "manual: create asset", StartedAt = now, DryRun = dry.Global, Status = "running" };
         db.SyncRuns.Add(run);
         var actions = new ActionDispatcher(db, dry, run.Id);
-        var payload = fields.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var (payload, notes) = await DropdownPayloadAsync(db, template, t, fields, ct);
         string? createdId = null;
         var executed = await actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskAssetCreate, $"new {template.Name} asset",
                 $"Create {template.Name} asset {name} for unknown device {cluster.Hostname ?? cluster.Serial ?? cluster.ClusterKey}",
                 null, Json.Write(new { template = t.Name, name, fields = payload }), $"manual action by {user}", null, causing),
-            async () => createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, ct));
+            async () =>
+            {
+                try { createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, ct); }
+                catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).ToList() is { Count: > 0 } refused)
+                {
+                    // A refused field value (an unknown dropdown option, say) must not stop the asset: create it without them.
+                    foreach (var (field, message) in refused.DistinctBy(e => e.Field))
+                    {
+                        notes.Add($"{FieldName(t, field)}: TOPdesk refused '{payload[field]}'{(message is null ? "" : $" ({message})")}");
+                        payload.Remove(field);
+                    }
+                    createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, ct);
+                }
+            }, ct: ct);
+
+        // If the live write failed, release the claim so the admin can retry.
+        if (isLive && !executed)
+            await db.UnknownClusters.Where(x => x.Id == clusterId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Resolved, false), CancellationToken.None);
 
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.Status = actions.Failed > 0 ? "failed" : "ok";
         run.Summary = executed ? $"Created TOPdesk asset {createdId}" : actions.Failed > 0 ? "Create asset failed" : "Create asset planned (dry run)";
         if (executed)
             await db.SourceRecords.Where(r => r.ClusterId == clusterId).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+        var leftEmpty = notes.Count == 0 ? "" : $" Left empty: {string.Join("; ", notes)}.";
         Audit(db, user, $"cluster:{cluster.ClusterKey}", "unknown device",
-            executed ? $"TOPdesk asset {createdId} created ({template.Name}, {name})" : actions.Failed > 0 ? "create asset failed" : $"create asset planned (dry run): {template.Name}, {name}", now);
+            (executed ? $"TOPdesk asset {createdId} created ({template.Name}, {name})" : actions.Failed > 0 ? "create asset failed" : $"create asset planned (dry run): {template.Name}, {name}") + leftEmpty, now);
         await db.SaveChangesAsync(ct);
         if (actions.Failed > 0)
         {
@@ -267,9 +299,41 @@ public sealed class MatchResolutionService(
             return new(false, "TOPdesk create failed: " + err);
         }
         return executed
-            ? new(true, $"TOPdesk asset created ({createdId}). The records link to it in the next run.")
-            : new(true, "Dry run: the asset creation was recorded as a planned action, nothing was written to TOPdesk.");
+            ? new(true, $"TOPdesk asset created ({createdId}). The records link to it in the next run.{leftEmpty}")
+            : new(true, $"Dry run: the asset creation was recorded as a planned action, nothing was written to TOPdesk.{leftEmpty}");
     }
+
+    /// <summary>
+    /// The field values for a new asset, with dropdown values translated into option IDs (translations on the mapping
+    /// page first, then the option names). A dropdown value without a matching option is left out and noted.
+    /// </summary>
+    private static async Task<(Dictionary<string, string?> Payload, List<string> Notes)> DropdownPayloadAsync(TopFeedDbContext db, AssetTemplate template,
+        TopdeskTemplate t, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    {
+        var known = await TopdeskReader.OptionsAsync(db, ct);
+        var payload = new Dictionary<string, string?>();
+        var notes = new List<string>();
+        foreach (var (fieldId, raw) in fields)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var options = (known.GetValueOrDefault(fieldId) ?? []).Concat(t.Fields.FirstOrDefault(f => f.Id == fieldId)?.Options ?? []);
+            var mapping = template.Fields.FirstOrDefault(m => m.TopdeskFieldId == fieldId) ?? new FieldMapping("", fieldId);
+            var value = DropdownValue.Resolve(raw, mapping.WithOptions(options).DropdownOptions);
+            if (value is null) notes.Add($"{FieldName(t, fieldId)}: '{raw}' is not an option of this TOPdesk field");
+            else payload[fieldId] = value;
+        }
+        return (payload, notes);
+    }
+
+    /// <summary>Known options of the TOPdesk fields of a template, per field ID: for selection lists when creating an asset.</summary>
+    public async Task<Dictionary<string, List<(string Id, string Name)>>> DropdownOptionsAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await TopdeskReader.OptionsAsync(db, ct);
+    }
+
+    private static string FieldName(TopdeskTemplate t, string fieldId) =>
+        t.Fields.FirstOrDefault(f => f.Id == fieldId)?.Name is { } n && n != fieldId ? $"{n} ({fieldId})" : fieldId;
 
     private static string Describe(SourceRecordEntity r) =>
         r.DeviceId is null ? $"unlinked ({r.MatchOutcome})" : $"linked to {r.DeviceId} via {r.MatchMethod ?? "-"}";

@@ -8,12 +8,35 @@ namespace TopFeed.Host.Startup;
 /// <summary>Applies migrations and, in demo mode, seeds fake integrations (all in dry run).</summary>
 public static class DatabaseInitializer
 {
+    private const long MigrationLockKey = 0x54_4F_50_46_45_45_4D; // "TOPFEEM"
+
     public static async Task InitializeAsync(IServiceProvider services, IConfiguration config, ILogger log)
     {
         var factory = services.GetRequiredService<IDbContextFactory<TopFeedDbContext>>();
         await using (var db = await factory.CreateDbContextAsync())
         {
-            await db.Database.MigrateAsync();
+            // Serialize concurrent container startups with a PostgreSQL advisory lock so MigrateAsync never races.
+            await using var lockConn = new Npgsql.NpgsqlConnection(db.Database.GetConnectionString()!);
+            await lockConn.OpenAsync();
+            await using (var acquire = new Npgsql.NpgsqlCommand("select pg_advisory_lock(@k)", lockConn))
+            {
+                acquire.Parameters.AddWithValue("k", MigrationLockKey);
+                await acquire.ExecuteNonQueryAsync();
+            }
+            try
+            {
+                await db.Database.MigrateAsync();
+            }
+            finally
+            {
+                try
+                {
+                    await using var release = new Npgsql.NpgsqlCommand("select pg_advisory_unlock(@k)", lockConn);
+                    release.Parameters.AddWithValue("k", MigrationLockKey);
+                    await release.ExecuteNonQueryAsync();
+                }
+                catch (Exception ex) { log.LogWarning(ex, "Releasing the migration lock failed; it is released when the connection closes"); }
+            }
         }
 
         if (!config.GetValue("Seed:Demo", false)) return;

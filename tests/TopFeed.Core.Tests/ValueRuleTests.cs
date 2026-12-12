@@ -73,6 +73,42 @@ public class ValueRuleTests
         Assert.Equal("Intel Core i7", r.Field(FieldKeys.Cpu));
     }
 
+    [Theory]
+    [InlineData("VMware, Inc.", "Virtual")]
+    [InlineData("vmw", "Virtual")]               // * also stands for no text
+    [InlineData("QEMU", "Virtual")]               // ? is one character
+    [InlineData("Microsoft Corporation", "Physical")] // the exact entry wins over the wildcard above it
+    [InlineData("Microsoft Hyper-V", "Virtual")]
+    [InlineData("Dell Inc.", "Unknown")]
+    public void Map_entries_can_use_wildcards(string manufacturer, string expected)
+    {
+        var rule = Rule(FieldKeys.Manufacturer, new ValueStep
+        {
+            Kind = ValueStepKind.Map, Otherwise = "Unknown",
+            Map = [new MapEntry { From = "Microsoft*", To = "Virtual" }, new MapEntry { From = "VMW*", To = "Virtual" },
+                   new MapEntry { From = "QEM?", To = "Virtual" }, new MapEntry { From = "microsoft corporation", To = "Physical" }],
+        }) with { Target = "custom_type" };
+        Assert.Equal(expected, ValueRuleEngine.Apply([rule], Rec(SourceKind.Intune, (FieldKeys.Manufacturer, manufacturer))).Record.Field("custom_type"));
+    }
+
+    [Fact]
+    public void Map_entries_can_be_regular_expressions_with_groups()
+    {
+        var rule = Rule(FieldKeys.Model, new ValueStep
+        {
+            Kind = ValueStepKind.Map, IsRegex = true,
+            Map = [new MapEntry { From = @"^(Latitude|Precision) (\d+)", To = "Dell $1" }, new MapEntry { From = "VMware|VirtualBox", To = "Virtual machine" }],
+        });
+        string? Run(string v) => ValueRuleEngine.Apply([rule], Rec(SourceKind.Intune, (FieldKeys.Model, v))).Record.Field(FieldKeys.Model);
+        Assert.Equal("Dell Latitude", Run("Latitude 7440"));
+        Assert.Equal("Dell precision", Run("precision 3680")); // case is ignored when matching; $1 keeps the text as it was
+        Assert.Equal("Virtual machine", Run("VMware Virtual Platform"));
+        Assert.Equal("EliteBook 840", Run("EliteBook 840")); // no match, nothing for "anything else": kept
+        Assert.Contains("not a valid regular expression", Assert.Single(ValueRuleEngine.Validate(rule with { Steps = [rule.Steps[0] with { Map = [new MapEntry { From = "(", To = "x" }] }] })));
+        // Without the switch, regex characters are plain text.
+        Assert.Equal("EliteBook 840", ValueRuleEngine.Apply([rule with { Steps = [rule.Steps[0] with { IsRegex = false }] }], Rec(SourceKind.Intune, (FieldKeys.Model, "EliteBook 840"))).Record.Field(FieldKeys.Model));
+    }
+
     [Fact]
     public void Source_conditions_and_switched_off_rules_are_respected()
     {

@@ -81,12 +81,18 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
         }
 
         var all = new List<JsonElement>();
-        while (true)
+        var seenLinks = new HashSet<string>(StringComparer.Ordinal);
+        for (var pages = 0; pages < 10_000; pages++)
         {
             all.AddRange(page.Array("value"));
             var next = page.Str("@odata.nextLink");
             if (next is null) break;
-            page = await graph.GetAsync(new Uri(next), ct).ConfigureAwait(false);
+            if (!seenLinks.Add(next)) throw new SourceApiException("Graph pagination returned a repeating @odata.nextLink.");
+            if (!Uri.TryCreate(next, UriKind.Absolute, out var nextUri)
+                || nextUri.Scheme != Uri.UriSchemeHttps
+                || !string.Equals(nextUri.Host, GraphClient.BaseUri.Host, StringComparison.OrdinalIgnoreCase))
+                throw new SourceApiException("Graph @odata.nextLink points outside graph.microsoft.com over HTTPS.");
+            page = await graph.GetAsync(nextUri, ct).ConfigureAwait(false);
         }
         return all;
     }

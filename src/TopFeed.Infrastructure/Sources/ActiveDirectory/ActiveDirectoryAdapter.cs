@@ -46,8 +46,10 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         {
             using var conn = await ConnectAsync(config, target, tls, ct).ConfigureAwait(false);
             var options = new SearchOptions(config.RequiredSetting("baseDn"), LdapConnection.ScopeSub, config.Setting("filter") ?? DefaultFilter, AdMapper.Attributes);
+            using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            searchCts.CancelAfter(TimeSpan.FromMinutes(5));
             // Paged search throws on any failed page, so a partial result is never returned as complete.
-            var entries = await AdStep.RunAsync(AdStage.Search, () => conn.SearchUsingSimplePagingAsync(options, PageSize, ct)).ConfigureAwait(false);
+            var entries = await AdStep.RunAsync(AdStage.Search, () => conn.SearchUsingSimplePagingAsync(options, PageSize, searchCts.Token)).ConfigureAwait(false);
             var records = entries.Select(e => AdMapper.Map(integrationId, ToComputer(e))).OfType<SourceRecord>().ToList();
             logger.LogInformation("AD {Integration}: {Count} computer objects", config.Name, records.Count);
             return SourceFetchResult.Complete(records);
@@ -102,13 +104,15 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         var options = new LdapConnectionOptions();
         if (target.Security == LdapSecurity.Ldaps) options.UseSsl();
         options.ConfigureRemoteCertificateValidationCallback(tls.Wrap(trustedCas is null ? null : trustedCas.Validate));
-        var conn = new LdapConnection(options);
+        var conn = new LdapConnection(options) { ConnectionTimeout = 15_000 };
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            await AdStep.RunAsync(AdStage.Connect, async () => { await conn.ConnectAsync(target.Host, target.Port, ct).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+            await AdStep.RunAsync(AdStage.Connect, async () => { await conn.ConnectAsync(target.Host, target.Port, connectCts.Token).ConfigureAwait(false); return true; }).ConfigureAwait(false);
             if (target.Security == LdapSecurity.StartTls)
-                await AdStep.RunAsync(AdStage.StartTls, async () => { await conn.StartTlsAsync(ct).ConfigureAwait(false); return true; }).ConfigureAwait(false);
-            await AdStep.RunAsync(AdStage.Bind, async () => { await conn.BindAsync(LdapConnection.LdapV3, bindDn, password, ct).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+                await AdStep.RunAsync(AdStage.StartTls, async () => { await conn.StartTlsAsync(connectCts.Token).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+            await AdStep.RunAsync(AdStage.Bind, async () => { await conn.BindAsync(LdapConnection.LdapV3, bindDn, password, connectCts.Token).ConfigureAwait(false); return true; }).ConfigureAwait(false);
             return conn;
         }
         catch

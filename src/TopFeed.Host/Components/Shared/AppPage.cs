@@ -55,6 +55,12 @@ public abstract class AppPage : ComponentBase
     /// <summary>Runs an admin action: refuses for viewers, shows errors as toast, toggles <see cref="Busy"/>.</summary>
     protected async Task AdminAsync(Func<Task> action, string? success = null)
     {
+        if (Busy) return;
+        if (AuthState is not null)
+        {
+            var state = await AuthState;
+            IsAdmin = (await Authz.AuthorizeAsync(state.User, Policies.Admin)).Succeeded;
+        }
         if (!IsAdmin)
         {
             await ToastError("You need the Admin role to change this.");

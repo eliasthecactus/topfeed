@@ -51,7 +51,7 @@ Steps:
 | Replace | Text, or a regular expression with `$1` and so on in the replacement. Without case distinction. | `Microsoft ` → empty: `Microsoft Windows 11` gives `Windows 11` |
 | Text before | Keeps the text before the first occurrence of the separator | `.`: `nb-1001.corp.example.ch` gives `nb-1001` |
 | Text after | Keeps the text after the last occurrence of the separator | `\`: `CORP\jdoe` gives `jdoe` |
-| Translate (table) | Looks the value up in a table, without case distinction. "Anything else becomes" applies to values not in the table; empty keeps them. | `Hewlett-Packard` → `HP Inc.` |
+| Translate (table) | Looks the value up in a table, without case distinction. An entry may use the wildcards `*` (any text) and `?` (one character); with **Regular expressions** on, each entry is a regular expression and "becomes" can use its groups (`$1`). An exact entry wins, then the first entry that matches. "Anything else becomes" applies to values not in the table; empty keeps them. | `Hewlett-Packard` → `HP Inc.`, `VMW*` → `Virtual`, `^(Latitude\|Precision)` → `Dell $1` |
 | Combine | Text with placeholders: `{value}` is the current value, `{model}`, `{os_version}`, `{custom_risk_score}` and so on are other values of the same record | `{manufacturer} {value}` |
 | Upper case, lower case, capitalize words | | `LATITUDE 7440` → `Latitude 7440` |
 | Remove extra spaces | Trims and turns double spaces into one | |

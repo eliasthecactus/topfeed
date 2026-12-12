@@ -127,19 +127,19 @@ public static class AlertService
         var open = await db.MatchCandidates.AsNoTracking().Where(m => m.Status == "open").ToListAsync(ct);
         var recIds = open.Select(o => o.SourceRecordEntityId).ToList();
         var recInfo = await db.SourceRecords.AsNoTracking().Where(r => recIds.Contains(r.Id))
-            .Select(r => new { r.Id, r.Source, r.RecordId, r.Hostname, r.Serial, r.LastSeenAt, r.DeviceId }).ToDictionaryAsync(r => r.Id, ct);
+            .Select(r => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Hostname, r.Serial, r.LastSeenAt, r.DeviceId }).ToDictionaryAsync(r => r.Id, ct);
         foreach (var m in open)
         {
             if (!recInfo.TryGetValue(m.SourceRecordEntityId, out var r)) continue;
             var label = r.Hostname ?? r.Serial ?? r.RecordId;
             if (m.Outcome == "Conflict")
-                candidates.Add(new AlertCandidate(AlertType.MatchConflict, $"conflict:{r.Source}:{r.RecordId}", $"Matching conflict: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
+                candidates.Add(new AlertCandidate(AlertType.MatchConflict, $"conflict:{r.IntegrationId}:{r.RecordId}", $"Matching conflict: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
             else if (r.LastSeenAt is { } seen && now - seen <= TimeSpan.FromDays(14))
-                candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.Source}:{r.RecordId}", $"Hostname not corroborated: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
+                candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.IntegrationId}:{r.RecordId}", $"Hostname not corroborated: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
         }
         // Hardware change: open until the serial number in TOPdesk is the one the record reports (as the alert advises).
         var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.DeviceId != null && !r.IsDeleted)
-            .Join(db.Devices.AsNoTracking(), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TemplateKey, d.TopdeskFieldsJson })
+            .Join(db.Devices.AsNoTracking(), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TemplateKey, d.TopdeskFieldsJson })
             .ToListAsync(ct);
         var serialBlocklist = rules.ToMatchSettings().SerialBlocklist;
         var settled = new List<Guid>();
@@ -149,7 +149,7 @@ public static class AlertService
             var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(h.TemplateKey, kind, FieldKeys.Serial));
             var reported = SerialNormalizer.Normalize(h.Serial, serialBlocklist);
             if (reported is not null && SerialNormalizer.Normalize(tdSerial, serialBlocklist) == reported) { settled.Add(h.Id); continue; }
-            candidates.Add(new AlertCandidate(AlertType.HardwareChange, $"hardware:{h.Source}:{h.RecordId}:{h.Serial}", $"Hardware change detected ({h.Source})",
+            candidates.Add(new AlertCandidate(AlertType.HardwareChange, $"hardware:{h.IntegrationId}:{h.RecordId}:{h.Serial}", $"Hardware change detected ({h.Source})",
                 $"Record {h.RecordId} kept its identity but reports serial {h.Serial ?? "-"}. Update the serial in TOPdesk if correct.", h.DeviceId));
         }
         if (settled.Count > 0)
@@ -161,18 +161,28 @@ public static class AlertService
             candidates.Add(new AlertCandidate(AlertType.SyncFailure, $"sync:{i.Id}", $"Integration {i.Name} failing", $"{i.ConsecutiveFailures} failed runs in a row. Last error: {i.LastError}"));
 
         // Agents waiting for approval: one alert per batch of new requests (a new request starts a new alert, so the
-        // admins are told again; the previous one resolves). Never part of the baseline.
+        // admins are told again; the previous one resolves). Approving the newest request keeps the current open alert
+        // key instead of regressing to an older resolved timestamp and firing a duplicate notification.
         var pendingAgents = await db.AgentEnrollments.AsNoTracking().Where(e => e.Status == "pending")
             .OrderByDescending(e => e.RequestedAt).Select(e => new { e.Hostname, e.Serial, e.RemoteIp, e.RequestedAt, e.PreviewJson, e.Warning }).ToListAsync(ct);
         if (pendingAgents.Count > 0)
         {
+            var candidateKey = $"agent_pending:{pendingAgents[0].RequestedAt:yyyyMMddHHmmss}";
+            var latestOpenPendingKey = await db.Alerts.AsNoTracking()
+                .Where(a => a.Type == nameof(AlertType.AgentApprovalPending) && a.Status == "open")
+                .Select(a => a.DedupKey)
+                .OrderByDescending(k => k)
+                .FirstOrDefaultAsync(ct);
+            var key = latestOpenPendingKey is not null && string.CompareOrdinal(latestOpenPendingKey, candidateKey) >= 0
+                ? latestOpenPendingKey
+                : candidateKey;
             var lines = pendingAgents.Take(50).Select(e =>
             {
                 var preview = Json.TryRead<AgentPreview>(e.PreviewJson);
                 return $"- {e.Hostname ?? "?"} (serial {e.Serial ?? "-"}, from {e.RemoteIp ?? "-"}): {preview?.Text ?? "no inventory received yet"}"
                        + (e.Warning is null ? "" : $" WARNING: {e.Warning}");
             });
-            candidates.Add(new AlertCandidate(AlertType.AgentApprovalPending, $"agent_pending:{pendingAgents[0].RequestedAt:yyyyMMddHHmmss}",
+            candidates.Add(new AlertCandidate(AlertType.AgentApprovalPending, key,
                 pendingAgents.Count == 1 ? $"Device waiting for approval: {pendingAgents[0].Hostname}" : $"{pendingAgents.Count} devices waiting for approval",
                 "Approve or reject them in TopFeed under Agent approvals.\n" + string.Join("\n", lines)
                 + (pendingAgents.Count > 50 ? $"\n... and {pendingAgents.Count - 50} more" : "")));
@@ -188,10 +198,14 @@ public static class AlertService
         candidates = candidates.Where(c => notifications.TypeConfig(c.Type).Enabled)
             .GroupBy(c => c.DedupKey).Select(g => g.First()).ToList();
 
-        // Upsert
-        var existing = await db.Alerts.ToDictionaryAsync(a => a.DedupKey, ct);
-        var typesSeenBefore = existing.Values.Select(a => a.Type).ToHashSet();
+        // Upsert: load only active alerts and alerts matching current dedup keys (never the entire historical archive).
+        var candidateKeys = candidates.Select(c => c.DedupKey).ToHashSet(StringComparer.Ordinal);
+        var typesSeenBefore = (await db.Alerts.AsNoTracking().Select(a => a.Type).Distinct().ToListAsync(ct)).ToHashSet();
+        var existing = await db.Alerts
+            .Where(a => a.Status != "resolved" || candidateKeys.Contains(a.DedupKey))
+            .ToDictionaryAsync(a => a.DedupKey, ct);
         var newByType = new Dictionary<AlertType, List<AlertEntity>>();
+        var burstByType = new Dictionary<AlertType, List<AlertEntity>>();
         var current = new HashSet<string>();
         foreach (var c in candidates)
         {
@@ -201,32 +215,44 @@ public static class AlertService
                 a.LastRaisedAt = now;
                 a.Title = c.Title;
                 a.Details = c.Details;
-                if (a.Status == "resolved") { a.Status = "open"; a.OccurrenceCount++; a.ResolvedAt = null; a.LastSentAt = null; }
-                if (a.Status == "suppressed" && a.SuppressedUntil is { } until && until < now) a.Status = "open";
+                if (a.Status == "resolved")
+                {
+                    a.Status = "open"; a.OccurrenceCount++; a.ResolvedAt = null; a.LastSentAt = null;
+                    (burstByType.TryGetValue(c.Type, out var bl) ? bl : burstByType[c.Type] = []).Add(a);
+                }
+                else if (a.Status == "suppressed" && a.SuppressedUntil is { } until && until < now)
+                {
+                    a.Status = "open";
+                    (burstByType.TryGetValue(c.Type, out var bl) ? bl : burstByType[c.Type] = []).Add(a);
+                }
                 continue;
             }
+            // Operational/immediate alert types are never absorbed into a one-time baseline cleanup report.
+            var baselineEligible = c.Type is not (AlertType.AgentApprovalPending or AlertType.CertificateExpiry or AlertType.SyncFailure or AlertType.Anomaly);
             a = new AlertEntity
             {
                 Id = Guid.CreateVersion7(), Type = c.Type.ToString(), DedupKey = c.DedupKey, Title = c.Title, Details = c.Details, DeviceId = c.DeviceId,
                 FirstRaisedAt = now, LastRaisedAt = now,
-                // First evaluation of a type: goes into the baseline report, no individual mails (spec 9.2).
-                Baseline = c.Type is not (AlertType.AgentApprovalPending or AlertType.CertificateExpiry) && !typesSeenBefore.Contains(c.Type.ToString()),
+                // First evaluation of an inventory-backlog type: goes into the baseline report, no individual mails (spec 9.2).
+                Baseline = baselineEligible && !typesSeenBefore.Contains(c.Type.ToString()),
             };
             db.Alerts.Add(a);
             existing[c.DedupKey] = a;
             (newByType.TryGetValue(c.Type, out var l) ? l : newByType[c.Type] = []).Add(a);
+            (burstByType.TryGetValue(c.Type, out var bl2) ? bl2 : burstByType[c.Type] = []).Add(a);
         }
 
-        // Circuit breaker (baseline items are exempt: they are reported once as a list)
+        // Circuit breaker (baseline items are exempt: they are reported once as a list).
+        // Applies to newly raised, reopened, and newly-unsuppressed bursts alike.
         var suppressed = new List<AlertType>();
-        foreach (var (type, list) in newByType)
+        foreach (var (type, list) in burstByType)
         {
             var nonBaseline = list.Where(a => !a.Baseline).ToList();
             if (!AlertRules.ExceedsCircuitBreaker(nonBaseline.Count, devices.Count)) continue;
             foreach (var a in nonBaseline) { a.Status = "suppressed"; a.SuppressedUntil = now.AddDays(1); }
             suppressed.Add(type);
             var key = $"anomaly:{type}:{now:yyyyMMdd}";
-            if (!existing.ContainsKey(key))
+            if (!existing.ContainsKey(key) && !await db.Alerts.AnyAsync(a => a.DedupKey == key, ct))
                 db.Alerts.Add(new AlertEntity
                 {
                     Id = Guid.CreateVersion7(), Type = nameof(AlertType.Anomaly), DedupKey = key, Title = $"Anomaly: {nonBaseline.Count} new '{type}' alerts in one run",

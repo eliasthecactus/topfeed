@@ -337,6 +337,11 @@ else
         _pLoaded = true;
         await using var db = await DbFactory.CreateDbContextAsync();
         var runs = await db.SyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).Take(50).ToListAsync();
+        if (RunParam is { } targetRun && runs.All(r => r.Id != targetRun))
+        {
+            var extra = await db.SyncRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == targetRun);
+            if (extra is not null) runs.Add(extra);
+        }
         var ids = runs.Select(r => (Guid?)r.Id).ToList();
         var counts = await db.PlannedActions.Where(p => ids.Contains(p.RunId)).GroupBy(p => p.RunId).Select(g => new { g.Key, N = g.Count() }).ToListAsync();
         int C(Guid id) => counts.FirstOrDefault(c => c.Key == id)?.N ?? 0;
@@ -347,6 +352,7 @@ else
         {
             _runInitialized = true;
             _run = RunParam ?? runs.FirstOrDefault()?.Id;
+            if (RunParam is not null) _tab = "history";
         }
         await LoadSummary();
     }

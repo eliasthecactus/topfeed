@@ -36,9 +36,9 @@ public static class SourcesServiceCollectionExtensions
             .AddStandardResilienceHandler(o => ConfigureVCenter(o));
 
         // Graph: report ZIP downloads can be large, so attempts get more time than the default 10 s.
-        services.AddHttpClient(SourceHttpClients.Graph, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
-        services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(o => ConfigureLong(o));
-        services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler();
+        services.AddHttpClient(SourceHttpClients.Graph, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter);
+        services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter);
+        services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureShortWithRetryAfter);
 
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
@@ -68,6 +68,28 @@ public static class SourcesServiceCollectionExtensions
         o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(100);
         o.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(5);
         o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(200);
+        o.Retry.DisableForUnsafeHttpMethods();
+    }
+
+    /// <summary>429 is handled by <see cref="HttpSend.WithRetryAfterAsync"/>; exclude 429 from Polly retry and circuit breaker to prevent double retries.</summary>
+    private static void ConfigureSourceWithRetryAfter(HttpStandardResilienceOptions o)
+    {
+        ConfigureLong(o);
+        ExcludeTooManyRequests(o);
+    }
+
+    private static void ConfigureShortWithRetryAfter(HttpStandardResilienceOptions o)
+    {
+        o.Retry.DisableForUnsafeHttpMethods();
+        ExcludeTooManyRequests(o);
+    }
+
+    private static void ExcludeTooManyRequests(HttpStandardResilienceOptions o)
+    {
+        o.Retry.ShouldHandle = args => ValueTask.FromResult(
+            args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
+        o.CircuitBreaker.ShouldHandle = args => ValueTask.FromResult(
+            args.Outcome.Result?.StatusCode != HttpStatusCode.TooManyRequests && HttpClientResiliencePredicates.IsTransient(args.Outcome));
     }
 
     private static void ConfigureVCenter(HttpStandardResilienceOptions o)

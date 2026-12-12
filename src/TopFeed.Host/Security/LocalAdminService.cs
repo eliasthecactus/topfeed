@@ -34,11 +34,13 @@ public sealed class LocalAdminService
     private readonly TimeProvider _time;
     private readonly PasswordHasher<string> _hasher = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _verifyLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Count, DateTimeOffset Until)> _failures = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _dummyHash;
     private volatile bool _exists;
-    private DateTimeOffset _existsCheckedAt = DateTimeOffset.MinValue;
-    private (string? Stamp, DateTimeOffset LoadedAt)? _stamp;
+    private long _existsCheckedTicks = DateTimeOffset.MinValue.UtcTicks;
+    private sealed record StampCache(string? Stamp, DateTimeOffset LoadedAt);
+    private volatile StampCache? _stamp;
     private static readonly TimeSpan StampCacheTime = TimeSpan.FromSeconds(30);
 
     public LocalAdminService(IDbContextFactory<TopFeedDbContext> dbFactory, IConfiguration config, ILogger<LocalAdminService> log, TimeProvider? time = null)
@@ -46,7 +48,8 @@ public sealed class LocalAdminService
         _dbFactory = dbFactory;
         _log = log;
         _time = time ?? TimeProvider.System;
-        Enabled = config.GetValue("LocalAdmin:Enabled", true);
+        var entraConfigured = !string.IsNullOrWhiteSpace(config["AzureAd:ClientId"]);
+        Enabled = config.GetValue<bool?>("LocalAdmin:Enabled") ?? !entraConfigured;
         SetupWindow = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("LocalAdmin:SetupWindowMinutes", 5), 1, 60));
         StartedAt = _time.GetUtcNow();
         _dummyHash = _hasher.HashPassword("", Guid.NewGuid().ToString());
@@ -67,8 +70,9 @@ public sealed class LocalAdminService
     {
         if (_exists) return true;
         var now = _time.GetUtcNow();
-        if (now - _existsCheckedAt < TimeSpan.FromSeconds(3)) return false;
-        _existsCheckedAt = now;
+        var checkedAt = new DateTimeOffset(Interlocked.Read(ref _existsCheckedTicks), TimeSpan.Zero);
+        if (now - checkedAt < TimeSpan.FromSeconds(3)) return false;
+        Interlocked.Exchange(ref _existsCheckedTicks, now.UtcTicks);
         return _exists = await ReadAsync(ct) is not null;
     }
 
@@ -88,7 +92,7 @@ public sealed class LocalAdminService
         if (_stamp is { } cached && now - cached.LoadedAt < StampCacheTime) return cached.Stamp;
         var state = await ReadAsync(ct);
         var stamp = state is null ? null : Stamp(state);
-        _stamp = (stamp, now);
+        _stamp = new StampCache(stamp, now);
         return stamp;
     }
 
@@ -219,32 +223,43 @@ public sealed class LocalAdminService
         // Counted per client address, whatever name is tried: one address cannot guess on, and a stranger cannot lock
         // the administrator out from elsewhere. The rate limit (20 attempts per address in 5 minutes) applies as well.
         var key = string.IsNullOrEmpty(remoteAddress) ? "unknown" : remoteAddress;
-        if (_failures.TryGetValue(key, out var f) && f.Count >= MaxFailures)
+        if (_verifyLocks.Count > 1000) _verifyLocks.Clear();
+        var keyLock = _verifyLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        await keyLock.WaitAsync(ct);
+        try
         {
-            if (f.Until > now) return (SignInResult.LockedOut, null);
-            _failures.TryRemove(key, out _);
-        }
+            now = _time.GetUtcNow();
+            if (_failures.TryGetValue(key, out var f))
+            {
+                if (f.Until <= now) _failures.TryRemove(key, out _);
+                else if (f.Count >= MaxFailures) return (SignInResult.LockedOut, null);
+            }
 
-        var state = await ReadAsync(ct);
-        var nameMatches = state is not null && string.Equals(state.Username, username, StringComparison.OrdinalIgnoreCase);
-        // Always hash, so an unknown name takes as long as a wrong password.
-        var verified = password.Length <= MaxPasswordLength
-            ? _hasher.VerifyHashedPassword(username, nameMatches ? state!.PasswordHash : _dummyHash, password)
-            : PasswordVerificationResult.Failed;
-        if (nameMatches && verified != PasswordVerificationResult.Failed)
+            var state = await ReadAsync(ct);
+            var nameMatches = state is not null && string.Equals(state.Username, username, StringComparison.OrdinalIgnoreCase);
+            // Always hash, so an unknown name takes as long as a wrong password.
+            var verified = password.Length <= MaxPasswordLength
+                ? _hasher.VerifyHashedPassword(username, nameMatches ? state!.PasswordHash : _dummyHash, password)
+                : PasswordVerificationResult.Failed;
+            if (nameMatches && verified != PasswordVerificationResult.Failed)
+            {
+                _failures.TryRemove(key, out _);
+                _log.LogInformation("Local administrator signed in from {RemoteAddress}", remoteAddress);
+                return (SignInResult.Success, state);
+            }
+
+            // Counted per address now, so keep the table small: drop locks that have ended.
+            if (_failures.Count > 1000)
+                foreach (var (k, v) in _failures) if (v.Until <= now) _failures.TryRemove(k, out _);
+            var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => old.Until <= now ? (1, now + LockoutTime) : (old.Count + 1, now + LockoutTime));
+            _log.LogWarning("Failed sign-in for the local administrator from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
+            if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in from {remoteAddress ?? "unknown address"} locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts", ct);
+            return (entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed, null);
+        }
+        finally
         {
-            _failures.TryRemove(key, out _);
-            _log.LogInformation("Local administrator signed in from {RemoteAddress}", remoteAddress);
-            return (SignInResult.Success, state);
+            keyLock.Release();
         }
-
-        // Counted per address now, so keep the table small: drop locks that have ended.
-        if (_failures.Count > 1000)
-            foreach (var (k, v) in _failures) if (v.Until <= now) _failures.TryRemove(k, out _);
-        var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => (old.Count + 1, now + LockoutTime));
-        _log.LogWarning("Failed sign-in for the local administrator from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
-        if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in from {remoteAddress ?? "unknown address"} locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts", ct);
-        return (entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed, null);
     }
 
     /// <returns>Null on success, otherwise the message for the user.</returns>

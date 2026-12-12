@@ -460,20 +460,30 @@ function Get-SoftwareInfo {
     return @{ items = $unique; complete = $complete; all_profiles = $allProfiles }
 }
 
-# Own values from the scripts in custom.d. They run as SYSTEM, so the folder must be writable by SYSTEM and
-# Administrators only (the installation sets this); otherwise the scripts are not run.
+# Own values from the scripts in custom.d. They run as SYSTEM, so every folder and script file must belong to SYSTEM
+# or Administrators and be writable only by them; reparse points/junctions are rejected.
+function Test-PathSafe([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    # Include FileSystemRights write/delete/ACL bits plus raw GenericWrite (0x40000000) and GenericAll (0x10000000).
+    $writeMask = [uint32]0x500D0156
+    $acl = Get-Acl -LiteralPath $Path
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($trusted -notcontains $owner) { return $false }
+    foreach ($rule in $acl.Access) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        $rights = [uint32]$rule.FileSystemRights
+        if (($rights -band $writeMask) -eq 0) { continue }
+        $sid = try { $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+        if ($trusted -notcontains $sid) { return $false }
+    }
+    return $true
+}
+
 function Test-CustomDirSafe([string[]]$Paths) {
-    $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
-    $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
     foreach ($path in @($InstallDir) + $Paths) {
-        $acl = Get-Acl -Path $path
-        $owner = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
-        if ($trusted -notcontains $owner) { return $false }
-        foreach ($rule in $acl.Access) {
-            if ($rule.AccessControlType -ne 'Allow' -or -not ($rule.FileSystemRights -band $write)) { continue }
-            $sid = try { $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
-            if ($trusted -notcontains $sid) { return $false }
-        }
+        if (-not (Test-PathSafe $path)) { return $false }
     }
     return $true
 }
@@ -483,6 +493,10 @@ function Invoke-ValueScripts([string]$Dir, [string]$Label, [System.Collections.S
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $scripts = Get-ChildItem -Path $Dir -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.bat' } | Sort-Object Name
     foreach ($file in $scripts) {
+        if (-not (Invoke-Safely { Test-PathSafe $file.FullName })) {
+            Write-AgentLog "$Label $($file.Name) is not owned/writable exclusively by SYSTEM or Administrators; skipped." 'WARN'
+            continue
+        }
         $psi = New-Object Diagnostics.ProcessStartInfo
         if ($file.Extension -eq '.ps1') {
             $psi.FileName = $ps
@@ -500,12 +514,15 @@ function Invoke-ValueScripts([string]$Dir, [string]$Label, [System.Collections.S
             $out = $proc.StandardOutput.ReadToEndAsync()
             $err = $proc.StandardError.ReadToEndAsync()
             if (-not $proc.WaitForExit($CustomScriptTimeoutSeconds * 1000)) {
+                try { & taskkill.exe /T /F /PID $proc.Id 2>$null | Out-Null } catch { }
                 try { $proc.Kill() } catch { }
                 Write-AgentLog "$Label $($file.Name) took longer than $CustomScriptTimeoutSeconds seconds and was stopped." 'WARN'
                 continue
             }
-            if ($proc.ExitCode -ne 0) { Write-AgentLog "$Label $($file.Name) ended with exit code $($proc.ExitCode): $($err.Result.Trim())" 'WARN' }
-            foreach ($line in ($out.Result -split "`r?`n")) {
+            $outText = if ($out.Wait(5000)) { $out.Result } else { '' }
+            $errText = if ($err.Wait(5000)) { $err.Result } else { '' }
+            if ($proc.ExitCode -ne 0) { Write-AgentLog "$Label $($file.Name) ended with exit code $($proc.ExitCode): $($errText.Trim())" 'WARN' }
+            foreach ($line in ($outText -split "`r?`n")) {
                 if ($line -match '^\s*#' -or $line -notmatch '^\s*([A-Za-z0-9_]{1,40})\s*=(.*)$') { continue }
                 $name = $Matches[1].ToLowerInvariant()
                 $value = $Matches[2].Trim()
@@ -643,6 +660,16 @@ function Invoke-AgentPost([string]$Uri, [byte[]]$Body, [hashtable]$Headers, [int
     } catch {
         if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
         $text = $_.ErrorDetails.Message
+        if (-not $text -and $_.Exception.Response -and $_.Exception.Response -is [Net.HttpWebResponse]) {
+            try {
+                $stream = $_.Exception.Response.GetResponseStream()
+                if ($stream) {
+                    $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+                    $text = $reader.ReadToEnd()
+                    $reader.Dispose()
+                }
+            } catch { }
+        }
         $err = $_.Exception.Message
         if (-not $code) { $cert = Test-CertificateError $_.Exception }
     }
@@ -809,11 +836,16 @@ function Test-TopFeedSignature([string]$Key, [string]$Context, [byte[]]$Data, [s
     }
 }
 
+# True only when the connection uses HTTPS with certificate verification enabled.
+function Test-HttpsVerified([string]$Url, [bool]$SkipCertificateCheck) {
+    return (-not $SkipCertificateCheck) -and ($Url -match '^https://')
+}
+
 # How this installation can replace itself, reported at check-in: with TopFeed's signature, only over a verified
-# connection, or not at all.
-function Get-UpdateMode([bool]$SkipCertificateCheck) {
+# HTTPS connection, or not at all.
+function Get-UpdateMode([bool]$SkipCertificateCheck, [string]$Url = '') {
     if (Get-SigningKey) { return 'signed' }
-    if (-not $SkipCertificateCheck) { return 'tls' }
+    if (Test-HttpsVerified $Url $SkipCertificateCheck) { return 'tls' }
     return 'none'
 }
 
@@ -874,15 +906,15 @@ function Invoke-CheckIn([string[]]$Servers, [string]$AgentId, [string]$Secret, [
     foreach ($s in $Servers) {
         $nonce = ConvertTo-Hex ([guid]::NewGuid().ToByteArray())
         $json = [ordered]@{
-            agent_version = $AgentVersion; server = $s; nonce = $nonce; key_id = (Get-KeyId $key); update_mode = (Get-UpdateMode $SkipCertificateCheck)
+            agent_version = $AgentVersion; server = $s; nonce = $nonce; key_id = (Get-KeyId $key); update_mode = (Get-UpdateMode $SkipCertificateCheck $s)
             platform = 'windows'; allow_update = [bool]$AllowUpdate; allow_extensions = [bool]$AllowExtensions
         } | ConvertTo-Json -Compress
         $r = Invoke-AgentPost "$s/api/v1/agent/checkin" ([Text.Encoding]::UTF8.GetBytes($json)) $headers 30
         if ($r.Code -eq 200) {
             $answer = Invoke-Safely { $r.Text | ConvertFrom-Json }
             $offered = if ($answer -and $answer.PSObject.Properties['signing_key']) { [string]$answer.signing_key } else { $null }
-            # Without a saved key, a verified connection may hand one over (never with the certificate check off).
-            $trust = if ($key) { $key } elseif (-not $SkipCertificateCheck -and (Test-SigningKeyFormat $offered)) { $offered } else { $null }
+            # Without a saved key, only a verified HTTPS connection may hand one over (never plain HTTP or -Insecure).
+            $trust = if ($key) { $key } elseif ((Test-HttpsVerified $s $SkipCertificateCheck) -and (Test-SigningKeyFormat $offered)) { $offered } else { $null }
             $valid = $false
             if ($trust) {
                 $signed = $answer -and (Test-TopFeedSignature $trust $CheckInContext $r.Raw $r.Signature)
@@ -936,7 +968,7 @@ function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]
                 if ($a.update) {
                     if (-not $AllowUpdate) {
                         Write-AgentLog "TopFeed offers agent $($a.latest_version), but this device does not allow updates from TopFeed (-AllowUpdate). Run -Update on the device."
-                    } elseif ((Get-UpdateMode $SkipCertificateCheck) -eq 'none') {
+                    } elseif ((Get-UpdateMode $SkipCertificateCheck $target) -eq 'none') {
                         Write-AgentLog "TopFeed offers agent $($a.latest_version), but the certificate check is off and the agent has no TopFeed key, so it does not replace itself. Run the install command again." 'WARN'
                     } elseif (Update-Agent $target $true) { return $true }
                 }
@@ -1049,9 +1081,18 @@ function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
 
 function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipCertificateCheck) {
     if (-not (Test-Admin)) { throw 'Installing needs an elevated PowerShell (Run as administrator).' }
+    if (Test-Path -LiteralPath $InstallDir) {
+        $existingItem = Get-Item -LiteralPath $InstallDir -Force
+        if ($existingItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to install into reparse point / junction: $InstallDir"
+        }
+    }
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    # Only SYSTEM and Administrators may read the folder (it holds the agent secret).
-    & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    # Take ownership as Administrators and restrict recursively to SYSTEM + Administrators (prevents pre-creation LPE).
+    & icacls.exe $InstallDir /setowner '*S-1-5-32-544' /T /C | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to set ownership on $InstallDir (icacls exit $LASTEXITCODE)." }
+    & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to restrict permissions on $InstallDir (icacls exit $LASTEXITCODE)." }
 
     $target = Join-Path $InstallDir 'topfeed-agent.ps1'
     if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
@@ -1097,9 +1138,9 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($repeat, $boot) -Principal $principal -Settings $settings -Description 'Sends device inventory to TopFeed.' -Force | Out-Null
     Write-AgentLog "Installed agent $AgentVersion to $InstallDir; scheduled task '$TaskName' checks in with TopFeed every $CheckInMinutes minutes as SYSTEM (own report interval if TopFeed cannot be asked: $Hours h)."
     if ($cfg.Contains('signing_key')) { Write-AgentLog "The agent trusts TopFeed's signing key $(Get-KeyId $cfg.signing_key)." }
+    else { Write-AgentLog 'No TopFeed signing key in this script; the agent gets it at its first check-in over a verified HTTPS connection.' }
     Write-AgentLog "Updates started by TopFeed: $(if ($AllowUpdate) { 'allowed' } else { 'not allowed (-AllowUpdate)' }). Extensions from TopFeed: $(if ($AllowExtensions) { 'allowed' } else { 'not allowed (-AllowExtensions)' })."
     if (-not $AllowExtensions -and (Test-Path $ManagedDir)) { Remove-Item $ManagedDir -Recurse -Force }
-    else { Write-AgentLog 'No TopFeed signing key in this script; the agent gets it at its first check-in over a verified connection.' }
 }
 
 function Uninstall-Agent {

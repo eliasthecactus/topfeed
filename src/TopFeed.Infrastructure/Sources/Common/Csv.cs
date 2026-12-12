@@ -42,7 +42,7 @@ internal static class Csv
                     else if (c == '"') inQuotes = false;
                     else field.Append(c);
                 }
-                else if (c == '"') inQuotes = true;
+                else if (c == '"' && field.Length == 0) inQuotes = true;
                 else if (c == ',') { row.Add(field.ToString()); field.Clear(); }
                 else field.Append(c);
             }

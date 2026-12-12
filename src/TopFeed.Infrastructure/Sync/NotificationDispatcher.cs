@@ -42,26 +42,42 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         // Grouped messages (baseline, digest) go per recipient group and channel, so every type keeps its own channel.
         (string Group, AlertChannel Channel) Route(AlertEntity a) => (TypeCfg(a.Type).RecipientGroup, TypeCfg(a.Type).Channel);
 
-        // Returns true when the message went out on at least one channel. incidentId receives the TOPdesk incident number.
-        async Task<bool> SendAsync(NotificationMessage msg, AlertChannel channel, string group, string target, Action<string>? incidentId = null)
+        // Returns (Sent, Failed, Dry) across the configured channel(s). incidentId receives the TOPdesk incident number.
+        async Task<(bool Sent, bool Failed, bool Dry)> SendAsync(NotificationMessage msg, AlertChannel channel, string group, string target, Action<string>? incidentId = null)
         {
-            var ok = false;
+            var sent = false;
+            var failed = false;
+            var dry = false;
             if (channel is AlertChannel.Email or AlertChannel.Both)
             {
                 // An empty group is reported in the run summary (and on the Notifications page), not as a failed write every run.
                 if (msg.Recipients.Count == 0) noRecipients.Add(group);
                 else
-                    ok |= await actions.RunAsync(new PlannedAction(WriteKind.Email, string.Join(", ", msg.Recipients), msg.Subject, null, msg.TextBody, target),
-                        () => email.SendAsync(msg, smtp, ct));
+                {
+                    var failedBefore = actions.Failed;
+                    var plannedBefore = actions.Planned;
+                    var ok = await actions.RunAsync(new PlannedAction(WriteKind.Email, string.Join(", ", msg.Recipients), msg.Subject, null, msg.TextBody, target),
+                        () => email.SendAsync(msg, smtp, ct), ct: ct);
+                    sent |= ok;
+                    failed |= actions.Failed > failedBefore;
+                    dry |= actions.Planned > plannedBefore;
+                }
             }
             if (channel is AlertChannel.TopdeskIncident or AlertChannel.Both)
-                ok |= await actions.RunAsync(new PlannedAction(WriteKind.TopdeskIncident, "TOPdesk incident", msg.Subject, null, msg.TextBody, target),
+            {
+                var failedBefore = actions.Failed;
+                var plannedBefore = actions.Planned;
+                var ok = await actions.RunAsync(new PlannedAction(WriteKind.TopdeskIncident, "TOPdesk incident", msg.Subject, null, msg.TextBody, target),
                     async () =>
                     {
                         var number = await incidents.SendAsync(topdesk, msg, incidentOptions, ct);
                         incidentId?.Invoke(number);
-                    });
-            return ok;
+                    }, ct: ct);
+                sent |= ok;
+                failed |= actions.Failed > failedBefore;
+                dry |= actions.Planned > plannedBefore;
+            }
+            return (sent, failed, dry);
         }
 
         // 1. Baseline reports: one per recipient group and channel, listing all baseline items not reported yet.
@@ -69,7 +85,8 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         {
             var items = group.Select(ToCandidate).ToList();
             var msg = renderer.RenderDigest("Baseline report (one-time cleanup list)", items, [], Recipients(group.Key.Group), now);
-            if (await SendAsync(msg, group.Key.Channel, group.Key.Group, $"baseline:{group.Key.Group}"))
+            var r = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"baseline:{group.Key.Group}");
+            if (r.Sent && !r.Failed)
                 foreach (var a in group) a.LastSentAt = now;
             baselines++;
         }
@@ -79,8 +96,9 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         {
             var tc = TypeCfg(a.Type);
             var alert = a;
-            if (await SendAsync(renderer.RenderAlert(ToCandidate(a), Recipients(tc.RecipientGroup), now), tc.Channel, tc.RecipientGroup, a.DedupKey,
-                    number => alert.TopdeskIncidentId = number))
+            var r = await SendAsync(renderer.RenderAlert(ToCandidate(a), Recipients(tc.RecipientGroup), now), tc.Channel, tc.RecipientGroup, a.DedupKey,
+                number => alert.TopdeskIncidentId = number);
+            if (r.Sent && !r.Failed)
                 a.LastSentAt = now;
             immediate++;
         }
@@ -93,6 +111,8 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         if (digestDue)
         {
             var anySent = false;
+            var anyFailed = false;
+            var anyDry = false;
             var digestTypes = open.Where(a => !a.Baseline && TypeCfg(a.Type).Digest && TypeCfg(a.Type).Channel != AlertChannel.Off).ToList();
             foreach (var group in digestTypes.GroupBy(Route))
             {
@@ -103,16 +123,22 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
                     g.Count(a => now - a.FirstRaisedAt >= TimeSpan.FromDays(7) && now - a.FirstRaisedAt < TimeSpan.FromDays(30)),
                     g.Count(a => now - a.FirstRaisedAt >= TimeSpan.FromDays(30)))).ToList();
                 var msg = renderer.RenderDigest("Daily digest", fresh, counts, Recipients(group.Key.Group), now);
-                var sent = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"digest:{group.Key.Group}");
-                if (sent) foreach (var a in group.Where(a => a.LastSentAt is null)) a.LastSentAt = now;
-                anySent |= sent;
+                var r = await SendAsync(msg, group.Key.Channel, group.Key.Group, $"digest:{group.Key.Group}");
+                if (r.Sent && !r.Failed) foreach (var a in group.Where(a => a.LastSentAt is null)) a.LastSentAt = now;
+                anySent |= r.Sent;
+                anyFailed |= r.Failed;
+                anyDry |= r.Dry;
                 digests++;
             }
-            state = anySent ? state with { LastDigest = today } : state with { LastDigestPlanned = today };
-            var se = await db.Settings.FirstOrDefaultAsync(s => s.Key == StateKey, ct);
-            if (se is null) db.Settings.Add(se = new SettingEntity { Key = StateKey });
-            se.ValueJson = Json.Write(state);
-            se.UpdatedAt = now;
+            // Only record completion when nothing failed: transient SMTP/TOPdesk errors must retry in the next run.
+            if (!anyFailed && (anySent || anyDry))
+            {
+                state = anySent ? state with { LastDigest = today } : state with { LastDigestPlanned = today };
+                var se = await db.Settings.FirstOrDefaultAsync(s => s.Key == StateKey, ct);
+                if (se is null) db.Settings.Add(se = new SettingEntity { Key = StateKey });
+                se.ValueJson = Json.Write(state);
+                se.UpdatedAt = now;
+            }
         }
 
         await db.SaveChangesAsync(ct);

@@ -89,7 +89,7 @@ Opening a machine shows its values, its records and, for a possible match or a c
 
 - **Link to this asset** for one of the proposed assets: all records of the machine are linked to it
 - **Link all records** to an asset you search for, or **Link** a single record
-- **Create asset** in TOPdesk with the template the [assignment rules](configuration.md#assignment-rules) choose (respects dry run). The template can be changed; values typed for fields that the other template also has are kept.
+- **Create asset** in TOPdesk with the template the [assignment rules](configuration.md#assignment-rules) choose (respects dry run). The template can be changed; values typed for fields that the other template also has are kept. Dropdown fields offer the known options of the TOPdesk field; a value without a matching option is shown as a note and left empty.
 - **None of these assets**: closes the decision and leaves the records unlinked
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 

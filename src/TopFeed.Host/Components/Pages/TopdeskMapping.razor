@@ -281,15 +281,16 @@
                                         </tr>
                                         @if (row.ShowOptions)
                                         {
-                                            var options = tdFields?.FirstOrDefault(f => f.Id == row.TopdeskFieldId)?.Options;
+                                            var options = (tdFields?.FirstOrDefault(f => f.Id == row.TopdeskFieldId)?.Options ?? [])
+                                                .Concat(_seenOptions.GetValueOrDefault(row.TopdeskFieldId) ?? []).DistinctBy(o => o.Id).OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
                                             <tr class="tf-subrow">
                                                 <td colspan="5">
-                                                    <p class="tf-help">For dropdown fields: translate a TopFeed value into the TOPdesk option. Leave empty for text fields.</p>
+                                                    <p class="tf-help">For dropdown fields TOPdesk takes only an option. A value that equals the name of an option (for example "HP" and the option "HP") is translated by itself; add a translation for values that differ, for example "Hewlett-Packard" to the ID of the option "HP". Leave empty for text fields.</p>
                                                     <PairListEditor Items="row.Options" KeyLabel="TopFeed value" ValueLabel="TOPdesk option ID" AddLabel="Add translation" ReadOnly="!IsAdmin" OnChange="Changed"
                                                                     EmptyText="No translations. The value is written as it is." />
                                                     @if (options is { Count: > 0 })
                                                     {
-                                                        <p class="tf-help tf-mt-s">Options of this TOPdesk field: @string.Join(", ", options.Select(o => $"{o.Name} ({o.Id})"))</p>
+                                                        <p class="tf-help tf-mt-s">Known options of this TOPdesk field (from the template and the values on the assets): @string.Join(", ", options.Select(o => $"{o.Name} ({o.Id})"))</p>
                                                     }
                                                 </td>
                                             </tr>
@@ -419,8 +420,12 @@
         && _v.Templates.All(t => t.Fields.All(r => !string.IsNullOrWhiteSpace(r.FieldKey) && !string.IsNullOrWhiteSpace(r.TopdeskFieldId) && PairListEditor.IsValid(r.Options))
                                  && t.Fields.GroupBy(r => r.FieldKey).All(g => g.Count() == 1));
 
+    private Dictionary<string, List<(string Id, string Name)>> _seenOptions = [];
+
     protected override async Task LoadAsync()
     {
+        await using (var db = await DbFactory.CreateDbContextAsync())
+            _seenOptions = await TopdeskReader.OptionsAsync(db, default);
         var m = await Settings.MappingAsync();
         _v = new Vm
         {

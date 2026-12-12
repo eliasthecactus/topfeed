@@ -29,7 +29,7 @@ internal sealed class FalconClient(HttpClient http, FalconTokenCache tokens, Uri
             }, ct).ConfigureAwait(false);
             if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
             {
-                tokens.Invalidate(baseUri, clientId);
+                tokens.Invalidate(baseUri, clientId, clientSecret, token);
                 continue;
             }
             HttpSend.EnsureSuccess(res, $"Falcon {method} {pathAndQuery.Split('?')[0]}");

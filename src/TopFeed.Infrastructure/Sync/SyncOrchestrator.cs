@@ -189,8 +189,8 @@ public sealed class SyncOrchestrator(
             var retry = await PendingDevicesToRetryAsync(db, dry, ct);
             if (retry.Count > 0)
             {
-                await db.Devices.Where(d => retry.Contains(d.Id) && !d.Dirty)
-                    .ExecuteUpdateAsync(x => x.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "pending change can be written"), ct);
+                await DeviceDirty.MarkAsync(db, db.Devices.Where(d => retry.Contains(d.Id) && !d.Dirty),
+                    d => retry.Contains(d.Id) && !d.Dirty, "pending change can be written", ct);
                 summary.Add($"Pending changes: {retry.Count} device(s) to write");
             }
             // Per integration: with two vCenters, one being down must not freeze the data of the other.
@@ -199,6 +199,7 @@ public sealed class SyncOrchestrator(
             var ctx = new ProcessContext(topdesk, actions, mapping, rules, outage, now)
             {
                 Integrations = configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
+                DropdownOptions = await TopdeskReader.OptionsAsync(db, ct),
             };
             var processed = await new DeviceProcessor().ProcessDirtyAsync(db, ctx, ct);
             summary.Add($"Devices merged: {processed}");
@@ -228,6 +229,19 @@ public sealed class SyncOrchestrator(
             run.Status = "failed";
             run.Error = ex.Message;
             await AfterFailureAsync();
+            run.FinishedAt = DateTimeOffset.UtcNow;
+            run.Summary = string.Join("\n", summary);
+            // Persist run failure on a fresh DbContext: the failed step may have left half-done or broken entities in db.
+            await using var finish = await dbFactory.CreateDbContextAsync(CancellationToken.None);
+            await finish.SyncRuns.Where(r => r.Id == run.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, run.Status)
+                .SetProperty(r => r.Error, run.Error)
+                .SetProperty(r => r.FinishedAt, run.FinishedAt)
+                .SetProperty(r => r.Summary, run.Summary)
+                .SetProperty(r => r.RecordsReturned, run.RecordsReturned)
+                .SetProperty(r => r.RecordsChanged, run.RecordsChanged)
+                .SetProperty(r => r.RecordsMissing, run.RecordsMissing), CancellationToken.None);
+            return new RunResult(run.Id, run.Status, dry.Global, run.Summary);
         }
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.Summary = string.Join("\n", summary);
@@ -328,6 +342,7 @@ public sealed class SyncOrchestrator(
                     continue;
                 }
                 e.AssetCreated = true;
+                await db.SaveChangesAsync(ct);
                 count++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

@@ -58,11 +58,14 @@ public sealed record ValueStep
     public string Pattern { get; init; } = "";
     /// <summary>Replace: replacement. Combine: template with {field} placeholders and {value}. Default: the value for an empty one.</summary>
     public string With { get; init; } = "";
-    /// <summary>Replace: <see cref="Pattern"/> is a regular expression.</summary>
+    /// <summary>
+    /// Replace: <see cref="Pattern"/> is a regular expression. Map: every entry is a regular expression (its "becomes" may
+    /// use groups such as $1); otherwise an entry may use the wildcards * and ?.
+    /// </summary>
     public bool IsRegex { get; init; }
     /// <summary>Extract: other capture groups written to other fields, for example group 2 to the OS build.</summary>
     public List<GroupTarget> Groups { get; init; } = [];
-    /// <summary>Map: lookup table, compared without regard to case.</summary>
+    /// <summary>Map: lookup table, compared without regard to case. An exact entry wins, then the first entry that matches.</summary>
     public List<MapEntry> Map { get; init; } = [];
     /// <summary>Map: value for anything not in the table; empty keeps the value.</summary>
     public string Otherwise { get; init; } = "";
@@ -171,8 +174,18 @@ public static class ValueRuleEngine
             }
             case ValueStepKind.Map:
             {
-                var hit = step.Map.FirstOrDefault(e => string.Equals(e.From.Trim(), value?.Trim() ?? "", StringComparison.OrdinalIgnoreCase));
-                if (hit is not null) return hit.To;
+                var input = value?.Trim() ?? "";
+                var exact = step.Map.FirstOrDefault(e => string.Equals(e.From.Trim(), input, StringComparison.OrdinalIgnoreCase));
+                if (exact is not null) return exact.To;
+                foreach (var e in step.Map)
+                {
+                    if (string.IsNullOrWhiteSpace(e.From)) continue;
+                    if (step.IsRegex)
+                    {
+                        if (TryMatch(input, e.From) is { Success: true } m) return Substitute(m, e.To);
+                    }
+                    else if (IsWildcard(e.From) && TryMatch(input, WildcardPattern(e.From.Trim())) is { Success: true }) return e.To;
+                }
                 return string.IsNullOrWhiteSpace(step.Otherwise) ? value : step.Otherwise;
             }
             case ValueStepKind.Combine:
@@ -191,6 +204,19 @@ public static class ValueRuleEngine
     }
 
     private static string CollapseSpaces(string s) => Regex.Replace(s, @"\s{2,}", " ");
+
+    private static bool IsWildcard(string s) => s.Contains('*') || s.Contains('?');
+
+    /// <summary>A wildcard entry as a regular expression over the whole value: * is any text, ? one character.</summary>
+    private static string WildcardPattern(string s) => "^" + Regex.Escape(s).Replace("\\*", ".*").Replace("\\?", ".") + "$";
+
+    /// <summary>The "becomes" text with $1, ${name} and so on filled in from the match.</summary>
+    private static string Substitute(Match m, string to)
+    {
+        if (!to.Contains('$')) return to;
+        try { return m.Result(to); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return to; }
+    }
 
     private static Match? TryMatch(string value, string pattern)
     {
@@ -238,6 +264,10 @@ public static class ValueRuleEngine
                     break;
                 case ValueStepKind.Map when s.Map.Count == 0:
                     errors.Add("Map: add at least one entry.");
+                    break;
+                case ValueStepKind.Map when s.IsRegex:
+                    foreach (var e in s.Map.Where(e => !string.IsNullOrWhiteSpace(e.From) && GroupCount(e.From) is null))
+                        errors.Add($"Map: '{e.From}' is not a valid regular expression.");
                     break;
                 case ValueStepKind.Combine when string.IsNullOrWhiteSpace(s.With):
                     errors.Add("Combine: enter the text, for example {manufacturer} {model}.");

@@ -81,21 +81,21 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
     /// <summary>Scroll cursor (string offset, expires after ~2 minutes, so pages are fetched back to back).</summary>
     private static async Task<List<string>> ScrollAsync(FalconClient api, CancellationToken ct)
     {
-        var ids = new List<string>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? offset = null;
         while (true)
         {
             var q = $"devices/queries/devices-scroll/v1?limit={BatchSize}" + (offset is null ? "" : "&offset=" + Uri.EscapeDataString(offset));
             var page = await api.GetAsync(q, ct).ConfigureAwait(false);
             var batch = Ids(page);
-            ids.AddRange(batch);
+            foreach (var id in batch) ids.Add(id);
             var pagination = page.Prop("meta")?.Prop("pagination");
             var next = pagination?.Str("offset");
             var total = pagination?.Long("total");
             if (batch.Count == 0 || next is null || next == offset || (total is not null && ids.Count >= total)) break;
             offset = next;
         }
-        return ids.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return ids.ToList();
     }
 
     private static async Task<List<string>> HiddenAsync(FalconClient api, CancellationToken ct)

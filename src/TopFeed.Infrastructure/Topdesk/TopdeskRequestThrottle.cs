@@ -36,7 +36,8 @@ public sealed class TopdeskRequestThrottle : IDisposable
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         TimeProvider? timeProvider = null)
     {
-        if (requestsPerSecond <= 0 || double.IsNaN(requestsPerSecond)) throw new ArgumentOutOfRangeException(nameof(requestsPerSecond));
+        if (!double.IsFinite(requestsPerSecond) || requestsPerSecond <= 0 || requestsPerSecond > 100_000)
+            throw new ArgumentOutOfRangeException(nameof(requestsPerSecond));
         if (maxConcurrency < 1) throw new ArgumentOutOfRangeException(nameof(maxConcurrency));
         RequestsPerSecond = requestsPerSecond;
         MaxConcurrency = maxConcurrency;
@@ -46,11 +47,13 @@ public sealed class TopdeskRequestThrottle : IDisposable
         _delay = delay ?? ((d, ct) => Task.Delay(d, _time, ct));
 
         // One token every 1/rps seconds, burst of at most one second's worth of requests.
+        var period = TimeSpan.FromSeconds(1.0 / requestsPerSecond);
+        if (period <= TimeSpan.Zero) period = TimeSpan.FromTicks(1);
         _bucket = new TokenBucketRateLimiter(new TokenBucketRateLimiterOptions
         {
             TokenLimit = Math.Max(1, (int)Math.Ceiling(requestsPerSecond)),
             TokensPerPeriod = 1,
-            ReplenishmentPeriod = TimeSpan.FromSeconds(1.0 / requestsPerSecond),
+            ReplenishmentPeriod = period,
             AutoReplenishment = true,
             QueueLimit = 100_000,
             QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
@@ -64,7 +67,8 @@ public sealed class TopdeskRequestThrottle : IDisposable
     }
 
     public static TopdeskRequestThrottle FromConfig(IntegrationConfig config) =>
-        new(ParseDouble(config.Setting("requestsPerSecond"), 5), ParseInt(config.Setting("maxConcurrency"), 4));
+        new(Math.Clamp(ParseDouble(config.Setting("requestsPerSecond"), 5), 0.1, 100),
+            Math.Clamp(ParseInt(config.Setting("maxConcurrency"), 4), 1, 64));
 
     /// <summary>
     /// Sends one request through the limiter. <paramref name="send"/> is called once per attempt and must build a fresh
@@ -75,15 +79,15 @@ public sealed class TopdeskRequestThrottle : IDisposable
     {
         for (var attempt = 0; ; attempt++)
         {
-            using (var token = await _bucket.AcquireAsync(1, ct).ConfigureAwait(false))
-            {
-                if (!token.IsAcquired) throw new InvalidOperationException("TOPdesk rate limiter queue is full.");
-            }
-
             HttpResponseMessage response;
+            // Acquire concurrency first, then the token-bucket permit right before sending so queued requests cannot burst.
             using (var slot = await _concurrency.AcquireAsync(1, ct).ConfigureAwait(false))
             {
                 if (!slot.IsAcquired) throw new InvalidOperationException("TOPdesk concurrency limiter queue is full.");
+                using (var token = await _bucket.AcquireAsync(1, ct).ConfigureAwait(false))
+                {
+                    if (!token.IsAcquired) throw new InvalidOperationException("TOPdesk rate limiter queue is full.");
+                }
                 response = await send(ct).ConfigureAwait(false);
             }
 
@@ -108,10 +112,10 @@ public sealed class TopdeskRequestThrottle : IDisposable
         return wait > _maxRetryAfter ? _maxRetryAfter : wait;
     }
 
-    private static double ParseDouble(string? s, double fallback) =>
-        double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : fallback;
+    internal static double ParseDouble(string? s, double fallback) =>
+        double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) && v > 0 ? v : fallback;
 
-    private static int ParseInt(string? s, int fallback) =>
+    internal static int ParseInt(string? s, int fallback) =>
         int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : fallback;
 
     public void Dispose()
@@ -127,20 +131,33 @@ public sealed class TopdeskRequestThrottle : IDisposable
 /// </summary>
 public sealed class TopdeskThrottleRegistry : IDisposable
 {
-    private readonly ConcurrentDictionary<string, Lazy<TopdeskRequestThrottle>> _throttles = new();
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, (double Rps, int Conc, TopdeskRequestThrottle Throttle)> _throttles = new(StringComparer.Ordinal);
 
     public TopdeskRequestThrottle Get(IntegrationConfig config)
     {
-        var rps = config.Setting("requestsPerSecond") ?? "5";
-        var conc = config.Setting("maxConcurrency") ?? "4";
-        var key = $"{config.Id}|{rps}|{conc}";
-        return _throttles.GetOrAdd(key, _ => new Lazy<TopdeskRequestThrottle>(() => TopdeskRequestThrottle.FromConfig(config))).Value;
+        var rps = Math.Clamp(TopdeskRequestThrottle.ParseDouble(config.Setting("requestsPerSecond"), 5), 0.1, 100);
+        var conc = Math.Clamp(TopdeskRequestThrottle.ParseInt(config.Setting("maxConcurrency"), 4), 1, 64);
+        TopdeskRequestThrottle? replaced = null;
+        TopdeskRequestThrottle current;
+        lock (_gate)
+        {
+            if (_throttles.TryGetValue(config.Id, out var existing) && existing.Rps == rps && existing.Conc == conc)
+                return existing.Throttle;
+            replaced = existing.Throttle;
+            current = new TopdeskRequestThrottle(rps, conc);
+            _throttles[config.Id] = (rps, conc, current);
+        }
+        replaced?.Dispose();
+        return current;
     }
 
     public void Dispose()
     {
-        foreach (var t in _throttles.Values)
-            if (t.IsValueCreated) t.Value.Dispose();
-        _throttles.Clear();
+        lock (_gate)
+        {
+            foreach (var entry in _throttles.Values) entry.Throttle.Dispose();
+            _throttles.Clear();
+        }
     }
 }

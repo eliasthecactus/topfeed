@@ -10,9 +10,15 @@ public sealed class FalconTokenCache
     private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> _tokens = new();
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    private static string Key(Uri baseUri, string clientId, string clientSecret)
+    {
+        var secretHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(clientSecret)));
+        return $"{baseUri}|{clientId}|{secretHash}";
+    }
+
     internal async Task<string> GetAsync(HttpClient http, Uri baseUri, string clientId, string clientSecret, CancellationToken ct)
     {
-        var key = baseUri + "|" + clientId;
+        var key = Key(baseUri, clientId, clientSecret);
         if (_tokens.TryGetValue(key, out var t) && t.Expires > DateTimeOffset.UtcNow.AddMinutes(1)) return t.Token;
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -37,5 +43,10 @@ public sealed class FalconTokenCache
         finally { _lock.Release(); }
     }
 
-    internal void Invalidate(Uri baseUri, string clientId) => _tokens.TryRemove(baseUri + "|" + clientId, out _);
+    internal void Invalidate(Uri baseUri, string clientId, string clientSecret, string rejectedToken)
+    {
+        var key = Key(baseUri, clientId, clientSecret);
+        if (_tokens.TryGetValue(key, out var current) && current.Token == rejectedToken)
+            _tokens.TryRemove(new KeyValuePair<string, (string Token, DateTimeOffset Expires)>(key, current));
+    }
 }

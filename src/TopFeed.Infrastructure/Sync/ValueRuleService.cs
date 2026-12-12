@@ -40,10 +40,14 @@ public static class ValueRuleService
     {
         var changed = 0;
         var dirty = new HashSet<Guid>();
-        for (var page = 0; ; page++)
+        Guid? lastId = null;
+        while (true)
         {
-            var batch = await db.SourceRecords.Where(r => !r.IsDeleted).OrderBy(r => r.Id).Skip(page * BatchSize).Take(BatchSize).ToListAsync(ct);
+            var query = db.SourceRecords.Where(r => !r.IsDeleted);
+            if (lastId is { } after) query = query.Where(r => r.Id > after);
+            var batch = await query.OrderBy(r => r.Id).Take(BatchSize).ToListAsync(ct);
             if (batch.Count == 0) break;
+            lastId = batch[^1].Id;
             foreach (var e in batch)
             {
                 var original = Original(e);
@@ -56,6 +60,7 @@ public static class ValueRuleService
                 e.NormalizedJson = json;
                 e.RawFieldsJson = rawJson;
                 e.ContentHash = hashes;
+                e.Manufacturer = Core.Normalization.ManufacturerNormalizer.Normalize(result.Ids.Manufacturer ?? result.Field(FieldKeys.Manufacturer));
                 changed++;
                 if (e.DeviceId is { } d) dirty.Add(d);
             }

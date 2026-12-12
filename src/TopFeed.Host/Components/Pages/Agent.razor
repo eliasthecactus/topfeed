@@ -126,7 +126,11 @@
     }
     else if (_keyMode == "existing")
     {
-        @if (_key is null)
+        @if (!IsAdmin)
+        {
+            <p class="tf-help">Only admins can use enrollment keys.</p>
+        }
+        else if (_key is null)
         {
             <div class="tf-row tf-mt-s">
                 <FluentTextInput Label="Enrollment key" @bind-Value="_pastedKey" Immediate="true" Width="min(420px, 100%)" Placeholder="tf_..." TextInputType="TextInputType.Password"
@@ -432,7 +436,7 @@ if ($risk) { "risk_score=$risk" }</pre>
         UpdateCommands();
     }, "Enrollment key created. Copy it now.");
 
-    private async Task UseExistingKey()
+    private Task UseExistingKey() => AdminAsync(async () =>
     {
         var key = _pastedKey?.Trim();
         if (string.IsNullOrEmpty(key)) return;
@@ -447,7 +451,7 @@ if ($risk) { "risk_score=$risk" }</pre>
         _keyName = name;
         _keyIsNew = false;
         UpdateCommands();
-    }
+    });
 
     private Task CreateSigningKey() => AdminAsync(async () =>
     {
@@ -461,12 +465,13 @@ if ($risk) { "risk_score=$risk" }</pre>
     {
         try
         {
-            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, _key, _insecure, _allowUpdate, _allowExtensions);
-            if (_key is not null)
+            var embeddedKey = IsAdmin ? _key : null;
+            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, embeddedKey, _insecure, _allowUpdate, _allowExtensions);
+            if (embeddedKey is not null)
             {
                 // A script with an embedded key is a credential: record who downloaded it.
                 await Create<AdminActionsService>().AuditAsync("agent", AgentScripts.FileName(platform), null,
-                    $"downloaded with enrollment key \"{_keyName}\" (prefix {_key.Split('_')[1]})", UserName);
+                    $"downloaded with enrollment key \"{_keyName}\" (prefix {embeddedKey.Split('_')[1]})", UserName);
             }
             await JS.InvokeVoidAsync("topFeed.download", AgentScripts.FileName(platform), text, "text/plain;charset=utf-8");
             await ToastSuccess($"{AgentScripts.FileName(platform)} downloaded.");

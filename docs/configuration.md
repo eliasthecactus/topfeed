@@ -323,7 +323,7 @@ Per hardware template, a list of rows. A new template starts with the fields of 
 | TopFeed value | The merged field, for example `model`, or a [custom field](fields.md) |
 | TOPdesk field | The target field ID |
 | When changed in TOPdesk | "Respect manual edits" (default) or "TopFeed always wins" |
-| Value translation | For dropdown fields: TopFeed value to TOPdesk option ID |
+| Value translation | For dropdown fields: TopFeed value to TOPdesk option ID, for values that differ from the option name (equal names are translated by themselves) |
 
 The defaults are listed under [Write-back](merging.md#write-back-and-manual-changes-in-topdesk).
 

@@ -93,6 +93,7 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
             var (entity, state) = await ReadAsync(db, ct);
 
             Loaded? loaded = null;
+            var uploadedUnreadable = false;
             if (state.PfxProtected is not null)
             {
                 // Unchanged since the last check (the common case).
@@ -100,11 +101,32 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
                 else
                 {
                     try { loaded = Load(state); }
-                    catch (Exception ex) { log.LogError(ex, "The stored server certificate cannot be read; a new self-signed certificate is created"); }
+                    catch (Exception ex)
+                    {
+                        if (state.Source == Uploaded)
+                        {
+                            uploadedUnreadable = true;
+                            log.LogCritical(ex, "The uploaded server certificate cannot be decrypted (Data Protection key ring missing or changed?). Serving a temporary in-memory self-signed certificate without overwriting the stored certificate in the database.");
+                        }
+                        else
+                        {
+                            log.LogError(ex, "The stored server certificate cannot be read; a new self-signed certificate is created");
+                        }
+                    }
                 }
             }
 
             var now = DateTimeOffset.UtcNow;
+            if (uploadedUnreadable)
+            {
+                // Keep the stored uploaded certificate intact in Postgres so restoring the key ring recovers it.
+                if (_current is null)
+                {
+                    var temp = state with { PfxProtected = Protect(CreateSelfSigned(state.Hostnames)), Source = SelfSigned, InstalledAt = now, InstalledBy = "system (temporary fallback)" };
+                    _current = Load(temp);
+                }
+                return;
+            }
             var renew = loaded is null || (loaded.Info.IsSelfSigned && loaded.Info.NotAfter - now < RenewBefore);
             if (!renew)
             {
@@ -191,15 +213,25 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
     public Task InstallAsync(byte[] certificateFile, byte[]? keyFile, string? password, string user, CancellationToken ct = default) => ChangeAsync(state =>
     {
         var (pfx, usedCsr) = BuildPfx(certificateFile, keyFile, password, state.Csr);
-        var leaf = Leaf(LoadCollection(pfx));
-        if (leaf.NotAfter.ToUniversalTime() < DateTime.UtcNow) throw new InvalidOperationException($"The certificate expired on {leaf.NotAfter:dd.MM.yyyy}.");
-        if (leaf.NotBefore.ToUniversalTime() > DateTime.UtcNow.AddMinutes(5)) throw new InvalidOperationException($"The certificate is not valid before {leaf.NotBefore:dd.MM.yyyy}.");
-        if (leaf.GetRSAPublicKey() is null && leaf.GetECDsaPublicKey() is null) throw new InvalidOperationException("Only RSA and ECDSA certificates are supported.");
-        foreach (var ext in leaf.Extensions.OfType<X509EnhancedKeyUsageExtension>())
-            if (ext.EnhancedKeyUsages.Count > 0 && ext.EnhancedKeyUsages.Cast<Oid>().All(o => o.Value != "1.3.6.1.5.5.7.3.1"))
-                throw new InvalidOperationException("The certificate is not issued for server authentication.");
-        var next = state with { PfxProtected = Protect(pfx), Source = Uploaded, InstalledAt = DateTimeOffset.UtcNow, InstalledBy = user, Csr = usedCsr ? null : state.Csr };
-        return (next, $"certificate installed: {leaf.Subject}, SHA-256 {Sha256(leaf)}, valid until {leaf.NotAfter.ToUniversalTime():dd.MM.yyyy}");
+        var loaded = LoadCollection(pfx);
+        try
+        {
+            var leaf = Leaf(loaded);
+            if (leaf.NotAfter.ToUniversalTime() < DateTime.UtcNow) throw new InvalidOperationException($"The certificate expired on {leaf.NotAfter:dd.MM.yyyy}.");
+            if (leaf.NotBefore.ToUniversalTime() > DateTime.UtcNow.AddMinutes(5)) throw new InvalidOperationException($"The certificate is not valid before {leaf.NotBefore:dd.MM.yyyy}.");
+            using var rsaPub = leaf.GetRSAPublicKey();
+            using var ecPub = leaf.GetECDsaPublicKey();
+            if (rsaPub is null && ecPub is null) throw new InvalidOperationException("Only RSA and ECDSA certificates are supported.");
+            foreach (var ext in leaf.Extensions.OfType<X509EnhancedKeyUsageExtension>())
+                if (ext.EnhancedKeyUsages.Count > 0 && ext.EnhancedKeyUsages.Cast<Oid>().All(o => o.Value != "1.3.6.1.5.5.7.3.1"))
+                    throw new InvalidOperationException("The certificate is not issued for server authentication.");
+            var next = state with { PfxProtected = Protect(pfx), Source = Uploaded, InstalledAt = DateTimeOffset.UtcNow, InstalledBy = user, Csr = usedCsr ? null : state.Csr };
+            return (next, $"certificate installed: {leaf.Subject}, SHA-256 {Sha256(leaf)}, valid until {leaf.NotAfter.ToUniversalTime():dd.MM.yyyy}");
+        }
+        finally
+        {
+            foreach (var c in loaded) c.Dispose();
+        }
     }, user, ct);
 
     // ---- internals ----
@@ -276,47 +308,59 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
             X509Certificate2Collection all;
             try { all = X509CertificateLoader.LoadPkcs12Collection(certificateFile, password, X509KeyStorageFlags.Exportable); }
             catch (CryptographicException) { throw new InvalidOperationException("The PKCS#12 file could not be opened. Check the password."); }
-            Leaf(all);
-            return (Export(all), false);
+            try
+            {
+                Leaf(all);
+                return (Export(all), false);
+            }
+            finally
+            {
+                foreach (var c in all) c.Dispose();
+            }
         }
 
         var certs = CertificateParsing.ReadCertificates(certificateFile);
-        if (certs.Count == 0) throw new InvalidOperationException("The file contains no certificate. Supported: .pfx/.p12, PEM, DER (.cer/.crt) and PKCS#7 (.p7b).");
-
-        var keyPem = keyFile is { Length: > 0 } ? System.Text.Encoding.ASCII.GetString(keyFile)
-            : CertificateParsing.LooksLikeText(certificateFile) && System.Text.Encoding.ASCII.GetString(certificateFile) is var t && t.Contains("PRIVATE KEY-----", StringComparison.Ordinal) ? t
-            : null;
-
-        AsymmetricAlgorithm key;
-        var usedCsr = false;
-        if (keyPem is not null) key = ReadKey(keyPem, password);
-        else if (csr is not null)
+        try
         {
-            var rsa = RSA.Create();
-            rsa.ImportPkcs8PrivateKey(Convert.FromBase64String(protector.Unprotect(csr.KeyProtected)!), out _);
-            key = rsa;
-            usedCsr = true;
-        }
-        else throw new InvalidOperationException("A private key is needed: upload a .pfx file, add the key file, or create a signing request here first.");
+            if (certs.Count == 0) throw new InvalidOperationException("The file contains no certificate. Supported: .pfx/.p12, PEM, DER (.cer/.crt) and PKCS#7 (.p7b).");
 
-        using (key)
-        {
-            var publicKey = key switch
+            var keyPem = keyFile is { Length: > 0 } ? System.Text.Encoding.ASCII.GetString(keyFile)
+                : CertificateParsing.LooksLikeText(certificateFile) && System.Text.Encoding.ASCII.GetString(certificateFile) is var t && t.Contains("PRIVATE KEY-----", StringComparison.Ordinal) ? t
+                : null;
+
+            AsymmetricAlgorithm key;
+            var usedCsr = false;
+            if (keyPem is not null) key = ReadKey(keyPem, password);
+            else if (csr is not null)
             {
-                RSA r => r.ExportSubjectPublicKeyInfo(),
-                ECDsa e => e.ExportSubjectPublicKeyInfo(),
-                _ => throw new InvalidOperationException("Only RSA and ECDSA keys are supported."),
-            };
-            var match = certs.FirstOrDefault(c => PublicKeyOf(c) is { } pk && pk.AsSpan().SequenceEqual(publicKey))
-                ?? throw new InvalidOperationException(usedCsr
-                    ? "The certificate does not belong to the pending signing request. Upload the certificate that was issued for it, or add its key file."
-                    : "The private key does not belong to the certificate.");
-            using var withKey = key switch { RSA r => match.CopyWithPrivateKey(r), ECDsa e => match.CopyWithPrivateKey(e), _ => throw new InvalidOperationException() };
-            var all = new X509Certificate2Collection { withKey };
-            foreach (var c in certs) if (!ReferenceEquals(c, match)) all.Add(c);
-            var pfx = Export(all);
+                var rsa = RSA.Create();
+                rsa.ImportPkcs8PrivateKey(Convert.FromBase64String(protector.Unprotect(csr.KeyProtected)!), out _);
+                key = rsa;
+                usedCsr = true;
+            }
+            else throw new InvalidOperationException("A private key is needed: upload a .pfx file, add the key file, or create a signing request here first.");
+
+            using (key)
+            {
+                var publicKey = key switch
+                {
+                    RSA r => r.ExportSubjectPublicKeyInfo(),
+                    ECDsa e => e.ExportSubjectPublicKeyInfo(),
+                    _ => throw new InvalidOperationException("Only RSA and ECDSA keys are supported."),
+                };
+                var match = certs.FirstOrDefault(c => PublicKeyOf(c) is { } pk && pk.AsSpan().SequenceEqual(publicKey))
+                    ?? throw new InvalidOperationException(usedCsr
+                        ? "The certificate does not belong to the pending signing request. Upload the certificate that was issued for it, or add its key file."
+                        : "The private key does not belong to the certificate.");
+                using var withKey = key switch { RSA r => match.CopyWithPrivateKey(r), ECDsa e => match.CopyWithPrivateKey(e), _ => throw new InvalidOperationException() };
+                var all = new X509Certificate2Collection { withKey };
+                foreach (var c in certs) if (!ReferenceEquals(c, match)) all.Add(c);
+                return (Export(all), usedCsr);
+            }
+        }
+        finally
+        {
             foreach (var c in certs) c.Dispose();
-            return (pfx, usedCsr);
         }
     }
 

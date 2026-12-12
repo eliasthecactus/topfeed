@@ -131,17 +131,19 @@ public sealed partial class AgentEnrollmentService
         e.Status == "approved" || e.Status == "pending" ? AgentSchedule.Decide(e, cfg, now) : (false, "not accepted");
 
     /// <summary>A full inventory arrived (processed, queued or held for approval).</summary>
-    public async Task ReportedAsync(Guid enrollmentId, string? agentVersion, CancellationToken ct = default)
+    public async Task ReportedAsync(Guid enrollmentId, string? agentVersion, CancellationToken ct = default, string? hostname = null)
     {
         var now = DateTimeOffset.UtcNow;
         var version = Clip(agentVersion, 40);
+        var host = Clip(hostname, 255);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.AgentEnrollments.Where(e => e.Id == enrollmentId).ExecuteUpdateAsync(s => s
             .SetProperty(e => e.LastReportAt, now)
             .SetProperty(e => e.LastContactAt, now)
             .SetProperty(e => e.ReportRequestedAt, (DateTimeOffset?)null)
             .SetProperty(e => e.ReportRequestedBy, (string?)null)
-            .SetProperty(e => e.AgentVersion, e => version ?? e.AgentVersion), ct);
+            .SetProperty(e => e.AgentVersion, e => version ?? e.AgentVersion)
+            .SetProperty(e => e.Hostname, e => host ?? e.Hostname), ct);
     }
 
     /// <summary>The agent sends its inventory at its next check-in.</summary>

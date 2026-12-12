@@ -45,8 +45,23 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
 
     private readonly ILogger _log = logger ?? NullLogger<TrustedCaStore>.Instance;
     private readonly Lock _gate = new();
-    private Snapshot? _snapshot;
+    private volatile Snapshot? _snapshot;
+    private long _version;
     private int _refreshing;
+
+    /// <summary>Preloads the uploaded CA snapshot asynchronously at startup so the first TLS handshake never blocks on DB I/O.</summary>
+    public async Task WarmAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            Apply(await ReadAsync(db, ct));
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Could not preload the uploaded CA certificates");
+        }
+    }
 
     private sealed record Snapshot(X509Certificate2Collection Roots, X509Certificate2Collection Intermediates, DateTimeOffset LoadedAt, string? Source = null);
 
@@ -64,42 +79,48 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
     public async Task<IReadOnlyList<TrustedCa>> AddAsync(string? name, byte[] content, string user, CancellationToken ct = default)
     {
         var parsed = CertificateParsing.ReadCertificates(content);
-        if (parsed.Count == 0) throw new InvalidOperationException("The file contains no certificate. Upload a PEM (.pem, .crt, .cer) or DER file.");
-        if (parsed.Any(c => c.HasPrivateKey)) throw new InvalidOperationException("The file contains a private key. Upload only the public CA certificate.");
-
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
-        var cfg = Json.TryRead<TrustedCaConfig>(entity?.ValueJson) ?? new TrustedCaConfig();
-        var now = DateTimeOffset.UtcNow;
-        var added = new List<TrustedCa>();
-        foreach (var cert in parsed)
+        try
         {
-            if (cfg.Items.Any(i => i.Thumbprint == cert.Thumbprint)) continue;
-            if (cert.NotAfter.ToUniversalTime() < now.UtcDateTime)
-                throw new InvalidOperationException($"The certificate \"{Short(cert.Subject)}\" expired on {cert.NotAfter:dd.MM.yyyy}.");
-            var label = string.IsNullOrWhiteSpace(name) ? Short(cert.Subject) : parsed.Count == 1 ? name.Trim() : $"{name.Trim()} ({Short(cert.Subject)})";
-            var item = new TrustedCa
-            {
-                Id = Guid.CreateVersion7().ToString("N"), Name = label.Length > 120 ? label[..120] : label, Pem = cert.ExportCertificatePem(),
-                Subject = cert.Subject, Issuer = cert.Issuer, Thumbprint = cert.Thumbprint, NotBefore = cert.NotBefore.ToUniversalTime(),
-                NotAfter = cert.NotAfter.ToUniversalTime(), IsRoot = cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData),
-                AddedAt = now, AddedBy = user,
-            };
-            cfg.Items.Add(item);
-            added.Add(item);
-            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = user, Area = "trusted_ca", Key = item.Name, OldValue = null, NewValue = $"added: {item.Subject} (SHA-1 {item.Thumbprint}, valid until {item.NotAfter:dd.MM.yyyy})" });
-        }
-        foreach (var c in parsed) c.Dispose();
-        if (cfg.Items.Count > MaxCertificates) throw new InvalidOperationException($"At most {MaxCertificates} CA certificates can be stored.");
-        if (added.Count == 0) return added;
+            if (parsed.Count == 0) throw new InvalidOperationException("The file contains no certificate. Upload a PEM (.pem, .crt, .cer) or DER file.");
+            if (parsed.Any(c => c.HasPrivateKey)) throw new InvalidOperationException("The file contains a private key. Upload only the public CA certificate.");
 
-        if (entity is null) db.Settings.Add(entity = new SettingEntity { Key = SettingKey });
-        entity.ValueJson = Json.Write(cfg);
-        entity.UpdatedAt = now;
-        entity.UpdatedBy = user;
-        await db.SaveChangesAsync(ct);
-        Apply(cfg);
-        return added;
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
+            var cfg = Json.TryRead<TrustedCaConfig>(entity?.ValueJson) ?? new TrustedCaConfig();
+            var now = DateTimeOffset.UtcNow;
+            var added = new List<TrustedCa>();
+            foreach (var cert in parsed)
+            {
+                if (cfg.Items.Any(i => i.Thumbprint == cert.Thumbprint)) continue;
+                if (cert.NotAfter.ToUniversalTime() < now.UtcDateTime)
+                    throw new InvalidOperationException($"The certificate \"{Short(cert.Subject)}\" expired on {cert.NotAfter:dd.MM.yyyy}.");
+                var label = string.IsNullOrWhiteSpace(name) ? Short(cert.Subject) : parsed.Count == 1 ? name.Trim() : $"{name.Trim()} ({Short(cert.Subject)})";
+                var item = new TrustedCa
+                {
+                    Id = Guid.CreateVersion7().ToString("N"), Name = label.Length > 120 ? label[..120] : label, Pem = cert.ExportCertificatePem(),
+                    Subject = cert.Subject, Issuer = cert.Issuer, Thumbprint = cert.Thumbprint, NotBefore = cert.NotBefore.ToUniversalTime(),
+                    NotAfter = cert.NotAfter.ToUniversalTime(), IsRoot = cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData),
+                    AddedAt = now, AddedBy = user,
+                };
+                cfg.Items.Add(item);
+                added.Add(item);
+                db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = user, Area = "trusted_ca", Key = item.Name, OldValue = null, NewValue = $"added: {item.Subject} (SHA-1 {item.Thumbprint}, valid until {item.NotAfter:dd.MM.yyyy})" });
+            }
+            if (cfg.Items.Count > MaxCertificates) throw new InvalidOperationException($"At most {MaxCertificates} CA certificates can be stored.");
+            if (added.Count == 0) return added;
+
+            if (entity is null) db.Settings.Add(entity = new SettingEntity { Key = SettingKey });
+            entity.ValueJson = Json.Write(cfg);
+            entity.UpdatedAt = now;
+            entity.UpdatedBy = user;
+            await db.SaveChangesAsync(ct);
+            Apply(cfg);
+            return added;
+        }
+        finally
+        {
+            foreach (var c in parsed) c.Dispose();
+        }
     }
 
     public async Task RemoveAsync(string id, string user, CancellationToken ct = default)
@@ -194,12 +215,13 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
         // Another instance may have changed the list: refresh in the background, keep answering from the cache.
         if (DateTimeOffset.UtcNow - snapshot.LoadedAt > RefreshAfter && Interlocked.Exchange(ref _refreshing, 1) == 0)
         {
+            var expectedVersion = Volatile.Read(ref _version);
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await using var db = await dbFactory.CreateDbContextAsync();
-                    Apply(await ReadAsync(db, CancellationToken.None));
+                    Apply(await ReadAsync(db, CancellationToken.None), expectedVersion);
                 }
                 catch (Exception ex)
                 {
@@ -214,30 +236,36 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
         return snapshot;
     }
 
-    private void Apply(TrustedCaConfig cfg)
+    private void Apply(TrustedCaConfig cfg, long? onlyIfVersion = null)
     {
-        // Unchanged (the usual case of the 60-second refresh): keep the loaded certificates instead of creating new ones.
-        var source = string.Join("\n", cfg.Items.Select(i => i.Thumbprint + (i.IsRoot ? "R" : "I")));
-        if (_snapshot is { } current && current.Source == source)
+        lock (_gate)
         {
-            _snapshot = current with { LoadedAt = DateTimeOffset.UtcNow };
-            return;
-        }
-        var roots = new X509Certificate2Collection();
-        var intermediates = new X509Certificate2Collection();
-        foreach (var item in cfg.Items)
-        {
-            try
+            // Never let a stale background refresh overwrite a newer local AddAsync/RemoveAsync mutation.
+            if (onlyIfVersion is { } expected && _version != expected) return;
+            // Unchanged (the usual case of the 60-second refresh): keep the loaded certificates instead of creating new ones.
+            var source = string.Join("\n", cfg.Items.Select(i => i.Thumbprint + (i.IsRoot ? "R" : "I")));
+            if (_snapshot is { } current && current.Source == source)
             {
-                var cert = X509Certificate2.CreateFromPem(item.Pem);
-                (item.IsRoot ? roots : intermediates).Add(cert);
+                _snapshot = current with { LoadedAt = DateTimeOffset.UtcNow };
+                return;
             }
-            catch (Exception ex)
+            var roots = new X509Certificate2Collection();
+            var intermediates = new X509Certificate2Collection();
+            foreach (var item in cfg.Items)
             {
-                _log.LogWarning(ex, "Stored CA certificate {Name} could not be read", item.Name);
+                try
+                {
+                    var cert = X509Certificate2.CreateFromPem(item.Pem);
+                    (item.IsRoot ? roots : intermediates).Add(cert);
+                }
+                catch (Exception ex)
+                {
+                    _log.LogWarning(ex, "Stored CA certificate {Name} could not be read", item.Name);
+                }
             }
+            _snapshot = new Snapshot(roots, intermediates, DateTimeOffset.UtcNow, source);
+            if (onlyIfVersion is null) _version++;
         }
-        _snapshot = new Snapshot(roots, intermediates, DateTimeOffset.UtcNow, source);
     }
 
     private static async Task<TrustedCaConfig> ReadAsync(TopFeedDbContext db, CancellationToken ct)

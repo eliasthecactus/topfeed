@@ -104,7 +104,7 @@
                 {
                     <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Disabled="Busy" OnClick="() => RequestUpdate(true)">Update the agent to @AgentScripts.Version</FluentButton>
                 }
-                else if (older)
+                else if (older && ag.UpdateRequestedAt is not null)
                 {
                     <FluentButton Disabled="Busy" OnClick="() => RequestUpdate(false)">Withdraw the update</FluentButton>
                 }
@@ -548,7 +548,19 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Loaded && _loadedId != Id) await LoadAsync();
+        if (Loaded && _loadedId != Id)
+        {
+            _recordOpen = false;
+            _actionOpen = false;
+            _record = null;
+            _action = null;
+            _bindRecord = null;
+            _swFilter = null;
+            await _swPage.SetCurrentPageIndexAsync(0);
+            await _histPage.SetCurrentPageIndexAsync(0);
+            await _actPage.SetCurrentPageIndexAsync(0);
+            await LoadAsync();
+        }
     }
 
     protected override async Task LoadAsync()

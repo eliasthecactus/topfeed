@@ -123,6 +123,33 @@ public class TopdeskClientTests
     }
 
     [Fact]
+    public async Task A_dropdown_value_keeps_its_option_id_and_name()
+    {
+        var (client, _, _) = TestConfig.Client(r => r.Uri.AbsolutePath switch
+        {
+            "/tas/api/assetmgmt/assets/a1" => StubHandler.Json("""
+                {"data":{"name":"NB-01","hersteller-notebook":{"id":"opt-hp","name":"HP"},"serial":"CZ1"},"metadata":{"templateId":"tpl-1"}}
+                """),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        var a = await client.GetAssetAsync("a1", CancellationToken.None);
+        Assert.Equal("opt-hp", a!.Fields["hersteller-notebook"]);
+        Assert.Equal(("opt-hp", "HP"), a.Options["hersteller-notebook"]);
+        Assert.False(a.Options.ContainsKey("serial"));
+    }
+
+    [Fact]
+    public void The_fields_TOPdesk_refused_are_read_from_the_error()
+    {
+        // As TOPdesk answered a create with a manufacturer that is not an option of the dropdown field.
+        var ex = new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets",
+            """{"errors":[{"fieldName":"hersteller-notebook","fieldTitle":"{assetmgmt.overview.column.hersteller-notebook}","message":"Drop-down-Wert ist ungültig."},{"fieldName":"typ","message":"x"}]}""");
+        Assert.Equal([("hersteller-notebook", (string?)"Drop-down-Wert ist ungültig."), ("typ", "x")], ex.FieldErrors());
+        Assert.Empty(new TopdeskApiException(HttpStatusCode.InternalServerError, "POST", "/x", ex.ResponseExcerpt).FieldErrors());
+    }
+
+    [Fact]
     public async Task Update_posts_partial_body_with_field_ids()
     {
         var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("{}"));

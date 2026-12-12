@@ -206,7 +206,20 @@ if ($risk) { "risk_score=$risk" }</pre>
                                                          Message="@(step.Kind == ValueStepKind.Before ? "Keeps the text before the first occurrence." : "Keeps the text after the last occurrence.")" />
                                         break;
                                     case ValueStepKind.Map:
-                                        <PairListEditor Items="step.Map" KeyLabel="Value" ValueLabel="Becomes" AddLabel="Add entry" EmptyText="No entries yet." ReadOnly="!IsAdmin" OnChange="Changed" />
+                                        <PairListEditor Items="step.Map" KeyLabel="@(step.IsRegex ? "Pattern" : "Value")" ValueLabel="Becomes" AddLabel="Add entry" EmptyText="No entries yet." ReadOnly="!IsAdmin" OnChange="Changed" />
+                                        <div class="tf-row tf-mt-s">
+                                            <FluentSwitch Label="Regular expressions" @bind-Value="step.IsRegex" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                                        </div>
+                                        <p class="tf-help">
+                                            @if (step.IsRegex)
+                                            {
+                                                @:Each entry is a regular expression, for example ^VMware|VirtualBox. "Becomes" can use groups: $1 is the first brackets. Case is ignored; an exact entry wins, then the first one that matches.
+                                            }
+                                            else
+                                            {
+                                                @:Case is ignored. Use * for any text and ? for one character, for example VMW* for "VMware, Inc.". An exact entry wins, then the first one that matches.
+                                            }
+                                        </p>
                                         <FluentTextInput Label="Anything else becomes" @bind-Value="step.Otherwise" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" Placeholder="(empty: keep the value)" />
                                         break;
                                     case ValueStepKind.Combine:
