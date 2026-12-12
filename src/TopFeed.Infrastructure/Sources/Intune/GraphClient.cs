@@ -18,18 +18,47 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
 
     private async Task<JsonElement> SendJsonAsync(HttpMethod method, Uri uri, object? body, CancellationToken ct)
     {
-        var token = await TokenAsync(ct).ConfigureAwait(false);
-        using var res = await HttpSend.WithRetryAfterAsync(http, () =>
+        var what = $"Graph {method} {uri.AbsolutePath}";
+        string? claims = null;
+        for (var attempt = 0; ; attempt++)
         {
-            var req = new HttpRequestMessage(method, uri);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            if (body is not null) req.Content = JsonContent(body);
-            return req;
-        }, ct).ConfigureAwait(false);
-        HttpSend.EnsureSuccess(res, $"Graph {method} {uri.AbsolutePath}");
-        await using var s = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var doc = await JsonDocument.ParseAsync(s, cancellationToken: ct).ConfigureAwait(false);
-        return doc.RootElement.Clone();
+            var token = await TokenAsync(claims, ct).ConfigureAwait(false);
+            using var res = await HttpSend.WithRetryAfterAsync(http, () =>
+            {
+                var req = new HttpRequestMessage(method, uri);
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                if (body is not null) req.Content = JsonContent(body);
+                return req;
+            }, ct).ConfigureAwait(false);
+            if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized && attempt == 0)
+            {
+                // The token was revoked or expired early (or Graph asks for fresh claims): get a new one and try once more.
+                claims = ClaimsChallenge(res);
+                _token = default;
+                continue;
+            }
+            HttpSend.EnsureSuccess(res, what);
+            return await HttpSend.ReadJsonAsync(res, what, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The claims of a <c>WWW-Authenticate: Bearer ... claims="base64"</c> challenge (continuous access evaluation), or null.</summary>
+    internal static string? ClaimsChallenge(HttpResponseMessage res)
+    {
+        foreach (var header in res.Headers.WwwAuthenticate)
+        {
+            if (!string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) || header.Parameter is null) continue;
+            var m = System.Text.RegularExpressions.Regex.Match(header.Parameter, "(?:^|[,\\s])claims=\"(?<c>[A-Za-z0-9+/_=-]+)\"");
+            if (!m.Success) continue;
+            try
+            {
+                var b64 = m.Groups["c"].Value.Replace('-', '+').Replace('_', '/');
+                b64 = b64.PadRight(b64.Length + (4 - b64.Length % 4) % 4, '=');
+                return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+            }
+            catch (FormatException) { }
+        }
+        return null;
     }
 
     private const long MaxDownloadBytes = 512L * 1024 * 1024;
@@ -46,7 +75,7 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
         var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
         try
         {
-            await using var src = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var src = await HttpSend.BodyAsync(res, "Report download", ct, total: HttpSend.DownloadTotalTimeout).ConfigureAwait(false);
             var buffer = new byte[81920];
             long total = 0;
             int n;
@@ -65,11 +94,12 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
         }
     }
 
-    private async Task<string> TokenAsync(CancellationToken ct)
+    private async Task<string> TokenAsync(string? claims, CancellationToken ct)
     {
-        if (_token.Token is null || _token.ExpiresOn < DateTimeOffset.UtcNow.AddMinutes(2))
+        if (claims is not null || _token.Token is null || _token.ExpiresOn < DateTimeOffset.UtcNow.AddMinutes(2))
         {
-            _token = await credential.GetTokenAsync(new TokenRequestContext(Scopes), ct).ConfigureAwait(false);
+            // With claims Azure.Identity skips its token cache, which is what makes the retry after a 401 use a new token.
+            _token = await credential.GetTokenAsync(new TokenRequestContext(Scopes, claims: claims), ct).ConfigureAwait(false);
         }
         return _token.Token;
     }

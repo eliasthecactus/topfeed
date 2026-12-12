@@ -103,7 +103,7 @@ public static partial class AdErrors
         var chain = Flatten(ex.InnerException).ToList();
         if (ex.InnerException is TimeoutException)
             return ex.Stage == AdStage.Search
-                ? $"Reading the computer objects from {where} took longer than allowed (setting searchTimeoutMinutes). Narrow the base DN or the filter, or raise the limit."
+                ? $"Reading from {where} took longer than allowed (the computer list is limited by the setting searchTimeoutMinutes). Narrow the base DN or the filter, or raise the limit."
                 : $"No answer from {where} in time ({ex.Stage}). A firewall may drop the connection, or the address or port is wrong.";
         if (chain.OfType<SocketException>().FirstOrDefault() is { } se)
         {
@@ -172,6 +172,7 @@ public static partial class AdErrors
                 "The domain controller only accepts encrypted sign-ins (LDAP signing or channel binding is required). Choose LDAPS or StartTLS.",
             LdapException.NoSuchObject => $"The search base \"{baseDn}\" does not exist. Check its spelling, for example DC=corp,DC=example,DC=ch.",
             LdapException.InvalidDnSyntax => $"\"{baseDn}\" is not a valid search base. A search base looks like OU=Clients,DC=corp,DC=example,DC=ch.",
+            LdapException.Referral => $"{t.Host} does not hold the search base \"{baseDn}\" and points to another server. Use a domain controller of the domain the search base belongs to.",
             LdapException.InsufficientAccessRights => "The bind account may not read the search base.",
             LdapException.ServerDown or LdapException.ConnectError => $"Cannot connect to {t.Host}:{t.Port}.",
             LdapException.LdapTimeout => $"No answer from {t.Host}:{t.Port} in time.",

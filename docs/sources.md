@@ -85,14 +85,14 @@ Details: [Push agent](agent.md) and [Enrolment and approval](agent-enrolment.md)
 | | |
 | --- | --- |
 | Connection | Simple bind over LDAPS (port 636, default), StartTLS (port 389) or, if you choose it, unencrypted LDAP (port 389). Without encryption the bind password crosses the network in clear text, and domain controllers that require LDAP signing refuse the bind. Only bind and search are used: TopFeed never writes to Active Directory. |
-| What is read | Computer accounts below the base DN, in pages of 1'000, with the filter `(objectCategory=computer)` unless you set another one. Attributes: `objectGUID`, `cn`, `dNSHostName`, `operatingSystem`, `operatingSystemVersion`, `lastLogonTimestamp`, `pwdLastSet`, `userAccountControl`, `distinguishedName`, `whenChanged`. |
+| What is read | Computer accounts below the base DN, in pages of 1'000 and without an upper limit, with the filter `(objectCategory=computer)` unless you set another one. The base DN can be the domain root: the references Active Directory then adds to other partitions (`CN=Configuration`, `DC=DomainDnsZones`, `DC=ForestDnsZones`) are skipped and never followed, so the bind password is only ever sent to the configured domain controller. A domain controller that does not hold the base DN and only points to another server is reported as an error. Attributes: `objectGUID`, `cn`, `dNSHostName`, `operatingSystem`, `operatingSystemVersion`, `lastLogonTimestamp`, `pwdLastSet`, `userAccountControl`, `distinguishedName`, `whenChanged`. |
 | Record ID | `objectGUID` |
 | Identifiers for matching | The object GUID (same ID space as the Entra device ID for hybrid joined devices) and the hostname. No serial, no MAC. |
 | Last seen | The later of `lastLogonTimestamp` and `pwdLastSet`. Both are coarse: Active Directory replicates `lastLogonTimestamp` with a delay of up to about two weeks. This is why the staleness timeout for Active Directory is 45 days. |
 | Disabled | The account is disabled (`userAccountControl` bit `0x2`). |
 | Link | Through the object GUID reported by a push agent or Intune, otherwise by name only. |
 
-Settings: `server`, `port`, `baseDn`, `filter`, `bindDn`, `password`, `searchTimeoutMinutes` (default 30: a run whose search takes longer fails with a clear message instead of hanging; connecting, StartTLS and signing in together may take 30 seconds).
+Settings: `server`, `port`, `baseDn`, `filter`, `bindDn`, `password`, `searchTimeoutMinutes` (default 30: a run whose search takes longer fails with a clear message instead of hanging; connecting, StartTLS and signing in together may take 30 seconds, and so may the check of the search base in "Test connection").
 
 ## Intune
 
@@ -119,7 +119,7 @@ Settings: `tenantId`, `clientId`, `certificatePath`, `certificateThumbprint`, `c
 | Identifiers for matching | AID, serial number, hostname. |
 | Last seen | The sensor's last-seen time. |
 | Disabled | The host is hidden in Falcon. Hidden hosts are queried separately. If that query fails, the result is marked incomplete, so no record is deleted in that run. |
-| Software | Optional (`includeSoftware`), through Falcon Discover applications, with an optional filter (`softwareFilter`). |
+| Software | Optional (`includeSoftware`), through Falcon Discover applications, with an optional filter (`softwareFilter`). With a filter the list counts as a part of what is installed: applications are added and updated, but nothing is removed from a device because the filter leaves it out. Without a filter the list counts as complete. |
 
 Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFilter`.
 
@@ -127,7 +127,7 @@ Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFil
 
 | | |
 | --- | --- |
-| Connection | Either the Splashtop Open API with a token, or a CSV export read from a file path. |
+| Connection | Either the Splashtop Open API with a token, or a CSV export read from a file path. The CSV may be separated by commas, semicolons or tabs (taken from the header line). A file whose rows cannot be read (other separator, no ID column) makes the run fail instead of counting as an empty list. |
 | What is read | The list of computers with name, Splashtop ID, online state and last-online time. |
 | Record ID | The Splashtop computer ID. |
 | Identifiers for matching | Splashtop ID and hostname. |
@@ -165,7 +165,8 @@ TOPdesk is both the starting point and the target, not a source of device facts.
 | Connection | HTTPS with Basic authentication (operator login and application password). |
 | What is read | All assets of the mapped templates, the template field definitions and, for write-back, the current field values. |
 | What is written | Field updates, new assets (only on request by an admin), software assets and their device lists, asset links between VMs and hosts, incidents. |
-| Throttling | 5 requests per second and 4 parallel requests by default. On HTTP 429 the client waits (at most 60 seconds per wait) and retries up to 5 times. |
+| Throttling | 5 requests per second and 4 parallel requests by default. On HTTP 429 the client waits (at most 60 seconds per wait) and retries up to 5 times. While it waits, the other requests to the same TOPdesk wait too. |
+| Asset lists | Read page by page until TOPdesk returns an empty page, so a page size that TOPdesk caps below `pageSize` loses nothing. If TOPdesk returns the same page twice, the read fails instead of passing off a part of the inventory as all of it. A field that TOPdesk refuses in the list is left out with a warning in the log; the other fields are still read. |
 
 Settings: `baseUrl`, `username`, `applicationPassword`, `requestsPerSecond`, `maxConcurrency`, `pageSize`, `assetFields`, `statusFieldId`, `archiveReasonId`.
 

@@ -61,10 +61,13 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
         {
             try
             {
-                var apps = await ApplicationsAsync(api, config.Setting("softwareFilter"), ct).ConfigureAwait(false);
+                var filter = config.Setting("softwareFilter");
+                var apps = await ApplicationsAsync(api, filter, ct).ConfigureAwait(false);
+                // With a filter the list is only a part of what is installed. Reported as complete, everything the
+                // filter leaves out would count as uninstalled and be removed from the device.
                 foreach (var (aid, items) in apps)
                 {
-                    if (records.TryGetValue(aid, out var r)) records[aid] = r with { Software = new SoftwareReport(items, IsComplete: true) };
+                    if (records.TryGetValue(aid, out var r)) records[aid] = r with { Software = new SoftwareReport(items, IsComplete: filter is null) };
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -101,13 +104,15 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
     private static async Task<List<string>> HiddenAsync(FalconClient api, CancellationToken ct)
     {
         var ids = new List<string>();
-        for (var offset = 0; ; offset += BatchSize)
+        for (var offset = 0; ; )
         {
             var page = await api.GetAsync($"devices/queries/devices-hidden/v1?limit={BatchSize}&offset={offset}", ct).ConfigureAwait(false);
             var batch = Ids(page);
             ids.AddRange(batch);
+            offset += batch.Count;
             var total = page.Prop("meta")?.Prop("pagination")?.Long("total");
-            if (batch.Count < BatchSize || (total is not null && ids.Count >= total)) break;
+            // A page shorter than the limit ends the list only when the API gives no total: the server may cap the page size.
+            if (batch.Count == 0 || (total is not null ? ids.Count >= total : batch.Count < BatchSize)) break;
         }
         return ids;
     }

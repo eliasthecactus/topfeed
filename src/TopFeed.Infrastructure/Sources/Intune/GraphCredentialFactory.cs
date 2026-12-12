@@ -20,7 +20,19 @@ public sealed class GraphCredentialFactory(TrustedCaStore? trustedCas = null) : 
     // (TLS-inspecting proxies). One client for the lifetime of the process.
     private readonly HttpClient? _http = trustedCas is null ? null : new HttpClient(trustedCas.CreateHandler(useCookies: false));
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, (string Fingerprint, TokenCredential Credential, X509Certificate2? OwnedCert)> _cache = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Credentials per integration, newest last. More than one is kept, so that "Test connection" with edited values
+    /// does not push out the credential (and its token cache) the running sync uses, and the other way round.
+    /// </summary>
+    private readonly Dictionary<string, List<Entry>> _cache = new(StringComparer.Ordinal);
+    /// <summary>Certificates of credentials that left the cache. A request may still be using one, so they are released later.</summary>
+    private readonly List<(X509Certificate2 Cert, DateTimeOffset RetiredAt)> _retired = [];
+    internal const int MaxPerIntegration = 3;
+    internal static readonly TimeSpan RetiredGrace = TimeSpan.FromHours(1);
+
+    private sealed record Entry(string Fingerprint, TokenCredential Credential, X509Certificate2? OwnedCert);
+
+    internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
     private T Options<T>() where T : TokenCredentialOptions, new()
     {
@@ -45,8 +57,14 @@ public sealed class GraphCredentialFactory(TrustedCaStore? trustedCas = null) : 
         TokenCredential credential;
         lock (_gate)
         {
-            if (_cache.TryGetValue(key, out var cached) && cached.Fingerprint == fingerprint)
-                return cached.Credential;
+            if (!_cache.TryGetValue(key, out var entries)) _cache[key] = entries = [];
+            if (entries.FindIndex(e => e.Fingerprint == fingerprint) is >= 0 and var hit)
+            {
+                var found = entries[hit];
+                entries.RemoveAt(hit);
+                entries.Add(found); // most recently used last
+                return found.Credential;
+            }
             X509Certificate2? owned = null;
             if (path is not null)
             {
@@ -71,10 +89,17 @@ public sealed class GraphCredentialFactory(TrustedCaStore? trustedCas = null) : 
             {
                 throw new InvalidOperationException($"Integration '{config.Name}': set certificatePath, certificateThumbprint or the clientSecret secret.");
             }
-            _cache[key] = (fingerprint, credential, owned);
+            entries.Add(new Entry(fingerprint, credential, owned));
+            var now = Now();
+            while (entries.Count > MaxPerIntegration)
+            {
+                // Not disposed at once: a sync that is running may still request a token with it. Released after the grace time.
+                if (entries[0].OwnedCert is { } old) _retired.Add((old, now));
+                entries.RemoveAt(0);
+            }
+            foreach (var (cert, _) in _retired.Where(r => now - r.RetiredAt >= RetiredGrace)) cert.Dispose();
+            _retired.RemoveAll(r => now - r.RetiredAt >= RetiredGrace);
         }
-        // The replaced credential's certificate is not disposed here: a sync that is running may still request a token with
-        // it (for example while "Test connection" runs with edited values). It is released when it is no longer used.
         return credential;
     }
 
@@ -115,8 +140,10 @@ public sealed class GraphCredentialFactory(TrustedCaStore? trustedCas = null) : 
     {
         lock (_gate)
         {
-            foreach (var entry in _cache.Values) entry.OwnedCert?.Dispose();
+            foreach (var entry in _cache.Values.SelectMany(e => e)) entry.OwnedCert?.Dispose();
+            foreach (var (cert, _) in _retired) cert.Dispose();
             _cache.Clear();
+            _retired.Clear();
         }
         _http?.Dispose();
     }

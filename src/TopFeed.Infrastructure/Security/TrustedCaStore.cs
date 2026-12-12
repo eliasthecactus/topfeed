@@ -85,7 +85,9 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
             if (parsed.Any(c => c.HasPrivateKey)) throw new InvalidOperationException("The file contains a private key. Upload only the public CA certificate.");
 
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
+            // Row lock, as SettingsStore does: two administrators editing at once must not overwrite each other's change.
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var entity = await LockedAsync(db, ct);
             var cfg = Json.TryRead<TrustedCaConfig>(entity?.ValueJson) ?? new TrustedCaConfig();
             var now = DateTimeOffset.UtcNow;
             var added = new List<TrustedCa>();
@@ -114,6 +116,7 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
             entity.UpdatedAt = now;
             entity.UpdatedBy = user;
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             Apply(cfg);
             return added;
         }
@@ -126,7 +129,8 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
     public async Task RemoveAsync(string id, string user, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var entity = await LockedAsync(db, ct);
         var cfg = Json.TryRead<TrustedCaConfig>(entity?.ValueJson) ?? new TrustedCaConfig();
         var item = cfg.Items.FirstOrDefault(i => i.Id == id);
         if (entity is null || item is null) return;
@@ -137,13 +141,27 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
         entity.UpdatedBy = user;
         db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = user, Area = "trusted_ca", Key = item.Name, OldValue = $"{item.Subject} (SHA-1 {item.Thumbprint})", NewValue = "(removed)" });
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         Apply(cfg);
     }
 
-    /// <summary>Handler for outbound HTTPS that also accepts the uploaded CAs.</summary>
-    public SocketsHttpHandler CreateHandler(bool useCookies = true) => new()
+    /// <summary>The settings row, locked until the transaction ends (null when nothing was stored yet).</summary>
+    private static Task<SettingEntity?> LockedAsync(TopFeedDbContext db, CancellationToken ct) =>
+        db.Settings.FromSql($"SELECT * FROM settings WHERE key = {SettingKey} FOR UPDATE").SingleOrDefaultAsync(ct);
+
+    /// <summary>How long a pooled connection is reused. A connection made while a CA was trusted outlives its removal by at most this.</summary>
+    public static readonly TimeSpan ConnectionLifetime = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Handler for outbound HTTPS that also accepts the uploaded CAs. By default it keeps no cookies (a shared container
+    /// would mix the cookies of all integrations that use the handler) and follows no redirects (a redirect would carry
+    /// custom session headers to wherever the server points).
+    /// </summary>
+    public SocketsHttpHandler CreateHandler(bool useCookies = false, bool allowAutoRedirect = false) => new()
     {
         UseCookies = useCookies,
+        AllowAutoRedirect = allowAutoRedirect,
+        PooledConnectionLifetime = ConnectionLifetime,
         SslOptions = { RemoteCertificateValidationCallback = Validate },
     };
 
@@ -157,11 +175,25 @@ public sealed class TrustedCaStore(IDbContextFactory<TopFeedDbContext> dbFactory
         if (certificate is null || (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0) return false;
 
         var snapshot = Current();
-        if (snapshot.Roots.Count == 0) return false;
+        if (snapshot.Roots.Count == 0 && snapshot.Intermediates.Count == 0) return false;
 
         var leaf = certificate as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
         try
         {
+            // A server that does not send its intermediate certificate: the uploaded intermediates complete the chain
+            // to a root the system already trusts.
+            if (snapshot.Intermediates.Count > 0)
+            {
+                using var system = new X509Chain();
+                system.ChainPolicy.ExtraStore.AddRange(snapshot.Intermediates);
+                if (chain is not null)
+                    foreach (var element in chain.ChainElements) system.ChainPolicy.ExtraStore.Add(element.Certificate);
+                system.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                system.ChainPolicy.ApplicationPolicy.Add(ServerAuthentication);
+                if (system.Build(leaf)) return true;
+            }
+            if (snapshot.Roots.Count == 0) return false;
+
             using var custom = new X509Chain();
             custom.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             custom.ChainPolicy.CustomTrustStore.AddRange(snapshot.Roots);
