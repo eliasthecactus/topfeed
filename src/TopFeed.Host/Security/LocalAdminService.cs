@@ -54,6 +54,7 @@ public sealed class LocalAdminService
         _log = log;
         _time = time ?? TimeProvider.System;
         Enabled = IsEnabled(config);
+        SetupOffered = Enabled && (string.IsNullOrWhiteSpace(config["AzureAd:ClientId"]) || config.GetValue<bool?>("LocalAdmin:Enabled") == true);
         SetupWindow = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("LocalAdmin:SetupWindowMinutes", 5), 1, 60));
         StartedAt = _time.GetUtcNow();
         _dummyHash = _hasher.HashPassword("", Guid.NewGuid().ToString());
@@ -67,6 +68,13 @@ public sealed class LocalAdminService
 
     /// <summary>False when sign-in is left to Entra ID only (<c>LocalAdmin:Enabled=false</c>).</summary>
     public bool Enabled { get; }
+
+    /// <summary>
+    /// Whether the anonymous first-start setup page may create the account. Next to Entra ID only when
+    /// <c>LocalAdmin:Enabled=true</c> is set explicitly: an Entra ID installation that never had a local administrator
+    /// must not offer the setup to the first visitor after every restart. <c>LocalAdmin:Password</c> works either way.
+    /// </summary>
+    public bool SetupOffered { get; }
 
     /// <summary>Number of client addresses with failed sign-ins that are remembered right now.</summary>
     public int TrackedAddresses => _failures.Count;

@@ -77,7 +77,7 @@ public static class Endpoints
                     case AgentAuthStatus.Rejected:
                         return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
                 }
-                if (!limits.TryAcquire(AgentLimit.CheckIn, auth.Enrollment!.AgentId)) return TooManyRequests();
+                if (!limits.TryAcquire(AgentLimit.CheckIn, auth.Enrollment!.Id.ToString())) return TooManyRequests();
                 // The body is optional (agents before 1.4 send none), but whether there is one cannot be told from the
                 // headers: HTTP/2 needs neither Content-Length nor Transfer-Encoding. So read, and take "no bytes" as no body.
                 CheckInRequest? body;
@@ -112,7 +112,7 @@ public static class Endpoints
                 var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
                 if (auth.Status is AgentAuthStatus.Unknown or AgentAuthStatus.Revoked) return Results.Json(new { status = "enrollment_required" }, statusCode: 401);
                 if (auth.Status != AgentAuthStatus.Approved) return Results.Json(new { status = "not_approved" }, statusCode: 403);
-                if (!limits.TryAcquire(AgentLimit.Extension, auth.Enrollment!.AgentId)) return TooManyRequests();
+                if (!limits.TryAcquire(AgentLimit.Extension, auth.Enrollment!.Id.ToString())) return TooManyRequests();
                 var ext = await enrollments.ExtensionForAsync(auth.Enrollment.Id, name, ct);
                 return ext is null ? Results.NotFound() : Results.Bytes(AgentExtensions.Bytes(ext), "text/plain; charset=utf-8");
             })
@@ -132,7 +132,7 @@ public static class Endpoints
                     case AgentAuthStatus.Rejected:
                         return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
                 }
-                if (!limits.TryAcquire(AgentLimit.Ingest, auth.Enrollment!.AgentId)) return TooManyRequests();
+                if (!limits.TryAcquire(AgentLimit.Ingest, auth.Enrollment!.Id.ToString())) return TooManyRequests();
                 PushPayload? payload;
                 try { payload = await ReadJsonAsync<PushPayload>(req.Body, MaxIngestBodyBytes, ct); }
                 catch (Exception ex) when (BodyProblem(ex) is { } problem) { return problem; }

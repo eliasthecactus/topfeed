@@ -41,7 +41,8 @@ builder.Services.AddHostedService<SchedulerService>();
 // cookie; Entra ID is an optional second way in. Development without Entra ID: every request is an admin.
 var entraConfigured = !string.IsNullOrWhiteSpace(builder.Configuration["AzureAd:ClientId"]);
 // The local administrator stays on by default, also next to Entra ID (the way back in when Entra ID sign-in or its roles
-// are not working). /setup is not offered while Entra ID is configured (see UseFirstStartSetup). Turn it off with
+// are not working). Next to Entra ID the setup page only exists when LocalAdmin__Enabled=true is set
+// explicitly (LocalAdminService.SetupOffered); LocalAdmin__Password creates the account either way. Turn it off with
 // LocalAdmin__Enabled=false once Entra ID works. LocalAdminService reads the setting through the same method.
 var localAdminEnabled = LocalAdminService.IsEnabled(builder.Configuration);
 var devAuth = builder.Environment.IsDevelopment() && !entraConfigured && builder.Configuration.GetValue("DevAuth:Enabled", true);

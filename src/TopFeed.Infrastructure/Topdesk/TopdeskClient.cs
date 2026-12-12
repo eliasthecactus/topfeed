@@ -199,7 +199,7 @@ public sealed class TopdeskClient : ITopdeskClient
             var id = Str(f, "id") ?? Str(f, "fieldId") ?? key;
             if (id is null) continue;
             var name = Str(f, "text") ?? Str(f, "displayName") ?? Str(f, "name") ?? id;
-            var type = Str(f, "type") ?? Str(f, "fieldType") ?? Str(f, "dataType") ?? "text";
+            var type = Str(f, "type") ?? Str(f, "fieldType") ?? Str(f, "dataType") ?? "";
             var options = new List<(string Id, string Name)>();
             if ((f["options"] ?? f["dropdownOptions"]) is JsonArray opts)
                 foreach (var opt in opts.OfType<JsonObject>())
@@ -263,7 +263,7 @@ public sealed class TopdeskClient : ITopdeskClient
                         page.Add(asset.Id);
                         if (seen.Add(asset.Id)) yield return asset;
                     }
-                    if (previousPage is not null && page.SequenceEqual(previousPage, StringComparer.OrdinalIgnoreCase))
+                    if (previousPage is not null && page.Count > 0 && page.SequenceEqual(previousPage, StringComparer.OrdinalIgnoreCase))
                         throw new InvalidOperationException($"TOPdesk returned the same page of assets twice for template '{template?.Name ?? templateId}' (pageStart {pageStart} was not honoured). The asset list would be incomplete, so reading it was aborted.");
                     if (pages >= MaxAssetPages)
                         throw new InvalidOperationException($"The asset list of template '{template?.Name ?? templateId}' did not end after {MaxAssetPages} pages. Reading it was aborted.");
@@ -393,7 +393,8 @@ public sealed class TopdeskClient : ITopdeskClient
         return fieldId =>
         {
             var types = templates.Where(t => templateId is null || t.Id == templateId)
-                .SelectMany(t => t.Fields).Where(f => f.Id == fieldId).Select(f => IsBooleanType(f.Type)).ToList();
+                .SelectMany(t => t.Fields).Where(f => f.Id == fieldId && f.Type.Length > 0).Select(f => IsBooleanType(f.Type)).ToList();
+            // A field without a type in the template counts as not defined: the old coercion applies.
             return types.Count == 0 ? null : types.All(b => b);
         };
     }

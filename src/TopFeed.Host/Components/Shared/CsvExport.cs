@@ -24,8 +24,14 @@ public static class CsvExport
     public static async Task<Result> WriteAsync<T>(IAsyncEnumerable<T> rows, string header, Func<T, IEnumerable<string?>> values,
         int maxRows = MaxRows, CancellationToken ct = default)
     {
-        var file = new FileStream(Path.Combine(Path.GetTempPath(), "topfeed-export-" + Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.ReadWrite,
-            FileShare.None, 64 * 1024, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, BufferSize = 64 * 1024,
+            Options = FileOptions.DeleteOnClose | FileOptions.Asynchronous,
+        };
+        // Readable by the service account only: the export can hold the whole inventory.
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var file = new FileStream(Path.Combine(Path.GetTempPath(), "topfeed-export-" + Path.GetRandomFileName()), options);
         try
         {
             var count = 0;

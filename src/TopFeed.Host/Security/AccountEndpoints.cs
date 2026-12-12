@@ -51,14 +51,14 @@ public static class AccountEndpoints
     {
         app.MapGet("/setup", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
         {
-            if (!admin.Enabled) return Results.NotFound();
+            if (!admin.SetupOffered) return Results.NotFound();
             if (await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/login");
             return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), null, "admin"), admin.SetupWindowOpen ? 200 : 410);
         }).AllowAnonymous();
 
         app.MapPost("/setup", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
         {
-            if (!admin.Enabled) return Results.NotFound();
+            if (!admin.SetupOffered) return Results.NotFound();
             if (await admin.ExistsAsync(ctx.RequestAborted)) return Results.Redirect("/login");
             if (!ctx.Request.HasFormContentType) return Results.Problem("A form is expected (application/x-www-form-urlencoded).", statusCode: StatusCodes.Status415UnsupportedMediaType);
             IFormCollection form;
@@ -87,7 +87,7 @@ public static class AccountEndpoints
             // Without a local administrator: the setup form, or with Entra ID the Microsoft sign-in (an Entra admin is
             // not locked out because nobody chose a local password in time).
             if (!await admin.ExistsAsync(ctx.RequestAborted))
-                return entraConfigured ? Html(EntraOnlyLoginPage(admin.SetupWindowOpen)) : Results.Redirect("/setup");
+                return entraConfigured ? Html(EntraOnlyLoginPage(admin.SetupOffered && admin.SetupWindowOpen)) : Results.Redirect("/setup");
             return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), null, "", returnUrl, entraConfigured,
                 changed == "1" ? "The password was changed. Sign in with the new password." : null));
         }).AllowAnonymous();

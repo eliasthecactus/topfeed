@@ -34,10 +34,12 @@ public static class DataProtectionSetup
         if (!string.IsNullOrWhiteSpace(path))
         {
             dp.ProtectKeysWithCertificate(LoadCertificate(path, config));
+            WarnAboutPlainKeys(keyDir, warnings);
         }
         else if (!string.IsNullOrWhiteSpace(thumbprint))
         {
             dp.ProtectKeysWithCertificate(thumbprint);
+            WarnAboutPlainKeys(keyDir, warnings);
         }
         else
         {
@@ -45,6 +47,21 @@ public static class DataProtectionSetup
                          + "token and private key. Set DataProtection__CertificatePath (a PFX file) or DataProtection__CertificateThumbprint, or keep the folder on protected storage.");
         }
         return warnings;
+    }
+
+    /// <summary>The certificate only encrypts keys created from now on: keys already in the folder stay readable.</summary>
+    private static void WarnAboutPlainKeys(string keyDir, List<string> warnings)
+    {
+        try
+        {
+            if (!Directory.Exists(keyDir)) return;
+            var plain = Directory.EnumerateFiles(keyDir, "key-*.xml").Count(f => !File.ReadAllText(f).Contains("<encryptedSecret", StringComparison.Ordinal));
+            if (plain > 0)
+                warnings.Add($"{plain} key file(s) in {keyDir} were written before the certificate was configured and are not encrypted. They stay in use until they "
+                             + "expire (about 90 days) and keep decrypting stored secrets afterwards. Keep the folder on protected storage.");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static X509Certificate2 LoadCertificate(string path, IConfiguration config)
