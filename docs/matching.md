@@ -61,7 +61,7 @@ A record is **out of scope** and never linked when
 
 - if the steps lead to the same device, the link stays
 - if they lead to a **different** device, a conflict is opened ("record now matches a different device") and the old link stays until an admin decides
-- if they lead nowhere, the link stays with confidence 90 and the note "hardware identifiers changed". This raises a "Hardware changed" alert, the typical case being a mainboard replacement.
+- if they lead nowhere, the link stays with confidence 90 and the note "hardware identifiers changed". The typical case is a mainboard replacement. A "Hardware changed" alert follows only if the serial number the record reports differs from the one in TOPdesk.
 
 **Device IDs** (in the code: identity anchors). Every record carries the IDs it knows:
 

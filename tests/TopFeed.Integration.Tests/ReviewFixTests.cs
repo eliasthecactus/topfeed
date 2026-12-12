@@ -114,10 +114,12 @@ public sealed class ReviewFixTests
         var held = Add("intune", "held entry");
         var retry = Add("ad", "retry entry", "Email");
         var fresh = Add("ad", "fresh entry");
+        var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = "test", StartedAt = DateTimeOffset.UtcNow };
+        db.SyncRuns.Add(run);
         await db.SaveChangesAsync();
         var cfg = await p.Services.GetRequiredService<SettingsStore>().NotificationsAsync();
         cfg.Types[AlertType.MatchConflict] = new AlertTypeConfig { Channel = AlertChannel.Both };
-        var actions = new ActionDispatcher(db, new DryRunSettings { Global = false, Integrations = new HashSet<string> { "intune" } }, Guid.NewGuid());
+        var actions = new ActionDispatcher(db, new DryRunSettings { Global = false, Integrations = new HashSet<string> { "intune" } }, run.Id);
         await p.Services.GetRequiredService<INotificationDispatcher>().DispatchAsync(db, actions, p.Topdesk, cfg, now, default);
         var email = Assert.Single(p.Email.Sent);
         Assert.Contains(fresh.Title, email.TextBody);

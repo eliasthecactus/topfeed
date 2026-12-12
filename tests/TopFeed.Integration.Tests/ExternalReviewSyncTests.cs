@@ -575,11 +575,13 @@ public sealed class ExternalReviewSyncTests
         {
             Id = Guid.NewGuid(), Type = nameof(AlertType.HardwareChange), Title = "digest entry", DedupKey = "hardware:ad:x:y", FirstRaisedAt = now, LastRaisedAt = now,
         });
+        var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = "test", StartedAt = now };
+        db.SyncRuns.Add(run);
         await db.SaveChangesAsync();
         var cfg = await p.Services.GetRequiredService<SettingsStore>().NotificationsAsync() with { DigestHourLocal = 0 };
         Assert.True(cfg.TypeConfig(AlertType.HardwareChange).Digest);
         var dispatcher = p.Services.GetRequiredService<INotificationDispatcher>();
-        Task<string> Dispatch(DryRunSettings dry) => dispatcher.DispatchAsync(db, new ActionDispatcher(db, dry, Guid.NewGuid()), p.Topdesk, cfg, now, default);
+        Task<string> Dispatch(DryRunSettings dry) => dispatcher.DispatchAsync(db, new ActionDispatcher(db, dry, run.Id), p.Topdesk, cfg, now, default);
 
         // Dry run: the digest is planned, once, and not again in the next run.
         Assert.Contains("1 digest(s)", await Dispatch(new DryRunSettings { Global = true }));

@@ -70,6 +70,12 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.SupersededBy).HasFilter("superseded_by is not null");
             e.HasIndex(x => x.MatchOutcome);
             e.HasIndex(x => x.HardwareChanged).HasFilter("hardware_changed");
+            // Devices, clusters and records are not deleted by the code (a deleted TOPdesk asset unlinks its records
+            // first); the keys keep references valid, and SET NULL matches what that unlinking does.
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne<UnknownClusterEntity>().WithMany().HasForeignKey(x => x.ClusterId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne<SourceRecordEntity>().WithMany().HasForeignKey(x => x.SupersededBy).OnDelete(DeleteBehavior.SetNull);
+            // No key on integration_id: deleting an integration keeps its records (soft-deleted) for the history.
             e.Property(x => x.NormalizedJson).HasColumnType("jsonb");
             e.Property(x => x.RawFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MatchEvidenceJson).HasColumnType("jsonb");
@@ -88,12 +94,14 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => new { x.Mac, x.DeviceId });
             e.HasIndex(x => x.DeviceId);
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<DeviceFieldHistoryEntity>(e =>
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.DeviceId, x.At });
             e.HasIndex(x => x.At); // history retention deletes by age
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<TopdeskPushedStateEntity>(e => e.HasKey(x => new { x.TopdeskAssetId, x.FieldId }));
         b.Entity<SoftwareProductEntity>(e =>
@@ -105,21 +113,29 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.ProductId, x.Version }).IsUnique();
+            // A product with versions is not deleted: its versions may carry TOPdesk software assets.
+            e.HasOne<SoftwareProductEntity>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
         b.Entity<DeviceSoftwareEntity>(e =>
         {
             e.HasKey(x => new { x.DeviceId, x.VersionId });
             e.HasIndex(x => x.VersionId);
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<SoftwareVersionEntity>().WithMany().HasForeignKey(x => x.VersionId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<ClusterSoftwareEntity>(e =>
         {
             e.HasKey(x => new { x.ClusterId, x.VersionId });
             e.HasIndex(x => x.VersionId);
+            e.HasOne<UnknownClusterEntity>().WithMany().HasForeignKey(x => x.ClusterId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<SoftwareVersionEntity>().WithMany().HasForeignKey(x => x.VersionId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<DeviceRelationEntity>(e =>
         {
             e.HasKey(x => x.ChildDeviceId);
             e.HasIndex(x => x.ParentDeviceId).HasFilter("parent_device_id is not null");
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.ChildDeviceId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.ParentDeviceId).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<UnknownClusterEntity>(e =>
         {
@@ -141,6 +157,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.SourceRecordEntityId).IsUnique().HasFilter("status = 'open'");
             e.HasIndex(x => new { x.SourceRecordEntityId, x.Status }); // dismissed decisions of a record
+            e.HasOne<SourceRecordEntity>().WithMany().HasForeignKey(x => x.SourceRecordEntityId).OnDelete(DeleteBehavior.Cascade);
             e.Property(x => x.CandidatesJson).HasColumnType("jsonb");
         });
         b.Entity<AlertEntity>(e =>
@@ -149,6 +166,8 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.DedupKey).IsUnique();
             e.HasIndex(x => new { x.Status, x.Type });
             e.HasIndex(x => x.DeviceId).HasFilter("device_id is not null");
+            // An alert outlives its device as history.
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<SyncRunEntity>(e =>
         {
@@ -162,6 +181,9 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.RunId);
             e.HasIndex(x => x.CreatedAt);
             e.HasIndex(x => new { x.DeviceId, x.CreatedAt }).HasFilter("device_id is not null");
+            // The activity log outlives its run (history retention) and its device.
+            e.HasOne<SyncRunEntity>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<TopdeskOptionEntity>(e => e.HasKey(x => new { x.FieldId, x.OptionId }));
         b.Entity<PendingChangeEntity>(e =>
@@ -170,6 +192,8 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.Key).IsUnique();
             e.HasIndex(x => x.Scope);
             e.HasIndex(x => x.DeviceId);
+            // A pending change of a device that is gone has nothing left to change (SavePendingAsync drops those too).
+            e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<IngestQueueEntity>(e =>
         {

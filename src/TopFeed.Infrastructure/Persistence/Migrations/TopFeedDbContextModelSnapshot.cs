@@ -590,7 +590,6 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.DeviceRelationEntity", b =>
                 {
                     b.Property<Guid>("ChildDeviceId")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("child_device_id");
 
@@ -1554,6 +1553,150 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasFilter("not resolved");
 
                     b.ToTable("unknown_clusters", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.AlertEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_alerts_devices_device_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.ClusterSoftwareEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.UnknownClusterEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ClusterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_cluster_software_unknown_clusters_cluster_id");
+
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SoftwareVersionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_cluster_software_software_versions_version_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.DeviceFieldHistoryEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_field_history_devices_device_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.DeviceRelationEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ChildDeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_relations_devices_child_device_id");
+
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ParentDeviceId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_relations_devices_parent_device_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.DeviceSoftwareEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_device_software_devices_device_id");
+
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SoftwareVersionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_device_software_software_versions_version_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.MacEntryEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_mac_entries_devices_device_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.MatchCandidateEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SourceRecordEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SourceRecordEntityId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_match_candidates_source_records_source_record_entity_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.PendingChangeEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_pending_changes_devices_device_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.PlannedActionEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_planned_actions_devices_device_id");
+
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SyncRunEntity", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_planned_actions_sync_runs_run_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SoftwareVersionEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SoftwareProductEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_software_versions_software_products_product_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SourceRecordEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.UnknownClusterEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ClusterId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_source_records_unknown_clusters_cluster_id");
+
+                    b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_source_records_devices_device_id");
+
+                    b.HasOne("TopFeed.Infrastructure.Persistence.SourceRecordEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SupersededBy")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_source_records_source_records_superseded_by");
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SourceRecordSoftwareEntity", b =>
