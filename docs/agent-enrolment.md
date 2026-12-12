@@ -90,7 +90,13 @@ Actions:
 - **Reject**. The agent's data is not accepted.
 - **Revoke access** (on the Approved tab). The agent must register again.
 
-One waiting request per device: when an agent registers again while an older request of the same device still waits (same agent ID, or the same serial number and UUID), the newer request replaces the older one. That happens after a reinstall or when the agent lost its secret. The older request moves to the Revoked tab with the note "replaced by a newer request from the same device"; its secret no longer works. Approving or rejecting a request settles the other waiting requests of the same device as well (revoked, or rejected with it).
+Waiting requests of the same device: an agent can register again while an older request of the same device still waits (same agent ID, or the same serial number and UUID). That happens after a reinstall or when the agent lost its secret. What happens then depends on how the new request arrives:
+
+- **Without an enrollment key, from the same address** as the older request: the newer request replaces the older one. The older request moves to the Revoked tab with the note "replaced by a newer request from the same device"; its secret no longer works. The newer request carries a warning that it replaced an earlier one.
+- **Without an enrollment key, from a different address** (or when one of the addresses is not known): nothing is replaced. Both requests stay on the Waiting tab, each with a warning, and each keeps its held inventory. A registration without a key proves nothing: the agent ID, serial number and UUID in it are only claims, so a request from elsewhere must not remove the request of the real device. Check both, then decide.
+- **With an enrollment key**: the request is approved at once and the other waiting requests of the device are closed, as before.
+
+Approving or rejecting a request settles the other waiting requests of the same device as well (revoked, or rejected with it).
 
 Every decision is written to the audit log (area "agent").
 
@@ -101,6 +107,8 @@ Every decision is written to the audit log (area "agent").
 | "This agent ID is already enrolled with another secret. Expected after a reinstall; otherwise another machine may be impersonating it." | The agent ID is known and approved, but the secret is new. | Normal when the agent lost its secret but kept its ID. If you did not expect it, check the machine first. |
 | "Another approved agent already reports this serial number and UUID. Expected after a wipe or reinstall of the device (approving replaces the old agent); otherwise another machine may be impersonating it." | A different agent ID claims a machine that already has an approved agent. | Normal after a wipe. Approving **revokes the old agent**. |
 | "Approved as X, but now reports a different machine: ..." | An approved agent sent a payload with another serial number or UUID. | See identity pinning below. |
+| "This request replaced an earlier waiting request for the same device. Expected after a reinstall; otherwise another machine may be impersonating it." | The device registered again from the same address while its older request still waited. | Normal after a reinstall. The older request is on the Revoked tab. |
+| "Another waiting request from a different address claims the same device (same agent ID, or same serial number and UUID). Expected after a reinstall from another network; otherwise one of them may be impersonating the device. Check both before approving one." | Two requests without an enrollment key state the same device and came from different addresses. Both wait. | Compare address, time and stated values of both. Approve the right one; that revokes the other. |
 
 When a request is approved, older approvals of the **same agent ID** and of the **same machine** (serial number and UUID, both real values) are revoked. With an enrollment key this happens automatically at registration.
 
@@ -130,7 +138,8 @@ A report **without** serial number and UUID (for example a run without root on L
 | Registration attempts per address | 30 per hour by default (`Ingest:EnrollPerAddressPerHour`) |
 | Pending request without contact | removed after 30 days |
 | Repeated registration with the same ID and secret | answered with the current state, nothing new is created |
-| New registration of a device that already waits | replaces the older waiting request |
+| New registration of a device that already waits | from the same address: replaces the older waiting request. From a different or unknown address: both wait, each with a warning. With an enrollment key: approved, the others are closed |
+| Waiting request that a newer request replaced | removed 30 days after it was replaced |
 
 ## What happens after a wipe
 

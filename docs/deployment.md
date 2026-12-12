@@ -81,12 +81,12 @@ docker exec topfeed topfeed-backup
 
 This writes `topfeed-<timestamp>.dump` and `dp-keys-<timestamp>.tar.gz` to `/data/backups` and deletes files older than `BACKUP_RETENTION_DAYS` (14). Nothing schedules it for you: call it from cron on the host, and copy the files to another system.
 
-Restore in the all-in-one container: stop the container first. The application and PostgreSQL share it, so the database cannot be restored while it runs. The script `deploy/full/restore.sh` from the repository runs in a one-off container of the same image on the same volume. It starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one, so a restore that fails leaves the old database as it was. It refuses to run while the TopFeed container is up.
+Restore in the all-in-one container: stop the container first. The application and PostgreSQL share it, so the database cannot be restored while it runs. The image contains the restore script as `topfeed-restore` (`deploy/full/restore.sh` in the repository). It runs in a one-off container of the same image on the same volume. It starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one, so a restore that fails leaves the old database as it was. It refuses to run while the TopFeed container is up.
 
 ```bash
 docker stop topfeed
-docker run --rm -v topfeed-data:/data -v "$PWD/deploy/full/restore.sh:/restore.sh:ro" \
-  --entrypoint bash ghcr.io/eliasthecactus/topfeed-full:latest /restore.sh topfeed-<timestamp>.dump
+docker run --rm -v topfeed-data:/data --entrypoint topfeed-restore \
+  ghcr.io/eliasthecactus/topfeed-full:latest topfeed-<timestamp>.dump
 docker start topfeed
 ```
 

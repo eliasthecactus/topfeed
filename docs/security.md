@@ -22,7 +22,7 @@ flowchart LR
         DB[("PostgreSQL")]
         KEY[("Key ring")]
     end
-    AG -->|"/api/v1/ingest/*, /api/v1/agent/enroll, /agent/*"| PX
+    AG -->|"/api/v1/ingest/*, /api/v1/agent/*, /agent/*"| PX
     AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
     PX --> APP
@@ -58,7 +58,7 @@ flowchart LR
 - Creation, password changes, a lock and a reset are written to the audit log.
 - `LocalAdmin__Reset=true` removes the account at start. Whoever can change the container's configuration can therefore take over the administrator. That is the same level of access as reading the database and the key ring.
 - `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) creates the account at start without the browser setup, for unattended installations. It only applies while no administrator exists and never replaces a password that was changed later. The password is then readable by everyone who can read the container's configuration, so prefer the file form with a container secret, change the password after the first sign-in and remove the setting.
-- `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only. Without the setting the account stays on, also when Entra ID is configured: it is the way back in when Entra ID sign-in or its roles do not work.
+- `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only. Without the setting the account stays on, also when Entra ID is configured: it is the way back in when Entra ID sign-in or its roles do not work. Next to Entra ID the setup page is only offered when `LocalAdmin__Enabled=true` is set explicitly; otherwise create the account with `LocalAdmin__Password` or `LocalAdmin__PasswordFile`. An installation that signs in with Entra ID and never had a local administrator therefore does not offer the setup to the first visitor after a restart.
 - With Entra ID as the only sign-in, `/api/*` answers 401 or 403 and never a redirect to Microsoft.
 - Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once.
 - With Entra ID configured, the pages are not forced to the setup form while no local administrator exists: Entra ID users can sign in even if nobody chose a local password in time.
@@ -94,7 +94,7 @@ flowchart LR
 | Reuse an approved agent's secret for another machine | The serial number or UUID differs, the payload is held and the agent returns to pending. |
 | Register a new agent that claims the serial of an existing machine | The request carries a warning. If an admin approves it, the old agent is revoked. The decision is in the audit log. |
 | Send huge or deeply nested payloads | Rejected: 10 MB body limit, JSON depth 16, limits on list sizes. |
-| Flood the ingest endpoint | Rate limit per agent ID (10 per hour) and per client address (1'000 per hour, `Ingest:PerAddressPerHour`). The per-agent limit is keyed on the `X-Agent-Id` header before authentication, so a sender that varies the header is only stopped by the per-address limit. Devices behind one NAT address share that limit; raise it if needed. |
+| Flood the ingest endpoint | Rate limit per agent (10 per hour) and per client address (1'000 per hour, `Ingest:PerAddressPerHour`). The per-agent limit is counted per enrolled agent after its ID and secret were checked, so a sender that only names or makes up an `X-Agent-Id` cannot use up an agent's requests; requests without a valid credential are held by the per-address limit. Devices behind one NAT address share that limit; raise it if needed. |
 
 Inventory data is **claims made by a device**. TopFeed treats it accordingly: matching needs hard identifiers, hostname alone never creates a full link, and everything can be reviewed in dry run.
 
@@ -120,7 +120,7 @@ Consequences:
 - The application serves HTTPS itself on port 8443 (published as 443 by the compose files) with the certificate from the Certificates page. Plain HTTP on port 8080 is bound to `127.0.0.1` by the compose files. It redirects to HTTPS, except `/health/*`.
 - A reverse proxy in front is optional.
 - If forwarded headers are enabled, only the proxies and networks you list are trusted for `X-Forwarded-*`. Without that, rate limits and the recorded source address would see the proxy's address or a forged one.
-- If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*`. Keep the admin UI on the internal network. See [Deployment](deployment.md#publish-only-what-agents-need).
+- If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Deployment](deployment.md#publish-only-what-agents-need).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.
 
 Outbound connections go to TOPdesk, Microsoft Graph, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.

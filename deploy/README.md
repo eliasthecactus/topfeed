@@ -77,17 +77,17 @@ For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=
 - If the application or PostgreSQL ends, the container exits and the restart policy acts.
 - `shm_size: 256mb` and `stop_grace_period: 60s` are set in `docker-compose.full.yml`; with `docker run` use `--shm-size 256m --stop-timeout 60`.
 - Backup: `docker compose -f docker-compose.full.yml exec topfeed topfeed-backup` writes a dump and the key ring to `/data/backups` and removes files older than `BACKUP_RETENTION_DAYS` (14). It is not scheduled: call it from cron on the host and copy the files away.
-- Restore: offline, with the container stopped. Application and PostgreSQL run in the same container, so there is no way to stop only the application; never run `pg_restore --clean` against the running container. `full/restore.sh` runs in a one-off container of the same image on the same volume, starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one (a failed restore leaves the old database as it was). It refuses to run while the TopFeed container is up.
+- Restore: offline, with the container stopped. Application and PostgreSQL run in the same container, so there is no way to stop only the application; never run `pg_restore --clean` against the running container. `topfeed-restore` (the script `full/restore.sh`, part of the image) runs in a one-off container of the same image on the same volume, starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one (a failed restore leaves the old database as it was). It refuses to run while the TopFeed container is up.
 
   ```sh
   docker compose -f docker-compose.full.yml stop topfeed
-  docker compose -f docker-compose.full.yml run --rm -v "$PWD/full/restore.sh:/restore.sh:ro" \
-    --entrypoint bash topfeed /restore.sh topfeed-<timestamp>.dump
+  docker compose -f docker-compose.full.yml run --rm --no-deps \
+    --entrypoint topfeed-restore topfeed topfeed-<timestamp>.dump
   docker compose -f docker-compose.full.yml start topfeed
   curl -fsS http://127.0.0.1:8080/health/ready
   ```
 
-  File names are looked up in `/data/backups`. Only if the key ring was lost as well, give its archive as second argument (`dp-keys-<timestamp>.tar.gz`); the key ring in `/data/keys` is then replaced. With `docker run` instead of Compose: `docker stop topfeed`, then `docker run --rm -v <volume>:/data -v "$PWD/full/restore.sh:/restore.sh:ro" --entrypoint bash <image> /restore.sh <dump>`, then `docker start topfeed`. On an empty volume the script creates the database cluster first, which is the way to move to a new volume. Take a backup of the current state before you restore over it.
+  File names are looked up in `/data/backups`. Only if the key ring was lost as well, give its archive as second argument (`dp-keys-<timestamp>.tar.gz`); the key ring in `/data/keys` is then replaced. With `docker run` instead of Compose: `docker stop topfeed`, then `docker run --rm -v <volume>:/data --entrypoint topfeed-restore <image> <dump>`, then `docker start topfeed`. An image built before the script was part of it does not have `topfeed-restore`: mount the script instead (`-v "$PWD/full/restore.sh:/restore.sh:ro" --entrypoint bash <image> /restore.sh <dump>`). On an empty volume the script creates the database cluster first, which is the way to move to a new volume. Take a backup of the current state before you restore over it.
 - A later image with a newer PostgreSQL major version refuses to start on the old data directory. Take a backup with the previous image and restore into a fresh volume.
 
 ## 3. Configuration reference
@@ -139,16 +139,19 @@ All application settings are environment variables in `.env` (passed to the cont
 | `AzureAd__ClientCredentials__0__SourceType` | none | with Entra ID | `ClientSecret`, or `StoreWithThumbprint` / `Path` for a certificate |
 | `AzureAd__ClientCredentials__0__ClientSecret` | none | with `ClientSecret` | Client secret used to redeem the authorization code |
 | `DataProtection__KeyDirectory` | `/keys` in the image | | Key ring directory (volume `dp-keys`) |
-| `DataProtection__CertificateThumbprint` | empty | recommended | Encrypts the key ring with this certificate (section 7) |
+| `DataProtection__CertificatePath` | empty | recommended | PFX (PKCS#12) file with an RSA certificate and its key that encrypts the key ring at rest. Works with a self-signed certificate (section 7) |
+| `DataProtection__CertificatePassword` | empty | | Password of that PFX file |
+| `DataProtection__CertificatePasswordFile` | empty | | Path of a file with the password (container secret). Used when `DataProtection__CertificatePassword` is empty. A line break at the end is ignored |
+| `DataProtection__CertificateThumbprint` | empty | alternative | Encrypts the key ring with this certificate from the certificate store; it must chain to a trusted CA. Not together with `DataProtection__CertificatePath` (section 7) |
 | `ForwardedHeaders__Enabled` | `false` | behind a proxy | Honour `X-Forwarded-For/-Proto/-Host` |
 | `ForwardedHeaders__KnownNetworks__N` | none | behind a proxy | CIDR ranges of trusted proxies (e.g. the Compose subnet) |
 | `ForwardedHeaders__KnownProxies__N` | none | alternative | Single trusted proxy IPs |
-| `Agent__PublicUrl` | request URL | production | Base URL written into the agent scripts, e.g. `https://topfeed.example.ch` |
+| `Agent__PublicUrl` | empty | production | Base URL written into the agent scripts, e.g. `https://topfeed.example.ch`. Without it the address of the request is used, but only when its host name is known (`localhost`, the machine name, `Tls__Hostnames`, a name in the server certificate, an address on the Agent deployment page); otherwise the script carries no address and needs `-Server` / `--server` |
 | `Scheduler__Enabled` | `true` | | Set `false` to stop scheduled runs (manual runs still work) |
 | `Scheduler__IntervalMinutes` | `15` | | Tick of the scheduler; each integration additionally has its own interval |
 | `Scheduler__StartDelaySeconds` | `10` | | Delay of the first run after start |
-| `Ingest__PerAgentPerHour` | `10` | | Rate limit per agent (header `X-Agent-Id`, otherwise client IP) |
-| `Ingest__PerAddressPerHour` | `1000` | | Rate limit per client address on the ingest paths (catches a sender that varies `X-Agent-Id`) |
+| `Ingest__PerAgentPerHour` | `10` | | Inventory reports per agent and hour. Counted per enrolled agent after its ID and secret were checked; the `X-Agent-Id` header alone opens no window |
+| `Ingest__PerAddressPerHour` | `1000` | | Rate limit per client address on the ingest paths, before the credential is checked (holds requests without a valid credential) |
 | `Seed__Demo` | `false` | | Seeds fake integrations in dry run when the integration table is empty |
 | `Serilog__MinimumLevel__Default` | `Information` | | Log level; overrides via `Serilog__MinimumLevel__Override__<Namespace>` |
 | `ASPNETCORE_HTTP_PORTS` | `8080` | | Listener port inside the container, only used when built-in HTTPS is off |
@@ -212,7 +215,7 @@ No API permissions beyond the default `User.Read` (delegated) are needed for sig
 
 ## 6. How agents reach the server
 
-- Set `Agent__PublicUrl` to the URL the devices use (normally the public HTTPS name). The script endpoints write this URL into the downloaded script; without it the URL of the current request is used, which is wrong behind a proxy without forwarded headers.
+- Set `Agent__PublicUrl` to the URL the devices use (normally the public HTTPS name). The script endpoints write this URL into the downloaded script. Without it the address of the current request is used, but only when its host name is one the server is known under (`localhost`, the machine name, a name from `Tls__Hostnames`, a name in the server certificate, or the host of an address on the Agent deployment page). Under any other name the script carries no address and asks for `-Server` / `--server`; the commands on the Agent deployment page always pass it.
 - Script download (anonymous, never contains a key): `GET /agent/windows` (PowerShell, also `/agent/topfeed-agent.ps1`), `GET /agent/unix` (bash for Linux/macOS, also `/agent/topfeed-agent.sh`).
 - Agents register themselves (`POST /api/v1/agent/enroll`) and are approved under Agent approvals; an API key with scope `ingest` serves as enrollment key that approves at once (mass rollout). Rate limit `Ingest__EnrollPerAddressPerHour` (default 30) per address.
 - Ingest: `POST /api/v1/ingest/device` with headers `X-Agent-Id` and `X-Agent-Secret`, JSON body, optional `Content-Encoding: gzip`, max. 10 MB decompressed, rate limit `Ingest__PerAgentPerHour` per agent. Answers `202 Accepted`; processing happens in the next sync run.
@@ -225,6 +228,7 @@ Integration secrets (TOPdesk password, Graph certificate, Falcon secret, ...) an
 
 - **Losing the key ring means losing all stored secrets**: the database restores fine, but every integration secret must be entered again and the HTTPS certificate must be installed again (the app starts with a new self-signed one). The backup job therefore archives `/keys` next to each dump.
 - Without a certificate the key XML files are stored unencrypted. Anyone with access to the volume or the backup directory can decrypt the secrets in the database. In production, protect the keys with a certificate:
+  The simple way is a PFX file, which also works with a self-signed certificate: mount it into the container and set `DataProtection__CertificatePath` and `DataProtection__CertificatePasswordFile` (or `DataProtection__CertificatePassword`). See "Encrypting the key ring" in `docs/deployment.md`. The other way is a certificate from the certificate store (`DataProtection__CertificateThumbprint`, not together with `DataProtection__CertificatePath`):
   1. Issue a certificate for key encryption from your internal PKI (RSA 3072+, key usage *Key Encipherment*, private key exportable) and export it as PFX **without** password. **A self-signed certificate does not work**: `ProtectKeysWithCertificate(thumbprint)` only finds certificates whose chain validates (`validOnly: true`), and the app then refuses to start with `A certificate with the thumbprint '...' could not be found`.
   2. On Linux the `CurrentUser\My` store of .NET is a directory of `<THUMBPRINT>.pfx` files. Put the file at `deploy/certs/x509stores-my/<THUMBPRINT>.pfx` (upper-case SHA-1 thumbprint: `openssl x509 -in cert.pem -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :`). Directory mode 700, file mode 600, both owned by UID 1654 (`app` in the image).
   3. Put the issuing root (and intermediate) CA certificates as PEM into `deploy/certs/ca/` so the chain validates inside the container.

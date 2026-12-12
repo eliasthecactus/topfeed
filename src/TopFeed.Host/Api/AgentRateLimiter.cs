@@ -6,7 +6,8 @@ public enum AgentLimit { Ingest, CheckIn, Extension }
 
 /// <summary>
 /// Limits per agent and hour (spec 8.1), counted for authenticated agents only: the endpoint asks after the agent's
-/// credential was checked, with the agent ID of the enrolment. The <c>X-Agent-Id</c> header alone opens no window, so
+/// credential was checked, with the ID of that credential (the enrolment row, not the agent ID: a second, waiting
+/// registration for the same agent ID has its own window and cannot use up the approved agent's requests). The <c>X-Agent-Id</c> header alone opens no window, so
 /// somebody who knows (or makes up) an agent ID can neither use up that agent's requests nor make the server keep a
 /// window per made-up ID. Requests without a valid credential are held by the limits per client address only.
 /// </summary>
@@ -30,9 +31,9 @@ public sealed class AgentRateLimiter : IDisposable
             StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Counts one request of an authenticated agent. False when its limit for this hour is used up.</summary>
-    public bool TryAcquire(AgentLimit limit, string agentId)
+    public bool TryAcquire(AgentLimit limit, string credentialId)
     {
-        using var lease = _limiters[(int)limit].AttemptAcquire(agentId);
+        using var lease = _limiters[(int)limit].AttemptAcquire(credentialId);
         return lease.IsAcquired;
     }
 
