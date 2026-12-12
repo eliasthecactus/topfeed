@@ -102,7 +102,7 @@ All application settings are environment variables in `.env` (passed to the cont
 | `BACKUP_TIME` | `02:30` | | Daily backup time (container time zone) |
 | `BACKUP_RETENTION_DAYS` | `14` | | Dumps and key archives older than this are deleted |
 | `TOPFEED_DOMAIN` | `localhost` | proxy | Public name Caddy serves and requests a certificate for |
-| `ACME_EMAIL` | empty | proxy | Contact address for Let's Encrypt |
+| `ACME_EMAIL` | empty | proxy | Contact address for Let's Encrypt; used once the `email` block at the top of `caddy/Caddyfile` is uncommented |
 | `PROXY_HTTP_PORT` / `PROXY_HTTPS_PORT` | `80` / `443` | proxy | Host ports of Caddy (ACME needs 80 or 443 reachable) |
 
 ### Application
@@ -160,7 +160,7 @@ The change applies without a restart. Uploaded certificates are not renewed auto
 
 **Reverse proxy (optional).** Only needed for automatic public certificates or an existing proxy.
 
-*Caddy (included):* set `TOPFEED_HTTPS_PORT=8443` (Caddy needs 443), `TOPFEED_HTTPS_BIND=127.0.0.1` (otherwise the app's own HTTPS port stays reachable from outside and bypasses Caddy and its access rules), `TOPFEED_PUBLIC_HTTPS_PORT=443` (the port users see), `TOPFEED_DOMAIN`, `ACME_EMAIL`, `ForwardedHeaders__Enabled=true` and `ForwardedHeaders__KnownNetworks__0=<TOPFEED_SUBNET>`, open 80 and 443, run `docker compose --profile proxy up -d`. Caddy obtains and renews the certificate itself and forwards to the app's plain HTTP port. For a name without public DNS use `tls internal` or your own certificate in `caddy/Caddyfile`. WebSockets (Blazor Server) work without extra configuration.
+*Caddy (included):* set `TOPFEED_HTTPS_PORT=8443` (Caddy needs 443), `TOPFEED_HTTPS_BIND=127.0.0.1` (otherwise the app's own HTTPS port stays reachable from outside and bypasses Caddy and its access rules), `TOPFEED_PUBLIC_HTTPS_PORT=443` (the port users see), `TOPFEED_DOMAIN`, `ACME_EMAIL` (and uncomment the `email` block in `caddy/Caddyfile`), `ForwardedHeaders__Enabled=true` and `ForwardedHeaders__KnownNetworks__0=<TOPFEED_SUBNET>`, open 80 and 443, run `docker compose --profile proxy up -d`. Caddy obtains and renews the certificate itself and forwards to the app's plain HTTP port. For a name without public DNS use `tls internal` or your own certificate in `caddy/Caddyfile`. WebSockets (Blazor Server) work without extra configuration.
 
 *Own proxy (nginx, Traefik, F5, ...):* forward to `127.0.0.1:${TOPFEED_HTTP_PORT}`, pass `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, allow WebSocket upgrades on `/_blazor`, allow request bodies of 10 MB (`/api/v1/ingest/device`).
 

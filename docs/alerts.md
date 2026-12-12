@@ -7,7 +7,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | Alert (name in the UI) | Raised when | On by default | Recipient group | Delivery |
 | --- | --- | --- | --- | --- |
 | **Unknown device** | A group of records from any source has no TOPdesk asset, has existed longer than the grace period (3 days) and was active within the last 7 days (21 days for a group known only to Active Directory, because AD updates its logon date only every 9 to 14 days). | Yes | Support | Digest |
-| **Matching conflict** | An open conflict waits on the Review page: records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
+| **Matching conflict** | An open conflict waits on the Devices page (tab Needs a decision): records point to different assets, or a serial or MAC belongs to two assets. | Yes | Support | Immediate |
 | **Hardware changed** | A linked record now reports a different serial number or mainboard UUID. Resolves once the serial number in TOPdesk is the one the record reports. | Yes | Support | Digest |
 | **Hostname match without evidence** | A "possible match" by hostname is open and the record was active within the last 14 days. | Yes | Asset managers | Digest |
 | **Inactive device** | The status in TOPdesk says in use, but the sources show the device as inactive: not seen for longer than its threshold, or reported as disabled. A device that sources know but none of them reports as active (a VM that stays powered off, a device known only to Splashtop or only by name) is measured from the day its records were first linked. | Yes | Asset managers | Digest |

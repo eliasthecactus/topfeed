@@ -29,6 +29,14 @@
                             </TemplateColumn>
                             <PropertyColumn Title="Publisher" Property="@(p => p.Entity.Publisher)" Sortable="true" />
                             <TemplateColumn Title="Versions" SortBy="_byVersions" Width="100px">@context.Versions</TemplateColumn>
+                            <TemplateColumn Title="Devices" SortBy="_byDevices" Width="100px">@context.Devices</TemplateColumn>
+                            <TemplateColumn Title="Not in TOPdesk" SortBy="_byUnlinked" Width="130px">
+                                @if (context.Unlinked > 0)
+                                {
+                                    <span title="Devices that report this product but are not in TOPdesk yet. Their software is in the catalog now; the TOPdesk software asset lists them once their asset exists.">@context.Unlinked</span>
+                                }
+                                else { <span class="tf-muted">0</span> }
+                            </TemplateColumn>
                             <TemplateColumn Title="Version detail" Width="230px">
                                 <FluentSelect TOption="VersionGranularity" TValue="VersionGranularity" Items="Enum.GetValues<VersionGranularity>()" OptionText="g => Display.Granularity(g)"
                                               Value="Granularity(context.Entity.DisplayName)" ValueChanged="v => SetGranularity(context.Entity.DisplayName, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
@@ -72,7 +80,7 @@
 </FluentTabs>
 
 @code {
-    private sealed record ProductRow(SoftwareProductEntity Entity, int Versions);
+    private sealed record ProductRow(SoftwareProductEntity Entity, int Versions, int Devices, int Unlinked);
     private sealed class Vm
     {
         public List<PairListEditor.Pair> Aliases { get; set; } = [];
@@ -87,6 +95,8 @@
     private readonly PaginationState _page = new() { ItemsPerPage = 25 };
     private readonly GridSort<ProductRow> _byName = GridSort<ProductRow>.ByAscending(p => p.Entity.DisplayName);
     private readonly GridSort<ProductRow> _byVersions = GridSort<ProductRow>.ByDescending(p => p.Versions);
+    private readonly GridSort<ProductRow> _byDevices = GridSort<ProductRow>.ByDescending(p => p.Devices);
+    private readonly GridSort<ProductRow> _byUnlinked = GridSort<ProductRow>.ByDescending(p => p.Unlinked);
     private Vm? _v;
     private string _snapshot = "";
 
@@ -102,8 +112,15 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         var versionCounts = await db.SoftwareVersions.AsNoTracking().GroupBy(v => v.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        // Distinct devices per product (a device with two versions counts once): TOPdesk devices and unknown devices.
+        var devices = await db.DeviceSoftware.AsNoTracking()
+            .Join(db.SoftwareVersions.AsNoTracking(), s => s.VersionId, v => v.Id, (s, v) => new { v.ProductId, s.DeviceId }).Distinct()
+            .GroupBy(x => x.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        var unlinked = await db.ClusterSoftware.AsNoTracking()
+            .Join(db.SoftwareVersions.AsNoTracking(), s => s.VersionId, v => v.Id, (s, v) => new { v.ProductId, s.ClusterId }).Distinct()
+            .GroupBy(x => x.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
         _products = (await db.SoftwareProducts.AsNoTracking().OrderBy(p => p.DisplayName).ToListAsync())
-            .Select(p => new ProductRow(p, versionCounts.GetValueOrDefault(p.Id))).ToList();
+            .Select(p => new ProductRow(p, versionCounts.GetValueOrDefault(p.Id), devices.GetValueOrDefault(p.Id), unlinked.GetValueOrDefault(p.Id))).ToList();
         await LoadRulesAsync();
     }
 

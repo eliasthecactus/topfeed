@@ -72,7 +72,7 @@ CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.5.0"
+AGENT_VERSION="1.5.1"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -236,7 +236,7 @@ linux_collect() {
             gb=$(( size / 1024 / 1024 / 1024 ))
             DISKS_JSON="${DISKS_JSON:+$DISKS_JSON,}{\"model\":$(js "$model"),\"size_gb\":$gb,\"type\":$(js "$type")}"
         done <<EOF
-$(lsblk -dbn -o NAME,SIZE,ROTA,TRAN,TYPE 2>/dev/null | awk '$NF == "disk" { print $1, $2, $3, ($5 == "" ? "-" : $4) }')
+$(lsblk -dbn -o NAME,SIZE,ROTA,TRAN,TYPE 2>/dev/null | awk '$NF == "disk" { print $1, $2, $3, ($5 == "" ? "-" : $4) }' | head -n 16)
 EOF
     fi
 
@@ -380,7 +380,7 @@ mac_collect() {
     RAM_MB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024 ))
 
     DISKS_JSON=""
-    for disk in $(diskutil list internal physical 2>/dev/null | awk '/^\/dev\/disk/ { print $1 }'); do
+    for disk in $(diskutil list internal physical 2>/dev/null | awk '/^\/dev\/disk/ { print $1 }' | head -n 16); do
         info="$(diskutil info "$disk" 2>/dev/null)"
         bytes="$(printf '%s\n' "$info" | sed -n 's/.*Disk Size:.*(\([0-9]*\) Bytes).*/\1/p' | head -1)"
         model="$(printf '%s\n' "$info" | sed -n 's/^ *Device \/ Media Name: *//p' | head -1)"

@@ -68,7 +68,7 @@ public static class SourcesServiceCollectionExtensions
         o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(100);
         o.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(5);
         o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(200);
-        o.Retry.DisableForUnsafeHttpMethods();
+        // POST is retried too: the sources use POST only for reads (Falcon device details, Graph report jobs).
     }
 
     /// <summary>429 is handled by <see cref="HttpSend.WithRetryAfterAsync"/>; exclude 429 from Polly retry and circuit breaker to prevent double retries.</summary>
@@ -80,7 +80,6 @@ public static class SourcesServiceCollectionExtensions
 
     private static void ConfigureShortWithRetryAfter(HttpStandardResilienceOptions o)
     {
-        o.Retry.DisableForUnsafeHttpMethods();
         ExcludeTooManyRequests(o);
     }
 

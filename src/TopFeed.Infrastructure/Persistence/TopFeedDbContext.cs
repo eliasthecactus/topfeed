@@ -14,6 +14,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<SoftwareProductEntity> SoftwareProducts => Set<SoftwareProductEntity>();
     public DbSet<SoftwareVersionEntity> SoftwareVersions => Set<SoftwareVersionEntity>();
     public DbSet<DeviceSoftwareEntity> DeviceSoftware => Set<DeviceSoftwareEntity>();
+    public DbSet<ClusterSoftwareEntity> ClusterSoftware => Set<ClusterSoftwareEntity>();
     public DbSet<DeviceRelationEntity> Relations => Set<DeviceRelationEntity>();
     public DbSet<UnknownClusterEntity> UnknownClusters => Set<UnknownClusterEntity>();
     public DbSet<MatchCandidateEntity> MatchCandidates => Set<MatchCandidateEntity>();
@@ -84,6 +85,11 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         b.Entity<DeviceSoftwareEntity>(e =>
         {
             e.HasKey(x => new { x.DeviceId, x.VersionId });
+            e.HasIndex(x => x.VersionId);
+        });
+        b.Entity<ClusterSoftwareEntity>(e =>
+        {
+            e.HasKey(x => new { x.ClusterId, x.VersionId });
             e.HasIndex(x => x.VersionId);
         });
         b.Entity<DeviceRelationEntity>(e => e.HasKey(x => x.ChildDeviceId));

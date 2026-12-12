@@ -249,6 +249,8 @@ public sealed record TopdeskMappingConfig
     /// <summary>Grid field on hardware assets that lists the sources a device is in. Empty: the grid is not written.</summary>
     public string SourcesGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
+    /// <summary>Status given back to unused software that is installed again. Empty: TopFeed leaves the status alone.</summary>
+    public string SoftwareActiveStatus { get; init; } = "";
 
     /// <summary>Turns a mapping stored by 0.2 or older (one template per type) into the list of templates.</summary>
     public TopdeskMappingConfig Upgraded()

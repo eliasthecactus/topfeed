@@ -83,9 +83,15 @@ Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 - Only devices that are not archived, not excluded from sync and in an in-use status are listed.
 - The list is written only when its content changed.
 - A title reported **only by push agents** gets an asset only when at least 2 devices have it (setting "push-only software minimum devices"). This keeps one-off tools out of the catalog.
-- When the "installed on" list of a software asset has been empty for 90 days, the asset is set to the "unused" status. It is not deleted.
+- When the "installed on" list of a software asset has been empty for 90 days, the asset is set to the "unused" status. It is not deleted. When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.
 
 On the **Software catalog** page you choose which products are tracked in TOPdesk ("Track in TOPdesk").
+
+## Devices that are not in TOPdesk yet
+
+A machine that a source reports but that has no TOPdesk asset yet (an unknown device, for example a push agent approved without creating its asset) brings its software into the catalog at once: same products, versions, names and exclusions. The catalog counts these machines in the column "Not in TOPdesk", and the machine on the Devices page lists its software.
+
+They are not written to TOPdesk: the "installed on" list of a software asset can only list TOPdesk assets. A software asset is created once a TOPdesk asset has the version; when the machine gets its asset, it is added to the list in the next run.
 
 All these writes are separate kinds in the [dry run](dry-run.md) settings: creating software assets, changing their status, updating device lists.
 

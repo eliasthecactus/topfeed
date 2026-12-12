@@ -67,7 +67,7 @@ In the Development environment the application:
 Start a run by hand:
 
 ```sh
-curl -X POST http://localhost:5080/api/v1/admin/run
+curl -X POST -H "X-Requested-With: curl" http://localhost:5080/api/v1/admin/run
 ```
 
 The demo fleet is generated with a fixed seed, so every start produces the same devices and the same problem cases. See [Sources](sources.md#demo-data).

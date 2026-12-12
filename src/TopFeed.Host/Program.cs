@@ -40,8 +40,10 @@ builder.Services.AddHostedService<SchedulerService>();
 // Authentication. Production: the local administrator (created during the first-start setup window) signs in with a
 // cookie; Entra ID is an optional second way in. Development without Entra ID: every request is an admin.
 var entraConfigured = !string.IsNullOrWhiteSpace(builder.Configuration["AzureAd:ClientId"]);
-// When Entra ID is configured, require explicit opt-in for the local administrator so restarts never silently open /setup.
-var localAdminEnabled = builder.Configuration.GetValue<bool?>("LocalAdmin:Enabled") ?? !entraConfigured;
+// The local administrator stays on by default, also next to Entra ID (the way back in when Entra ID sign-in or its roles
+// are not working). /setup is not offered while Entra ID is configured (see UseFirstStartSetup). Turn it off with
+// LocalAdmin__Enabled=false once Entra ID works.
+var localAdminEnabled = builder.Configuration.GetValue("LocalAdmin:Enabled", true);
 var devAuth = builder.Environment.IsDevelopment() && !entraConfigured && builder.Configuration.GetValue("DevAuth:Enabled", true);
 if (devAuth)
 {
@@ -168,7 +170,7 @@ builder.Services.AddRateLimiter(o =>
     // Agent script downloads: per client address (protects RSA signing from anonymous floods).
     o.AddPolicy(AgentEndpoints.ScriptRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "script:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:ScriptDownloadsPerAddressPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:ScriptDownloadsPerAddressPerMinute", 300), Window = TimeSpan.FromMinutes(1) }));
     // Sign-in and first-start setup: per client address (the account itself is also locked after repeated failures).
     o.AddPolicy(AccountEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",

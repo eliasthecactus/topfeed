@@ -5,11 +5,8 @@
 @inject SettingsStore Settings
 <PageTitle>Devices · TopFeed</PageTitle>
 
-<PageHeader Title="Devices" Description="All assets in TOPdesk with the sources that report them. Select a device to see its merged values and history.">
-    <Actions>
-        <FluentAnchorButton Href="review" IconStart="@(new Icons.Regular.Size20.QuestionCircle())">Review</FluentAnchorButton>
-    </Actions>
-</PageHeader>
+<PageHeader Title="Devices" Description="All machines the sources report. In TOPdesk: the assets with the sources that report them; select one to see its merged values and history. The other tabs list machines that are not linked to an asset yet." />
+<DeviceTabs Active="@DeviceTabs.InTopdesk" />
 
 <CommandBar>
     <ChildContent>

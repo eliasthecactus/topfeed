@@ -429,6 +429,8 @@ These are two different things.
 | Reports per agent | 10 per hour by default (`Ingest:PerAgentPerHour`) |
 | Check-ins per agent | 30 per hour by default (`Ingest:CheckInsPerAgentPerHour`); every 10 minutes is 6 |
 | Check-ins per client address | 20'000 per hour by default (`Ingest:CheckInPerAddressPerHour`), for many devices behind one NAT address |
+| Extension downloads per client address | 20'000 per hour by default (`Ingest:ExtensionDownloadsPerAddressPerHour`) |
+| Script downloads per client address | 300 per minute by default (`Ingest:ScriptDownloadsPerAddressPerMinute`), installs and updates; an agent that is refused tries again at its next check-in |
 | Clock | `collected_at` at most 5 minutes in the future and at most 30 days old |
 | Software entries | 5'000 |
 | Network adapters | 32, each with at most 16 IP addresses |

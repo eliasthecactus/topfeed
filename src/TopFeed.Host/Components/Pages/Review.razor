@@ -1,3 +1,4 @@
+@page "/inventory/review"
 @page "/review"
 @using TopFeed.Core.Reconciliation
 @page "/unknown-devices"
@@ -6,18 +7,17 @@
 @using TopFeed.Core.Matching
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
-<PageTitle>Review · TopFeed</PageTitle>
+<PageTitle>Devices · TopFeed</PageTitle>
 
-<PageHeader Title="Review" Description="Machines that a source reports but that TopFeed could not link to a TOPdesk asset on its own. Records that belong to the same machine are grouped. Link each machine to its asset, or create the asset in TOPdesk. Usually support creates the asset and the records link by themselves in the next sync.">
+<PageHeader Title="Devices" Description="@Intro">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
     </Actions>
 </PageHeader>
+<DeviceTabs @ref="_tabs" Active="@_state" />
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 <CommandBar>
-    <FluentSelect TOption="Opt" TValue="string" Label="Show" Items="StateOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                  Value="@_state" ValueChanged="StateChanged" Width="260px" />
     <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number, model or source">
         <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
     </FluentTextInput>
@@ -139,6 +139,23 @@
                     }
                 </tbody>
             </table>
+
+            @if (_software.Count > 0)
+            {
+                <h3>Software (@_software.Count)</h3>
+                <p class="tf-muted tf-small">In the software catalog already. The TOPdesk software assets list this machine once its asset exists.</p>
+                <div class="tf-scroll-box">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Product</th><th>Version</th><th>Source</th></tr></thead>
+                        <tbody>
+                            @foreach (var sw in _software)
+                            {
+                                <tr><td>@sw.Product</td><td>@sw.Version</td><td>@Display.Source(sw.Source)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
 
             @if (IsAdmin)
             {
@@ -265,7 +282,6 @@
 
     private List<ReviewRow> _rows = [];
     private List<ReviewRow> _outOfScope = [];
-    private int _outOfScopeCount;
     private Dictionary<Guid, string> _names = [];
     private string _state = NeedsDecision;
     private string? _filter;
@@ -275,20 +291,22 @@
     private bool _panelOpen;
     private int _openSeq;
     private List<SourceRecordEntity> _records = [];
+    private sealed record SoftwareLine(string Product, string Version, string Source);
+    private List<SoftwareLine> _software = [];
     private DeviceOption? _bindDevice;
     private TopdeskMappingConfig _mapping = new();
     private List<Opt> _templates = [];
     private string? _newTemplate, _newName;
     private List<FieldValueRow> _newFields = [];
 
-    private List<Opt> StateOptions =>
-    [
-        new(NeedsDecision, $"Needs a decision ({_rows.Count})"),
-        new(PossibleMatch, $"Likely asset in TOPdesk ({_rows.Count(x => x.State == PossibleMatch)})"),
-        new(Conflict, $"Points to several assets ({_rows.Count(x => x.State == Conflict)})"),
-        new(NotInTopdesk, $"Not in TOPdesk ({_rows.Count(x => x.State == NotInTopdesk)})"),
-        new(OutOfScope, $"Out of scope ({_outOfScopeCount})"),
-    ];
+    private DeviceTabs? _tabs;
+
+    private string Intro => _state switch
+    {
+        NotInTopdesk => "Machines a source reports that have no asset in TOPdesk yet. Records of the same machine are grouped. Create the asset here, or link the machine if the asset exists. Usually support creates the asset and the records link by themselves in the next sync.",
+        OutOfScope => "Records TopFeed leaves out on purpose, for example personal phones or non-persistent virtual desktops.",
+        _ => "Machines TopFeed could not link on its own: a TOPdesk asset probably belongs to them, or they point to several assets. Confirm the right asset, or create a new one.",
+    };
 
     private static string StateText(string state) => state switch
     {
@@ -313,7 +331,7 @@
     private IQueryable<ReviewRow> Filtered => (_state switch
     {
         OutOfScope => _outOfScope,
-        NeedsDecision => _rows,
+        NeedsDecision => _rows.Where(x => x.State is PossibleMatch or Conflict).ToList(),
         _ => _rows.Where(x => x.State == _state).ToList(),
     }).Where(x => string.IsNullOrWhiteSpace(_filter)
         || (x.Hostname?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
@@ -323,7 +341,7 @@
 
     protected override async Task LoadAsync()
     {
-        if (!_paramHandled && StateParam is PossibleMatch or Conflict or NotInTopdesk or OutOfScope) _state = StateParam;
+        if (!_paramHandled) _state = StateFrom(StateParam);
         _mapping = await Settings.MappingAsync();
         _templates = _mapping.HardwareTemplates.Select(t => new Opt(t.Key,
             string.Equals(t.Name, Display.Template(t.Kind), StringComparison.OrdinalIgnoreCase) ? t.Name : $"{t.Name} ({Display.Template(t.Kind)})")).ToList();
@@ -358,14 +376,35 @@
                 StateOf([c]), null, new ClusterDetails(null, null, null, null, null, c.Data.Hints, null), [c])));
         _rows = rows;
 
-        _outOfScopeCount = await db.SourceRecords.CountAsync(x => x.DeviceId == null && !x.IsDeleted && x.MatchOutcome == "OutOfScope");
         if (_state == OutOfScope) await LoadOutOfScope(db);
 
         var ids = candRows.SelectMany(c => c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId)).Concat(c.Record?.DeviceId is { } d ? [d] : [])).Distinct().ToList();
         _names = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.TopdeskName);
 
-        if (!_paramHandled && ClusterParam is { } cp && _rows.FirstOrDefault(x => x.ClusterId == cp) is { } pre) await Open(pre);
+        if (!_paramHandled && ClusterParam is { } cp && _rows.FirstOrDefault(x => x.ClusterId == cp) is { } pre)
+        {
+            // A link to one machine opens the tab it is in.
+            if (StateParam is null) _state = pre.State == NotInTopdesk ? NotInTopdesk : NeedsDecision;
+            await Open(pre);
+        }
         _paramHandled = true;
+        if (_tabs is not null) await _tabs.RefreshAsync();
+    }
+
+    // "Likely asset" and "several assets" were separate filters before; both are on the "Needs a decision" tab now.
+    private static string StateFrom(string? param) => param switch
+    {
+        NotInTopdesk or OutOfScope => param,
+        _ => NeedsDecision,
+    };
+
+    /// <summary>The tabs are addresses: switching tabs changes only the query string, so the state follows it here.</summary>
+    protected override async Task OnParametersSetAsync()
+    {
+        await base.OnParametersSetAsync();
+        if (!_paramHandled) return;
+        var state = StateFrom(StateParam);
+        if (state != _state) await StateChanged(state);
     }
 
     private async Task LoadOutOfScope(TopFeedDbContext db)
@@ -402,6 +441,7 @@
         _sel = row;
         _bindDevice = null;
         _records = [];
+        _software = [];
         _newFields = [];
         _newName = null;
         _newTemplate = null;
@@ -420,6 +460,15 @@
         var deviceNames = await db.Devices.AsNoTracking().Where(d => linked.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync();
         if (seq != _openSeq) return;
         foreach (var d in deviceNames) _names[d.Id] = d.TopdeskName;
+        if (row.ClusterId is { } swCluster)
+        {
+            var software = await db.ClusterSoftware.AsNoTracking().Where(x => x.ClusterId == swCluster)
+                .Join(db.SoftwareVersions.AsNoTracking(), x => x.VersionId, v => v.Id, (x, v) => new { v.ProductId, v.Version, x.Source })
+                .Join(db.SoftwareProducts.AsNoTracking(), x => x.ProductId, p => p.Id, (x, p) => new SoftwareLine(p.DisplayName, x.Version, x.Source))
+                .ToListAsync();
+            if (seq != _openSeq) return;
+            _software = software.OrderBy(x => x.Product, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version).ToList();
+        }
 
         if (IsAdmin && row.ClusterId is { } clusterId)
         {

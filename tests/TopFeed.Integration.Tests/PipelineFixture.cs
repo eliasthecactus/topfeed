@@ -121,8 +121,12 @@ public sealed class RecordingEmailSender : IEmailSender
     private readonly List<NotificationMessage> _sent = [];
     public IReadOnlyList<NotificationMessage> Sent { get { lock (_sent) return _sent.ToList(); } }
 
+    /// <summary>Set to make every send fail, like an SMTP server that is down.</summary>
+    public bool Fail { get; set; }
+
     public Task SendAsync(NotificationMessage message, SmtpSettings smtp, CancellationToken ct)
     {
+        if (Fail) throw new InvalidOperationException("SMTP server not reachable (test)");
         lock (_sent) _sent.Add(message);
         return Task.CompletedTask;
     }

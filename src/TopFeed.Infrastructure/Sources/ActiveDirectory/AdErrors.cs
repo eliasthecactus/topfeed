@@ -37,9 +37,17 @@ public sealed class AdStepException(AdStage stage, Exception inner) : Exception(
 
 internal static class AdStep
 {
-    public static async Task<T> RunAsync<T>(AdStage stage, Func<Task<T>> step)
+    /// <summary>
+    /// Runs one LDAP step. A cancellation that did not come from <paramref name="outer"/> (the caller's token) is a time
+    /// limit of the step and is reported as an AD failure of that step, not as a cancelled run.
+    /// </summary>
+    public static async Task<T> RunAsync<T>(AdStage stage, Func<Task<T>> step, CancellationToken outer = default)
     {
         try { return await step().ConfigureAwait(false); }
+        catch (OperationCanceledException ex) when (!outer.IsCancellationRequested)
+        {
+            throw new AdStepException(stage, new TimeoutException($"The {stage} step took too long.", ex));
+        }
         catch (Exception ex) when (ex is not OperationCanceledException and not AdStepException)
         {
             throw new AdStepException(stage, ex);
@@ -93,6 +101,10 @@ public static partial class AdErrors
         if (tls.Rejected) return Certificate(tls, t.Host);
 
         var chain = Flatten(ex.InnerException).ToList();
+        if (ex.InnerException is TimeoutException)
+            return ex.Stage == AdStage.Search
+                ? $"Reading the computer objects from {where} took longer than allowed (setting searchTimeoutMinutes). Narrow the base DN or the filter, or raise the limit."
+                : $"No answer from {where} in time ({ex.Stage}). A firewall may drop the connection, or the address or port is wrong.";
         if (chain.OfType<SocketException>().FirstOrDefault() is { } se)
         {
             return se.SocketErrorCode switch

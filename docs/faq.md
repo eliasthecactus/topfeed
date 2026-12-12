@@ -156,7 +156,7 @@ It comes from Active Directory or Splashtop, which know a device only by name, a
 
 ### Why was a record not linked although the hostname matches?
 
-Hostname is the last step and needs supporting evidence. Open the machine on the Review page: it lists the points and any veto, for example a different serial number on the asset. See [Matching](matching.md#step-3-hostname-with-evidence).
+Hostname is the last step and needs supporting evidence. Open the machine on the Devices page (tab Needs a decision): it lists the points and any veto, for example a different serial number on the asset. See [Matching](matching.md#step-3-hostname-with-evidence).
 
 ### A source is down. What happens to my data?
 
@@ -172,7 +172,7 @@ No. Each agent authenticates with its own ID and secret. An enrollment key is op
 
 ### How do I trigger a run?
 
-"Run sync now" on the dashboard, or "Sync now" on one integration. In Development also with `curl -X POST http://localhost:5080/api/v1/admin/run`.
+"Run sync now" on the dashboard, or "Sync now" on one integration. In Development also with `curl -X POST -H "X-Requested-With: curl" http://localhost:5080/api/v1/admin/run`.
 
 ### I forgot the administrator password
 

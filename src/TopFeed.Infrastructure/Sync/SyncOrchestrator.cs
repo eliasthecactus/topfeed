@@ -204,7 +204,9 @@ public sealed class SyncOrchestrator(
             var processed = await new DeviceProcessor().ProcessDirtyAsync(db, ctx, ct);
             summary.Add($"Devices merged: {processed}");
 
-            // 5. Software
+            // 5. Software (first that of devices not in TOPdesk yet: it goes into the catalog, not into TOPdesk)
+            var unlinked = await UnlinkedSoftware.RebuildAsync(db, rules, ct);
+            if (unlinked > 0) summary.Add($"Software of devices not in TOPdesk: {unlinked} device(s)");
             var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
             actions.Cover(PendingSlot.SoftwareScope);

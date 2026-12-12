@@ -49,8 +49,8 @@ public sealed partial class AgentScripts(IConfiguration config)
         if (match is not null) return match;
         var configured = config["Agent:PublicUrl"];
         if (!string.IsNullOrWhiteSpace(configured)) return configured.TrimEnd('/');
-        // Once addresses are configured on the Agent deployment page, never sign an arbitrary Host header.
-        if (list.Count > 0) return list[0];
+        // The extra addresses are alternatives (an external proxy, say), not the primary address: a script fetched over
+        // another address keeps that address (configuration.md). Set Agent:PublicUrl to pin one address for all scripts.
         return origin;
     }
 

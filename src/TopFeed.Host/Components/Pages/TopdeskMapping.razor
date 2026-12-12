@@ -339,6 +339,15 @@
                     <FluentTextInput @bind-Value="_v.Special.SoftwareUnusedStatus" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Status for unused software" />
                 </div>
             </div>
+            <div class="tf-setting">
+                <div class="tf-setting-label">
+                    <span class="tf-label">Status for software in use again</span>
+                    <div class="tf-help">The TOPdesk status given back when unused software is reported on a device again. Leave it empty to keep the status as it is.</div>
+                </div>
+                <div class="tf-setting-control">
+                    <FluentTextInput @bind-Value="_v.Special.SoftwareActiveStatus" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Status for software in use again" />
+                </div>
+            </div>
         </SectionCard>
     </FluentTab>
 </FluentTabs>
@@ -384,6 +393,7 @@
         public string SoftwarePublisherFieldId { get; set; } = "";
         public string SoftwareGridFieldId { get; set; } = "";
         public string SoftwareUnusedStatus { get; set; } = "";
+        public string SoftwareActiveStatus { get; set; } = "";
     }
     private sealed class Vm
     {
@@ -443,7 +453,7 @@
             {
                 IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
-                SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus,
+                SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus,
             },
         };
         _snapshot = Json.Write(_v);
@@ -714,7 +724,7 @@
             Fields = null,
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
             SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
-            SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(),
+            SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(),
         };
     }
 

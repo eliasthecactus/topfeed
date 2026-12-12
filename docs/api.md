@@ -80,7 +80,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.5.0",
+  "agent_version": "1.5.1",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",
@@ -335,9 +335,11 @@ Starts a sync run and returns when it has finished.
 | --- | --- |
 | `integration` (query, optional) | ID of one integration. Only this source is pulled. Without it all enabled sources are pulled. |
 
+The request needs the header `X-Requested-With` (any value). It protects the signed-in browser session against requests other websites start (CSRF).
+
 ```bash
-curl -X POST http://localhost:5080/api/v1/admin/run
-curl -X POST "http://localhost:5080/api/v1/admin/run?integration=intune"
+curl -X POST -H "X-Requested-With: curl" http://localhost:5080/api/v1/admin/run
+curl -X POST -H "X-Requested-With: curl" "http://localhost:5080/api/v1/admin/run?integration=intune"
 ```
 
 Response:

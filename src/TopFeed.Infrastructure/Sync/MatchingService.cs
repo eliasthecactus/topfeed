@@ -198,10 +198,13 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     /// Targeted match index for a single incoming record (used for pending-agent previews on the ingest endpoint so
     /// unapproved agents cannot force a full-fleet DB load and JSON deserialization per HTTP request).
     /// </summary>
-    public async Task<MatchIndex> BuildPreviewIndexAsync(TopFeedDbContext db, SourceRecord incoming, DateTimeOffset now, CancellationToken ct)
+    public async Task<MatchIndex> BuildPreviewIndexAsync(TopFeedDbContext db, SourceRecord incoming, DateTimeOffset now, CancellationToken ct,
+        Guid? currentDeviceId = null)
     {
         var facts = RecordFacts.From(incoming, settings);
+        // The device the record is linked to now is always in the index, so the "existing link" step can apply.
         var candidateDeviceIds = new HashSet<Guid>();
+        if (currentDeviceId is { } current) candidateDeviceIds.Add(current);
 
         if (facts.Serial is { } serial)
         {
@@ -230,7 +233,9 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 .Select(r => r.DeviceId!.Value).Distinct().ToListAsync(ct))
                 candidateDeviceIds.Add(id);
         }
-        var anchorIds = facts.Anchors.Where(a => a.Type != AnchorType.SmbiosUuid).Select(a => a.Value).Distinct().ToList();
+        // Anchors are normalized with dashes; source record IDs are stored as the source sends them (a Falcon AID has none).
+        var anchorIds = facts.Anchors.Where(a => a.Type != AnchorType.SmbiosUuid)
+            .SelectMany(a => new[] { a.Value, a.Value.Replace("-", "", StringComparison.Ordinal) }).Distinct().ToList();
         if (anchorIds.Count > 0)
         {
             foreach (var id in await db.SourceRecords.AsNoTracking()
@@ -425,10 +430,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 }
                 else
                 {
-                    // If the original cluster key is already claimed by another group in this run, use an unused member key.
-                    if (clusters.Any(c => c.ClusterKey == key))
-                        key = members.Select(m => $"{m.Entity.IntegrationId}:{m.Entity.RecordId}").Order(StringComparer.Ordinal)
-                            .FirstOrDefault(k => clusters.All(c => c.ClusterKey != k)) ?? $"{key}:{Guid.CreateVersion7():N}";
+                    // The key is taken (by another group in this run, or by a resolved row): a key that cannot be taken. Another
+                    // member key could belong to a resolved row that is not loaded and break the unique index. The group
+                    // is found again next run through its records' cluster ID.
+                    if (existing is not null || clusters.Any(c => c.ClusterKey == key))
+                        key = $"{key}:{Guid.CreateVersion7():N}";
                     existing = new UnknownClusterEntity { Id = Guid.CreateVersion7(), ClusterKey = key, FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt) };
                     db.UnknownClusters.Add(existing);
                 }

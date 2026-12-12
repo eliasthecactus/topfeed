@@ -52,8 +52,8 @@
     else
     {
         <KpiCard Label="Devices" Value="_c.Devices" Hint="@($"{Fmt.Number(_c.TopdeskOnly)} only in TOPdesk")" Href="inventory" Icon="@(new Icons.Regular.Size24.LaptopPerson())" />
-        <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="review?state=unknown" Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
-        <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="review" Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
+        <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="inventory/review?state=unknown" Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
+        <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="inventory/review" Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
         <KpiCard Label="Open alerts" Value="_c.OpenAlerts" Hint="Need attention" Href="alerts" Icon="@(new Icons.Regular.Size24.AlertBadge())" Tone="@(_c.OpenAlerts > 0 ? "danger" : "success")" />
         <KpiCard Label="Pending changes" Value="_c.PlannedActions" Hint="Not yet written to TOPdesk" Href="dry-run" Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
     }

@@ -133,22 +133,23 @@ public sealed class TopdeskThrottleRegistry : IDisposable
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (double Rps, int Conc, TopdeskRequestThrottle Throttle)> _throttles = new(StringComparer.Ordinal);
+    private readonly List<TopdeskRequestThrottle> _retired = [];
 
     public TopdeskRequestThrottle Get(IntegrationConfig config)
     {
         var rps = Math.Clamp(TopdeskRequestThrottle.ParseDouble(config.Setting("requestsPerSecond"), 5), 0.1, 100);
         var conc = Math.Clamp(TopdeskRequestThrottle.ParseInt(config.Setting("maxConcurrency"), 4), 1, 64);
-        TopdeskRequestThrottle? replaced = null;
         TopdeskRequestThrottle current;
         lock (_gate)
         {
             if (_throttles.TryGetValue(config.Id, out var existing) && existing.Rps == rps && existing.Conc == conc)
                 return existing.Throttle;
-            replaced = existing.Throttle;
+            if (existing.Throttle is not null) _retired.Add(existing.Throttle);
             current = new TopdeskRequestThrottle(rps, conc);
             _throttles[config.Id] = (rps, conc, current);
         }
-        replaced?.Dispose();
+        // The replaced throttle is not disposed now: a run that started before the settings changed still uses it.
+        // It is disposed with the registry (settings change rarely, so only a few are kept).
         return current;
     }
 
@@ -157,7 +158,9 @@ public sealed class TopdeskThrottleRegistry : IDisposable
         lock (_gate)
         {
             foreach (var entry in _throttles.Values) entry.Throttle.Dispose();
+            foreach (var t in _retired) t.Dispose();
             _throttles.Clear();
+            _retired.Clear();
         }
     }
 }

@@ -277,7 +277,7 @@ The form factor (chassis type) is reported by the push agent, CrowdStrike and In
 
 The rules are used in two places:
 
-- **New assets**: the template proposed on the Review page, and the one used when an approved push agent creates its asset.
+- **New assets**: the template proposed when you create an asset on the Devices page, and the one used when an approved push agent creates its asset.
 - **Existing assets**: when a rule puts an asset in another template than the one it is in, the device page says so and a **Wrong template** alert is raised. TopFeed never moves an asset to another template.
 
 **Try the rules** runs the rules on the page, saved or not, on the current data and lists the assets that are in another template. Nothing is changed.
@@ -296,6 +296,7 @@ The rules are used in two places:
 | Software: publisher | `publisher` |
 | Software: installed on (data grid) | `installed_on` |
 | Software: status for unused software | `unused` |
+| Software: status for software in use again | empty (the status is left as it is) |
 
 The **Sources** grid lists the systems a device is in, one row per linked record. It is off until you choose a grid field. Create a data grid field on your hardware templates with these column IDs:
 

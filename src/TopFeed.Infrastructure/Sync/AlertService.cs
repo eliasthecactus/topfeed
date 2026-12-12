@@ -148,7 +148,9 @@ public static class AlertService
             var kind = Enum.TryParse<TemplateKind>(h.TemplateKind, out var k) ? k : TemplateKind.Computer;
             var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(h.TemplateKey, kind, FieldKeys.Serial));
             var reported = SerialNormalizer.Normalize(h.Serial, serialBlocklist);
-            if (reported is not null && SerialNormalizer.Normalize(tdSerial, serialBlocklist) == reported) { settled.Add(h.Id); continue; }
+            // Settled when TOPdesk has the reported serial, or when there is no usable serial to put there (none reported,
+            // or one on the blocklist, for example after "Ignore this serial number").
+            if (reported is null || SerialNormalizer.Normalize(tdSerial, serialBlocklist) == reported) { settled.Add(h.Id); continue; }
             candidates.Add(new AlertCandidate(AlertType.HardwareChange, $"hardware:{h.IntegrationId}:{h.RecordId}:{h.Serial}", $"Hardware change detected ({h.Source})",
                 $"Record {h.RecordId} kept its identity but reports serial {h.Serial ?? "-"}. Update the serial in TOPdesk if correct.", h.DeviceId));
         }
@@ -220,11 +222,9 @@ public static class AlertService
                     a.Status = "open"; a.OccurrenceCount++; a.ResolvedAt = null; a.LastSentAt = null;
                     (burstByType.TryGetValue(c.Type, out var bl) ? bl : burstByType[c.Type] = []).Add(a);
                 }
-                else if (a.Status == "suppressed" && a.SuppressedUntil is { } until && until < now)
-                {
-                    a.Status = "open";
-                    (burstByType.TryGetValue(c.Type, out var bl) ? bl : burstByType[c.Type] = []).Add(a);
-                }
+                // The suppression has run out: the alert shows up now. It was counted when it was raised, so it does not
+                // count toward a new burst (otherwise a lasting burst would be suppressed again every day).
+                else if (a.Status == "suppressed" && a.SuppressedUntil is { } until && until < now) a.Status = "open";
                 continue;
             }
             // Operational/immediate alert types are never absorbed into a one-time baseline cleanup report.
@@ -242,8 +242,7 @@ public static class AlertService
             (burstByType.TryGetValue(c.Type, out var bl2) ? bl2 : burstByType[c.Type] = []).Add(a);
         }
 
-        // Circuit breaker (baseline items are exempt: they are reported once as a list).
-        // Applies to newly raised, reopened, and newly-unsuppressed bursts alike.
+        // Circuit breaker (baseline items are exempt: they are reported once as a list). Counts new and reopened alerts.
         var suppressed = new List<AlertType>();
         foreach (var (type, list) in burstByType)
         {

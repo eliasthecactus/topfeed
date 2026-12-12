@@ -22,7 +22,8 @@ internal static class IntuneSoftwareReport
         var deadline = DateTimeOffset.UtcNow + timeout;
         string? url = job.Str("url");
         var status = job.Str("status");
-        while (!string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+        // "completed" without a download link yet: keep asking. An empty result would look like devices without software.
+        while (!string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(url))
         {
             if (string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)) throw new SourceApiException("Report export job failed.");
             if (DateTimeOffset.UtcNow > deadline) throw new SourceApiException("Report export job timed out.");
@@ -31,9 +32,6 @@ internal static class IntuneSoftwareReport
             status = poll.Str("status");
             url = poll.Str("url");
         }
-        if (string.IsNullOrWhiteSpace(url))
-            return new Dictionary<string, List<SoftwareItem>>(StringComparer.OrdinalIgnoreCase);
-
         if (!Uri.TryCreate(url, UriKind.Absolute, out var downloadUri) || downloadUri.Scheme != Uri.UriSchemeHttps)
             throw new SourceApiException("Report export job returned an invalid download URL.");
         await using var zip = await graph.DownloadAsync(downloadUri, ct).ConfigureAwait(false);

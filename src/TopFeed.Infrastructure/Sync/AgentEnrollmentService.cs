@@ -355,7 +355,7 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         var existing = await db.SourceRecords.AsNoTracking()
             .FirstOrDefaultAsync(r => r.IntegrationId == PushIngest.IntegrationId && r.RecordId == record.RecordId, ct);
         var index = await new MatchingService(matchSettings, rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase), mapping)
-            .BuildPreviewIndexAsync(db, record, now, ct);
+            .BuildPreviewIndexAsync(db, record, now, ct, existing?.DeviceId);
         var result = new DeviceMatcher(matchSettings).Match(record, index, new MatchContext { Now = now, CurrentDeviceId = existing?.DeviceId });
         string? Name(Guid? id) => id is null ? null : db.Devices.AsNoTracking().Where(d => d.Id == id).Select(d => d.TopdeskName).FirstOrDefault();
 

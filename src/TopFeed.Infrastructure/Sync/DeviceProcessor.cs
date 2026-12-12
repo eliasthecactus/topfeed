@@ -66,8 +66,10 @@ public static class TopdeskReader
                 assetChanged = true;
             }
             var template = hardware.GetValueOrDefault(a.TemplateId);
-            var templateChanged = d!.TemplateKey != template?.Key || d.TopdeskTemplateId != a.TemplateId;
-            if (d.TemplateKey != template?.Key)
+            // The type of a template can be changed on the mapping page while key and TOPdesk template stay the same.
+            var kindChanged = d!.TemplateKind != (template?.Kind ?? TemplateKind.Computer).ToString();
+            var templateChanged = d.TemplateKey != template?.Key || d.TopdeskTemplateId != a.TemplateId || kindChanged;
+            if (d.TemplateKey != template?.Key || kindChanged)
             {
                 d.Dirty = true;
                 d.DirtyReason ??= "template changed";

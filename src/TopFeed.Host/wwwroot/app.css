@@ -716,3 +716,6 @@ fluent-field.tf-script { display: grid; width: 100%; }
 .tf-script.tf-hosts { max-width: 420px; }
 .tf-row.tf-row-top { align-items: flex-start; }
 .tf-errors { margin: 8px 0 0 0; padding-left: 18px; color: var(--colorPaletteRedForeground1); font-size: 13px; }
+/* A long list inside a side panel (the software of a machine): scrolls on its own. */
+.tf-scroll-box { max-height: 320px; overflow: auto; border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; }
+.tf-scroll-box .tf-table { margin: 0; }

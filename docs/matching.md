@@ -167,11 +167,11 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 All points, thresholds and time windows can be changed under **Rules > Matching**.
 
 !!! example "Hostname alone is not enough"
-    Intune reports a device named `NB-1042` without serial. An asset `NB-1042` exists. Model and user are unknown on both sides, and the asset was last seen 3 days ago. Score: 15 (both seen recently). That is below 40, so the record becomes a "Possible match" and waits on the Review page. If Intune also reported the same model (a common one, 5 points), the same user (10) and the same OS build (5), the score would be 35 and still not enough. With the same domain and organisational unit (15) it reaches 50 and the record is linked.
+    Intune reports a device named `NB-1042` without serial. An asset `NB-1042` exists. Model and user are unknown on both sides, and the asset was last seen 3 days ago. Score: 15 (both seen recently). That is below 40, so the record becomes a "Possible match" and waits on the Devices page (tab Needs a decision). If Intune also reported the same model (a common one, 5 points), the same user (10) and the same OS build (5), the score would be 35 and still not enough. With the same domain and organisational unit (15) it reaches 50 and the record is linked.
 
 ## Candidates and conflicts
 
-Both wait for a decision on the **Review** page, together with the unknown devices. A record that belongs to an unknown device is shown with that machine, so one decision covers all its records.
+Both wait for a decision on the **Devices** page (tab Needs a decision); the unknown devices are on the tab Not in TOPdesk. A record that belongs to an unknown device is shown with that machine, so one decision covers all its records.
 
 | Kind | Shown as | Meaning | Your options |
 | --- | --- | --- | --- |

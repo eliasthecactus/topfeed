@@ -1,0 +1,70 @@
+using TopFeed.Core.Software;
+using TopFeed.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace TopFeed.Infrastructure.Sync;
+
+/// <summary>
+/// Software of devices that are not in TOPdesk yet (unknown devices, for example an approved push agent whose asset
+/// is not created yet). Their software goes into the catalog (products and versions) like that of TOPdesk devices, and
+/// is listed per unknown device. TOPdesk software assets are still only created for versions a TOPdesk asset has
+/// (SoftwarePublisher), because the "installed on" list in TOPdesk can only list TOPdesk assets.
+/// </summary>
+public static class UnlinkedSoftware
+{
+    public static async Task<int> RebuildAsync(TopFeedDbContext db, RulesConfig rules, CancellationToken ct)
+    {
+        // Products and versions created while merging must be stored first: they are looked up by key below.
+        await db.SaveChangesAsync(ct);
+        var softwareRules = rules.ToSoftwareRules();
+        var mergePolicy = rules.ToMergePolicy();
+        var clusterIds = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.Id).ToListAsync(ct);
+        var records = clusterIds.Count == 0 ? [] : await db.SourceRecords.AsNoTracking()
+            .Where(r => r.ClusterId != null && clusterIds.Contains(r.ClusterId.Value) && r.DeviceId == null && !r.IsDeleted && r.SupersededBy == null)
+            .Select(r => new { ClusterId = r.ClusterId!.Value, r.NormalizedJson })
+            .ToListAsync(ct);
+
+        var products = await db.SoftwareProducts.ToDictionaryAsync(p => p.ProductKey, StringComparer.Ordinal, ct);
+        var versions = await db.SoftwareVersions.ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
+        var rows = new Dictionary<(Guid, Guid), ClusterSoftwareEntity>();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var cluster in records.GroupBy(r => r.ClusterId))
+        {
+            var parsed = cluster.Select(r => Json.TryRead<Core.Model.SourceRecord>(r.NormalizedJson)).OfType<Core.Model.SourceRecord>()
+                .Where(r => r.Software is not null && (r.Software.IsComplete || r.Software.Items.Count > 0)).ToList();
+            if (parsed.Count == 0) continue;
+            var freshest = parsed.Select(p => p.LastSeen).Max();
+            var inputs = parsed.Select(p => new SoftwareInput(p.Source, p.LastSeen, p.Software!,
+                freshest is not null && p.LastSeen is not null && freshest.Value - p.LastSeen.Value > mergePolicy.TimeoutFor(p.Source))).ToList();
+            foreach (var i in EffectiveSoftwareCalculator.Calculate(inputs, softwareRules))
+            {
+                if (!products.TryGetValue(i.Product.Key, out var product))
+                {
+                    product = new SoftwareProductEntity
+                    {
+                        Id = Guid.CreateVersion7(), ProductKey = i.Product.Key, DisplayName = i.Product.DisplayName, Publisher = i.Product.Publisher, CreatedAt = now,
+                    };
+                    db.SoftwareProducts.Add(product);
+                    products[i.Product.Key] = product;
+                }
+                if (product.Excluded) continue;
+                if (!versions.TryGetValue((product.Id, i.Version), out var version))
+                {
+                    version = new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = product.Id, Version = i.Version, CreatedAt = now };
+                    db.SoftwareVersions.Add(version);
+                    versions[(product.Id, i.Version)] = version;
+                }
+                var src = i.Source.ToString();
+                if (!version.SourcesCsv.Split(',').Contains(src))
+                    version.SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
+                rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen };
+            }
+        }
+        await db.SaveChangesAsync(ct);
+        // A plain replacement: these rows are a view of the records, not a state with history.
+        await db.ClusterSoftware.ExecuteDeleteAsync(ct);
+        db.ClusterSoftware.AddRange(rows.Values);
+        await db.SaveChangesAsync(ct);
+        return rows.Keys.Select(k => k.Item1).Distinct().Count();
+    }
+}

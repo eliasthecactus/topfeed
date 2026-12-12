@@ -110,7 +110,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.5.0'
+$AgentVersion = '1.5.1'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -1088,11 +1088,23 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
         }
     }
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    # Take ownership as Administrators and restrict recursively to SYSTEM + Administrators (prevents pre-creation LPE).
-    & icacls.exe $InstallDir /setowner '*S-1-5-32-544' /T /C | Out-Null
+    # Owner Administrators, and a new access list with only SYSTEM and Administrators (full control, inherited below).
+    # The whole list is replaced, so entries someone added to a folder created beforehand do not survive; everything
+    # inside then only inherits it.
+    & icacls.exe $InstallDir /setowner '*S-1-5-32-544' /T /C /L | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Failed to set ownership on $InstallDir (icacls exit $LASTEXITCODE)." }
-    & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Failed to restrict permissions on $InstallDir (icacls exit $LASTEXITCODE)." }
+    $admins = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetOwner($admins)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')), $admins)) {
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    }
+    Set-Acl -LiteralPath $InstallDir -AclObject $acl -ErrorAction Stop
+    if (Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue | Select-Object -First 1) {
+        & icacls.exe (Join-Path $InstallDir '*') /reset /T /C /L | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Failed to reset permissions below $InstallDir (icacls exit $LASTEXITCODE)." }
+    }
 
     $target = Join-Path $InstallDir 'topfeed-agent.ps1'
     if ($PSCommandPath -and (Test-Path $PSCommandPath)) {

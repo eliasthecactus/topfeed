@@ -1,0 +1,53 @@
+@* The tabs of the Devices section: TOPdesk assets (Inventory page) and the machines a source reports that are not
+   linked to one (Review page). Each tab is its own address, so links and the back button work. *@
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject NavigationManager Nav
+
+<FluentTabs Class="tf-tabs tf-tabs-nav" ActiveTabId="@Active" ActiveTabIdChanged="Go">
+    <FluentTab Id="@InTopdesk" Header="@Header("In TOPdesk", _inTopdesk)" />
+    <FluentTab Id="@Decision" Header="@Header("Needs a decision", _decision)" />
+    <FluentTab Id="@NotInTopdesk" Header="@Header("Not in TOPdesk", _notInTopdesk)" />
+    <FluentTab Id="@OutOfScope" Header="@Header("Out of scope", _outOfScope)" />
+</FluentTabs>
+
+@code {
+    public const string InTopdesk = "topdesk", Decision = "open", NotInTopdesk = "unknown", OutOfScope = "outofscope";
+
+    /// <summary>Address of a tab.</summary>
+    public static string Href(string tab) => tab switch
+    {
+        InTopdesk => "inventory",
+        Decision => "inventory/review",
+        _ => $"inventory/review?state={tab}",
+    };
+
+    [Parameter, EditorRequired] public string Active { get; set; } = InTopdesk;
+
+    private int? _inTopdesk, _decision, _notInTopdesk, _outOfScope;
+
+    private static string Header(string text, int? count) => count is null ? text : $"{text} ({Fmt.Number(count.Value)})";
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    /// <summary>Counts again, after a machine was linked or created.</summary>
+    public async Task RefreshAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _inTopdesk = await db.Devices.CountAsync();
+        var clusters = (await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.Id).ToListAsync()).ToHashSet();
+        // Open decisions: grouped per unknown machine, or one per record outside one (as on the Review page).
+        var open = await db.MatchCandidates.AsNoTracking().Where(m => m.Status == "open")
+            .Join(db.SourceRecords.AsNoTracking(), m => m.SourceRecordEntityId, r => r.Id, (m, r) => r.ClusterId).ToListAsync();
+        var clustersWithDecision = open.Where(c => c is { } id && clusters.Contains(id)).Distinct().Count();
+        _decision = clustersWithDecision + open.Count(c => !(c is { } id && clusters.Contains(id)));
+        _notInTopdesk = clusters.Count - clustersWithDecision;
+        _outOfScope = await db.SourceRecords.CountAsync(x => x.DeviceId == null && !x.IsDeleted && x.MatchOutcome == "OutOfScope");
+        StateHasChanged();
+    }
+
+    private void Go(string? tab)
+    {
+        if (string.IsNullOrEmpty(tab) || tab == Active) return;
+        Nav.NavigateTo(Href(tab));
+    }
+}

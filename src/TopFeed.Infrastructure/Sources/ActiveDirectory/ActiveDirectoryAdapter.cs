@@ -33,6 +33,7 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         new("filter", "LDAP filter", Required: false, Placeholder: DefaultFilter),
         new("bindDn", "Bind DN or UPN", Placeholder: "svc-topfeed@corp.example.ch"),
         new("password", "Bind password", IsSecret: true),
+        new("searchTimeoutMinutes", "Search time limit (minutes)", Required: false, Placeholder: "30"),
     ];
 
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
@@ -47,9 +48,9 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
             using var conn = await ConnectAsync(config, target, tls, ct).ConfigureAwait(false);
             var options = new SearchOptions(config.RequiredSetting("baseDn"), LdapConnection.ScopeSub, config.Setting("filter") ?? DefaultFilter, AdMapper.Attributes);
             using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            searchCts.CancelAfter(TimeSpan.FromMinutes(5));
+            searchCts.CancelAfter(TimeSpan.FromMinutes(Math.Clamp(config.Int("searchTimeoutMinutes", 30), 1, 24 * 60)));
             // Paged search throws on any failed page, so a partial result is never returned as complete.
-            var entries = await AdStep.RunAsync(AdStage.Search, () => conn.SearchUsingSimplePagingAsync(options, PageSize, searchCts.Token)).ConfigureAwait(false);
+            var entries = await AdStep.RunAsync(AdStage.Search, () => conn.SearchUsingSimplePagingAsync(options, PageSize, searchCts.Token), ct).ConfigureAwait(false);
             var records = entries.Select(e => AdMapper.Map(integrationId, ToComputer(e))).OfType<SourceRecord>().ToList();
             logger.LogInformation("AD {Integration}: {Count} computer objects", config.Name, records.Count);
             return SourceFetchResult.Complete(records);
@@ -76,7 +77,7 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
                 var result = await conn.SearchAsync(baseDn, LdapConnection.ScopeBase, "(objectClass=*)", ["1.1"], false, ct).ConfigureAwait(false);
                 while (await result.HasMoreAsync(ct).ConfigureAwait(false)) await result.NextAsync(ct).ConfigureAwait(false);
                 return true;
-            }).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
             var how = target.Security switch
             {
                 LdapSecurity.StartTls => "over StartTLS",
@@ -109,10 +110,10 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         connectCts.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            await AdStep.RunAsync(AdStage.Connect, async () => { await conn.ConnectAsync(target.Host, target.Port, connectCts.Token).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+            await AdStep.RunAsync(AdStage.Connect, async () => { await conn.ConnectAsync(target.Host, target.Port, connectCts.Token).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
             if (target.Security == LdapSecurity.StartTls)
-                await AdStep.RunAsync(AdStage.StartTls, async () => { await conn.StartTlsAsync(connectCts.Token).ConfigureAwait(false); return true; }).ConfigureAwait(false);
-            await AdStep.RunAsync(AdStage.Bind, async () => { await conn.BindAsync(LdapConnection.LdapV3, bindDn, password, connectCts.Token).ConfigureAwait(false); return true; }).ConfigureAwait(false);
+                await AdStep.RunAsync(AdStage.StartTls, async () => { await conn.StartTlsAsync(connectCts.Token).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
+            await AdStep.RunAsync(AdStage.Bind, async () => { await conn.BindAsync(LdapConnection.LdapV3, bindDn, password, connectCts.Token).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
             return conn;
         }
         catch

@@ -73,9 +73,10 @@ public static class SoftwarePublisher
                 v.EmptySince = null;
                 if (v.Status == "unused")
                 {
-                    if (v.TopdeskAssetId is { } activeAssetId)
+                    // Back to the configured status for software in use. Without one the TOPdesk status is left alone.
+                    if (v.TopdeskAssetId is { } activeAssetId && !string.IsNullOrWhiteSpace(mapping.SoftwareActiveStatus))
                     {
-                        var activeStatus = rules.InUseStatuses.FirstOrDefault() ?? "active";
+                        var activeStatus = mapping.SoftwareActiveStatus;
                         if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetStatus, activeAssetId, $"Set {name} to '{activeStatus}'",
                                 v.Status, activeStatus, $"{rows.Count} active installation(s)", CausingIntegrations: causing),
                                 () => client.SetStatusAsync(activeAssetId, activeStatus, ct), PendingSlot.Software(v.Id, "status"), ct))
@@ -103,6 +104,8 @@ public static class SoftwarePublisher
                 {
                     v.TopdeskAssetId = newId;
                     created++;
+                    // Kept at once: if a later step fails, the next run must not create the asset again.
+                    await db.SaveChangesAsync(ct);
                 }
             }
 

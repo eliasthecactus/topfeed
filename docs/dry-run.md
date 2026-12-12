@@ -78,7 +78,7 @@ Filter by run, kind, state and text, open a before and after comparison, and exp
 ## What dry run changes inside TopFeed
 
 - The "last written value" of a field is only stored after a real write. In dry run the field update therefore stays on the pending list, and the History tab records it again in every run in which the device is merged, until you go live or the difference disappears.
-- An asset creation requested with an agent approval stays on the pending list and is created in the first sync run that may write it. An asset creation from the Review page is done at once, or recorded as planned in dry run; request it again after going live.
+- An asset creation requested with an agent approval stays on the pending list and is created in the first sync run that may write it. An asset creation from the Devices page is done at once, or recorded as planned in dry run; request it again after going live.
 - The stored state of a software device list is only updated when the list was really written.
 - E-mails are not sent. The baseline report and immediate notifications are planned again in every run, because they are only marked as sent after a real send. See [Status and known limitations](status.md#behaviour-you-might-not-expect).
 

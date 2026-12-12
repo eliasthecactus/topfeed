@@ -38,15 +38,15 @@ public sealed class GraphCredentialFactory(TrustedCaStore? trustedCas = null) : 
         var certPassword = config.Secret("certificatePassword");
         var secret = config.Secret("clientSecret");
         var key = config.IntegrationIdOrKind();
-        var fingerprint = FingerprintOf(tenant, client, path, thumbprint, certPassword, secret);
+        // The certificate file's time and size count too, so a certificate renewed in place is picked up at the next run.
+        var file = path is not null && File.Exists(path) ? new FileInfo(path) : null;
+        var fingerprint = FingerprintOf(tenant, client, $"{path}|{file?.LastWriteTimeUtc.Ticks}|{file?.Length}", thumbprint, certPassword, secret);
 
-        X509Certificate2? replacedCert = null;
         TokenCredential credential;
         lock (_gate)
         {
             if (_cache.TryGetValue(key, out var cached) && cached.Fingerprint == fingerprint)
                 return cached.Credential;
-            replacedCert = cached.OwnedCert;
             X509Certificate2? owned = null;
             if (path is not null)
             {
@@ -73,7 +73,8 @@ public sealed class GraphCredentialFactory(TrustedCaStore? trustedCas = null) : 
             }
             _cache[key] = (fingerprint, credential, owned);
         }
-        replacedCert?.Dispose();
+        // The replaced credential's certificate is not disposed here: a sync that is running may still request a token with
+        // it (for example while "Test connection" runs with edited values). It is released when it is no longer used.
         return credential;
     }
 

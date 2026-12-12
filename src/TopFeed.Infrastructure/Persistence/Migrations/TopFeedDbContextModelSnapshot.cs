@@ -226,6 +226,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("resolved_at");
 
+                    b.Property<string>("SentChannels")
+                        .HasColumnType("text")
+                        .HasColumnName("sent_channels");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text")
@@ -308,6 +312,34 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_api_keys_prefix");
 
                     b.ToTable("api_keys", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.ClusterSoftwareEntity", b =>
+                {
+                    b.Property<Guid>("ClusterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cluster_id");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.Property<DateTimeOffset?>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_seen_at");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.HasKey("ClusterId", "VersionId")
+                        .HasName("pk_cluster_software");
+
+                    b.HasIndex("VersionId")
+                        .HasDatabaseName("ix_cluster_software_version_id");
+
+                    b.ToTable("cluster_software", (string)null);
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.ConfigAuditEntity", b =>

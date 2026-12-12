@@ -184,6 +184,19 @@ public sealed class DeviceSoftwareEntity
     public int MissingCount { get; set; }
 }
 
+/// <summary>
+/// Software on a device that is not in TOPdesk yet (an unknown device, see UnknownClusterEntity). Rebuilt in every run
+/// from the device's source records, so the catalog shows its software before the asset exists. Never written to TOPdesk:
+/// the "installed on" list of a software asset can only list TOPdesk assets.
+/// </summary>
+public sealed class ClusterSoftwareEntity
+{
+    public Guid ClusterId { get; set; }
+    public Guid VersionId { get; set; }
+    public string Source { get; set; } = "";
+    public DateTimeOffset? LastSeenAt { get; set; }
+}
+
 public sealed class DeviceRelationEntity
 {
     public Guid ChildDeviceId { get; set; }
@@ -238,6 +251,11 @@ public sealed class AlertEntity
     public DateTimeOffset FirstRaisedAt { get; set; }
     public DateTimeOffset LastRaisedAt { get; set; }
     public DateTimeOffset? LastSentAt { get; set; }
+    /// <summary>
+    /// With two channels: the channels ("Email", "TopdeskIncident") already delivered for the notification that is still
+    /// being sent, so a failing channel is retried alone and the other one does not send again. Null once complete.
+    /// </summary>
+    public string? SentChannels { get; set; }
     public DateTimeOffset? ResolvedAt { get; set; }
     public DateTimeOffset? SuppressedUntil { get; set; }
     public string? TopdeskIncidentId { get; set; }

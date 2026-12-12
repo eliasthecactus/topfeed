@@ -12,7 +12,7 @@ set -euo pipefail
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 RETENTION=${BACKUP_RETENTION_DAYS:-14}
 [ "$RETENTION" -ge 1 ] 2>/dev/null || RETENTION=1
-AT=${BACKUP_TIME:-03:30}
+AT=${BACKUP_TIME:-02:30}
 
 log() { echo "$(date -Iseconds) backup: $*"; }
 
@@ -20,16 +20,13 @@ log() { echo "$(date -Iseconds) backup: $*"; }
 next_run_epoch() {
   local now next hour min fallback_at
   now=$(date +%s)
-  if next=$(date -d "today $AT" +%s 2>/dev/null) && [ "$next" -gt "$now" ]; then
-    echo "$next"; return 0
-  fi
-  if next=$(date -d "tomorrow $AT" +%s 2>/dev/null); then
-    echo "$next"; return 0
-  fi
-  # Spring DST gap (e.g. 02:30 in Europe/Zurich): shift forward by 1 hour.
+  # Spring DST gap (e.g. 02:30 in Europe/Zurich): that day the backup runs one hour later.
   hour=${AT%%:*}; min=${AT#*:}
   fallback_at=$(printf '%02d:%s' $(( (10#$hour + 1) % 24 )) "$min")
-  if next=$(date -d "today $fallback_at" +%s 2>/dev/null) && [ "$next" -gt "$now" ]; then
+  if next=$(date -d "today $AT" +%s 2>/dev/null) || next=$(date -d "today $fallback_at" +%s 2>/dev/null); then
+    [ "$next" -gt "$now" ] && { echo "$next"; return 0; }
+  fi
+  if next=$(date -d "tomorrow $AT" +%s 2>/dev/null); then
     echo "$next"; return 0
   fi
   date -d "tomorrow $fallback_at" +%s
@@ -78,9 +75,7 @@ case "${1:-daemon}" in
       sleep_pid=""
       [ "$stop" = 0 ] || break
       # Invoke in a fresh bash process so set -e stays active inside run_backup (a function in || disables errexit).
-      if ! bash "$0" once; then
-        log "ERROR: backup failed (exit $?)"
-      fi
+      bash "$0" once || log "ERROR: backup failed (exit $?)"
     done
     log "stopping"
     ;;

@@ -133,7 +133,11 @@ public static class PushIngest
         Put(FieldKeys.ChassisType, ChassisNormalizer.Normalize(p.ChassisType));
         Put(FieldKeys.OsFamily, p.Os?.Family);
         Put(FieldKeys.OsName, p.Os?.Name);
-        Put(FieldKeys.OsVersion, p.Os?.Version ?? p.Os?.Build);
+        // Windows: the build with patch level ("26100.2605", as since 1.0). macOS and Linux: the version ("14.5", "22.04"),
+        // their build is a code name or the kernel. The build is kept apart as os_build.
+        Put(FieldKeys.OsVersion, string.Equals(p.Os?.Family, "windows", StringComparison.OrdinalIgnoreCase)
+            ? p.Os?.Build ?? p.Os?.Version
+            : p.Os?.Version ?? p.Os?.Build);
         Put(FieldKeys.OsBuild, p.Os?.Build);
         Put(FieldKeys.Cpu, p.Hardware?.Cpu);
         if (p.Hardware?.RamMb is > 0) Put(FieldKeys.RamMb, p.Hardware.RamMb.Value.ToString());

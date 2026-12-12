@@ -24,7 +24,7 @@ Navigation:
 | Section | Pages |
 | --- | --- |
 | Overview | Dashboard |
-| Inventory | Devices, Review, Software catalog |
+| Inventory | Devices, Software catalog |
 | Operations | Agent approvals, Alerts, Dry run, Sync runs |
 | Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Agent deployment, API keys, Certificates, Audit log |
 
@@ -32,14 +32,14 @@ Navigation:
 
 Path `/`. The starting point.
 
-- Counters: Devices, Unknown devices, Open candidates, Open alerts, Pending changes. Each leads to its page; the unknown devices and candidates lead to the Review page.
+- Counters: Devices, Unknown devices, Open candidates, Open alerts, Pending changes. Each leads to its page; the unknown devices and candidates lead to the matching tab of the Devices page.
 - **Integration health**: per integration the last successful read, the record count and the last error.
 - **Recent runs** with status.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
 
 ## Devices
 
-Path `/inventory`. One row per TOPdesk hardware asset.
+Path `/inventory`. Four tabs: **In TOPdesk** (one row per TOPdesk hardware asset, described here), and **Needs a decision**, **Not in TOPdesk** and **Out of scope** for the machines that are not linked to an asset (see below).
 
 Filters:
 
@@ -73,19 +73,17 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
 | Alerts | Alerts of this device. |
 
-## Review
+### Machines not linked to an asset
 
-Path `/review`. Machines that a source reports but that TopFeed could not link to a TOPdesk asset on its own. Records that belong to the same machine are grouped into one row. The **Show** filter selects:
+The other tabs of the Devices page (path `/inventory/review`) list machines that a source reports but that TopFeed could not link to a TOPdesk asset on its own. Records that belong to the same machine are grouped into one row.
 
-| Show | Meaning |
+| Tab | Meaning |
 | --- | --- |
-| Needs a decision | All of the following three (default) |
-| Likely asset in TOPdesk | A possible match that needs confirmation, for example a hostname match without supporting evidence |
-| Points to several assets | A conflict: the identifiers point to more than one asset |
+| Needs a decision | A likely asset in TOPdesk that needs confirmation (for example a hostname match without supporting evidence), or identifiers that point to more than one asset (a conflict). The column "State" tells which. |
 | Not in TOPdesk | No asset matches. Support usually creates it, and the records link by themselves in the next sync. |
 | Out of scope | Records TopFeed leaves out on purpose, for example personal phones. Nothing to do. |
 
-Opening a machine shows its values, its records and, for a possible match or a conflict, the assets with the evidence and points. Actions:
+Opening a machine shows its values, its records, its software (already in the software catalog, see [Software inventory](software.md)) and, for a likely asset or a conflict, the assets with the evidence and points. Actions:
 
 - **Link to this asset** for one of the proposed assets: all records of the machine are linked to it
 - **Link all records** to an asset you search for, or **Link** a single record
@@ -93,13 +91,13 @@ Opening a machine shows its values, its records and, for a possible match or a c
 - **None of these assets**: closes the decision and leaves the records unlinked
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 
-The old addresses `/unknown-devices` and `/mappings` open this page. See [Matching](matching.md#candidates-and-conflicts).
+The old addresses `/review`, `/unknown-devices` and `/mappings` open these tabs. See [Matching](matching.md#candidates-and-conflicts).
 
 ## Software catalog
 
 Path `/software`. Two tabs.
 
-**Products.** All products found, with publisher, number of devices and versions. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
+**Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
 
 **Names and exclusions.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns. Added to the built-in lists. See [Software inventory](software.md).
 
