@@ -19,7 +19,7 @@
          Installs the agent as a scheduled task when run elevated, otherwise sends one report.
          Options as environment variables: TOPFEED_ENROLLMENT_KEY, TOPFEED_SERVER, TOPFEED_INTERVAL_HOURS,
          TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_NON_PERSISTENT_VDI=1, TOPFEED_INSECURE=1,
-         TOPFEED_ACTION=install|run|uninstall.
+         TOPFEED_ALLOW_UPDATE=1, TOPFEED_ALLOW_EXTENSIONS=1, TOPFEED_ACTION=install|run|uninstall.
 
       2. One-liner with parameters:
            & ([scriptblock]::Create((irm https://topfeed.example.ch/agent/windows))) -Install -EnrollmentKey tf_xxx
@@ -49,6 +49,11 @@
     TopFeed stores them as custom fields. The folder survives updates of the agent (not -Uninstall). -DryRun shows
     the values under custom_values.
 
+    Extensions: with -AllowExtensions the agent also runs the scripts an admin adds on TopFeed's Extensions page. It
+    takes them only from a check-in answer signed with TopFeed's key, checks each download against the SHA-256 in that
+    answer and keeps them in %ProgramData%\TopFeed\managed.d (do not put own scripts there). Same rules as custom.d;
+    for the same name the value from custom.d wins.
+
 .PARAMETER Server        Base URL of the TopFeed server, e.g. https://topfeed.example.ch
 .PARAMETER EnrollmentKey Optional enrollment key (tf_...): the device is approved without waiting for an admin. Alias -ApiKey.
 .PARAMETER Install       Install to %ProgramData%\TopFeed and register a scheduled task running as SYSTEM.
@@ -61,6 +66,10 @@
 .PARAMETER NonPersistentVdi  The device is a non-persistent VDI desktop (reset at logoff, e.g. pooled Citrix MCS/PVS,
                          Horizon instant clones, pooled AVD). TopFeed then leaves it out of matching and alerts.
                          Use it in the golden image. Remembered by -Install.
+.PARAMETER AllowUpdate   Allow TopFeed to update the agent (device page, automatic updates). Off by default: without it
+                         only -Update on the device replaces the script. Remembered by -Install.
+.PARAMETER AllowExtensions  Run extensions from TopFeed: scripts an admin adds on TopFeed's Extensions page, run as SYSTEM
+                         like the scripts in custom.d. Off by default. Remembered by -Install.
 .PARAMETER Insecure      Accept a server certificate the device does not trust (self-signed). Alias -SkipCertificateCheck.
                          The connection is still encrypted, but the server is not verified. Remembered by -Install.
                          -Insecure:$false verifies the certificate again, also when the script or the installation has
@@ -78,6 +87,8 @@ param(
     [int]$IntervalHours = 0,
     [switch]$NoSoftware,
     [switch]$NonPersistentVdi,
+    [switch]$AllowUpdate,
+    [switch]$AllowExtensions,
     [Alias('SkipCertificateCheck')][switch]$Insecure
 )
 
@@ -91,18 +102,23 @@ $ConfiguredInsecure = '__TOPFEED_INSECURE__'
 # TopFeed's signing key (filled in by the server). -Install saves it; afterwards the agent replaces itself and follows
 # TopFeed's check-in answers only when they are signed with it.
 $ConfiguredSigningKey = '__TOPFEED_SIGNING_KEY__'
+# Set to '1' to allow updates started by TopFeed (same as -AllowUpdate) and extensions from TopFeed (-AllowExtensions).
+$ConfiguredAllowUpdate = '__TOPFEED_ALLOW_UPDATE__'
+$ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 # ---------------------------------------------------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.4.0'
+$AgentVersion = '1.5.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
 $StatePath = Join-Path $InstallDir 'state.json'
 $LogPath = Join-Path $InstallDir 'agent.log'
 $CustomDir = Join-Path $InstallDir 'custom.d'
+# Extensions from TopFeed (only with -AllowExtensions); managed by the agent, do not put own scripts here.
+$ManagedDir = Join-Path $InstallDir 'managed.d'
 $CustomScriptTimeoutSeconds = 60
 $TaskName = 'TopFeed Agent'
 $CheckInMinutes = 10
@@ -446,10 +462,10 @@ function Get-SoftwareInfo {
 
 # Own values from the scripts in custom.d. They run as SYSTEM, so the folder must be writable by SYSTEM and
 # Administrators only (the installation sets this); otherwise the scripts are not run.
-function Test-CustomDirSafe {
+function Test-CustomDirSafe([string[]]$Paths) {
     $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
-    foreach ($path in @($InstallDir, $CustomDir)) {
+    foreach ($path in @($InstallDir) + $Paths) {
         $acl = Get-Acl -Path $path
         $owner = (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
         if ($trusted -notcontains $owner) { return $false }
@@ -462,16 +478,10 @@ function Test-CustomDirSafe {
     return $true
 }
 
-function Get-CustomValues {
-    if (-not (Test-Path $CustomDir)) { return $null }
-    if (-not (Test-Admin)) { Write-AgentLog "The scripts in $CustomDir run only when the agent runs as SYSTEM or administrator." 'WARN'; return $null }
-    if (-not (Invoke-Safely { Test-CustomDirSafe })) {
-        Write-AgentLog "$CustomDir (or $InstallDir) can be changed by other users than SYSTEM and Administrators; its scripts were not run. Run -Install again to reset the permissions." 'WARN'
-        return $null
-    }
-    $values = [ordered]@{}
+# Runs the scripts of one folder and adds the name=value lines they print to $Values (a later folder wins).
+function Invoke-ValueScripts([string]$Dir, [string]$Label, [System.Collections.Specialized.OrderedDictionary]$Values) {
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $scripts = Get-ChildItem -Path $CustomDir -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.bat' } | Sort-Object Name
+    $scripts = Get-ChildItem -Path $Dir -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.bat' } | Sort-Object Name
     foreach ($file in $scripts) {
         $psi = New-Object Diagnostics.ProcessStartInfo
         if ($file.Extension -eq '.ps1') {
@@ -491,22 +501,38 @@ function Get-CustomValues {
             $err = $proc.StandardError.ReadToEndAsync()
             if (-not $proc.WaitForExit($CustomScriptTimeoutSeconds * 1000)) {
                 try { $proc.Kill() } catch { }
-                Write-AgentLog "Own script $($file.Name) took longer than $CustomScriptTimeoutSeconds seconds and was stopped." 'WARN'
+                Write-AgentLog "$Label $($file.Name) took longer than $CustomScriptTimeoutSeconds seconds and was stopped." 'WARN'
                 continue
             }
-            if ($proc.ExitCode -ne 0) { Write-AgentLog "Own script $($file.Name) ended with exit code $($proc.ExitCode): $($err.Result.Trim())" 'WARN' }
+            if ($proc.ExitCode -ne 0) { Write-AgentLog "$Label $($file.Name) ended with exit code $($proc.ExitCode): $($err.Result.Trim())" 'WARN' }
             foreach ($line in ($out.Result -split "`r?`n")) {
                 if ($line -match '^\s*#' -or $line -notmatch '^\s*([A-Za-z0-9_]{1,40})\s*=(.*)$') { continue }
                 $name = $Matches[1].ToLowerInvariant()
                 $value = $Matches[2].Trim()
                 if ($value.Length -gt 1000) { $value = $value.Substring(0, 1000) }
-                if (-not $values.Contains($name) -and $values.Count -ge 50) { continue }
-                $values[$name] = $value
+                if (-not $Values.Contains($name) -and $Values.Count -ge 50) { continue }
+                $Values[$name] = $value
             }
         } catch {
-            Write-AgentLog "Own script $($file.Name) could not be run: $($_.Exception.Message)" 'WARN'
+            Write-AgentLog "$Label $($file.Name) could not be run: $($_.Exception.Message)" 'WARN'
         }
     }
+}
+
+# Own values: the extensions from TopFeed (managed.d, only with -AllowExtensions), then the device's own scripts in
+# custom.d, which win for the same name.
+function Get-CustomValues {
+    $dirs = @()
+    if ($AllowExtensions -and (Test-Path $ManagedDir)) { $dirs += , @($ManagedDir, 'Extension') }
+    if (Test-Path $CustomDir) { $dirs += , @($CustomDir, 'Own script') }
+    if ($dirs.Count -eq 0) { return $null }
+    if (-not (Test-Admin)) { Write-AgentLog "The scripts in custom.d and managed.d run only when the agent runs as SYSTEM or administrator." 'WARN'; return $null }
+    if (-not (Invoke-Safely { Test-CustomDirSafe @($dirs | ForEach-Object { $_[0] }) })) {
+        Write-AgentLog "$InstallDir or a script folder in it can be changed by other users than SYSTEM and Administrators; no scripts were run. Run -Install again to reset the permissions." 'WARN'
+        return $null
+    }
+    $values = [ordered]@{}
+    foreach ($d in $dirs) { Invoke-ValueScripts $d[0] $d[1] $values }
     if ($values.Count -eq 0) { return $null }
     return $values
 }
@@ -849,6 +875,7 @@ function Invoke-CheckIn([string[]]$Servers, [string]$AgentId, [string]$Secret, [
         $nonce = ConvertTo-Hex ([guid]::NewGuid().ToByteArray())
         $json = [ordered]@{
             agent_version = $AgentVersion; server = $s; nonce = $nonce; key_id = (Get-KeyId $key); update_mode = (Get-UpdateMode $SkipCertificateCheck)
+            platform = 'windows'; allow_update = [bool]$AllowUpdate; allow_extensions = [bool]$AllowExtensions
         } | ConvertTo-Json -Compress
         $r = Invoke-AgentPost "$s/api/v1/agent/checkin" ([Text.Encoding]::UTF8.GetBytes($json)) $headers 30
         if ($r.Code -eq 200) {
@@ -856,6 +883,7 @@ function Invoke-CheckIn([string[]]$Servers, [string]$AgentId, [string]$Secret, [
             $offered = if ($answer -and $answer.PSObject.Properties['signing_key']) { [string]$answer.signing_key } else { $null }
             # Without a saved key, a verified connection may hand one over (never with the certificate check off).
             $trust = if ($key) { $key } elseif (-not $SkipCertificateCheck -and (Test-SigningKeyFormat $offered)) { $offered } else { $null }
+            $valid = $false
             if ($trust) {
                 $signed = $answer -and (Test-TopFeedSignature $trust $CheckInContext $r.Raw $r.Signature)
                 $valid = $signed -and [string]$answer.nonce -eq $nonce -and [string]$answer.agent_id -eq $AgentId
@@ -870,7 +898,7 @@ function Invoke-CheckIn([string[]]$Servers, [string]$AgentId, [string]$Secret, [
                     else { Write-AgentLog "Saved TopFeed's signing key $(Get-KeyId $offered)." }
                 }
             }
-            return @{ Code = 200; Answer = $answer; Server = $s }
+            return @{ Code = 200; Answer = $answer; Server = $s; Verified = [bool]$valid }
         }
         if ($r.Code) { return @{ Code = $r.Code; Answer = $null; Server = $s } }
         if ($r.CertError) { Write-AgentLog "Check-in at $s failed: this device does not trust the server certificate." 'WARN' }
@@ -904,8 +932,11 @@ function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]
                 # Two minutes early: the task starts with a random delay, so a 10-minute rhythm must not skip runs.
                 Save-AgentState @{ next_check_at = $now + $minutes * 60 - 120 }
                 if ($null -ne $a.servers) { Save-FallbackServers @($a.servers) }
+                if ($c.Verified -and $a.PSObject.Properties['extensions'] -and $null -ne $a.extensions) { Sync-Extensions $target (Get-AgentId) $secret ([string]$a.extensions) }
                 if ($a.update) {
-                    if ((Get-UpdateMode $SkipCertificateCheck) -eq 'none') {
+                    if (-not $AllowUpdate) {
+                        Write-AgentLog "TopFeed offers agent $($a.latest_version), but this device does not allow updates from TopFeed (-AllowUpdate). Run -Update on the device."
+                    } elseif ((Get-UpdateMode $SkipCertificateCheck) -eq 'none') {
                         Write-AgentLog "TopFeed offers agent $($a.latest_version), but the certificate check is off and the agent has no TopFeed key, so it does not replace itself. Run the install command again." 'WARN'
                     } elseif (Update-Agent $target $true) { return $true }
                 }
@@ -926,6 +957,36 @@ function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]
     }
     $payload = Get-Inventory (-not $NoSoftware)
     return (Send-Inventory $target $Key $payload)
+}
+
+# Brings managed.d in line with the list in a signed check-in answer ("name:sha256;..."): downloads new and changed
+# extensions, checks each against its SHA-256 from the signed list, and removes the ones no longer listed.
+function Sync-Extensions([string]$BaseUrl, [string]$AgentId, [string]$Secret, [string]$Manifest) {
+    if (-not $AllowExtensions) { return }
+    $wanted = [ordered]@{}
+    foreach ($entry in ($Manifest -split ';')) {
+        if ($entry -match '^([a-z0-9][a-z0-9_-]{0,39}):([0-9a-f]{64})$' -and $wanted.Count -lt 50) { $wanted[$Matches[1]] = $Matches[2] }
+    }
+    if (-not (Test-Path $ManagedDir)) { New-Item -ItemType Directory -Path $ManagedDir -Force | Out-Null }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    foreach ($name in $wanted.Keys) {
+        $path = Join-Path $ManagedDir "$name.ps1"
+        if ((Test-Path $path) -and (ConvertTo-Hex $sha.ComputeHash([IO.File]::ReadAllBytes($path))) -eq $wanted[$name]) { continue }
+        try {
+            $r = Invoke-WebRequest -Uri "$($BaseUrl.TrimEnd('/'))/api/v1/agent/extensions/$name" -Headers @{ 'X-Agent-Id' = $AgentId; 'X-Agent-Secret' = $Secret } -UseBasicParsing -TimeoutSec 60
+            $bytes = $r.RawContentStream.ToArray()
+        } catch { Write-AgentLog "Extension $name could not be downloaded: $($_.Exception.Message)" 'WARN'; continue }
+        if ((ConvertTo-Hex $sha.ComputeHash($bytes)) -ne $wanted[$name]) { Write-AgentLog "Extension $name does not match the signed list from TopFeed; it was not installed." 'WARN'; continue }
+        $existed = Test-Path $path
+        [IO.File]::WriteAllBytes($path, $bytes)
+        Write-AgentLog "Extension $name $(if ($existed) { 'updated' } else { 'installed' })."
+    }
+    foreach ($file in @(Get-ChildItem -Path $ManagedDir -File -ErrorAction SilentlyContinue)) {
+        if ($file.Extension -ne '.ps1' -or -not $wanted.Contains($file.BaseName)) {
+            Remove-Item $file.FullName -Force
+            Write-AgentLog "Extension $($file.BaseName) removed."
+        }
+    }
 }
 
 # Replaces the installed script with the one TopFeed hands out and installs it again with the same settings; the new
@@ -971,6 +1032,8 @@ function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
     if ($installed.PSObject.Properties['insecure'] -and $installed.insecure) { $argList += '-Insecure' }
     if ($installed.PSObject.Properties['no_software'] -and $installed.no_software) { $argList += '-NoSoftware' }
     if ($installed.PSObject.Properties['non_persistent_vdi'] -and $installed.non_persistent_vdi) { $argList += '-NonPersistentVdi' }
+    if ($AllowUpdate) { $argList += '-AllowUpdate' } else { $argList += '-AllowUpdate:$false' }
+    if ($AllowExtensions) { $argList += '-AllowExtensions' } else { $argList += '-AllowExtensions:$false' }
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $ps @argList
     Remove-Item $new -Force -ErrorAction SilentlyContinue
@@ -1015,6 +1078,9 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
     if ($SkipCertificateCheck) { $cfg.insecure = $true }
     if ($NoSoftware) { $cfg.no_software = $true }
     if ($NonPersistentVdi) { $cfg.non_persistent_vdi = $true }
+    # Written in any case, so a later update can tell "off" from "installed before the switch existed".
+    $cfg.allow_update = [bool]$AllowUpdate
+    $cfg.allow_extensions = [bool]$AllowExtensions
     # Kept only until the first registration succeeds (removed by Clear-EnrollmentKey).
     if ($Key -and -not (Read-AgentSecret)) { $cfg.enrollment_key = Protect-Secret $Key }
     $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
@@ -1031,6 +1097,8 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($repeat, $boot) -Principal $principal -Settings $settings -Description 'Sends device inventory to TopFeed.' -Force | Out-Null
     Write-AgentLog "Installed agent $AgentVersion to $InstallDir; scheduled task '$TaskName' checks in with TopFeed every $CheckInMinutes minutes as SYSTEM (own report interval if TopFeed cannot be asked: $Hours h)."
     if ($cfg.Contains('signing_key')) { Write-AgentLog "The agent trusts TopFeed's signing key $(Get-KeyId $cfg.signing_key)." }
+    Write-AgentLog "Updates started by TopFeed: $(if ($AllowUpdate) { 'allowed' } else { 'not allowed (-AllowUpdate)' }). Extensions from TopFeed: $(if ($AllowExtensions) { 'allowed' } else { 'not allowed (-AllowExtensions)' })."
+    if (-not $AllowExtensions -and (Test-Path $ManagedDir)) { Remove-Item $ManagedDir -Recurse -Force }
     else { Write-AgentLog 'No TopFeed signing key in this script; the agent gets it at its first check-in over a verified connection.' }
 }
 
@@ -1083,6 +1151,24 @@ if (-not $PSBoundParameters.ContainsKey('Insecure')) {
         elseif ($action -ne 'install' -and $installed -and $installed.PSObject.Properties['insecure'] -and $installed.insecure) { $Insecure = [switch]$true }
     }
 }
+# -AllowUpdate / -AllowExtensions: an explicit switch (also :$false) wins, then TOPFEED_ALLOW_* (1 or 0), then the value
+# written into the script, then the installed setting (not for -Install: a new installation decides again). One
+# exception: an update started by an agent before 1.5 (which does not pass the switch) keeps updates allowed, because
+# that agent allowed them.
+function Resolve-Allow([string]$Name, [string]$EnvValue, [string]$Configured, [string]$ConfigKey) {
+    if ($script:BoundSwitches.ContainsKey($Name)) { return [bool]$script:BoundSwitches[$Name] }
+    if ($EnvValue -eq '1') { return $true }
+    if ($EnvValue -eq '0') { return $false }
+    if ((Get-Placeholder $Configured) -eq '1') { return $true }
+    if ($installed -and $installed.PSObject.Properties[$ConfigKey]) { return ($action -ne 'install' -and [bool]$installed.$ConfigKey) }
+    if ($ConfigKey -eq 'allow_update' -and $installed -and $action -eq 'install' -and $PSCommandPath -and (Split-Path $PSCommandPath -Leaf) -eq 'topfeed-agent.new.ps1') { return $true }
+    return $false
+}
+$script:BoundSwitches = @{}
+foreach ($n in 'AllowUpdate', 'AllowExtensions') { if ($PSBoundParameters.ContainsKey($n)) { $script:BoundSwitches[$n] = [bool]$PSBoundParameters[$n] } }
+$AllowUpdate = [switch](Resolve-Allow 'AllowUpdate' $env:TOPFEED_ALLOW_UPDATE $ConfiguredAllowUpdate 'allow_update')
+$AllowExtensions = [switch](Resolve-Allow 'AllowExtensions' $env:TOPFEED_ALLOW_EXTENSIONS $ConfiguredAllowExtensions 'allow_extensions')
+
 if ($Insecure -and $action -ne 'uninstall') {
     Disable-CertificateCheck
     Write-AgentLog 'The server certificate is not verified (-Insecure). Install a trusted certificate on the server and remove this option.' 'WARN'

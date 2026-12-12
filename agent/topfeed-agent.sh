@@ -34,6 +34,10 @@
 #   --dry-run           Collect and print the payload, send nothing
 #   --interval HOURS    Report interval when TopFeed cannot be asked (default 4). Normally TopFeed sets the rhythm.
 #   --no-software       Do not collect installed software. Remembered by --install.
+#   --allow-update      Allow TopFeed to update the agent (device page, automatic updates). Off by default: without it
+#                       only --update on the device replaces the script. Remembered by --install. --no-allow-update.
+#   --allow-extensions  Run extensions from TopFeed (scripts an admin adds on TopFeed's Extensions page, run as root
+#                       like the scripts in custom.d). Off by default. Remembered by --install. --no-allow-extensions.
 #   --insecure          Accept a server certificate the device does not trust (self-signed). Alias -k.
 #                       The connection is still encrypted, but the server is not verified. Remembered by --install.
 #   --no-insecure       Verify the certificate again, also when the script or the installation has --insecure set.
@@ -42,8 +46,12 @@
 # owned by root and writable by root only. Each one prints lines "name=value", for example "risk_score=42"; names are
 # lower-case letters, digits and underscores. The agent runs them on every report as root (at most 60 seconds each)
 # and sends the values; TopFeed stores them as custom fields. --dry-run shows them under custom_values.
+# Extensions: with --allow-extensions the agent also runs the scripts from TopFeed's Extensions page. It takes them only
+# from a check-in answer signed with TopFeed's key, checks each download against the SHA-256 in that answer and keeps
+# them in /var/lib/topfeed/managed.d (macOS: /Library/Application Support/TopFeed/managed.d). Same rules as custom.d;
+# for the same name the value from custom.d wins.
 # Environment variables TOPFEED_SERVER, TOPFEED_ENROLLMENT_KEY, TOPFEED_INTERVAL_HOURS, TOPFEED_DRY_RUN=1,
-# TOPFEED_NO_SOFTWARE=1 and TOPFEED_INSECURE=1 (or 0)
+# TOPFEED_NO_SOFTWARE=1, TOPFEED_INSECURE=1 (or 0), TOPFEED_ALLOW_UPDATE=1 (or 0) and TOPFEED_ALLOW_EXTENSIONS=1 (or 0)
 # work as well (note: sudo drops the environment unless you use sudo -E).
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -56,12 +64,15 @@ CONFIGURED_INSECURE='__TOPFEED_INSECURE__'
 # TopFeed's signing key (filled in by the server). --install saves it; afterwards the agent replaces itself and follows
 # TopFeed's check-in answers only when they are signed with it (checked with openssl).
 CONFIGURED_SIGNING_KEY='__TOPFEED_SIGNING_KEY__'
+# Set to 1 to allow updates started by TopFeed (same as --allow-update) and extensions from TopFeed (--allow-extensions).
+CONFIGURED_ALLOW_UPDATE='__TOPFEED_ALLOW_UPDATE__'
+CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 # -----------------------------------------------------------------------------------------------------------------------
 
 set -u
 umask 077
 
-AGENT_VERSION="1.4.0"
+AGENT_VERSION="1.5.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -77,6 +88,8 @@ CONFIG_FILE="/etc/topfeed/agent.conf"
 CUSTOM_DIR="/etc/topfeed/custom.d"
 [ "$OS_KIND" = "Darwin" ] && CONFIG_FILE="$INSTALL_DIR/agent.conf" && CUSTOM_DIR="$INSTALL_DIR/custom.d"
 CUSTOM_TIMEOUT=60
+# Extensions from TopFeed (only with --allow-extensions); managed by the agent, do not put own scripts here.
+MANAGED_DIR="$STATE_DIR/managed.d"
 AGENT_ID_FILE="$STATE_DIR/agent-id"
 SECRET_FILE="$STATE_DIR/agent-secret"
 # When the next check-in is due and when the last report went out (Unix seconds); used by scheduled runs.
@@ -91,6 +104,7 @@ CHECKIN_MINUTES=10
 LAUNCHD_LABEL="ch.topfeed.agent"
 
 SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1; INSECURE=""
+ALLOW_UPDATE=""; ALLOW_EXTENSIONS=""
 [ "${TOPFEED_NO_SOFTWARE:-0}" = 1 ] && WITH_SOFTWARE=0
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -417,25 +431,36 @@ mac_software() {
 
 # Own values from the scripts in $CUSTOM_DIR. They run as root, so the folder and each script must belong to root and
 # be writable by root only; anything else is skipped.
-custom_values() {
-    CUSTOM_JSON=null
-    [ -d "$CUSTOM_DIR" ] || return 0
-    if [ "$(id -u)" != "0" ]; then log WARN "The scripts in $CUSTOM_DIR run only when the agent runs as root."; return 0; fi
-    if [ -z "$(find "$CUSTOM_DIR" -maxdepth 0 -user root ! -perm -g+w ! -perm -o+w 2>/dev/null)" ]; then
-        log WARN "$CUSTOM_DIR must belong to root and must not be writable by group or others; its scripts were not run."
+# run_value_scripts DIR LABEL OUT: runs the executable scripts in DIR (owned by root, not writable by group or others)
+# and appends what they print to OUT.
+run_value_scripts() {
+    local dir="$1" label="$2" out="$3" f rc
+    if [ -z "$(find "$dir" -maxdepth 0 -user root ! -perm -g+w ! -perm -o+w 2>/dev/null)" ]; then
+        log WARN "$dir must belong to root and must not be writable by group or others; its scripts were not run."
         return 0
     fi
-    local out f rc
-    out="$(mktemp)"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         if have timeout; then timeout "$CUSTOM_TIMEOUT" "$f" >> "$out" 2>/dev/null; else "$f" >> "$out" 2>/dev/null; fi
         rc=$?
         printf '\n' >> "$out"
-        [ "$rc" = 0 ] || log WARN "Own script $f ended with exit code $rc (124: stopped after ${CUSTOM_TIMEOUT}s)."
+        [ "$rc" = 0 ] || log WARN "$label $f ended with exit code $rc (124: stopped after ${CUSTOM_TIMEOUT}s)."
     done <<EOF_CUSTOM
-$(find "$CUSTOM_DIR" -mindepth 1 -maxdepth 1 -type f -user root -perm -u+x ! -perm -g+w ! -perm -o+w 2>/dev/null | LC_ALL=C sort)
+$(find "$dir" -mindepth 1 -maxdepth 1 -type f -user root -perm -u+x ! -perm -g+w ! -perm -o+w 2>/dev/null | LC_ALL=C sort)
 EOF_CUSTOM
+}
+
+# Own values: the extensions from TopFeed (managed.d, only with --allow-extensions), then the device's own scripts in
+# custom.d, which win for the same name.
+custom_values() {
+    CUSTOM_JSON=null
+    local out use_managed=0
+    [ "$ALLOW_EXTENSIONS" = 1 ] && [ -d "$MANAGED_DIR" ] && use_managed=1
+    [ -d "$CUSTOM_DIR" ] || [ "$use_managed" = 1 ] || return 0
+    if [ "$(id -u)" != "0" ]; then log WARN "The scripts in custom.d and managed.d run only when the agent runs as root."; return 0; fi
+    out="$(mktemp)"
+    [ "$use_managed" = 1 ] && run_value_scripts "$MANAGED_DIR" "Extension" "$out"
+    [ -d "$CUSTOM_DIR" ] && run_value_scripts "$CUSTOM_DIR" "Own script" "$out"
     CUSTOM_JSON="$(LC_ALL=C awk '
         function esc(v,   out, i, c, n) {
             out = ""; n = length(v)
@@ -751,19 +776,21 @@ own_schedule_due() {
 # Asks TopFeed whether a report or an update is due; one attempt per address. Sets CHECKIN_CODE (000 when no address
 # answered) and CHECKIN_SERVER; the answer is in $RESPONSE_FILE. With a saved TopFeed key an answer counts only when it
 # is signed with that key and repeats this check-in's random value and the agent ID; otherwise the next address is tried.
-CHECKIN_CODE="000"; CHECKIN_SERVER=""
+CHECKIN_CODE="000"; CHECKIN_SERVER=""; CHECKIN_VERIFIED=0
+platform_name() { if [ "$OS_KIND" = "Darwin" ]; then echo macos; else echo linux; fi; }
 check_in() {
     local agent="$1" secret="$2" s req hdr key trust offered nonce valid
     req="$(mktemp)"; hdr="$(mktemp)"
     key="$(signing_key)"
     for s in $(server_list); do
         nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-        printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s"}' \
-            "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode)" > "$req"
+        printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s","platform":"%s","allow_update":%s,"allow_extensions":%s}' \
+            "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode)" "$(platform_name)" \
+            "$([ "$ALLOW_UPDATE" = 1 ] && echo true || echo false)" "$([ "$ALLOW_EXTENSIONS" = 1 ] && echo true || echo false)" > "$req"
         CHECKIN_CODE="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -D "$hdr" -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json; charset=utf-8' \
             -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" --data-binary "@$req" "$s/api/v1/agent/checkin" 2>/dev/null)" || CHECKIN_CODE="000"
         [ "$CHECKIN_CODE" = "000" ] && continue
-        CHECKIN_SERVER="$s"
+        CHECKIN_SERVER="$s"; CHECKIN_VERIFIED=0
         if [ "$CHECKIN_CODE" = 200 ]; then
             offered="$(json_str signing_key)"
             # Without a saved key, a verified connection may hand one over (never with the certificate check off).
@@ -779,6 +806,7 @@ check_in() {
                     log WARN "The answer from $s is not signed with the TopFeed key this agent trusts ($(key_id "$key")); it was ignored. If TopFeed got a new key without a handover, run the install command again."
                 fi
                 if [ "$valid" = 0 ] && [ -n "$key" ]; then CHECKIN_CODE="000"; continue; fi
+                CHECKIN_VERIFIED="$valid"
                 if [ "$valid" = 1 ] && key_format_ok "$offered" && [ "$offered" != "$key" ]; then
                     save_signing_key "$offered"
                     if [ -n "$key" ]; then log INFO "TopFeed has a new signing key; the agent now trusts $(key_id "$offered")."
@@ -816,8 +844,13 @@ scheduled_decision() {
                 SERVER="$CHECKIN_SERVER"
             fi
             reason="$(json_str reason)"; latest="$(json_str latest_version)"
+            if [ "$CHECKIN_VERIFIED" = 1 ] && [ "$ALLOW_EXTENSIONS" = 1 ] && [ "$(json_raw extensions)" != null ] && grep -q '"extensions"' "$RESPONSE_FILE"; then
+                sync_extensions "$agent" "$secret" "$(json_str extensions)"
+            fi
             if [ "$(json_raw update)" = true ]; then
-                if [ "$(update_mode)" = none ]; then
+                if [ "$ALLOW_UPDATE" != 1 ]; then
+                    log INFO "TopFeed offers agent $latest, but this device does not allow updates from TopFeed (--allow-update). Run --update on the device."
+                elif [ "$(update_mode)" = none ]; then
                     log WARN "TopFeed offers agent $latest, but the certificate check is off and the agent has no TopFeed key (or no openssl), so it does not replace itself. Run the install command again."
                 elif update_agent auto; then
                     rm -f "$RESPONSE_FILE"; return 11
@@ -839,6 +872,42 @@ scheduled_decision() {
     esac
     rm -f "$RESPONSE_FILE"
     return 0
+}
+
+sha256_of() { openssl dgst -sha256 "$1" 2>/dev/null | sed 's/^.*= *//'; }
+
+# sync_extensions AGENT SECRET MANIFEST: brings managed.d in line with the list in a signed check-in answer
+# ("name:sha256;..."): downloads new and changed extensions, checks each against its SHA-256 from the signed list, and
+# removes the ones no longer listed.
+sync_extensions() {
+    local agent="$1" secret="$2" manifest="$3" entry name sum path tmp f wanted=" " count=0 existed
+    local base="${CHECKIN_SERVER:-$SERVER}"
+    [ "$ALLOW_EXTENSIONS" = 1 ] && have openssl || return 0
+    mkdir -p "$MANAGED_DIR" && chmod 700 "$MANAGED_DIR" || return 0
+    for entry in $(printf '%s' "$manifest" | tr ';' ' '); do
+        case "$entry" in *[!a-z0-9_:-]*) continue ;; esac
+        name="${entry%%:*}"; sum="${entry#*:}"
+        printf '%s' "$name" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,39}$' || continue
+        printf '%s' "$sum" | grep -Eq '^[0-9a-f]{64}$' || continue
+        [ "$count" -ge 50 ] && break
+        count=$(( count + 1 )); wanted="$wanted$name "
+        path="$MANAGED_DIR/$name"
+        [ -f "$path" ] && [ "$(sha256_of "$path")" = "$sum" ] && continue
+        tmp="$(mktemp)"
+        if ! curl -fsS $CURL_TLS --max-time 60 -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" -o "$tmp" "${base%/}/api/v1/agent/extensions/$name" 2>/dev/null; then
+            log WARN "Extension $name could not be downloaded."; rm -f "$tmp"; continue
+        fi
+        if [ "$(sha256_of "$tmp")" != "$sum" ]; then
+            log WARN "Extension $name does not match the signed list from TopFeed; it was not installed."; rm -f "$tmp"; continue
+        fi
+        existed=0; [ -f "$path" ] && existed=1
+        chmod 700 "$tmp" && mv "$tmp" "$path" || { rm -f "$tmp"; continue; }
+        if [ "$existed" = 1 ]; then log INFO "Extension $name updated."; else log INFO "Extension $name installed."; fi
+    done
+    for f in "$MANAGED_DIR"/* "$MANAGED_DIR"/.[!.]*; do
+        [ -e "$f" ] || continue
+        case "$wanted" in *" $(basename "$f") "*) ;; *) rm -rf "$f"; log INFO "Extension $(basename "$f") removed." ;; esac
+    done
 }
 
 # version_ge A B: succeeds when version A >= B (numeric, dot-separated).
@@ -884,6 +953,8 @@ update_agent() {
     if [ -n "$LOCK_DIR" ]; then rm -rf "$LOCK_DIR"; LOCK_DIR=""; fi
     args="--install --server $INSTALLED_SERVER --interval ${INSTALLED_INTERVAL:-4}"
     [ "$INSTALLED_INSECURE" = 1 ] && args="$args --insecure"
+    if [ "$ALLOW_UPDATE" = 1 ]; then args="$args --allow-update"; else args="$args --no-allow-update"; fi
+    if [ "$ALLOW_EXTENSIONS" = 1 ]; then args="$args --allow-extensions"; else args="$args --no-allow-extensions"; fi
     grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && args="$args --no-software"
     # $args is split on purpose; the server URL cannot contain spaces (checked when it was installed).
     /bin/bash "$new" $args || true
@@ -940,9 +1011,14 @@ install_agent() {
         # TopFeed's signing key: the one in this script (an update only runs a script signed with the saved key), else
         # the saved one.
         key_format_ok "$SIGNING_KEY" && echo "SIGNING_KEY='$SIGNING_KEY'"
+        # Written in any case, so a later update can tell "off" from "installed before the switch existed".
+        echo "ALLOW_UPDATE='$ALLOW_UPDATE'"
+        echo "ALLOW_EXTENSIONS='$ALLOW_EXTENSIONS'"
     } > "$CONFIG_FILE"
     chmod 600 "$CONFIG_FILE"
     agent_id > /dev/null
+    log INFO "Updates started by TopFeed: $([ "$ALLOW_UPDATE" = 1 ] && echo allowed || echo 'not allowed (--allow-update)'). Extensions from TopFeed: $([ "$ALLOW_EXTENSIONS" = 1 ] && echo allowed || echo 'not allowed (--allow-extensions)')."
+    [ "$ALLOW_EXTENSIONS" = 1 ] || rm -rf "$MANAGED_DIR"
     if ! key_format_ok "$SIGNING_KEY"; then
         log INFO "No TopFeed signing key in this script; the agent gets it at its first check-in over a verified connection."
     elif have openssl; then
@@ -1045,6 +1121,10 @@ while [ $# -gt 0 ]; do
         --interval) INTERVAL="${2:-}"; shift 2 ;;
         --interval=*) INTERVAL="${1#*=}"; shift ;;
         --no-software) WITH_SOFTWARE=0; shift ;;
+        --allow-update) ALLOW_UPDATE=1; shift ;;
+        --no-allow-update) ALLOW_UPDATE=0; shift ;;
+        --allow-extensions) ALLOW_EXTENSIONS=1; shift ;;
+        --no-allow-extensions) ALLOW_EXTENSIONS=0; shift ;;
         --insecure|-k) INSECURE=1; shift ;;
         --no-insecure) INSECURE=0; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -1054,7 +1134,10 @@ done
 
 # Parameters win over environment variables, then the installed config, then the configuration block above.
 INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""; INSTALLED_INSECURE=""; FALLBACK_SERVERS=""
+INSTALLED_ALLOW_UPDATE="-"; INSTALLED_ALLOW_EXTENSIONS="-"   # "-": not in the config (installed before agent 1.5)
 if [ -r "$CONFIG_FILE" ]; then
+    grep -q '^ALLOW_UPDATE=' "$CONFIG_FILE" && INSTALLED_ALLOW_UPDATE="$(sed -n "s/^ALLOW_UPDATE='\(.*\)'$/\1/p" "$CONFIG_FILE")"
+    grep -q '^ALLOW_EXTENSIONS=' "$CONFIG_FILE" && INSTALLED_ALLOW_EXTENSIONS="$(sed -n "s/^ALLOW_EXTENSIONS='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     SIGNING_KEY="$(sed -n "s/^SIGNING_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_SERVER="$(sed -n "s/^SERVER='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     INSTALLED_KEY="$(sed -n "s/^ENROLLMENT_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
@@ -1076,6 +1159,26 @@ fi
 # The installed setting only counts for scheduled runs; a new --install without --insecure switches it off again.
 [ -n "$INSECURE" ] || [ "$ACTION" = install ] || [ "$INSTALLED_INSECURE" != 1 ] || INSECURE=1
 [ -n "$INSECURE" ] || INSECURE=0
+# --allow-update / --allow-extensions: an explicit option wins, then the environment, then the value written into the
+# script, then the installed setting (not for --install: a new installation decides again). One exception: an update
+# started by an agent before 1.5 (which does not pass the option) keeps updates allowed, because that agent allowed them.
+resolve_allow() {   # resolve_allow CURRENT ENV CONFIGURED INSTALLED
+    if [ -n "$1" ]; then echo "$1"; return; fi
+    case "$2" in 1) echo 1; return ;; 0) echo 0; return ;; esac
+    [ "$(placeholder "$3")" = 1 ] && { echo 1; return; }
+    if [ "$4" != "-" ]; then
+        if [ "$ACTION" != install ] && [ "$4" = 1 ]; then echo 1; else echo 0; fi
+        return
+    fi
+    echo 0
+}
+ARG_ALLOW_UPDATE="$ALLOW_UPDATE"
+ALLOW_UPDATE="$(resolve_allow "$ALLOW_UPDATE" "${TOPFEED_ALLOW_UPDATE:-}" "$CONFIGURED_ALLOW_UPDATE" "$INSTALLED_ALLOW_UPDATE")"
+if [ "$ACTION" = install ] && [ -z "$ARG_ALLOW_UPDATE" ] && [ "$INSTALLED_ALLOW_UPDATE" = "-" ] && [ -r "$CONFIG_FILE" ] && [ "$(basename "${BASH_SOURCE[0]:-x}")" = "topfeed-agent.new.sh" ] \
+    && [ -z "${TOPFEED_ALLOW_UPDATE:-}" ] && [ "$(placeholder "$CONFIGURED_ALLOW_UPDATE")" != 1 ]; then
+    ALLOW_UPDATE=1
+fi
+ALLOW_EXTENSIONS="$(resolve_allow "$ALLOW_EXTENSIONS" "${TOPFEED_ALLOW_EXTENSIONS:-}" "$CONFIGURED_ALLOW_EXTENSIONS" "$INSTALLED_ALLOW_EXTENSIONS")"
 CURL_TLS=""
 if [ "$INSECURE" = 1 ]; then
     CURL_TLS="-k"

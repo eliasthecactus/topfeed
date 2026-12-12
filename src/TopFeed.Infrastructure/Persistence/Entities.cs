@@ -370,4 +370,10 @@ public sealed class AgentEnrollmentEntity
     /// verified connection) or "none" (certificate check off and no TopFeed key).
     /// </summary>
     public string? UpdateMode { get; set; }
+    /// <summary>"windows", "linux" or "macos", as the agent reported at check-in (agent 1.5 and later).</summary>
+    public string? Platform { get; set; }
+    /// <summary>The device allows updates started by TopFeed (install option -AllowUpdate); null before agent 1.5.</summary>
+    public bool? AllowsUpdate { get; set; }
+    /// <summary>The device runs extensions from TopFeed (install option -AllowExtensions); null before agent 1.5.</summary>
+    public bool? AllowsExtensions { get; set; }
 }

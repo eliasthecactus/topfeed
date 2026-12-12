@@ -8,6 +8,7 @@ Base URL in the examples: `https://topfeed.example.com`.
 | --- | --- | --- |
 | `POST /api/v1/agent/enroll` | Register a push agent | None, or an enrollment key |
 | `POST /api/v1/agent/checkin` | Ask whether a report or an update is due (agent 1.3 and later) | Agent ID and secret |
+| `GET /api/v1/agent/extensions/{name}` | Script of an extension (agent 1.5 and later) | Agent ID and secret |
 | `POST /api/v1/ingest/device` | Deliver an inventory | Agent ID and secret |
 | `GET /agent/windows`, `GET /agent/topfeed-agent.ps1` | Download the Windows agent script | None |
 | `GET /agent/unix`, `GET /agent/topfeed-agent.sh` | Download the Linux and macOS agent script | None |
@@ -79,11 +80,14 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.4.0",
+  "agent_version": "1.5.0",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",
-  "update_mode": "signed"
+  "update_mode": "signed",
+  "platform": "windows",
+  "allow_update": false,
+  "allow_extensions": true
 }
 ```
 
@@ -93,6 +97,9 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 | `nonce` | Random value (16 to 64 letters and digits) the signed answer repeats, so an old answer cannot be played again (agent 1.4+) |
 | `key_id` | ID of the TopFeed signing key the agent trusts, empty without one (agent 1.4+) |
 | `update_mode` | `signed` (checks TopFeed's signature), `tls` (no key: updates only over a verified connection) or `none` (no key and the certificate check is off) (agent 1.4+) |
+| `platform` | `windows`, `linux` or `macos` (agent 1.5+) |
+| `allow_update` | The device allows updates started by TopFeed (agent 1.5+; TopFeed then offers updates only when it is `true`) |
+| `allow_extensions` | The device runs extensions from TopFeed (agent 1.5+) |
 
 Answer (200):
 
@@ -107,7 +114,8 @@ Answer (200):
   "servers": ["https://proxy.example.com"],
   "agent_id": "e316a9fb-72b9-4b07-9bf6-9de62c5bb165",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
-  "signing_key": null
+  "signing_key": null,
+  "extensions": "risk:9f2c…e41a;bitlocker:07ad…9b3c"
 }
 ```
 
@@ -122,12 +130,17 @@ Answer (200):
 | `servers` | Other addresses the agent tries when its own does not answer (Agent deployment page, "Also as fallback") |
 | `agent_id`, `nonce` | Repeated from the request; the agent checks both |
 | `signing_key` | TopFeed's current public key (base64 SubjectPublicKeyInfo) when the agent sent another key ID or none; otherwise `null` |
+| `extensions` | For an approved agent that sent `allow_extensions: true`: the extensions for this device as `name:sha256` separated by `;` (empty when none apply). Otherwise `null`. |
 
 The answer is signed: header `X-TopFeed-Signature` holds an RSA signature (PKCS#1 v1.5, SHA-256, base64) over the line `topfeed-agent-checkin-v1`, a line feed, and the exact bytes of the body. TopFeed signs with the key named in `key_id` while it still has that key, otherwise with its current key; `X-TopFeed-Key-Id` names the key used. See [Signed updates and answers](agent.md#signed-updates-and-answers).
 
 Other answers: 401 `enrollment_required` or `revoked` (the agent sends its inventory, which registers it again), 403 `rejected`, 429 when the rate limit is hit: 30 check-ins per agent and hour (`Ingest:CheckInsPerAgentPerHour`) and 20'000 per client address and hour (`Ingest:CheckInPerAddressPerHour`).
 
-A check-in also sets the agent's last contact. A server before TopFeed 0.5 answers 404; the agent then reports on its own interval.
+A check-in also sets the agent's last contact.
+
+## GET /api/v1/agent/extensions/{name}
+
+The script of one extension, for agents from 1.5. Headers `X-Agent-Id` and `X-Agent-Secret`. TopFeed answers 200 with the script (Windows: UTF-8 with byte order mark; Linux and macOS: UTF-8, line feeds) only when the agent is approved, its last check-in said `allow_extensions: true` and the extension applies to its platform and name; otherwise 404 (401 / 403 as for the check-in). The response is not signed: the agent checks it against the SHA-256 in the signed check-in answer. Rate limit: 120 downloads per agent and hour (`Ingest:ExtensionDownloadsPerAgentPerHour`); the agent downloads only new and changed scripts. A server before TopFeed 0.5 answers 404; the agent then reports on its own interval.
 
 ## POST /api/v1/ingest/device
 

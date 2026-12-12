@@ -38,6 +38,14 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("agent_version");
 
+                    b.Property<bool?>("AllowsExtensions")
+                        .HasColumnType("boolean")
+                        .HasColumnName("allows_extensions");
+
+                    b.Property<bool?>("AllowsUpdate")
+                        .HasColumnType("boolean")
+                        .HasColumnName("allows_update");
+
                     b.Property<string>("ApprovedVia")
                         .HasColumnType("text")
                         .HasColumnName("approved_via");
@@ -105,6 +113,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.Property<string>("PendingPayloadJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("pending_payload_json");
+
+                    b.Property<string>("Platform")
+                        .HasColumnType("text")
+                        .HasColumnName("platform");
 
                     b.Property<string>("PreviewJson")
                         .HasColumnType("jsonb")

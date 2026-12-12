@@ -45,13 +45,14 @@
     </div>
     <p class="tf-help">
         At their next check-in, agents older than @AgentScripts.Version download the script from this server and install it with their current settings. Without this you update single devices on their device page, or run the update command below.
-        Agents from 1.4 install only a script signed with TopFeed's key, also when they skip the certificate check. Older agents that skip it do not replace themselves: run the install command on those devices again.
+        From agent 1.5 only devices installed with "Allow updates started by TopFeed" take part. Agents from 1.4 install only a script signed with TopFeed's key, also when they skip the certificate check. Older agents that skip it do not replace themselves: run the install command on those devices again.
     </p>
     <dl class="tf-props tf-mt-s">
         <div><dt>Script version on this server</dt><dd>@AgentScripts.Version</dd></div>
         <div><dt>Approved agents</dt><dd>@_agentCount</dd></div>
         <div><dt>On @AgentScripts.Version</dt><dd>@_latestCount</dd></div>
         <div><dt>Older version</dt><dd>@(_olderCount == 0 ? "None" : $"{_olderCount} (agents before 1.3 do not check in yet)")</dd></div>
+        <div><dt>Do not allow updates from TopFeed</dt><dd>@(_noUpdateCount == 0 ? "None" : $"{_noUpdateCount} (update them with the command on the device)")</dd></div>
     </dl>
 </SectionCard>
 
@@ -205,7 +206,24 @@
     </p>
 </SectionCard>
 
-<SectionCard Title="4. Install on the device">
+<SectionCard Title="4. What TopFeed may do on the device" Description="Both are off by default. The device decides: the setting is part of its installation, and only running the install command on the device changes it.">
+    <div class="tf-switch-row">
+        <FluentSwitch Label="Allow updates started by TopFeed" Value="_allowUpdate" ValueChanged="v => { _allowUpdate = v; UpdateCommands(); }" />
+    </div>
+    <p class="tf-help">
+        @if (_allowUpdate) { <span>TopFeed may replace the agent: from the device page, or for all agents with "Update older agents automatically". The agent installs only a script signed with TopFeed's key.</span> }
+        else { <span>Off: the agent is updated only when someone runs the update command on the device. TopFeed shows when a newer version is available.</span> }
+    </p>
+    <div class="tf-switch-row tf-mt-s">
+        <FluentSwitch Label="Run extensions from TopFeed" Value="_allowExtensions" ValueChanged="v => { _allowExtensions = v; UpdateCommands(); }" />
+    </div>
+    <p class="tf-help">
+        @if (_allowExtensions) { <span>The agent runs the scripts from the <a href="extensions">Extensions</a> page as SYSTEM or root and sends the values they print. Whoever is an admin in TopFeed can then run code on these devices; the agent takes extensions only from answers signed with TopFeed's key.</span> }
+        else { <span>Off: the agent runs only the scripts in its own custom.d folder.</span> }
+    </p>
+</SectionCard>
+
+<SectionCard Title="5. Install on the device">
     <FluentTabs Size="TabsSize.Small">
         <FluentTab Header="Windows">
             <p class="tf-help">Run in PowerShell as administrator. Requires Windows PowerShell 5.1 or PowerShell 7.</p>
@@ -239,7 +257,7 @@
     </FluentTabs>
 </SectionCard>
 
-<SectionCard Title="5. Own values (optional)" Description="The agent can send values that it does not collect itself, for example a risk score from the registry or the output of a command. They become custom fields that you can map to TOPdesk.">
+<SectionCard Title="6. Own values (optional)" Description="The agent can send values that it does not collect itself, for example a risk score from the registry or the output of a command. They become custom fields that you can map to TOPdesk.">
     <ol class="tf-help">
         <li>Put a script into the custom.d folder of the installed agent: %ProgramData%\TopFeed\custom.d on Windows (*.ps1, *.cmd or *.bat), /etc/topfeed/custom.d on Linux and /Library/Application Support/TopFeed/custom.d on macOS (executable, owned by root and writable by root only).</li>
         <li>The script prints one line per value: name=value. Names are lower-case letters, digits and underscores. Each script may run 60 seconds.</li>
@@ -248,7 +266,7 @@
     <pre class="tf-pre"># %ProgramData%\TopFeed\custom.d\risk.ps1
 $risk = (Get-ItemProperty 'HKLM:\SOFTWARE\Vendor\Agent' -ErrorAction SilentlyContinue).RiskScore
 if ($risk) { "risk_score=$risk" }</pre>
-    <p class="tf-help">The folder stays when the agent is updated, but is removed by uninstalling. Updating the script does not change your own scripts.</p>
+    <p class="tf-help">The folder stays when the agent is updated, but is removed by uninstalling. Updating the script does not change your own scripts. To roll out a script from here instead, use the <a href="extensions">Extensions</a> page (devices installed with "Run extensions from TopFeed").</p>
 </SectionCard>
 
 <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="LoadScheduleAsync" SavedText="All changes saved. The agents pick them up at their next check-in." />
@@ -262,7 +280,7 @@ if ($risk) { "risk_score=$risk" }</pre>
     ];
 
     private string _serverUrl = "";
-    private bool _selfSigned, _insecure;
+    private bool _selfSigned, _insecure, _allowUpdate, _allowExtensions;
     private (string Windows, string Unix) _oneLiners;
     private string _keyMode = "none";
     private string? _key, _keyName, _newKeyName, _pastedKey, _pasteError;
@@ -276,7 +294,7 @@ if ($risk) { "risk_score=$risk" }</pre>
     private List<AgentAddress> _addresses = [];
     private string _snapshot = "";
     private string _mainUrl = "";
-    private int _agentCount, _latestCount, _olderCount;
+    private int _agentCount, _latestCount, _olderCount, _noUpdateCount;
 
     // Signing key and how the approved agents can update themselves.
     private AgentSigningKeyInfo? _signingKey;
@@ -351,6 +369,7 @@ if ($risk) { "risk_score=$risk" }</pre>
         var keys = await Signing.AllAsync();
         _signingKey = keys[^1];
         var known = keys.Select(k => k.Id).ToList();
+        _noUpdateCount = approved.Count(a => a.AllowsUpdate == false);
         _paths = approved.GroupBy(a => AgentTrust.Path(a, _signingKey.Id, known)).ToDictionary(g => g.Key, g => g.Count());
         _olderCount = versions.Count(v => AgentVersions.IsOlder(v, AgentScripts.Version));
         _latestCount = versions.Count(v => v == AgentScripts.Version);
@@ -360,7 +379,7 @@ if ($risk) { "risk_score=$risk" }</pre>
     {
         try
         {
-            _oneLiners = Scripts.OneLiners(_serverUrl, _key, _insecure);
+            _oneLiners = Scripts.OneLiners(_serverUrl, _key, _insecure, _allowUpdate, _allowExtensions);
         }
         catch (ArgumentException)
         {
@@ -370,8 +389,8 @@ if ($risk) { "risk_score=$risk" }</pre>
 
     // The downloaded script already contains the server, the enrollment key and the certificate setting. The key is
     // not repeated here: on a command line it is visible to other local users while the agent runs.
-    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_insecure ? " -Insecure" : "")} {action}";
-    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_insecure ? " --insecure" : "")} {action}";
+    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_insecure ? " -Insecure" : "")}{(action == "-Install" && _allowUpdate ? " -AllowUpdate" : "")}{(action == "-Install" && _allowExtensions ? " -AllowExtensions" : "")} {action}";
+    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_insecure ? " --insecure" : "")}{(action == "--install" && _allowUpdate ? " --allow-update" : "")}{(action == "--install" && _allowExtensions ? " --allow-extensions" : "")} {action}";
 
     private void SetInsecure(bool value)
     {
@@ -442,7 +461,7 @@ if ($risk) { "risk_score=$risk" }</pre>
     {
         try
         {
-            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, _key, _insecure);
+            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, _key, _insecure, _allowUpdate, _allowExtensions);
             if (_key is not null)
             {
                 // A script with an embedded key is a credential: record who downloaded it.

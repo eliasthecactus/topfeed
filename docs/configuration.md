@@ -76,6 +76,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Ingest__PerAddressPerHour` | `1000` | Inventory reports per client address and hour, on all ingest paths. Catches a sender that changes the agent header; devices behind one NAT address share it |
 | `Ingest__EnrollPerAddressPerHour` | `30` | Registrations per source address and hour |
 | `Ingest__CheckInsPerAgentPerHour` | `30` | Agent check-ins per agent and hour (agents check in every 10 minutes, 6 per hour) |
+| `Ingest__ExtensionDownloadsPerAgentPerHour` | `120` | Extension downloads per agent and hour (only new and changed extensions are downloaded) |
 | `Ingest__CheckInPerAddressPerHour` | `20000` | Agent check-ins per client address and hour. Devices behind one NAT address or a reverse proxy without `ForwardedHeaders` share it |
 | `Seed__Demo` | `false` | Create demo integrations at start. Keep `false` in production. |
 | `Serilog__MinimumLevel__Default` | `Information` | Log level |

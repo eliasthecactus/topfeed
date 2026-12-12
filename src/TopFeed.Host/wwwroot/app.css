@@ -706,3 +706,13 @@ a.tf-user:hover { text-decoration: underline !important; }
 .tf-step { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--colorNeutralStroke3); }
 .tf-step-no { width: 18px; padding-top: 6px; text-align: right; }
 .tf-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------- Extensions ---------- */
+
+fluent-field.tf-script { display: grid; width: 100%; }
+.tf-script fluent-textarea { display: block; width: 100%; }
+.tf-script fluent-textarea::part(root) { width: 100%; max-width: none; }
+.tf-script fluent-textarea::part(control) { font-family: var(--fontFamilyMonospace, Consolas, monospace); font-size: 12.5px; }
+.tf-script.tf-hosts { max-width: 420px; }
+.tf-row.tf-row-top { align-items: flex-start; }
+.tf-errors { margin: 8px 0 0 0; padding-left: 18px; color: var(--colorPaletteRedForeground1); font-size: 13px; }

@@ -40,6 +40,7 @@ public static class SettingKeys
     public const string Notifications = "notifications";
     public const string Fields = "fields";
     public const string Agent = "agent";
+    public const string AgentExtensions = "agent_extensions";
 }
 
 /// <summary>Push agent schedule and server addresses (Agent deployment page).</summary>

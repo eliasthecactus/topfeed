@@ -61,7 +61,7 @@ Filters:
 
 Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
 
-Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected, whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself). See [Schedule and check-in](agent.md#schedule-and-check-in).
+Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected, whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself or the device does not allow updates from TopFeed). "Updates from TopFeed" and "Extensions" show what the device allows (install options, agent 1.5). See [Schedule and check-in](agent.md#schedule-and-check-in).
 
 | Tab | Content |
 | --- | --- |
@@ -158,13 +158,17 @@ Path `/rules`. Four tabs: **Source priority** (default order, per-field order an
 
 Path `/fields`. Two tabs: **Custom fields** (your own fields, and the values agents send without a field, with **Add as field**) and **Value rules** (rules that change the values of the sources before merging, with **Try a value** per rule and **Try the rules** on the stored records). See [Custom fields and value rules](fields.md).
 
+## Extensions
+
+Path `/extensions`. Scripts the push agents run on the devices that allow extensions, with their values sent as custom fields. Per extension: name, platform, description, on or off, all devices of the platform or only listed device names (with the devices that match), and the script. The page counts the devices that run extensions. Changes reach the agents at their next check-in. See [Extensions](agent.md#extensions).
+
 ## Notifications
 
 Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, digest), **Recipient groups**, **E-mail and incidents** (mail server, digest hour, incident category and operator group, test e-mail).
 
 ## Agent deployment
 
-Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), then copy the install command or download the script for Windows or for Linux and macOS. "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
+Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), choose what TopFeed may do on the device (updates started by TopFeed, extensions; both off by default), then copy the install command or download the script for Windows or for Linux and macOS. "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
 
 ## API keys
 

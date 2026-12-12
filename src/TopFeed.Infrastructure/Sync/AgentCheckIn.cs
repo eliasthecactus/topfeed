@@ -8,7 +8,11 @@ namespace TopFeed.Infrastructure.Sync;
 /// <param name="Nonce">Random value the signed answer repeats, so an old answer cannot be replayed (agent 1.4+).</param>
 /// <param name="KeyId">TopFeed signing key the agent trusts; empty when it has none (agent 1.4+).</param>
 /// <param name="UpdateMode">"signed", "tls" or "none": how the agent can replace itself (agent 1.4+).</param>
-public sealed record CheckInRequest(string? AgentVersion, string? Server, string? Nonce = null, string? KeyId = null, string? UpdateMode = null)
+/// <param name="Platform">"windows", "linux" or "macos" (agent 1.5+).</param>
+/// <param name="AllowUpdate">The device allows updates started by TopFeed (agent 1.5+).</param>
+/// <param name="AllowExtensions">The device runs extensions from TopFeed (agent 1.5+).</param>
+public sealed record CheckInRequest(string? AgentVersion, string? Server, string? Nonce = null, string? KeyId = null, string? UpdateMode = null,
+    string? Platform = null, bool? AllowUpdate = null, bool? AllowExtensions = null)
 {
     public static readonly string[] UpdateModes = ["signed", "tls", "none"];
 
@@ -25,7 +29,9 @@ public sealed record CheckInRequest(string? AgentVersion, string? Server, string
 /// <param name="Update">Replace the script with the one on the server, then report.</param>
 /// <param name="LatestVersion">Version of the script the server hands out.</param>
 /// <param name="Servers">Other addresses the agent may try when its own does not answer.</param>
-public sealed record CheckInAnswer(bool Report, string Reason, int CheckMinutes, bool Update, string LatestVersion, IReadOnlyList<string> Servers);
+/// <param name="Extensions">"name:sha256;..." for an approved agent that allows extensions, otherwise null.</param>
+public sealed record CheckInAnswer(bool Report, string Reason, int CheckMinutes, bool Update, string LatestVersion, IReadOnlyList<string> Servers,
+    string? Extensions = null);
 
 /// <summary>Decides when an agent sends its full inventory. The agent asks often and cheaply; the server keeps the rhythm.</summary>
 public static class AgentSchedule
@@ -50,8 +56,12 @@ public static class AgentSchedule
         return e.LastReportAt.Value + TimeSpan.FromHours(cfg.ReportHours);
     }
 
+    /// <summary>
+    /// The agent is older, an update was requested or updates are automatic, and the device allows updates from TopFeed
+    /// (agents before 1.5 do not say; they updated before the switch existed).
+    /// </summary>
     public static bool WantsUpdate(AgentEnrollmentEntity e, AgentConfig cfg, string latest) =>
-        AgentVersions.IsOlder(e.AgentVersion, latest) && (e.UpdateRequestedAt is not null || cfg.AutoUpdate);
+        AgentVersions.IsOlder(e.AgentVersion, latest) && (e.UpdateRequestedAt is not null || cfg.AutoUpdate) && e.AllowsUpdate != false;
 }
 
 public static class AgentVersions
@@ -65,6 +75,9 @@ public static class AgentVersions
 
     /// <summary>Agents from 1.4 pin TopFeed's signing key and check signed scripts and answers.</summary>
     public static bool Signs(string? version) => Version.TryParse(version, out var v) && v >= new Version(1, 4, 0);
+
+    /// <summary>Agents from 1.5 report whether the device allows updates and extensions from TopFeed.</summary>
+    public static bool HasSwitches(string? version) => Version.TryParse(version, out var v) && v >= new Version(1, 5, 0);
 }
 
 public sealed partial class AgentEnrollmentService
@@ -84,13 +97,34 @@ public sealed partial class AgentEnrollmentService
         var signs = AgentVersions.Signs(e.AgentVersion);
         e.SigningKeyId = signs ? req.SafeKeyId : null;
         e.UpdateMode = signs && CheckInRequest.UpdateModes.Contains(req.UpdateMode) ? req.UpdateMode : null;
+        var switches = AgentVersions.HasSwitches(e.AgentVersion);
+        e.Platform = switches && AgentExtensions.AgentPlatforms.Contains(req.Platform) ? req.Platform : null;
+        e.AllowsUpdate = switches ? req.AllowUpdate == true : null;
+        e.AllowsExtensions = switches ? req.AllowExtensions == true : null;
         if (e.UpdateRequestedAt is not null && !AgentVersions.IsOlder(e.AgentVersion, latestVersion)) e.UpdateRequestedAt = null;
         if (e.FastUntil <= now) e.FastUntil = null;
         var (report, reason) = Decide(e, cfg, now);
         var update = AgentSchedule.WantsUpdate(e, cfg, latestVersion);
         await db.SaveChangesAsync(ct);
         var servers = cfg.Addresses.Where(a => a.Fallback && AgentAddress.Check(a.Url) is null).Select(a => AgentAddress.Clean(a.Url)).Distinct().ToList();
-        return new CheckInAnswer(report, update ? "update available, " + reason : reason, cfg.CheckEvery, update, latestVersion, servers);
+        // Extensions only for approved devices that allow them: a pending registration can come from anyone.
+        var extensions = e.Status == "approved" && e.AllowsExtensions == true
+            ? AgentExtensions.Manifest((await settings.ExtensionsAsync(ct)).Extensions, e.Platform, e.Hostname)
+            : null;
+        return new CheckInAnswer(report, update ? "update available, " + reason : reason, cfg.CheckEvery, update, latestVersion, servers, extensions);
+    }
+
+    /// <summary>
+    /// The script of an extension for this agent: approved, allows extensions, and the extension applies to its platform
+    /// and host name. Null otherwise.
+    /// </summary>
+    public async Task<AgentExtension?> ExtensionForAsync(Guid enrollmentId, string name, CancellationToken ct = default)
+    {
+        if (!AgentExtensions.ValidName(name)) return null;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var e = await db.AgentEnrollments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == enrollmentId, ct);
+        if (e is null || e.Status != "approved" || e.AllowsExtensions != true) return null;
+        return (await settings.ExtensionsAsync(ct)).Extensions.FirstOrDefault(x => x.Name == name && AgentExtensions.AppliesTo(x, e.Platform, e.Hostname));
     }
 
     private static (bool, string) Decide(AgentEnrollmentEntity e, AgentConfig cfg, DateTimeOffset now) =>

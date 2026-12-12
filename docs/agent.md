@@ -234,6 +234,8 @@ Both scripts read these variables. Note that `sudo` drops the environment unless
 | `TOPFEED_NON_PERSISTENT_VDI=1` | Windows only: same as `-NonPersistentVdi` |
 | `TOPFEED_INSECURE=1` | Accept an untrusted server certificate |
 | `TOPFEED_INSECURE=0` | Check the certificate, also when the script or the installation says otherwise |
+| `TOPFEED_ALLOW_UPDATE=1` / `0` | Allow (or not) updates started by TopFeed, same as `-AllowUpdate` / `--allow-update` |
+| `TOPFEED_ALLOW_EXTENSIONS=1` / `0` | Run (or not) extensions from TopFeed, same as `-AllowExtensions` / `--allow-extensions` |
 | `TOPFEED_ACTION=install|run|uninstall` | Action for the Windows one-liner, where parameters cannot be passed |
 
 Order of precedence: parameter, then environment variable, then the installed configuration, then the configuration block inside the script.
@@ -270,6 +272,34 @@ Safety:
 - They run only when the agent runs as administrator or root, and only when nobody else can change them. On Windows the folder inherits the permissions of the installation folder (SYSTEM and Administrators only); if another user or group may write there, no script is run and the log says so. On Linux and macOS the folder and each script must belong to root and must not be writable by group or others.
 - Updating the agent (installing it again) keeps the folder. Uninstalling removes it.
 - `-DryRun` or `--dry-run` shows the values under `custom_values`, so you can check a script before the values reach TopFeed.
+
+To roll a script out to many devices without copying it, use an extension (next section).
+
+## Extensions
+
+Extensions are scripts you write once on TopFeed's **Extensions** page; the agents fetch them and run them like the scripts in `custom.d`. They need agent 1.5, and a device runs them only when it was installed with the option for it. That is off by default:
+
+| System | Option at install | Folder the agent keeps them in |
+| --- | --- | --- |
+| Windows | `-AllowExtensions` (or `TOPFEED_ALLOW_EXTENSIONS=1`) | `%ProgramData%\TopFeed\managed.d` |
+| Linux | `--allow-extensions` | `/var/lib/topfeed/managed.d` |
+| macOS | `--allow-extensions` | `/Library/Application Support/TopFeed/managed.d` |
+
+On the Agent deployment page, step 4 "What TopFeed may do on the device", the switch "Run extensions from TopFeed" adds the option to the commands and downloads. The device keeps the setting until the install command runs again on it, with or without the option; TopFeed cannot change it.
+
+How it works:
+
+1. Each extension has a name (also its file name on the device), a platform (Windows, or Linux and macOS together, or only one of them), and runs on all devices of that platform that allow extensions or only on the device names you list. A listed name matches the full name or the short name.
+2. At every check-in TopFeed lists the extensions for the device, each with the SHA-256 of its script, in the signed answer.
+3. The agent accepts the list only from an answer signed with the TopFeed key it trusts (agents without a key run no extensions). It downloads new and changed scripts from `GET /api/v1/agent/extensions/{name}`, checks each against the SHA-256 from the signed list, and removes scripts that are no longer listed.
+4. At every report it runs them, then the scripts in `custom.d`. Same rules as for own values: SYSTEM or root, 60 seconds each, `name=value` lines, at most 50 values. A value from `custom.d` wins over an extension value with the same name.
+
+To see the values quickly after a change, use "Report on every check-in for 2 hours" on the device page; then add the field on the [Fields page](fields.md).
+
+!!! warning "Extensions run code on the devices"
+    Whoever is an admin in TopFeed can run scripts as SYSTEM or root on every device that allows extensions. That is why the option is off by default and lies with the device. Every change on the Extensions page is in the audit log with the full script. Approved devices can download the scripts that apply to them: put no passwords or keys into a script.
+
+Switching off: install the agent again without the option (`-AllowExtensions:$false` / `--no-allow-extensions` also works for an update by hand). The agent deletes `managed.d`.
 
 ## Schedule and check-in
 
@@ -314,8 +344,14 @@ The Agent deployment page shows which script version the server hands out and ho
 | Way | How |
 | --- | --- |
 | By hand on the device | Windows (elevated): `& "$env:ProgramData\TopFeed\topfeed-agent.ps1" -Update`. Linux: `sudo bash /usr/local/lib/topfeed/topfeed-agent.sh --update`. macOS: `sudo bash '/Library/Application Support/TopFeed/topfeed-agent.sh' --update`. |
-| For one device from TopFeed | Device page, "Update the agent". The agent updates itself at its next check-in. |
-| For all devices | Agent deployment page, "Update older agents automatically". Every agent older than the server's script updates itself at its next check-in. |
+| For one device from TopFeed | Device page, "Update the agent". The agent updates itself at its next check-in. Only devices that allow it (see below). |
+| For all devices | Agent deployment page, "Update older agents automatically". Every agent older than the server's script that allows it updates itself at its next check-in. |
+
+### Allowing updates from TopFeed
+
+From agent 1.5 the device decides whether TopFeed may start an update. It is off by default; install with `-AllowUpdate` / `--allow-update` (or `TOPFEED_ALLOW_UPDATE=1`, or the switch "Allow updates started by TopFeed" on the Agent deployment page, step 4) to allow it. Without it the agent tells in its log that a newer version is available, and only the update command on the device replaces it. The device page shows the setting under "Updates from TopFeed".
+
+The setting is part of the installation: `-Install` / `--install` writes it, and only the next install changes it. An update keeps it. Agents installed before 1.5 allowed updates from TopFeed; when one of them updates itself to 1.5, updates stay allowed and the configuration now says so. To switch off, run the install command without the option, or update by hand with `-AllowUpdate:$false` / `--no-allow-update`.
 
 The update downloads the script from the address the agent uses and checks it: TopFeed's signature (agents from 1.4, see below), a valid TopFeed agent script (version line, syntax) and a version that is not older than the running one. Then it installs the script again with the same settings: server, report interval, certificate setting and software option. The registration, the `custom.d` folder and the other addresses stay. The new script then sends a full report at once, so TopFeed shows the new version right away.
 

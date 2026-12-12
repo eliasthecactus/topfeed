@@ -122,6 +122,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(Endpoints.CheckInRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "checkin:" + (ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:CheckInsPerAgentPerHour", 30), Window = TimeSpan.FromHours(1) }));
+    // Extension downloads: only when an extension changed, so a generous limit per agent.
+    o.AddPolicy(Endpoints.ExtensionRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "extension:" + (ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:ExtensionDownloadsPerAgentPerHour", 120), Window = TimeSpan.FromHours(1) }));
     o.AddPolicy(Endpoints.IngestRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Request.Headers["X-Agent-Id"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:PerAgentPerHour", 10), Window = TimeSpan.FromHours(1) }));

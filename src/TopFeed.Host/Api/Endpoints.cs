@@ -14,6 +14,7 @@ public static class Endpoints
     public const string IngestRateLimit = "ingest";
     public const string EnrollRateLimit = "enroll";
     public const string CheckInRateLimit = "checkin";
+    public const string ExtensionRateLimit = "extension";
 
     /// <summary>Agent payloads use snake_case (spec 8.2).</summary>
     private static readonly JsonSerializerOptions IngestJson = new()
@@ -97,6 +98,7 @@ public static class Endpoints
                     agent_id = auth.Enrollment.AgentId, nonce = body.SafeNonce,
                     // An agent with an older key (or none) learns the current one; the signature with the key it trusts vouches for it.
                     signing_key = body.SafeKeyId == current.Id ? null : current.PublicKey,
+                    extensions = a.Extensions,
                 }, AgentAnswerJson);
                 var (keyId, signature) = await signing.SignAsync(AgentSigning.CheckInContext, json, body.SafeKeyId, ct);
                 req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = keyId;
@@ -105,6 +107,19 @@ public static class Endpoints
             })
             .RequireRateLimiting(CheckInRateLimit)
             .DisableAntiforgery()
+            .AllowAnonymous();
+
+        // Extension download (agent 1.5+): the script of one extension the check-in answer listed. The agent checks it
+        // against the SHA-256 in the signed answer, so the download itself needs no signature.
+        api.MapGet("/agent/extensions/{name}", async (string name, HttpRequest req, AgentEnrollmentService enrollments, CancellationToken ct) =>
+            {
+                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
+                if (auth.Status is AgentAuthStatus.Unknown or AgentAuthStatus.Revoked) return Results.Json(new { status = "enrollment_required" }, statusCode: 401);
+                if (auth.Status != AgentAuthStatus.Approved) return Results.Json(new { status = "not_approved" }, statusCode: 403);
+                var ext = await enrollments.ExtensionForAsync(auth.Enrollment!.Id, name, ct);
+                return ext is null ? Results.NotFound() : Results.Bytes(AgentExtensions.Bytes(ext), "text/plain; charset=utf-8");
+            })
+            .RequireRateLimiting(ExtensionRateLimit)
             .AllowAnonymous();
 
         // Push agent ingest (spec 8.2): authenticated with the agent's own credential (X-Agent-Id + X-Agent-Secret).

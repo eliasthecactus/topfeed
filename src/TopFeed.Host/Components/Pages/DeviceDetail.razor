@@ -78,8 +78,10 @@
             @Prop("Last full report", ag.LastReportAt is null ? (ag.LastContactAt is null ? "-" : $"Before this TopFeed version, last contact {Fmt.Ago(ag.LastContactAt)}") : $"{Fmt.Ago(ag.LastReportAt)} ({Fmt.Time(ag.LastReportAt)})")
             @Prop("Next full report", !checksIn ? $"On the agent's own timer" : next <= now ? $"At the next check-in{(ag.ReportRequestedAt is not null ? $" (requested by {ag.ReportRequestedBy})" : "")}" : $"Around {Fmt.Time(next)}")
             @if (ag.FastUntil > now) { @Prop("Faster reports", $"On every check-in until {Fmt.Time(ag.FastUntil)}") }
-            @if (ag.UpdateRequestedAt is not null && older) { @Prop("Update", $"Requested {Fmt.Ago(ag.UpdateRequestedAt)}, runs at the next check-in") }
+            @if (ag.UpdateRequestedAt is not null && older) { @Prop("Update", ag.AllowsUpdate == false ? $"Requested {Fmt.Ago(ag.UpdateRequestedAt)}, but the device does not allow updates from TopFeed" : $"Requested {Fmt.Ago(ag.UpdateRequestedAt)}, runs at the next check-in") }
             @Prop("Replaces itself", AgentTrust.Describe(path, ag.SigningKeyId))
+            @Prop("Updates from TopFeed", ag.AllowsUpdate switch { true => "Allowed", false => "Not allowed by the device (install option -AllowUpdate / --allow-update)", null => "Allowed (agent before 1.5, no setting)" })
+            @Prop("Extensions", ag.AllowsExtensions switch { true => "Runs the extensions from the Extensions page", false => "Not allowed by the device (install option -AllowExtensions / --allow-extensions)", null => "Not supported (agent before 1.5)" })
             @Prop("Reaches TopFeed at", ag.LastServerUrl ?? "-")
         </dl>
         @if (!checksIn)
@@ -98,7 +100,7 @@
                 {
                     <FluentButton IconStart="@(new Icons.Regular.Size20.Timer())" Disabled="Busy" OnClick="() => SetFast(true)">Report on every check-in for 2 hours</FluentButton>
                 }
-                @if (older && ag.UpdateRequestedAt is null && AgentTrust.CanUpdate(path))
+                @if (older && ag.UpdateRequestedAt is null && AgentTrust.CanUpdate(path) && ag.AllowsUpdate != false)
                 {
                     <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Disabled="Busy" OnClick="() => RequestUpdate(true)">Update the agent to @AgentScripts.Version</FluentButton>
                 }

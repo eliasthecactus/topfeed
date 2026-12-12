@@ -22,6 +22,8 @@ public sealed partial class AgentScripts(IConfiguration config)
     public const string ApiKeyPlaceholder = "__TOPFEED_ENROLLMENT_KEY__";
     public const string InsecurePlaceholder = "__TOPFEED_INSECURE__";
     public const string SigningKeyPlaceholder = "__TOPFEED_SIGNING_KEY__";
+    public const string AllowUpdatePlaceholder = "__TOPFEED_ALLOW_UPDATE__";
+    public const string AllowExtensionsPlaceholder = "__TOPFEED_ALLOW_EXTENSIONS__";
 
     private static readonly Lazy<string> Windows = new(() => Load("topfeed-agent.ps1"));
     private static readonly Lazy<string> Unix = new(() => Load("topfeed-agent.sh"));
@@ -57,14 +59,18 @@ public sealed partial class AgentScripts(IConfiguration config)
     /// <summary>Script text with server URL, TopFeed's signing key and (optionally) API key filled in.</summary>
     /// <param name="signingKey">Public key the agent pins when it is installed (base64 SubjectPublicKeyInfo).</param>
     /// <param name="insecure">The script accepts a server certificate the device does not trust.</param>
-    public string Render(AgentPlatform platform, string serverUrl, string? signingKey, string? apiKey = null, bool insecure = false)
+    /// <param name="allowUpdate">An installation from this script allows updates started by TopFeed.</param>
+    /// <param name="allowExtensions">An installation from this script runs extensions from TopFeed.</param>
+    public string Render(AgentPlatform platform, string serverUrl, string? signingKey, string? apiKey = null, bool insecure = false,
+        bool allowUpdate = false, bool allowExtensions = false)
     {
         if (!SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
         if (apiKey is not null && !SafeKey().IsMatch(apiKey)) throw new ArgumentException("API key has an unexpected format.", nameof(apiKey));
         if (signingKey is not null && !SafeBase64().IsMatch(signingKey)) throw new ArgumentException("Signing key has an unexpected format.", nameof(signingKey));
         var text = platform == AgentPlatform.Windows ? Windows.Value : Unix.Value;
         return text.Replace(ServerPlaceholder, serverUrl).Replace(ApiKeyPlaceholder, apiKey ?? "").Replace(InsecurePlaceholder, insecure ? "1" : "")
-            .Replace(SigningKeyPlaceholder, signingKey ?? "");
+            .Replace(SigningKeyPlaceholder, signingKey ?? "")
+            .Replace(AllowUpdatePlaceholder, allowUpdate ? "1" : "").Replace(AllowExtensionsPlaceholder, allowExtensions ? "1" : "");
     }
 
     /// <summary>The rendered script as UTF-8 bytes (no BOM): exactly what is served and signed.</summary>
@@ -78,13 +84,17 @@ public sealed partial class AgentScripts(IConfiguration config)
     /// The commands accept a server certificate the device does not trust, for the download and for the agent itself.
     /// Windows PowerShell 5.1 and PowerShell 7 switch the check off in different ways, so the command has both.
     /// </param>
-    public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null, bool insecure = false)
+    /// <param name="allowUpdate">The device allows updates started by TopFeed (-AllowUpdate / --allow-update).</param>
+    /// <param name="allowExtensions">The device runs extensions from TopFeed (-AllowExtensions / --allow-extensions).</param>
+    public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null, bool insecure = false,
+        bool allowUpdate = false, bool allowExtensions = false)
     {
         var hasKey = !string.IsNullOrEmpty(enrollmentKey);
         var url = $"{serverUrl}/agent/windows";
         // The server goes into the environment as well: it wins over the address the server writes into the script,
         // which matters when the download comes through a reverse proxy the server does not know about.
         var windows = $"$env:TOPFEED_SERVER='{serverUrl}'; " + (hasKey ? $"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; " : "")
+            + (allowUpdate ? "$env:TOPFEED_ALLOW_UPDATE='1'; " : "") + (allowExtensions ? "$env:TOPFEED_ALLOW_EXTENSIONS='1'; " : "")
             + (insecure
                 ? $"$env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) {{ irm -SkipCertificateCheck {url} | iex }} else {{ [Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }}; irm {url} | iex }}"
                 : $"irm {url} | iex");
@@ -92,7 +102,8 @@ public sealed partial class AgentScripts(IConfiguration config)
         // (ps) for the whole run. echo is a shell builtin, so no process gets it as an argument.
         var download = $"curl -fsSL{(insecure ? "k" : "")} {serverUrl}/agent/unix";
         var unix = (hasKey ? $"(echo \"TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'\"; {download})" : download)
-            + $" | sudo bash -s -- --install --server {serverUrl}" + (insecure ? " --insecure" : "");
+            + $" | sudo bash -s -- --install --server {serverUrl}" + (insecure ? " --insecure" : "")
+            + (allowUpdate ? " --allow-update" : "") + (allowExtensions ? " --allow-extensions" : "");
         return (windows, unix);
     }
 
