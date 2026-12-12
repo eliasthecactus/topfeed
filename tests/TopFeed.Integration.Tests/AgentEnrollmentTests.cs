@@ -253,3 +253,71 @@ public sealed class AgentIdentityTests
         Assert.Equal("revoked", await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.AgentId == before.ToString()).Select(e => e.Status).SingleAsync()));
     }
 }
+
+[Collection("pipeline")]
+public sealed class AgentRequestPerDeviceTests
+{
+    private static string NewSecret() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+
+    private static FakeDevice[] TwoClients() =>
+        FakeFleet.Default.Devices.Where(d => d.InTopdesk && d.Serial is not null && d.SmbiosUuid is not null && d.Kind == FakeKind.Notebook && d.Scenario == "normal").Take(2).ToArray();
+
+    private static EnrollRequest Request(Guid agentId, string secret, FakeDevice d) =>
+        new(agentId, secret, d.Hostname, d.Serial, d.SmbiosUuid, d.Manufacturer, d.Model, d.OsName, "1.5.0");
+
+    private static Task<List<AgentEnrollmentEntity>> PendingAsync(Pipeline p, FakeDevice d) =>
+        p.QueryAsync(db => db.AgentEnrollments.Where(e => e.Status == "pending" && e.Serial == d.Serial).ToListAsync());
+
+    [Fact]
+    public async Task A_device_that_registers_again_keeps_one_waiting_request()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        var (a, b) = (TwoClients()[0], TwoClients()[1]);
+
+        var agentId = Guid.NewGuid();
+        var oldSecret = NewSecret();
+        await svc.EnrollAsync(Request(agentId, oldSecret, a), null, "10.1.0.1");
+        await svc.EnrollAsync(Request(agentId, NewSecret(), a), null, "10.1.0.1");        // lost its secret
+        await svc.EnrollAsync(Request(Guid.NewGuid(), NewSecret(), a), null, "10.1.0.1"); // reinstalled with a new ID
+        await svc.EnrollAsync(Request(Guid.NewGuid(), NewSecret(), b), null, "10.1.0.2"); // another device stays
+
+        var waiting = await PendingAsync(p, a);
+        Assert.Single(waiting);
+        Assert.Single(await PendingAsync(p, b));
+        Assert.Equal(AgentAuthStatus.Revoked, (await svc.AuthenticateAsync(agentId.ToString(), oldSecret)).Status);
+        Assert.Equal(2, await p.QueryAsync(db => db.AgentEnrollments.CountAsync(e => e.Serial == a.Serial && e.Status == "revoked"
+            && e.DecisionNote == "replaced by a newer request from the same device")));
+
+        // The same agent ID and secret again (restarted before it saved the answer) is not a new request.
+        var lastId = Guid.NewGuid();
+        var lastSecret = NewSecret();
+        await svc.EnrollAsync(Request(lastId, lastSecret, a), null, "10.1.0.1");
+        await svc.EnrollAsync(Request(lastId, lastSecret, a), null, "10.1.0.1");
+        Assert.Equal(lastId.ToString(), (await PendingAsync(p, a)).Single().AgentId);
+    }
+
+    [Fact]
+    public async Task Approving_or_rejecting_one_request_settles_the_others_of_the_device()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        var (a, b) = (TwoClients()[0], TwoClients()[1]);
+
+        // Requests from before this rule: several waiting at once.
+        var first = Guid.NewGuid();
+        await svc.EnrollAsync(Request(first, NewSecret(), a), null, "10.1.0.1");
+        var firstId = await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.AgentId == first.ToString()).Select(e => e.Id).SingleAsync());
+        await p.QueryAsync(async db => { db.AgentEnrollments.Add(new AgentEnrollmentEntity { Id = Guid.CreateVersion7(), AgentId = Guid.NewGuid().ToString(), SecretHash = "x", Status = "pending", RequestedAt = DateTimeOffset.UtcNow, Hostname = a.Hostname, Serial = a.Serial, SmbiosUuid = a.SmbiosUuid }); await db.SaveChangesAsync(); return 0; });
+        Assert.Equal(2, (await PendingAsync(p, a)).Count);
+        Assert.True((await svc.ApproveAsync(firstId, "admin", false)).Ok);
+        Assert.Empty(await PendingAsync(p, a));
+
+        await svc.EnrollAsync(Request(Guid.NewGuid(), NewSecret(), b), null, "10.1.0.2");
+        var bId = (await PendingAsync(p, b)).Single().Id;
+        await p.QueryAsync(async db => { db.AgentEnrollments.Add(new AgentEnrollmentEntity { Id = Guid.CreateVersion7(), AgentId = Guid.NewGuid().ToString(), SecretHash = "y", Status = "pending", RequestedAt = DateTimeOffset.UtcNow, Hostname = b.Hostname, Serial = b.Serial, SmbiosUuid = b.SmbiosUuid }); await db.SaveChangesAsync(); return 0; });
+        Assert.True((await svc.RejectAsync(bId, "admin")).Ok);
+        Assert.Empty(await PendingAsync(p, b));
+        Assert.Equal(2, await p.QueryAsync(db => db.AgentEnrollments.CountAsync(e => e.Serial == b.Serial && e.Status == "rejected")));
+    }
+}

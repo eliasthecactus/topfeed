@@ -99,6 +99,9 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         }
         if (e.Status == "approved")
             foreach (var old in await SameMachineAsync(db, e, ct)) { old.Status = "revoked"; old.DecidedAt = now; old.DecisionNote = "replaced: the device was set up again"; }
+        // One waiting request per device: an agent that registers again (reinstall, lost credential) replaces its
+        // older requests, so the admin decides once.
+        CloseOtherRequests(db, e, await OtherRequestsAsync(db, e, ct), "revoked", "replaced by a newer request from the same device", now);
         db.AgentEnrollments.Add(e);
         await db.SaveChangesAsync(ct);
         return new(e.Status, Describe(e.Status));
@@ -227,6 +230,7 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
             old.DecidedAt = now;
             old.DecisionNote = "replaced: the device was set up again";
         }
+        CloseOtherRequests(db, e, await OtherRequestsAsync(db, e, ct), "revoked", "replaced: another request from the same device was approved", now);
         e.Status = "approved";
         e.ApprovedVia = "manual";
         e.DecidedAt = now;
@@ -262,6 +266,32 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         return candidates.Where(x => SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
     }
 
+    /// <summary>
+    /// Other waiting requests of the same device: the same agent ID, or the same real serial number and SMBIOS UUID.
+    /// </summary>
+    private static async Task<List<AgentEnrollmentEntity>> OtherRequestsAsync(TopFeedDbContext db, AgentEnrollmentEntity e, CancellationToken ct)
+    {
+        var serial = SerialNormalizer.Normalize(e.Serial);
+        var uuid = UuidNormalizer.Normalize(e.SmbiosUuid);
+        var pending = await db.AgentEnrollments.Where(x => x.Status == "pending" && x.Id != e.Id).ToListAsync(ct);
+        return pending.Where(x => x.AgentId == e.AgentId
+            || serial is not null && uuid is not null && SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
+    }
+
+    private static void CloseOtherRequests(TopFeedDbContext db, AgentEnrollmentEntity e, List<AgentEnrollmentEntity> others, string status, string note, DateTimeOffset now)
+    {
+        if (others.Count == 0) return;
+        foreach (var old in others)
+        {
+            old.Status = status;
+            old.DecidedAt = now;
+            old.DecidedBy = "system";
+            old.DecisionNote = note;
+            old.PendingPayloadJson = null;
+        }
+        Audit(db, "system", e.AgentId, "pending", $"{others.Count} older request{(others.Count == 1 ? "" : "s")} of {e.Hostname} {status}: {note}", now);
+    }
+
     public Task<ResolutionResult> RejectAsync(Guid id, string user, string? note = null, CancellationToken ct = default) =>
         DecideAsync(id, user, "pending", "rejected", note, ct);
 
@@ -281,6 +311,9 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         e.DecidedBy = user;
         e.DecisionNote = note;
         e.PendingPayloadJson = null;
+        // The decision is about the device: its other waiting requests are rejected with it.
+        if (to == "rejected")
+            CloseOtherRequests(db, e, await OtherRequestsAsync(db, e, ct), "rejected", "rejected together with another request from the same device", now);
         Audit(db, user, e.AgentId, from, $"{to} ({e.Hostname}){(note is null ? "" : $": {note}")}", now);
         await db.SaveChangesAsync(ct);
         return new(true, to == "rejected" ? "Rejected. The device's inventory is not accepted." : "Revoked. The agent has to enrol again.");

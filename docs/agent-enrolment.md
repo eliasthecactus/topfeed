@@ -90,6 +90,8 @@ Actions:
 - **Reject**. The agent's data is not accepted.
 - **Revoke access** (on the Approved tab). The agent must register again.
 
+One waiting request per device: when an agent registers again while an older request of the same device still waits (same agent ID, or the same serial number and UUID), the newer request replaces the older one. That happens after a reinstall or when the agent lost its secret. The older request moves to the Revoked tab with the note "replaced by a newer request from the same device"; its secret no longer works. Approving or rejecting a request settles the other waiting requests of the same device as well (revoked, or rejected with it).
+
 Every decision is written to the audit log (area "agent").
 
 ### Warnings
@@ -128,6 +130,7 @@ A report **without** serial number and UUID (for example a run without root on L
 | Registration attempts per address | 30 per hour by default (`Ingest:EnrollPerAddressPerHour`) |
 | Pending request without contact | removed after 30 days |
 | Repeated registration with the same ID and secret | answered with the current state, nothing new is created |
+| New registration of a device that already waits | replaces the older waiting request |
 
 ## What happens after a wipe
 
