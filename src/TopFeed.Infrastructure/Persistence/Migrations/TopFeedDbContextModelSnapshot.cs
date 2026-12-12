@@ -54,10 +54,6 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("asset_created");
 
-                    b.Property<DateTimeOffset?>("AssetPlannedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("asset_planned_at");
-
                     b.Property<bool>("CreateAssetOnApproval")
                         .HasColumnType("boolean")
                         .HasColumnName("create_asset_on_approval");
@@ -831,6 +827,93 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasFilter("status = 'open'");
 
                     b.ToTable("match_candidates", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.PendingChangeEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("After")
+                        .HasColumnType("text")
+                        .HasColumnName("after");
+
+                    b.Property<string>("Before")
+                        .HasColumnType("text")
+                        .HasColumnName("before");
+
+                    b.Property<string>("CausingIntegrations")
+                        .HasColumnType("text")
+                        .HasColumnName("causing_integrations");
+
+                    b.Property<DateTimeOffset>("CheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("checked_at");
+
+                    b.Property<Guid?>("DeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("device_id");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text")
+                        .HasColumnName("error");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("scope");
+
+                    b.Property<DateTimeOffset>("Since")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("since");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("summary");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("target");
+
+                    b.HasKey("Id")
+                        .HasName("pk_pending_changes");
+
+                    b.HasIndex("DeviceId")
+                        .HasDatabaseName("ix_pending_changes_device_id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_pending_changes_key");
+
+                    b.HasIndex("Scope")
+                        .HasDatabaseName("ix_pending_changes_scope");
+
+                    b.ToTable("pending_changes", (string)null);
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.PlannedActionEntity", b =>

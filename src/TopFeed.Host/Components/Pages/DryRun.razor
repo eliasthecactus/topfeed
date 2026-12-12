@@ -7,7 +7,7 @@
 @inject IJSRuntime JS
 <PageTitle>Dry run · TopFeed</PageTitle>
 
-<PageHeader Title="Dry run" Description="In dry run TopFeed reads, matches and merges as usual, but only records what it would write to TOPdesk and which notifications it would send. Review the planned changes here before you go live." />
+<PageHeader Title="Dry run" Description="In dry run TopFeed reads, matches and merges as usual, but writes nothing to TOPdesk and sends no notifications. Pending changes lists what TopFeed would change in TOPdesk now, in dry run and live; History shows what each sync run wrote, planned and sent." />
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 @if (!Loaded)
@@ -56,7 +56,60 @@ else
     </div>
 }
 
-<h2 class="tf-h2">Planned and written changes</h2>
+<FluentTabs Class="tf-tabs tf-mt-m" @bind-ActiveTabId="_tab">
+<FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")">
+<p class="tf-help">
+    What TopFeed would change in TOPdesk now: the difference between TopFeed's data and TOPdesk, as of the last sync run@(_lastRun is null ? "" : $" ({Fmt.Time(_lastRun)})").
+    A run starts every @SchedulerMinutes minutes and writes what it may; a change stays here while dry run holds it back or while its write fails. E-mails and incidents are events, not changes: see History.
+</p>
+@if (_pendingSummary is { Count: > 0 })
+{
+    <div class="tf-summary">
+        @foreach (var g in _pendingSummary)
+        {
+            <span class="tf-summary-item"><StatusBadge Status="Planned" Text="@Fmt.Number(g.Count)" /> @Display.WriteKind(g.Kind)</span>
+        }
+    </div>
+}
+<CommandBar>
+    <ChildContent>
+        <FluentSelect TOption="Opt" TValue="string" Label="Change" Items="_kindOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_pKind ?? "")" ValueChanged="v => FilterPending(() => _pKind = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
+        <FluentSelect TOption="Opt" TValue="string" Label="Status" Items="_pendingStateOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_pState ?? "")" ValueChanged="v => FilterPending(() => _pState = string.IsNullOrEmpty(v) ? null : v)" Width="200px" />
+        <FluentTextInput Label="Search" Value="@_pSearch" ValueChanged="v => FilterPending(() => _pSearch = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device or summary">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+    </ChildContent>
+    <End>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportPendingCsv">Export CSV</FluentButton>
+    </End>
+</CommandBar>
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_pGrid" TGridItem="PendingChangeEntity" ItemsProvider="_pProvider" Pagination="_pPagination" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                        OnRowClick="r => { if (r.Item is { } a) OpenPending(a); }" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="Change" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="190px">@Display.WriteKind(context.Kind)</TemplateColumn>
+                <TemplateColumn Title="Status" Width="160px">@{ var w = Why(context); }<StatusBadge Text="@w.Text" Color="@w.Color" /></TemplateColumn>
+                <TemplateColumn Title="Device or item" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="170px"><span class="tf-wrap">@TargetName(context)</span></TemplateColumn>
+                <TemplateColumn Title="What changes" SortBy="@(GridSorting.Server<PendingChangeEntity>())">
+                    <span class="tf-wrap">@context.Summary</span>
+                    @if (context.Error is not null) { <div class="tf-danger tf-small">@context.Error</div> }
+                </TemplateColumn>
+                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="150px"><span class="tf-small tf-ellipsis" title="@Sources(context.CausingIntegrations)">@Sources(context.CausingIntegrations)</span></TemplateColumn>
+                <TemplateColumn Title="Since" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="110px"><span class="tf-small tf-nowrap">@Fmt.Ago(context.Since)</span></TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="Nothing pending" Text="TOPdesk matches TopFeed's data, or nothing matches the filters." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Select a change to see the values before and after.</span><FluentPaginator State="_pPagination" /></div>
+</div>
+</FluentTab>
+
+<FluentTab Id="history" Header="History">
+<p class="tf-help">What each sync run wrote, planned in dry run, or sent, kept as a record. For what is still to do, see Pending changes.</p>
 @if (_summary is { Count: > 0 })
 {
     <div class="tf-summary">
@@ -102,6 +155,25 @@ else
     </div>
     <div class="tf-grid-footer"><span>Select a change to see the values before and after.</span><FluentPaginator State="_pagination" /></div>
 </div>
+</FluentTab>
+</FluentTabs>
+
+<SidePanel @bind-Open="_pPanelOpen" Title="@(_pSel is null ? "" : Display.WriteKind(_pSel.Kind))" Subtitle="@(_pSel is null ? null : $"{TargetName(_pSel)} · {Why(_pSel).Text}")" Width="760px">
+    @if (_pSel is { } pc)
+    {
+        <p>@pc.Summary</p>
+        @if (!string.IsNullOrEmpty(pc.Reason)) { <p class="tf-help">@pc.Reason</p> }
+        @if (pc.Error is not null) { <FluentMessageBar Intent="MessageBarIntent.Error" Title="The last write failed" Class="tf-block">@pc.Error</FluentMessageBar> }
+        <dl class="tf-props tf-block">
+            <div><dt>Status</dt><dd>@Why(pc).Long</dd></div>
+            <div><dt>Caused by</dt><dd>@Sources(pc.CausingIntegrations)</dd></div>
+            <div><dt>Pending since</dt><dd>@Fmt.Time(pc.Since)</dd></div>
+            <div><dt>Last checked</dt><dd>@Fmt.Time(pc.CheckedAt)</dd></div>
+            @if (pc.DeviceId is { } pd) { <div><dt>Device</dt><dd><a href="@($"inventory/{pd}")">Open device</a></dd></div> }
+        </dl>
+        <DiffTable Before="@pc.Before" After="@pc.After" KeyText="Display.Field" />
+    }
+</SidePanel>
 
 <SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : Display.WriteKind(_sel.Kind))" Subtitle="@(_sel is null ? null : $"{_sel.Target} · {Display.ActionStatus(_sel.Status)} · {Fmt.Time(_sel.CreatedAt)}")" Width="760px">
     @if (_sel is { } a)
@@ -135,11 +207,123 @@ else
     private GridItemsProvider<PlannedActionEntity> _provider = default!;
     private Guid? _run;
     private string? _kind, _status, _search;
-    private bool _exporting, _runInitialized, _gridPrimed;
+    private bool _exporting, _runInitialized, _gridPrimed, _pGridPrimed;
     private PlannedActionEntity? _sel;
     private bool _panelOpen;
 
-    protected override void OnInitialized() => _provider = LoadPage;
+    // Pending changes
+    private sealed record KindTotal(string Kind, int Count);
+    private static readonly List<Opt> _pendingStateOptions = [new("", "All"), new("Dry", "Held back by dry run"), new("Failed", "Write failed")];
+    private string _tab = "pending";
+    private DryRunSettings _dry = new();
+    private Dictionary<string, string> _integrationNames = [];
+    private DateTimeOffset? _lastRun;
+    private int _pendingTotal;
+    private List<KindTotal>? _pendingSummary;
+    private FluentDataGrid<PendingChangeEntity>? _pGrid;
+    private readonly PaginationState _pPagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<PendingChangeEntity> _pProvider = default!;
+    private string? _pKind, _pState, _pSearch;
+    private PendingChangeEntity? _pSel;
+    private bool _pPanelOpen, _pLoaded;
+
+    protected override void OnInitialized()
+    {
+        _provider = LoadPage;
+        _pProvider = LoadPendingPage;
+    }
+
+    /// <summary>Why a change is still pending, from the current dry-run settings.</summary>
+    private (string Text, string Long, BadgeColor Color) Why(PendingChangeEntity p)
+    {
+        if (p.State == "Failed") return ("Failed, tried again", "The last write failed. The next sync run tries again.", BadgeColor.Danger);
+        var causing = p.CausingIntegrations?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var kind = Enum.TryParse<WriteKind>(p.Kind, out var k) ? k : (WriteKind?)null;
+        if (_dry.Global) return ("Dry run", "Dry run is on: written once you go live.", BadgeColor.Warning);
+        if (kind is { } kk && _dry.Kinds.Contains(kk)) return ("Kept in dry run", $"\"{Display.WriteKind(kk)}\" is kept in dry run.", BadgeColor.Warning);
+        var dryIntegrations = causing.Where(_dry.Integrations.Contains).Select(i => _integrationNames.GetValueOrDefault(i, i)).ToList();
+        if (dryIntegrations.Count > 0) return ("Source in dry run", $"Caused by data of {string.Join(", ", dryIntegrations)}, which is in dry run.", BadgeColor.Warning);
+        return ("Next sync run", "Nothing holds it back any more: the next sync run writes it.", BadgeColor.Brand);
+    }
+
+    private async Task LoadPendingSummary()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _pendingSummary = await db.PendingChanges.AsNoTracking().GroupBy(p => p.Kind).Select(g => new KindTotal(g.Key, g.Count())).ToListAsync();
+        _pendingSummary = _pendingSummary.OrderByDescending(s => s.Count).ToList();
+        _pendingTotal = _pendingSummary.Sum(s => s.Count);
+        _lastRun = await db.SyncRuns.AsNoTracking().Where(r => r.FinishedAt != null && r.Status != "failed" && r.Job != "manual: create asset")
+            .OrderByDescending(r => r.StartedAt).Select(r => (DateTimeOffset?)r.FinishedAt).FirstOrDefaultAsync();
+    }
+
+    private IQueryable<PendingChangeEntity> PendingQuery(TopFeedDbContext db)
+    {
+        var q = db.PendingChanges.AsNoTracking();
+        if (_pKind is not null) q = q.Where(p => p.Kind == _pKind);
+        if (_pState is not null) q = q.Where(p => p.State == _pState);
+        if (!string.IsNullOrWhiteSpace(_pSearch)) { var like = $"%{_pSearch.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like)); }
+        return q;
+    }
+
+    private async ValueTask<GridItemsProviderResult<PendingChangeEntity>> LoadPendingPage(GridItemsProviderRequest<PendingChangeEntity> req)
+    {
+        if (!_pLoaded) return GridItemsProviderResult.From<PendingChangeEntity>([], 0);
+        await using var db = await DbFactory.CreateDbContextAsync(req.CancellationToken);
+        var q = PendingQuery(db);
+        var total = await q.CountAsync(req.CancellationToken);
+        var items = await (q.ApplySort(req, ("Change", p => p.Kind), ("Device or item", p => p.Target), ("What changes", p => p.Summary),
+                ("Because of", p => p.CausingIntegrations), ("Since", p => p.Since)) ?? q.OrderBy(p => p.Target).ThenBy(p => p.Kind))
+            .Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(req.CancellationToken);
+        var ids = items.Where(i => i.DeviceId != null).Select(i => i.DeviceId!.Value).Distinct().ToList();
+        foreach (var d in await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync(req.CancellationToken))
+            _deviceNames[d.Id] = d.TopdeskName ?? d.Id.ToString();
+        return GridItemsProviderResult.From(items, total);
+    }
+
+    private readonly Dictionary<Guid, string> _deviceNames = [];
+
+    /// <summary>The device name for a device change (its target is the TOPdesk asset ID), otherwise the target.</summary>
+    private string TargetName(PendingChangeEntity p) => p.DeviceId is { } d && _deviceNames.TryGetValue(d, out var n) ? n : p.Target;
+
+    private string Sources(string? csv) => string.IsNullOrEmpty(csv) ? "-"
+        : string.Join(", ", csv.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(i => _integrationNames.GetValueOrDefault(i, i)));
+
+    private async Task FilterPending(Action set)
+    {
+        set();
+        await _pPagination.SetCurrentPageIndexAsync(0);
+        if (_pGrid is not null) await _pGrid.RefreshDataAsync(true);
+    }
+
+    private void OpenPending(PendingChangeEntity p)
+    {
+        _pSel = p;
+        _pPanelOpen = true;
+    }
+
+    private async Task ExportPendingCsv()
+    {
+        _exporting = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var rows = await PendingQuery(db).OrderBy(p => p.Target).ThenBy(p => p.Kind).Take(50_000).ToListAsync();
+            var sb = new StringBuilder("kind,status,target,summary,before,after,reason,causing_integrations,error,pending_since,last_checked\n");
+            foreach (var p in rows)
+                sb.AppendJoin(',', Fmt.Csv(p.Kind), Fmt.Csv(Why(p).Text), Fmt.Csv(p.Target), Fmt.Csv(p.Summary), Fmt.Csv(p.Before), Fmt.Csv(p.After), Fmt.Csv(p.Reason),
+                    Fmt.Csv(p.CausingIntegrations), Fmt.Csv(p.Error), Fmt.Csv(p.Since.ToString("u")), Fmt.Csv(p.CheckedAt.ToString("u"))).Append('\n');
+            await JS.InvokeVoidAsync("topFeed.download", $"topfeed-pending-{DateTime.Now:yyyyMMdd-HHmm}.csv", sb.ToString(), "text/csv;charset=utf-8");
+            await ToastSuccess($"Exported {Fmt.Number(rows.Count)} pending changes.");
+        }
+        catch (Exception ex)
+        {
+            await ToastError("Export failed: " + ex.Message);
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
 
     protected override async Task LoadAsync()
     {
@@ -147,6 +331,10 @@ else
         _global = cfg.Global;
         _kinds = cfg.Kinds.ToHashSet();
         _integrations = (await Integrations.ListAsync()).OrderBy(i => i.Name).ToList();
+        _dry = cfg.ToSettings(_integrations.Where(i => i.DryRun).Select(i => i.Id));
+        _integrationNames = _integrations.ToDictionary(i => i.Id, i => i.Name);
+        await LoadPendingSummary();
+        _pLoaded = true;
         await using var db = await DbFactory.CreateDbContextAsync();
         var runs = await db.SyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).Take(50).ToListAsync();
         var ids = runs.Select(r => (Guid?)r.Id).ToList();
@@ -216,6 +404,11 @@ else
             _gridPrimed = true;
             await _grid.RefreshDataAsync(true);
         }
+        if (_pLoaded && !_pGridPrimed && _pGrid is not null)
+        {
+            _pGridPrimed = true;
+            await _pGrid.RefreshDataAsync(true);
+        }
     }
 
     private async Task ExportCsv()
@@ -260,6 +453,7 @@ else
             var cfg = await Settings.DryRunAsync();
             await Settings.SetAsync(SettingKeys.DryRun, cfg with { Global = on }, UserName);
             _global = on;
+            _dry = _dry with { Global = on };
         }, on ? "Dry run is on. Nothing is written." : "Dry run is off. TopFeed is live.");
     }
 
@@ -270,5 +464,6 @@ else
         if (dry) kinds.Add(k); else kinds.Remove(k);
         await Settings.SetAsync(SettingKeys.DryRun, cfg with { Kinds = kinds.Order().ToList() }, UserName);
         _kinds = kinds;
+        _dry = _dry with { Kinds = kinds };
     }, dry ? $"{Display.WriteKind(k)}: kept in dry run." : $"{Display.WriteKind(k)}: live when dry run is off.");
 }

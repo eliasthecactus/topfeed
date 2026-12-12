@@ -50,7 +50,22 @@ The header of the admin UI shows a "Dry run" pill while the global switch is on.
 
 ## What you see
 
-The **Dry run** page lists every action with its state:
+The **Dry run** page has two tabs.
+
+### Pending changes
+
+The current list of what TopFeed would change in TOPdesk: the difference between TopFeed's data and TOPdesk, as of the last sync run. It is a state, not a log: each change appears once, however many runs looked at it.
+
+- Every sync run replaces the entries of what it looked at (the devices it merged, all software assets, the asset creations after agent approvals) with their current difference. A change that is no longer needed leaves the list, for example because someone entered the value in TOPdesk by hand. TOPdesk is read in every run, so such an edit is seen at the next run.
+- A change stays on the list while dry run holds it back or while its write fails. The status says why: **Dry run**, **Kept in dry run** (its kind), **Source in dry run** (with the source), **Failed, tried again** (with the error) or **Next sync run** (nothing holds it back any more).
+- When you go live, or release a kind or a source, the next sync run writes what is pending. It does not wait for the daily re-merge.
+- E-mails and incidents are events, not changes to TOPdesk. They are not on this list; see History.
+
+In dry run the list shows everything TopFeed would do after going live. Live, it is usually short: the kinds and sources still kept in dry run, and writes that failed. Each entry opens a before and after comparison and the list can be exported as CSV. The dashboard and the device page (History tab) show the pending changes too.
+
+### History
+
+What each sync run did, kept as a record. One entry per action and run:
 
 | State | Meaning |
 | --- | --- |
@@ -58,12 +73,12 @@ The **Dry run** page lists every action with its state:
 | Executed | Written successfully. |
 | Failed | The write was attempted and failed, or could not be attempted (for example an empty recipient group). |
 
-For each action you can open a before and after comparison, filter by kind, state and integration, and export the list as CSV. The dashboard shows the number of planned changes.
+Filter by run, kind, state and text, open a before and after comparison, and export as CSV. Planned e-mails and incidents appear here.
 
 ## What dry run changes inside TopFeed
 
-- The "last written value" of a field is only stored after a real write. In dry run TopFeed therefore keeps planning the same field update in every run in which the device is merged, until you go live or the difference disappears.
-- A requested asset creation (unknown device or agent approval) stays planned and is tried again after one day.
+- The "last written value" of a field is only stored after a real write. In dry run the field update therefore stays on the pending list, and the History tab records it again in every run in which the device is merged, until you go live or the difference disappears.
+- An asset creation requested with an agent approval stays on the pending list and is created in the first sync run that may write it. An asset creation from the Review page is done at once, or recorded as planned in dry run; request it again after going live.
 - The stored state of a software device list is only updated when the list was really written.
 - E-mails are not sent. The baseline report and immediate notifications are planned again in every run, because they are only marked as sent after a real send. See [Status and known limitations](status.md#behaviour-you-might-not-expect).
 
@@ -77,7 +92,7 @@ A sensible order:
 2. Read the planned field updates. Sort out wrong mappings and wrong source priorities.
 3. Mark all kinds except "Update asset fields in TOPdesk" as "Keep in dry run when live". Do this while the global dry run is still on: the switches can be set beforehand and apply from the first live run, so nothing goes live in between. The confirmation in the next step lists what stays in dry run.
 4. Switch the global dry run off. The UI asks for confirmation ("Go live").
-5. Watch the next runs on the Dry run and Sync runs pages, then release further kinds one by one.
+5. The next sync run writes the pending changes that are no longer held back. Watch the Pending changes and Sync runs pages, then release further kinds one by one.
 
 Switching an integration from dry run to live also asks for confirmation.
 

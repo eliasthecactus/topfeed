@@ -321,3 +321,54 @@ public sealed class AgentRequestPerDeviceTests
         Assert.Equal(2, await p.QueryAsync(db => db.AgentEnrollments.CountAsync(e => e.Serial == b.Serial && e.Status == "rejected")));
     }
 }
+
+[Collection("pipeline")]
+public sealed class AgentAssetOnApprovalTests
+{
+    [Fact]
+    public async Task An_asset_planned_in_dry_run_is_created_at_the_next_run_once_live()
+    {
+        await using var p = await Pipeline.CreateAsync();   // global dry run
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        await p.RunAsync();
+        var device = FakeFleet.Default.Devices.First(d => !d.InTopdesk && d.Serial is not null && d.SmbiosUuid is not null && d.Kind == FakeKind.Notebook);
+        var agentId = Guid.NewGuid();
+        var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        await svc.EnrollAsync(new EnrollRequest(agentId, secret, device.Hostname, device.Serial, device.SmbiosUuid, device.Manufacturer, device.Model, device.OsName, "1.5.0"), null, "10.0.0.5");
+        var auth = await svc.AuthenticateAsync(agentId.ToString(), secret);
+        await svc.HoldPayloadAsync(auth.Enrollment!.Id, new PushPayload
+        {
+            AgentId = agentId, AgentVersion = "1.5.0", CollectedAt = DateTimeOffset.UtcNow, Hostname = device.Hostname, SerialNumber = device.Serial,
+            SmbiosUuid = device.SmbiosUuid, Manufacturer = device.Manufacturer, Model = device.Model,
+            Os = new PushOs("Windows", device.OsName, device.OsVersion, null), SoftwareInventoryComplete = false,
+        });
+        Assert.True((await svc.ApproveAsync(auth.Enrollment.Id, "admin", createAsset: true)).Ok);
+
+        await p.RunAsync();
+        var e = await p.QueryAsync(db => db.AgentEnrollments.SingleAsync(x => x.Id == auth.Enrollment.Id));
+        Assert.False(e.AssetCreated);
+        bool Created() => p.Topdesk.Writes.Any(w => w.Kind == "create" && string.Equals(w.Payload["@name"], device.Hostname, StringComparison.OrdinalIgnoreCase));
+        Assert.False(Created());
+        // On the pending list, once, without a run or audit entry of its own.
+        var key = PendingSlot.AgentAsset(auth.Enrollment.Id).Key;
+        Assert.Equal(1, await p.QueryAsync(db => db.PendingChanges.CountAsync(x => x.Key == key && x.Kind == "TopdeskAssetCreate")));
+        await p.RunAsync();
+        Assert.Equal(1, await p.QueryAsync(db => db.PendingChanges.CountAsync(x => x.Key == key)));
+        Assert.Equal(0, await p.QueryAsync(db => db.SyncRuns.CountAsync(r => r.Job == "manual: create asset")));
+
+        // Live, but the push agent source still in dry run: still pending, nothing created.
+        await p.Services.GetRequiredService<SettingsStore>().SetAsync(SettingKeys.DryRun, new DryRunConfig { Global = false }, "admin");
+        await p.RunAsync();
+        Assert.False((await p.QueryAsync(db => db.AgentEnrollments.SingleAsync(x => x.Id == auth.Enrollment.Id))).AssetCreated);
+        Assert.False(Created());
+        Assert.Equal(1, await p.QueryAsync(db => db.PendingChanges.CountAsync(x => x.Key == key)));
+
+        // Everything live: created at the next run, and gone from the pending list.
+        await p.QueryAsync(db => db.Integrations.ExecuteUpdateAsync(s => s.SetProperty(i => i.DryRun, false)));
+        await p.RunAsync();
+        e = await p.QueryAsync(db => db.AgentEnrollments.SingleAsync(x => x.Id == auth.Enrollment.Id));
+        Assert.True(e.AssetCreated);
+        Assert.True(Created());
+        Assert.Equal(0, await p.QueryAsync(db => db.PendingChanges.CountAsync(x => x.Key == key)));
+    }
+}

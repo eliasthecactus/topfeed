@@ -261,6 +261,35 @@ public sealed class SyncRunEntity
     public string? Error { get; set; }
 }
 
+/// <summary>
+/// A change TopFeed would make in TOPdesk and has not made yet: held back by dry run, or failed and retried. One row per
+/// change (Key); each sync run replaces the rows of what it looked at (Scope), so the list is the current state, not a
+/// per-run log.
+/// </summary>
+public sealed class PendingChangeEntity
+{
+    public long Id { get; set; }
+    /// <summary>Unique per change, e.g. "fields:{deviceId}" or "sw-grid:{versionId}".</summary>
+    public string Key { get; set; } = "";
+    /// <summary>What a run recomputes as a whole, e.g. "device:{deviceId}" or "software".</summary>
+    public string Scope { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string Target { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string? Before { get; set; }
+    public string? After { get; set; }
+    public string? Reason { get; set; }
+    public Guid? DeviceId { get; set; }
+    public string? CausingIntegrations { get; set; }
+    /// <summary>"Dry" (held back by dry run) or "Failed" (the write failed; retried at the next run).</summary>
+    public string State { get; set; } = "Dry";
+    public string? Error { get; set; }
+    /// <summary>When TopFeed first found this change pending.</summary>
+    public DateTimeOffset Since { get; set; }
+    /// <summary>When a run last confirmed it.</summary>
+    public DateTimeOffset CheckedAt { get; set; }
+}
+
 public sealed class PlannedActionEntity
 {
     public long Id { get; set; }
@@ -348,8 +377,6 @@ public sealed class AgentEnrollmentEntity
     /// <summary>Approved with "create the TOPdesk asset": the sync run creates it once the device shows up as unknown.</summary>
     public bool CreateAssetOnApproval { get; set; }
     public bool AssetCreated { get; set; }
-    /// <summary>Last time the creation was only planned (dry run); planned again at most once a day.</summary>
-    public DateTimeOffset? AssetPlannedAt { get; set; }
     /// <summary>Last check-in (agent 1.3 and later ask every few minutes whether a report is due).</summary>
     public DateTimeOffset? LastCheckInAt { get; set; }
     /// <summary>Last full inventory the server received from this agent.</summary>

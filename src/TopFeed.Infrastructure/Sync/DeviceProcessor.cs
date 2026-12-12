@@ -167,6 +167,8 @@ public sealed class DeviceProcessor
             d.ActivityState = recs.Count == 0 ? "orphan" : d.ActivityState == "orphan" ? "active" : d.ActivityState;
 
             var causing = parsed.Select(p => p.Entity.IntegrationId).Distinct().ToList();
+            // Everything pending for this device is computed again now: what is not confirmed below leaves the list.
+            ctx.Actions.Cover(PendingSlot.DeviceScope(d.Id));
             if (d.IgnoreDynamicSync || d.TopdeskArchived) d.ManualConflictsJson = null;
             else
             {
@@ -227,7 +229,7 @@ public sealed class DeviceProcessor
                 Json.Write(payload),
                 string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
                 d.Id, causing),
-            () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct));
+            () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct), PendingSlot.Device(d.Id, "fields"));
         if (!ok) return;
         foreach (var c in diff.Changes)
         {
@@ -259,7 +261,8 @@ public sealed class DeviceProcessor
                 WriteKind.TopdeskSourcesGrid, d.TopdeskAssetId,
                 rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
                 null, Json.Write(rows), "the list of sources changed", d.Id, causing),
-            () => ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct));
+            () => ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct),
+            PendingSlot.Device(d.Id, "sources"));
         if (ok) d.SourcesGridHash = hash; // only when really written
     }
 
@@ -307,7 +310,7 @@ public sealed class DeviceProcessor
             {
                 if (old is not null) await ctx.Topdesk.UnlinkAsync(old, d.TopdeskAssetId, ct);
                 await ctx.Topdesk.LinkAsync(desired, d.TopdeskAssetId, ct);
-            });
+            }, PendingSlot.Device(d.Id, "relation"));
         if (ok) rel.LinkedParentTopdeskId = desired;
     }
 

@@ -60,7 +60,7 @@ public static class SoftwarePublisher
                     var assetId = v.TopdeskAssetId;
                     if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetStatus, assetId, $"Set {name} to '{mapping.SoftwareUnusedStatus}'",
                             v.Status, mapping.SoftwareUnusedStatus, $"no installations for {rules.SoftwareUnusedAfterDays} days", CausingIntegrations: causing),
-                            () => client.SetStatusAsync(assetId, mapping.SoftwareUnusedStatus, ct)))
+                            () => client.SetStatusAsync(assetId, mapping.SoftwareUnusedStatus, ct), PendingSlot.Software(v.Id, "status")))
                     {
                         v.Status = "unused";
                         unused++;
@@ -89,7 +89,7 @@ public static class SoftwarePublisher
                 string? newId = null;
                 if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetCreate, name, $"Create software asset {name}", null,
                         Json.Write(fields), $"{rows.Count} device(s)", CausingIntegrations: causing),
-                        async () => newId = await client.CreateAssetAsync(softwareTemplate, Sanitize(name, 250)!, fields, ct)))
+                        async () => newId = await client.CreateAssetAsync(softwareTemplate, Sanitize(name, 250)!, fields, ct), PendingSlot.Software(v.Id, "create")))
                 {
                     v.TopdeskAssetId = newId;
                     created++;
@@ -106,7 +106,8 @@ public static class SoftwarePublisher
             if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
                     string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
                     CausingIntegrations: causing),
-                    () => v.TopdeskAssetId is null ? Task.CompletedTask : client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct)))
+                    () => v.TopdeskAssetId is null ? Task.CompletedTask : client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct),
+                    PendingSlot.Software(v.Id, "grid")))
             {
                 v.GridHash = hash; // only when really written (dry run never marks state as pushed)
                 grids++;

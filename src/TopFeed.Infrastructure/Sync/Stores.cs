@@ -207,9 +207,26 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
     }
 }
 
+/// <summary>Where a change lives in the pending list: its own key, and the scope a run recomputes as a whole.</summary>
+public sealed record PendingSlot(string Scope, string Key)
+{
+    public static string DeviceScope(Guid deviceId) => $"device:{deviceId}";
+    public static PendingSlot Device(Guid deviceId, string what) => new(DeviceScope(deviceId), $"{what}:{deviceId}");
+    public const string SoftwareScope = "software";
+    public static PendingSlot Software(Guid versionId, string what) => new(SoftwareScope, $"sw-{what}:{versionId}");
+    public const string AgentAssetScope = "agent-assets";
+    public static PendingSlot AgentAsset(Guid enrollmentId) => new(AgentAssetScope, $"agent-asset:{enrollmentId}");
+}
+
 /// <summary>
 /// The single gate for every outward-facing action (spec 18). In dry run the action is only recorded as Planned;
 /// otherwise it is executed and recorded as Executed or Failed.
+/// <para>
+/// It also keeps the pending list (<see cref="PendingChangeEntity"/>): an action with a <see cref="PendingSlot"/> that is
+/// held back by dry run or fails is kept there until it is written or no longer needed. A run declares with
+/// <see cref="Cover"/> what it recomputed; <see cref="SavePendingAsync"/> then removes the entries of those scopes that
+/// the run did not confirm.
+/// </para>
 /// </summary>
 public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun, Guid runId)
 {
@@ -217,10 +234,17 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public int Executed { get; private set; }
     public int Failed { get; private set; }
 
+    private readonly HashSet<string> _covered = [];
+    private readonly HashSet<string> _confirmed = [];
+    private Dictionary<string, PendingChangeEntity>? _pending;
+
     public bool IsDry(WriteKind kind, IEnumerable<string>? causing = null) => dryRun.IsDry(kind, causing);
 
+    /// <summary>This run recomputes everything in <paramref name="scope"/>: entries it does not confirm are removed.</summary>
+    public void Cover(string scope) => _covered.Add(scope);
+
     /// <returns>True if the action was executed successfully; false when only planned or failed.</returns>
-    public async Task<bool> RunAsync(PlannedAction action, Func<Task> execute)
+    public async Task<bool> RunAsync(PlannedAction action, Func<Task> execute, PendingSlot? slot = null)
     {
         var entity = new PlannedActionEntity
         {
@@ -234,6 +258,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         {
             entity.Status = "Planned";
             Planned++;
+            if (slot is not null) await HoldAsync(action, slot);
             return false;
         }
         try
@@ -241,6 +266,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             await execute();
             entity.Status = "Executed";
             Executed++;
+            if (slot is not null) await ResolveAsync(slot);
             return true;
         }
         catch (Exception ex)
@@ -249,9 +275,65 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             entity.Status = "Failed";
             entity.Error = Truncate(ex.Message, 2000);
             Failed++;
+            if (slot is not null) await HoldAsync(action, slot, entity.Error);
             return false;
         }
     }
+
+    /// <summary>
+    /// Keeps a change on the pending list without running it: held back by dry run, or failed (with
+    /// <paramref name="error"/>). Also for changes that are carried out elsewhere (an asset created after approval).
+    /// </summary>
+    public async Task HoldAsync(PlannedAction action, PendingSlot slot, string? error = null)
+    {
+        var all = await PendingAsync();
+        var now = DateTimeOffset.UtcNow;
+        if (!all.TryGetValue(slot.Key, out var p))
+        {
+            p = new PendingChangeEntity { Key = slot.Key, Since = now };
+            db.PendingChanges.Add(p);
+            all[slot.Key] = p;
+        }
+        p.Scope = slot.Scope;
+        p.Kind = action.Kind.ToString();
+        p.Target = Truncate(action.Target, 500)!;
+        p.Summary = Truncate(action.Summary, 500)!;
+        p.Before = Truncate(action.Before, 4000);
+        p.After = Truncate(action.After, 4000);
+        p.Reason = Truncate(action.Reason, 1000);
+        p.DeviceId = action.DeviceId;
+        p.CausingIntegrations = action.CausingIntegrations is null ? null : string.Join(",", action.CausingIntegrations);
+        p.State = error is null ? "Dry" : "Failed";
+        p.Error = error;
+        p.CheckedAt = now;
+        _confirmed.Add(slot.Key);
+    }
+
+    /// <summary>The change was written (or is no longer needed): it leaves the pending list.</summary>
+    public async Task ResolveAsync(PendingSlot slot)
+    {
+        var all = await PendingAsync();
+        if (all.Remove(slot.Key, out var p)) db.PendingChanges.Remove(p);
+        _confirmed.Remove(slot.Key);
+    }
+
+    /// <summary>Removes the entries of the covered scopes that this run did not confirm, and those of deleted devices.</summary>
+    public async Task SavePendingAsync(CancellationToken ct)
+    {
+        var all = await PendingAsync(ct);
+        foreach (var (key, p) in all.ToList())
+        {
+            if (!_covered.Contains(p.Scope) || _confirmed.Contains(key)) continue;
+            db.PendingChanges.Remove(p);
+            all.Remove(key);
+        }
+        await db.SaveChangesAsync(ct);
+        await db.PendingChanges.Where(p => p.DeviceId != null && !db.Devices.Any(d => d.Id == p.DeviceId)).ExecuteDeleteAsync(ct);
+        _covered.Clear();
+    }
+
+    private async Task<Dictionary<string, PendingChangeEntity>> PendingAsync(CancellationToken ct = default) =>
+        _pending ??= await db.PendingChanges.ToDictionaryAsync(p => p.Key, ct);
 
     private static string? Truncate(string? s, int max) => s is null || s.Length <= max ? s : s[..max];
 }

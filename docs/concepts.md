@@ -79,7 +79,7 @@ Matching runs up to three passes, because one new link can make another record m
 
 ### 3b. Agent approvals
 
-If an admin approved a push agent with the option "Create the TOPdesk asset in the next sync run", the asset is created here (in dry run it is planned and tried again after one day). Enrolment requests that have had no contact for 30 days are removed.
+If an admin approved a push agent with the option "Create the TOPdesk asset in the next sync run", the asset is created here. While dry run holds it back it stays on the [pending changes](dry-run.md#pending-changes) list and is created in the first run that may write it. Enrolment requests that have had no contact for 30 days are removed.
 
 ### 4. Merge and write back
 

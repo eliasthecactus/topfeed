@@ -206,7 +206,7 @@ No. The application serves HTTPS itself. A reverse proxy is optional, see [Deplo
 
 ### Why do the same planned changes appear again in every run?
 
-In dry run nothing is written, so the difference to TOPdesk remains and is planned again whenever the device is merged. The same holds for planned e-mails. See [Dry run](dry-run.md#what-dry-run-changes-inside-topfeed).
+On the History tab of the Dry run page: in dry run nothing is written, so the difference to TOPdesk remains and is planned again whenever the device is merged. The same holds for planned e-mails. The Pending changes tab lists each change once, as the current state. See [Dry run](dry-run.md#what-you-see).
 
 ### Can I run two instances for availability?
 

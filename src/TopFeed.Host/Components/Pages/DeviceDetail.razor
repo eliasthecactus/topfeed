@@ -315,6 +315,23 @@
     </FluentTab>
 
     <FluentTab Header="History">
+        @if (_pendingChanges.Count > 0)
+        {
+            <SectionCard Title="Pending in TOPdesk" Description="Changes TopFeed would make in TOPdesk for this device and has not made yet, as of the last sync run.">
+                <Actions><FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Transparent">All pending changes</FluentAnchorButton></Actions>
+                <ChildContent>
+                    <ul class="tf-plain-list">
+                        @foreach (var pc in _pendingChanges)
+                        {
+                            <li>
+                                <span>@Display.WriteKind(pc.Kind): @pc.Summary</span>
+                                @if (pc.State == "Failed") { <StatusBadge Text="Write failed" Color="BadgeColor.Danger" /> } else { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" /> }
+                            </li>
+                        }
+                    </ul>
+                </ChildContent>
+            </SectionCard>
+        }
         <SectionCard Title="Value changes" Description="How the merged values of this device changed over time.">
             <FluentDataGrid TGridItem="DeviceFieldHistoryEntity" Items="_history.AsQueryable()" Pagination="_histPage" DisplayMode="DataGridDisplayMode.Table">
                 <ChildContent>
@@ -501,6 +518,7 @@
     private List<DeviceRelationEntity> _children = [];
     private List<DeviceFieldHistoryEntity> _history = [];
     private List<PlannedActionEntity> _actions = [];
+    private List<PendingChangeEntity> _pendingChanges = [];
     private List<AlertEntity> _alerts = [];
     private AgentEnrollmentEntity? _agent;
     private AgentConfig _agentCfg = new();
@@ -587,6 +605,7 @@
         _children = await db.Relations.AsNoTracking().Where(r => r.ParentDeviceId == Id).ToListAsync();
         _history = await db.FieldHistory.AsNoTracking().Where(h => h.DeviceId == Id).OrderByDescending(h => h.At).Take(500).ToListAsync();
         _actions = await db.PlannedActions.AsNoTracking().Where(p => p.DeviceId == Id).OrderByDescending(p => p.CreatedAt).Take(500).ToListAsync();
+        _pendingChanges = await db.PendingChanges.AsNoTracking().Where(p => p.DeviceId == Id).OrderBy(p => p.Kind).ToListAsync();
         _alerts = await db.Alerts.AsNoTracking().Where(a => a.DeviceId == Id).OrderByDescending(a => a.LastRaisedAt).ToListAsync();
         var agentIds = recs.Where(r => r.Source == nameof(SourceKind.PushAgent) && !r.IsDeleted).Select(r => r.RecordId).ToList();
         _agent = agentIds.Count == 0 ? null : await db.AgentEnrollments.AsNoTracking()

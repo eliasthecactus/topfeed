@@ -1,4 +1,5 @@
 using TopFeed.Core.Classification;
+using TopFeed.Core.DryRun;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
@@ -165,8 +166,8 @@ public sealed class SyncOrchestrator(
             summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
 
             // 3b. Agents approved with "create the TOPdesk asset": create it once the device is an unknown device.
-            var created = await CreateAssetsForApprovedAgentsAsync(db, now, ct);
-            if (created > 0) summary.Add($"Agent approvals: {created} TOPdesk asset(s) created or planned");
+            var created = await CreateAssetsForApprovedAgentsAsync(db, actions, now, ct);
+            if (created > 0) summary.Add($"Agent approvals: {created} TOPdesk asset(s) created");
             var expired = await enrollments.ExpireAsync(TimeSpan.FromDays(30), ct);
             if (expired > 0) summary.Add($"Agent approvals: {expired} request(s) older than 30 days removed");
 
@@ -183,6 +184,15 @@ public sealed class SyncOrchestrator(
                 await db.SaveChangesAsync(ct);
                 summary.Add($"Daily re-merge: {marked} device(s) marked");
             }
+            // Pending changes that can be written now (dry run switched off for them, or a write failed last time): their
+            // devices are merged again, so the change is written in this run instead of at the next daily re-merge.
+            var retry = await PendingDevicesToRetryAsync(db, dry, ct);
+            if (retry.Count > 0)
+            {
+                await db.Devices.Where(d => retry.Contains(d.Id) && !d.Dirty)
+                    .ExecuteUpdateAsync(x => x.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "pending change can be written"), ct);
+                summary.Add($"Pending changes: {retry.Count} device(s) to write");
+            }
             // Per integration: with two vCenters, one being down must not freeze the data of the other.
             var outage = configs.Where(c => c.Enabled && c.Type != IntegrationType.Topdesk)
                 .Where(c => IsInOutage(db, c, now)).Select(c => c.Id).ToHashSet();
@@ -196,8 +206,10 @@ public sealed class SyncOrchestrator(
             // 5. Software
             var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
+            actions.Cover(PendingSlot.SoftwareScope);
             var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
+            await actions.SavePendingAsync(ct);
 
             // 6. Alerts + notifications
             var alerts = await AlertService.EvaluateAsync(db, rules, notifications, mapping, now, ct);
@@ -261,31 +273,67 @@ public sealed class SyncOrchestrator(
         return now - e.LastSuccessAt.Value > TimeSpan.FromMinutes(2 * Math.Max(c.IntervalMinutes, SchedulerMinutes));
     }
 
-    private async Task<int> CreateAssetsForApprovedAgentsAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
+    /// <summary>
+    /// Devices with a pending change that the current dry-run settings let through, or whose write failed last time.
+    /// </summary>
+    private static async Task<HashSet<Guid>> PendingDevicesToRetryAsync(TopFeedDbContext db, DryRunSettings dry, CancellationToken ct)
     {
+        var rows = await db.PendingChanges.AsNoTracking().Where(p => p.DeviceId != null && p.Scope.StartsWith("device:"))
+            .Select(p => new { p.DeviceId, p.Kind, p.State, p.CausingIntegrations }).ToListAsync(ct);
+        return rows.Where(r => r.State == "Failed" || Enum.TryParse<WriteKind>(r.Kind, out var kind)
+                && !dry.IsDry(kind, r.CausingIntegrations?.Split(',', StringSplitOptions.RemoveEmptyEntries)))
+            .Select(r => r.DeviceId!.Value).ToHashSet();
+    }
+
+    /// <summary>
+    /// Agents approved with "create the TOPdesk asset": once the inventory made the device an unknown device, the asset
+    /// is created. While asset creation is held back by dry run it stays on the pending list (checked in every run, no
+    /// extra run or audit entry each time) and is created in the first run that may write it.
+    /// </summary>
+    private async Task<int> CreateAssetsForApprovedAgentsAsync(TopFeedDbContext db, ActionDispatcher actions, DateTimeOffset now, CancellationToken ct)
+    {
+        actions.Cover(PendingSlot.AgentAssetScope);
         var todo = await db.AgentEnrollments
-            .Where(e => e.Status == "approved" && e.CreateAssetOnApproval && !e.AssetCreated && (e.AssetPlannedAt == null || e.AssetPlannedAt < now.AddDays(-1)))
+            .Where(e => e.Status == "approved" && e.CreateAssetOnApproval && !e.AssetCreated)
             .ToListAsync(ct);
         var count = 0;
         foreach (var e in todo)
         {
+            var slot = PendingSlot.AgentAsset(e.Id);
             var rec = await db.SourceRecords.AsNoTracking()
                 .FirstOrDefaultAsync(r => r.IntegrationId == PushIngest.IntegrationId && r.RecordId == e.AgentId && !r.IsDeleted, ct);
             if (rec is null) continue;                                   // inventory not processed yet
             if (rec.DeviceId is not null) { e.AssetCreated = true; continue; } // matched an existing asset after all
             if (rec.ClusterId is not { } clusterId) continue;
+            PlannedAction? plan = null;
             try
             {
                 var (name, template, fields) = await resolution.ProposeAssetAsync(clusterId, ct);
                 if (template is null) { log.LogWarning("No hardware template is mapped, so no TOPdesk asset is created for agent {Agent}", e.AgentId); continue; }
+                var causing = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == clusterId).Select(r => r.IntegrationId).Distinct().ToListAsync(ct);
+                plan = new PlannedAction(WriteKind.TopdeskAssetCreate, $"new {template.Name} asset",
+                    $"Create {template.Name} asset {name} for {e.Hostname ?? rec.Hostname ?? e.AgentId}", null,
+                    Json.Write(new { template = template.Name, name, fields = fields.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary() }),
+                    $"approved by {e.DecidedBy} with \"create the TOPdesk asset\"", null, causing);
+                if (actions.IsDry(WriteKind.TopdeskAssetCreate, causing))
+                {
+                    await actions.HoldAsync(plan, slot);
+                    continue;
+                }
                 var r = await resolution.CreateAssetForClusterAsync(clusterId, template.Key, name, fields, $"agent approval by {e.DecidedBy}", ct);
-                if (!r.Ok) { log.LogWarning("Creating the TOPdesk asset for agent {Agent} failed: {Message}", e.AgentId, r.Message); continue; }
-                if (r.Message.StartsWith("Dry run", StringComparison.Ordinal)) e.AssetPlannedAt = now; else e.AssetCreated = true;
+                if (!r.Ok)
+                {
+                    log.LogWarning("Creating the TOPdesk asset for agent {Agent} failed: {Message}", e.AgentId, r.Message);
+                    await actions.HoldAsync(plan, slot, r.Message);
+                    continue;
+                }
+                e.AssetCreated = true;
                 count++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 log.LogWarning(ex, "Creating the TOPdesk asset for agent {Agent} failed", e.AgentId);
+                if (plan is not null) await actions.HoldAsync(plan, slot, ex.Message);
             }
         }
         await db.SaveChangesAsync(ct);

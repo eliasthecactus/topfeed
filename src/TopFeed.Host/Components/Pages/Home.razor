@@ -24,9 +24,9 @@
             <FluentIcon Value="@(new Icons.Regular.Size24.Beaker())" Color="Color.Custom" CustomColor="#8a5a00" />
             <div class="tf-banner-text">
                 <strong>Dry run is on</strong>
-                <div>Nothing is written to TOPdesk and no notifications are sent. TopFeed only records what it would do@(_c is null ? "" : $": {Fmt.Number(_c.PlannedActions)} planned changes in the latest run").</div>
+                <div>Nothing is written to TOPdesk and no notifications are sent. TopFeed only records what it would do@(_c is null ? "" : $": {Fmt.Number(_c.PlannedActions)} pending changes").</div>
             </div>
-            <FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Primary">Review planned changes</FluentAnchorButton>
+            <FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Primary">Review pending changes</FluentAnchorButton>
         </div>
     }
     else if (_dry.Kinds.Count > 0)
@@ -55,7 +55,7 @@
         <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="review?state=unknown" Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
         <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="review" Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
         <KpiCard Label="Open alerts" Value="_c.OpenAlerts" Hint="Need attention" Href="alerts" Icon="@(new Icons.Regular.Size24.AlertBadge())" Tone="@(_c.OpenAlerts > 0 ? "danger" : "success")" />
-        <KpiCard Label="Planned changes" Value="_c.PlannedActions" Hint="Latest dry run" Href="dry-run" Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
+        <KpiCard Label="Pending changes" Value="_c.PlannedActions" Hint="Not yet written to TOPdesk" Href="dry-run" Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
     }
 </div>
 
@@ -150,7 +150,6 @@
     {
         _dry = await Settings.DryRunAsync();
         await using var db = await DbFactory.CreateDbContextAsync();
-        var lastPlanRun = await db.PlannedActions.OrderByDescending(p => p.CreatedAt).Select(p => p.RunId).FirstOrDefaultAsync();
         _pendingAgents = await db.AgentEnrollments.CountAsync(e => e.Status == "pending");
         _c = new Counts(
             await db.Devices.CountAsync(),
@@ -158,7 +157,7 @@
             await db.UnknownClusters.CountAsync(c => !c.Resolved),
             await db.MatchCandidates.CountAsync(m => m.Status == "open"),
             await db.Alerts.CountAsync(a => a.Status == "open"),
-            lastPlanRun is null ? 0 : await db.PlannedActions.CountAsync(p => p.RunId == lastPlanRun && p.Status == "Planned"),
+            await db.PendingChanges.CountAsync(),
             await db.IngestQueue.CountAsync(q => q.Status == "pending"),
             await db.Devices.CountAsync(d => d.Dirty));
         _integrations = await db.Integrations.AsNoTracking().OrderBy(i => i.Type).ThenBy(i => i.Name).ToListAsync();

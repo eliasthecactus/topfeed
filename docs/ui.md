@@ -32,7 +32,7 @@ Navigation:
 
 Path `/`. The starting point.
 
-- Counters: Devices, Unknown devices, Open candidates, Open alerts, Planned changes. Each leads to its page; the unknown devices and candidates lead to the Review page.
+- Counters: Devices, Unknown devices, Open candidates, Open alerts, Pending changes. Each leads to its page; the unknown devices and candidates lead to the Review page.
 - **Integration health**: per integration the last successful read, the record count and the last error.
 - **Recent runs** with status.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
@@ -70,7 +70,7 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | Network | Adapters, MAC and IP addresses. |
 | Software | The effective software list with version and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |
-| History | Field changes over time with old value, new value and source. |
+| History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
 | Alerts | Alerts of this device. |
 
 ## Review
@@ -120,7 +120,8 @@ Path `/dry-run`.
 - The global switch. Turning it off asks for confirmation with a "Go live" button.
 - "Keep in dry run when live": one switch per kind of change.
 - The list of integrations that are in dry run.
-- The list of planned, executed and failed changes with filters, a before and after view and **Export CSV**. The page opens with the newest sync run; runs that planned nothing are listed as "no changes".
+- **Pending changes** tab: what TopFeed would change in TOPdesk now, one entry per change, with why it is still pending, filters, a before and after view and **Export CSV**.
+- **History** tab: the planned, executed and failed actions per sync run, with filters, a before and after view and **Export CSV**. It opens with the newest sync run; runs that planned nothing are listed as "no changes".
 
 See [Dry run](dry-run.md).
 
