@@ -180,6 +180,7 @@ Both wait for a decision on the **Devices** page (tab Needs a decision); the unk
 
 - **Link to this asset** creates a manual link with confidence 100 for every record of the machine.
 - A conflict on a linked record holds back writes to that device. The conflicting record supplies no new matching evidence while you investigate.
+- For alerts, a record in an open conflict still counts as "the device is in this source", so the device is not reported as being in no source. What the record says (disabled, last seen, join type, encryption) is not used for the device until you decide.
 - **None of these assets** removes any existing link and keeps the record unlinked until its identity changes.
 - An open conflict raises a "Matching conflict" alert. An open possible match that has been active within 14 days raises "Hostname match without evidence".
 

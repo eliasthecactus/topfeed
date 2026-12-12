@@ -43,7 +43,7 @@ Software has **no source priority**. The rules are:
 2. If two reports have the same time, the order is push agent, CrowdStrike, Intune, vCenter.
 3. If a report has no version, the version is "unknown".
 
-A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software.
+A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software. A source that is not being read (an outage) is never stale either, as for fields: its report cannot get newer while it is down.
 
 ## When a product disappears
 
@@ -51,10 +51,12 @@ A source can only say "installed". It **cannot say "not installed"**: a product 
 
 When **no** non-stale source lists a product any more, it is still not removed at once. It is removed only when both conditions hold:
 
-- it was missing in at least **two merges**, and
+- it was missing in at least **two reports**: the merge that first missed it, and a complete report made after that, and
 - it has been missing for at least **7 days**
 
-This protects against a half-finished inventory or a single bad report.
+This protects against a half-finished inventory or a single bad report. A merge alone is not a report: a device is merged at least once a day, also when no source has sent anything new, and those merges do not count.
+
+Nothing is counted while the source that last reported the product is in an outage: nobody can say then whether it is still installed.
 
 **Exception: upgrades.** If another version of the same product is present on the device, the old version is removed at once. An upgrade from 7-Zip 23.01 to 24.08 shows up as one change, not as two versions side by side for a week.
 
@@ -66,20 +68,20 @@ flowchart TD
     B -->|"yes"| KEEP["Keep, missing counter reset"]
     B -->|"no"| C{"Another version of P<br/>present now?"}
     C -->|"yes"| RM["Remove V at once (upgrade)"]
-    C -->|"no"| D{"Missing in 2 merges<br/>and for 7 days?"}
-    D -->|"no"| WAIT["Keep, count this merge"]
+    C -->|"no"| D{"Missing in 2 reports<br/>and for 7 days?"}
+    D -->|"no"| WAIT["Keep, count a newer report"]
     D -->|"yes"| RM2["Remove"]
 ```
 
 !!! example
-    `NB-1013` has "Contoso VPN 5.2", reported by the push agent only. On 01.11.2026 the user uninstalls it. The agent's next report no longer lists it. The product stays on the device with a missing counter. The daily re-merge keeps counting. On 08.11.2026, 7 days later and after more than two merges, it is removed from the device and from the device list of the software asset.
+    `NB-1013` has "Contoso VPN 5.2", reported by the push agent only. On 01.11.2026 the user uninstalls it. The agent's next report no longer lists it. The product stays on the device with a missing counter. The agent's later reports do not list it either. On 08.11.2026, 7 days later and after more than two reports, it is removed from the device and from the device list of the software asset.
 
 ## Software assets in TOPdesk
 
 Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 
 - There is one software asset per product and version, named `<product> <version>`, with product, version and publisher fields.
-- Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source and last seen.
+- Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source and last seen. Without a grid field on the mapping page the list is not written.
 - Only devices that are not archived, not excluded from sync and in an in-use status are listed.
 - The list is written only when its content changed.
 - A title reported **only by push agents** gets an asset only when at least 2 devices have it (setting "push-only software minimum devices"). This keeps one-off tools out of the catalog.

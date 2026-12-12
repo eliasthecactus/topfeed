@@ -68,5 +68,5 @@ Rules:
 ### When the rules apply
 
 - A record that a source sends goes through the rules before it is stored. The record keeps the values as the source sent them: on the device page, the record panel shows both ("As sent").
-- Saving the Fields page applies the rules again to all stored records, from the values as sent, and marks the changed devices. They are merged again in the next sync run, and the changes to TOPdesk appear in the dry run like any other change.
+- Saving the Fields page applies the rules again to all stored records, from the values as sent. Only records whose values really change are written, and only their devices are marked. They are merged again in the next sync run, and the changes to TOPdesk appear in the dry run like any other change.
 - Matching works with the result. A change of the model or the operating system sends the record through matching again.

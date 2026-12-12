@@ -18,6 +18,37 @@ public sealed record TopdeskReadStats(int Assets, int New, int Changed, int? Del
 public static class TopdeskReader
 {
     private sealed record ReadCursor(string Scope, DateTimeOffset Full, DateTimeOffset Last);
+    private const string CursorKey = "topdesk_read_cursor";
+
+    /// <summary>
+    /// Makes the next read a full one. For what a single asset cannot tell: it is gone, or it moved to another
+    /// template (which may or may not be mapped). Only the full read reconciles scope and templates.
+    /// </summary>
+    internal static async Task RequestFullReadAsync(TopFeedDbContext db, CancellationToken ct)
+    {
+        var state = await db.Settings.SingleOrDefaultAsync(s => s.Key == CursorKey, ct);
+        if (state != null) db.Settings.Remove(state);
+    }
+
+    /// <summary>
+    /// Brings the stored copy of an asset in line with the asset as it was just fetched on its own (the check before a
+    /// write), the way <see cref="ReadAsync"/> stores an asset of the list. With incremental reads an asset that
+    /// differs from its stored copy without a newer modification date would otherwise stay stale until the next full
+    /// read. The template stays as it is (see <see cref="RequestFullReadAsync"/>). The name and an empty status are
+    /// left alone: the single-asset response is not the list's, and neither decides whether TopFeed may write.
+    /// </summary>
+    internal static void Refresh(DeviceEntity d, TopdeskAsset a, TopdeskMappingConfig mapping, DateTimeOffset now)
+    {
+        var status = a.Status ?? d.TopdeskStatus;
+        if (d.TopdeskStatus != status || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
+        d.TopdeskStatus = status;
+        d.TopdeskArchived = a.Archived;
+        d.TopdeskFieldsJson = Json.Write(a.Fields);
+        d.IgnoreDynamicSync = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
+        d.SuppressAlertsUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
+        d.TopdeskReadAt = now;
+        d.UpdatedAt = now;
+    }
 
     /// <summary>jsonb does not keep key order or whitespace, so compare content, not strings.</summary>
     private static bool SameFields(string? storedJson, IReadOnlyDictionary<string, string?> current)
@@ -41,8 +72,7 @@ public static class TopdeskReader
         var softwareId = Resolve(mapping.SoftwareTemplate)?.Id;
 
         // Overlap by five minutes for paging and clock skew. Only a full inventory proves absence.
-        const string cursorKey = "topdesk_read_cursor";
-        var state = await db.Settings.SingleOrDefaultAsync(s => s.Key == cursorKey, ct);
+        var state = await db.Settings.SingleOrDefaultAsync(s => s.Key == CursorKey, ct);
         var cursor = Json.TryRead<ReadCursor>(state?.ValueJson);
         var scope = incrementalTarget == null ? null : WriteReview.Hash(
             Json.Write(new { incrementalTarget, mapping, templates = hardware.Keys.Order(StringComparer.Ordinal) }));
@@ -141,7 +171,7 @@ public static class TopdeskReader
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (scope != null)
         {
-            if (state == null) db.Settings.Add(state = new SettingEntity { Key = cursorKey });
+            if (state == null) db.Settings.Add(state = new SettingEntity { Key = CursorKey });
             state.ValueJson = Json.Write(new ReadCursor(scope, since == null ? now : cursor!.Full, now));
             state.UpdatedAt = now;
         }
@@ -176,6 +206,17 @@ public static class TopdeskReader
                     .SetProperty(r => r.NeedsRevalidation, false)
                     .SetProperty(r => r.HardwareChanged, false)
                     .SetProperty(r => r.NeedsMatch, true), ct);
+            // Nothing of the device is left either. Its MAC addresses in particular: an asset created again for the
+            // same machine is a new device, and its own onboard MAC would count as shared with the deleted one.
+            // Devices that only left the scope with their template keep all of this: they come back with their links.
+            await db.MacEntries.Where(m => gone.Contains(m.DeviceId)).ExecuteDeleteAsync(ct);
+            await db.DeviceSoftware.Where(s => gone.Contains(s.DeviceId)).ExecuteDeleteAsync(ct);
+            await db.Relations.Where(r => gone.Contains(r.ChildDeviceId)).ExecuteDeleteAsync(ct);
+            // TOPdesk removed the links of the deleted asset with it: its virtual machines are linked to no host now.
+            await db.Relations.Where(r => r.ParentDeviceId != null && gone.Contains(r.ParentDeviceId.Value))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.ParentDeviceId, (Guid?)null)
+                    .SetProperty(r => r.LinkedParentTopdeskId, (string?)null), ct);
         }
         await SaveOptionsAsync(db, options, now, ct);
         await db.SaveChangesAsync(ct);
@@ -329,11 +370,13 @@ public sealed class DeviceProcessor
             // Everything pending for this device is computed again now: what is not confirmed below leaves the list.
             ctx.Actions.Cover(PendingSlot.DeviceScope(d.Id));
             var executedBefore = ctx.Actions.Executed;
-            if (d.IgnoreDynamicSync || d.TopdeskArchived) d.ManualConflictsJson = null;
+            // A template that is not (or no longer) on the mapping page has no fields to write, and waiting does not
+            // change that: the device is finished without writes to its asset, like an ignored one.
+            if (d.IgnoreDynamicSync || d.TopdeskArchived || ctx.Mapping.Template(d.TemplateKey) is not { } template) d.ManualConflictsJson = null;
             else
             {
                 var pushed = pushedByAsset.TryGetValue(d.TopdeskAssetId, out var pm) ? pm : pushedByAsset[d.TopdeskAssetId] = new();
-                if (!await ReconcileFieldsAsync(db, d, merged, pushed, causing, ctx, ct))
+                if (!await ReconcileFieldsAsync(db, d, template, merged, pushed, causing, ctx, ct))
                 {
                     d.DirtyReason = "TOPdesk asset needs a fresh read";
                     continue;
@@ -342,7 +385,7 @@ public sealed class DeviceProcessor
                 await ReconcileSourcesGridAsync(d, parsed, causing, ctx, ct);
             }
             var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
-            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, mergePolicy, softwareRules, ctx.Now);
+            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.Now);
             d.Dirty = false;
             d.DirtyReason = null;
             d.UpdatedAt = ctx.Now;
@@ -366,11 +409,11 @@ public sealed class DeviceProcessor
         }
     }
 
-    private static async Task<bool> ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, MergedDevice merged,
+    /// <returns>False when the asset must be looked at again in the next run (the device stays marked); true otherwise.</returns>
+    private static async Task<bool> ReconcileFieldsAsync(TopFeedDbContext db, DeviceEntity d, AssetTemplate template, MergedDevice merged,
         Dictionary<string, TopdeskPushedStateEntity> pushed, IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
     {
         d.ManualConflictsJson = null;
-        if (!Enum.TryParse<TemplateKind>(d.TemplateKind, out var kind) || ctx.Mapping.Template(d.TemplateKey) is not { } template) return false;
         // Dropdown fields take an option ID: translate the value by the mapping's translations or the option names.
         var mappings = template.Fields.Select(m => m.WithOptions(ctx.DropdownOptions.GetValueOrDefault(m.TopdeskFieldId))).ToList();
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
@@ -398,9 +441,18 @@ public sealed class DeviceProcessor
                 await ctx.Actions.RecordFailureAsync(plan, ex.Message, slot);
                 return false;
             }
-            if (asset == null || !CanWrite(d, asset, ctx))
+            // The stored copy is not the asset any more. This run writes nothing that differs from its preview, but the
+            // next one must plan against the asset as it is now: with incremental reads no read brings it otherwise.
+            if (asset == null || asset.TemplateId != d.TopdeskTemplateId)
             {
-                await ctx.Actions.RecordFailureAsync(plan, "The asset is missing, archived, ignored or has changed template.", slot);
+                await TopdeskReader.RequestFullReadAsync(db, ct);
+                await ctx.Actions.RecordFailureAsync(plan, "The asset is missing or has changed template. Retrying after a full read.", slot);
+                return false;
+            }
+            if (!CanWrite(d, asset, ctx))
+            {
+                TopdeskReader.Refresh(d, asset, ctx.Mapping, ctx.Now);
+                await ctx.Actions.RecordFailureAsync(plan, "The asset is archived or ignored.", slot);
                 return false;
             }
             current = asset.Fields.ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -408,7 +460,8 @@ public sealed class DeviceProcessor
             d.ManualConflictsJson = fresh.Conflicts.Count > 0 ? Json.Write(fresh.Conflicts) : null;
             if (!diff.Changes.SequenceEqual(fresh.Changes))
             {
-                await ctx.Actions.RecordFailureAsync(plan, "TOPdesk fields changed after the preview. Retrying after a fresh read.", slot);
+                TopdeskReader.Refresh(d, asset, ctx.Mapping, ctx.Now);
+                await ctx.Actions.RecordFailureAsync(plan, "TOPdesk fields changed after the preview. Retrying with the current values.", slot);
                 return false;
             }
         }
@@ -530,19 +583,25 @@ public sealed class DeviceProcessor
         Dictionary<string, SoftwareProductEntity> productsByKey,
         Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> versionsByKey,
         Dictionary<Guid, Guid> productByVersionId,
-        MergePolicy policy, SoftwareRules rules, DateTimeOffset now)
+        MergePolicy policy, SoftwareRules rules, IReadOnlySet<string> integrationsInOutage, DateTimeOffset now)
     {
         var withSw = parsed.Where(p => p.Record.Software is not null && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
         if (withSw.Count == 0 && parsed.Count > 0) return; // no software data at all: keep what we have
         var freshest = withSw.Select(p => p.Record.LastSeen).Max();
-        var inputs = withSw
+        // As for the fields: an outage never makes a report stale. The source is not read, so its report cannot be
+        // newer, and its installations must not go because of that.
+        var reports = withSw
             .Where(p => p.Record.Software!.IsComplete || p.Record.Software.Items.Count > 0)
-            .Select(p => new SoftwareInput(p.Record.Source, p.Record.LastSeen, p.Record.Software!,
-                freshest is not null && p.Record.LastSeen is not null && freshest.Value - p.Record.LastSeen.Value > policy.TimeoutFor(p.Record.Source)))
+            .Select(p => (p.Entity, Outage: integrationsInOutage.Contains(p.Entity.IntegrationId),
+                Input: new SoftwareInput(p.Record.Source, p.Record.LastSeen, p.Record.Software!,
+                    !integrationsInOutage.Contains(p.Entity.IntegrationId) &&
+                    freshest is not null && p.Record.LastSeen is not null && freshest.Value - p.Record.LastSeen.Value > policy.TimeoutFor(p.Record.Source))))
             .ToList();
+        var inputs = reports.Select(r => r.Input).ToList();
         // An incomplete empty report must not wipe existing installations (SourceRecord.SoftwareReport contract).
         if (inputs.Count == 0 && parsed.Count > 0) return;
         var installs = EffectiveSoftwareCalculator.Calculate(inputs, rules);
+        var rowsByVersion = current.ToDictionary(c => c.VersionId);
 
         var keep = new HashSet<Guid>();
         var keptProducts = new HashSet<Guid>();
@@ -566,12 +625,12 @@ public sealed class DeviceProcessor
             if (!version.SourcesCsv.Split(',').Contains(src)) version.SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
             keep.Add(version.Id);
             keptProducts.Add(product.Id);
-            var row = current.FirstOrDefault(c => c.VersionId == version.Id);
-            if (row is null)
+            if (!rowsByVersion.TryGetValue(version.Id, out var row))
             {
                 row = new DeviceSoftwareEntity { DeviceId = d.Id, VersionId = version.Id };
                 db.DeviceSoftware.Add(row);
                 current.Add(row);
+                rowsByVersion[version.Id] = row;
             }
             row.Source = src;
             row.LastSeenAt = i.LastSeen;
@@ -579,9 +638,15 @@ public sealed class DeviceProcessor
             row.MissingCount = 0;
         }
 
-        // Only advance missing-software hysteresis when at least one non-stale source delivered a complete software list
-        // (or all sources were unlinked from the device).
-        if (parsed.Count > 0 && !inputs.Any(i => !i.IsStale && i.Report.IsComplete)) return;
+        // Only advance missing-software hysteresis when at least one non-stale source that is being read delivered a
+        // complete software list (or all sources were unlinked from the device).
+        var complete = reports.Where(r => !r.Outage && !r.Input.IsStale && r.Input.Report.IsComplete).ToList();
+        if (parsed.Count > 0 && complete.Count == 0) return;
+        // The newest of these reports. A device is merged far more often than its sources report (the daily re-merge,
+        // a change in another source), so a merge alone is no second report: only a report made after the installation
+        // was first missed counts as one.
+        var reportedAt = complete.Count == 0 ? (DateTimeOffset?)null : complete.Max(r => r.Input.LastSeen ?? r.Entity.LastReceivedAt);
+        var sourcesInOutage = reports.Where(r => r.Outage).Select(r => r.Input.Source.ToString()).ToHashSet();
 
         // Hysteresis: remove a missing install only after >= 2 reports in a row and >= 7 days,
         // unless another version of the same product is present now (upgrade: move at once).
@@ -590,8 +655,14 @@ public sealed class DeviceProcessor
         foreach (var gone in missing)
         {
             var upgraded = productByVersionId.TryGetValue(gone.VersionId, out var pid) && keptProducts.Contains(pid);
-            gone.MissingSince ??= now;
-            gone.MissingCount++;
+            // Last reported by a source that is down: nobody can say whether it is still installed.
+            if (!upgraded && sourcesInOutage.Contains(gone.Source)) continue;
+            if (gone.MissingSince is null)
+            {
+                gone.MissingSince = now;
+                gone.MissingCount = 1;
+            }
+            else if (reportedAt is null || reportedAt > gone.MissingSince) gone.MissingCount++;
             if (upgraded || (gone.MissingCount >= 2 && now - gone.MissingSince.Value >= TimeSpan.FromDays(7)))
             {
                 db.DeviceSoftware.Remove(gone);

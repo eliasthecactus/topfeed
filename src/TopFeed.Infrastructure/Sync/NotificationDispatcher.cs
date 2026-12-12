@@ -16,7 +16,8 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
 {
     private const string StateKey = "notification_state";
 
-    private sealed record State(DateOnly? LastDigest, DateOnly? LastDigestPlanned);
+    /// <param name="PlannedUnder">The dry run setup under which <paramref name="LastDigestPlanned"/> was recorded.</param>
+    private sealed record State(DateOnly? LastDigest, DateOnly? LastDigestPlanned, string? PlannedUnder = null);
 
     public async Task<string> DispatchAsync(TopFeedDbContext db, ActionDispatcher actions, ITopdeskClient topdesk, NotificationConfig cfg,
         DateTimeOffset now, CancellationToken ct)
@@ -165,7 +166,11 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
         var state = Json.TryRead<State>((await db.Settings.FirstOrDefaultAsync(s => s.Key == StateKey, ct))?.ValueJson) ?? new State(null, null);
         var local = TimeZoneInfo.ConvertTime(now, LocalTime.Zone);
         var today = DateOnly.FromDateTime(local.DateTime);
-        var digestDue = local.Hour >= cfg.DigestHourLocal && state.LastDigest != today && state.LastDigestPlanned != today;
+        // A digest that dry run only planned is done for the day while dry run stays as it was (not planned again in
+        // every run). Once dry run is switched off, or changed, the digest of that day is still to be sent.
+        var heldBy = $"{actions.IsDry(WriteKind.Email)}|{actions.IsDry(WriteKind.TopdeskIncident)}|{string.Join(",", sources.Where(actions.SourceHeld).Order(StringComparer.Ordinal))}";
+        var digestDue = local.Hour >= cfg.DigestHourLocal && state.LastDigest != today
+                        && (state.LastDigestPlanned != today || state.PlannedUnder != heldBy);
         if (digestDue)
         {
             var anySent = false;
@@ -193,7 +198,7 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
             // Only record completion when nothing failed: transient SMTP/TOPdesk errors must retry in the next run.
             if (!anyFailed && (anySent || anyDry))
             {
-                state = anySent ? state with { LastDigest = today } : state with { LastDigestPlanned = today };
+                state = anySent ? state with { LastDigest = today } : state with { LastDigestPlanned = today, PlannedUnder = heldBy };
                 var se = await db.Settings.FirstOrDefaultAsync(s => s.Key == StateKey, ct);
                 if (se is null) db.Settings.Add(se = new SettingEntity { Key = StateKey });
                 se.ValueJson = Json.Write(state);

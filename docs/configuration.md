@@ -72,7 +72,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Scheduler__Enabled` | `true` | Run sync cycles automatically |
 | `Scheduler__IntervalMinutes` | `15` | Minutes between runs |
 | `Scheduler__StartDelaySeconds` | `10` | Delay before the first run after start |
-| `Topdesk__IncrementalReads` | `false` | Read changed hardware on scheduled runs using the TOPdesk modification date filter. Verify the filter on your instance before enabling. Manual runs and the first run after 24 hours or a scope change fetch a full inventory. |
+| `Topdesk__IncrementalReads` | `false` | Read changed hardware on scheduled runs using the TOPdesk modification date filter. Verify the filter on your instance before enabling. Manual runs and the first run after 24 hours or a scope change fetch a full inventory. Before each field write TopFeed fetches the asset: if it differs from the stored copy, nothing is written in that run, the stored copy is updated from the fetched asset, and the next run plans with it. If the asset is gone or has moved to another template, the next scheduled read is a full one. |
 | `Safety__SerialPercent` | `10` | Pause automatic writes when replacements of nonempty serial numbers exceed this percentage of unarchived devices in scope. |
 | `Safety__RemovalPercent` | `50` | Pause when drops in installation counts across software versions reach this percentage of the previous total. Additions to other versions do not offset removals. |
 | `Safety__Creates` | `100` | Pause at this many proposed live software and approved agent asset creations in one run. |

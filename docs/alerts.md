@@ -18,7 +18,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | **Sync failure** | An integration failed three times in a row. TOPdesk counts too: a run whose TOPdesk read fails is a failure of the TOPdesk integration. | Yes | Administrators | Immediate |
 | **Too many alerts at once** | The circuit breaker held back a flood of new alerts of one type. | Yes | Administrators | Immediate |
 | **Manual edit in TOPdesk** | Someone changed a field in TOPdesk that TopFeed maintains, and the field is set to "Respect manual edits". | **No** | Asset managers | Digest |
-| **Push agent waiting for approval** | One or more push agents registered without an enrollment key and wait for an admin. One alert per batch. | Yes | Administrators | Immediate |
+| **Push agent waiting for approval** | One or more push agents registered without an enrollment key and wait for an admin. One alert per batch: a new request starts a new alert, approving or rejecting requests of an acknowledged batch does not. | Yes | Administrators | Immediate |
 | **Certificate expires** | The uploaded HTTPS certificate or an uploaded trusted CA certificate has less than 30 days left, or has expired. See [Certificate expiry](#certificate-expiry). | Yes | Administrators | Immediate |
 | **Wrong template** | An [assignment rule](configuration.md#assignment-rules) puts an asset in another TOPdesk template than the one it is in, for example a notebook in the Desktop template. TopFeed never moves assets; correct it in TOPdesk or adjust the rule. Not raised for archived assets. | Yes | Asset managers | Digest |
 

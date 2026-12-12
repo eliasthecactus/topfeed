@@ -37,15 +37,25 @@ public static class SoftwarePublisher
             var ids = batch.Select(v => v.Id).ToArray();
             var installs = await db.DeviceSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId)).ToListAsync(ct);
             var byVersion = installs.ToLookup(i => i.VersionId);
-            foreach (var version in batch) await PublishVersionAsync(version, byVersion[version.Id]);
+            // Installations on devices that are not in TOPdesk yet count as a source of the version too.
+            var unlinked = (await db.ClusterSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId))
+                .Select(i => new { i.VersionId, i.Source }).Distinct().ToListAsync(ct)).ToLookup(i => i.VersionId, i => i.Source);
+            foreach (var version in batch) await PublishVersionAsync(version, byVersion[version.Id].ToList(), unlinked[version.Id]);
         }
         await db.SaveChangesAsync(ct);
         return new SoftwareStats(versions.Count, created, grids, unused);
 
-        async Task PublishVersionAsync(SoftwareVersionEntity v, IEnumerable<DeviceSoftwareEntity> installed)
+        async Task PublishVersionAsync(SoftwareVersionEntity v, IReadOnlyList<DeviceSoftwareEntity> installed, IEnumerable<string> unlinkedSources)
         {
             var product = products[v.ProductId];
             if (product.Excluded) return;
+            // The sources that report this version now, not every source that ever did: a version once seen from a
+            // source in dry run would otherwise stay held back for good. While nothing reports it (no installation
+            // left), the last known sources stay, so its last writes are held back like the ones before.
+            var reporting = installed.Select(i => i.Source).Concat(unlinkedSources).Where(s => s.Length > 0)
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            if (reporting.Count > 0 && !reporting.SequenceEqual(v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)))
+                v.SourcesCsv = string.Join(',', reporting);
             var rows = installed
                 .Where(i => devices.TryGetValue(i.DeviceId, out var d) && !d.TopdeskArchived && !d.IgnoreDynamicSync
                             && (d.TopdeskStatus is null || inUse.Contains(d.TopdeskStatus)))
@@ -72,7 +82,7 @@ public static class SoftwarePublisher
                     var assetId = v.TopdeskAssetId;
                     if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetStatus, assetId, $"Set {name} to '{mapping.SoftwareUnusedStatus}'",
                             v.Status, mapping.SoftwareUnusedStatus, $"no installations for {rules.SoftwareUnusedAfterDays} days", CausingIntegrations: causing),
-                            () => client.SetStatusAsync(assetId, mapping.SoftwareUnusedStatus, ct), PendingSlot.Software(v.Id, "status")))
+                            () => client.SetStatusAsync(assetId, mapping.SoftwareUnusedStatus, ct), PendingSlot.Software(v.Id, "status"), ct))
                     {
                         v.Status = "unused";
                         unused++;
@@ -121,6 +131,8 @@ public static class SoftwarePublisher
                 }
             }
 
+            // Without a grid field there is no list to write (and nothing to keep pending).
+            if (string.IsNullOrWhiteSpace(mapping.SoftwareGridFieldId)) return;
             var hash = SoftwareGridBuilder.Hash(rows) + ":" + mapping.SoftwareGridFieldId;
             if (hash == v.GridHash) return;
             var gridRows = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>

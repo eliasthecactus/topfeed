@@ -39,14 +39,14 @@ flowchart TD
 | --- | --- | --- |
 | **Global** | Dry run page, main switch. On by default. | Nothing leaves TopFeed. |
 | **Per kind** | Dry run page, "Keep in dry run when live" | Go live step by step, for example field updates first, software and e-mails later. |
-| **Per integration** | Integrations page, "Dry run" switch (sources only) or the Dry run page, "Sources in dry run" | Hold back every change that is based on data from a new or untrusted source, software assets and device lists included. |
+| **Per integration** | Integrations page, "Dry run" switch (sources only) or the Dry run page, "Sources in dry run" | Hold back every change that is based on data from a new or untrusted source, software assets and device lists included. A software version is held back by the sources that report it now; while nothing reports it any more, by the ones that last did. |
 
 The integration level looks at the **cause** of a write. A field update of a device is caused by every integration that has a record linked to that device, not only by the integration that supplied the changed value.
 
 !!! example
     Global dry run is off. Intune is live, the newly added CrowdStrike integration is in dry run. `NB-1013` has an Intune record and a CrowdStrike record. Its merged `model` differs from TOPdesk. The update is caused by Intune and CrowdStrike. Because one of them is in dry run, the update is recorded as planned and not written. `NB-1020`, which CrowdStrike does not know, is updated for real.
 
-Baseline reports and digests separate alerts by recipient group, delivery channel, dry run state and already delivered channels. If one channel fails, the next attempt skips channels that succeeded.
+Baseline reports and digests separate alerts by recipient group, delivery channel, dry run state and already delivered channels. A digest that dry run only planned is not planned again that day. When dry run is switched off or changed on the same day, the digest of that day is still sent. If one channel fails, the next attempt skips channels that succeeded.
 
 The header of the admin UI shows a "Dry run" pill while the global switch is on.
 
@@ -56,8 +56,8 @@ Before a live sync writes to TOPdesk, TopFeed calculates the planned changes in 
 
 1. Check the summary, affected devices and sources. Check for source errors and unexpected mapping changes before approving.
 2. An administrator can select **Approve once** while global dry run is off. The approval lasts one hour and covers one sync. Run a manual sync to use it immediately.
-3. The sources are read again before the approved run, so its plan is rarely the exact one you saw. The approval holds while the plan is not larger than the reviewed one (serial replacements, creations and removed installations) and the setup is the same (TOPdesk target, mapping, dry run switches, empty sources). A larger plan or a changed setup requires a new review. The per-source and per-kind dry run switches still apply. The global switch stays as configured throughout the review.
-4. If the review names an empty source and that source really has no records any more, approving accepts its empty result. In global dry run the second empty pull in a row is accepted without a review.
+3. The sources are read again before the approved run, so its plan is rarely the exact one you saw. The approval holds while the plan is not larger than the reviewed one (serial replacements, creations and removed installations) and the setup is the same (TOPdesk target, mapping, dry run switches, empty sources). A larger plan or a changed setup requires a new review. The per-source and per-kind dry run switches still apply. The global switch stays as configured throughout the review. An approval given while a sync run is calculating its preview is kept: that run writes nothing, and the next run decides on the approved review.
+4. If the review names an empty source and that source really has no records any more, approving accepts its empty result. The planned figures do not show this loss, because the records are still stored while the empty result is refused. The review summary therefore states for each empty source how many records it has and how many devices they are linked to. After the approval the records are removed two runs later (deletion guard), with what the devices have from them. In global dry run the second empty pull in a row is accepted without a review.
 
 A large drop observed during global dry run also requires review on the first live preview. The guard covers automated syncs. Explicit one-off actions such as creating an asset from the Devices page still use their own confirmation and dry run checks.
 
