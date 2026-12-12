@@ -101,7 +101,7 @@
     private string _snapshot = "";
 
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
-    private bool CanSave => _v is not null && PairListEditor.IsValid(_v.Aliases) && PairListEditor.IsValid(_v.Publishers) && _v.Exclusions.All(x => ValidateRegex(x) is null);
+    private bool CanSave => _v is not null && PairListEditor.IsValid(_v.Aliases) && PairListEditor.IsValid(_v.Publishers) && _v.Exclusions.All(x => ValidateRegex(x) is null) && StringListEditor.IsValid(_v.Exclusions);
 
     private IQueryable<ProductRow> Filtered => _products.Where(p =>
         (_show != "tracked" || !p.Entity.Excluded) && (_show != "excluded" || p.Entity.Excluded)

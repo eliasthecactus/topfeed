@@ -490,8 +490,11 @@
     {
         if (_sel?.ClusterId is not { } clusterId) return;
         _newTemplate = key;
-        var edited = _newFields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).ToDictionary(f => f.FieldId, f => f.Value);
+        var seq = _openSeq;
         var proposed = await Create<MatchResolutionService>().ProposeFieldsAsync(clusterId, key);
+        // The answer of an earlier choice (or for a row that is no longer open) must not replace the current fields.
+        if (seq != _openSeq || _newTemplate != key) return;
+        var edited = _newFields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).ToDictionary(f => f.FieldId, f => f.Value);
         // Values typed for a field that the new template also has are kept.
         foreach (var id in proposed.Keys.ToList())
             if (edited.TryGetValue(id, out var v)) proposed[id] = v;

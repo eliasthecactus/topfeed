@@ -38,16 +38,28 @@
     private async Task OnBeforeNavigation(LocationChangingContext context)
     {
         if (!IsDirty) return;
-        var result = await Dialogs.ShowMessageBoxAsync(new MessageBoxOptions
+        // A second click on a link while the question is open must not stack another dialog.
+        if (_asking) { context.PreventNavigation(); return; }
+        _asking = true;
+        try
         {
-            Title = "Leave without saving?",
-            Message = "You have unsaved changes on this page. They are lost if you leave now.",
-            PrimaryButton = "Leave page",
-            SecondaryButton = "Stay",
-            PrimaryShortCut = null,
-            Icon = new Icons.Filled.Size20.Warning(),
-            IconColor = Color.Warning,
-        });
-        if (result.Cancelled) context.PreventNavigation();
+            var result = await Dialogs.ShowMessageBoxAsync(new MessageBoxOptions
+            {
+                Title = "Leave without saving?",
+                Message = "You have unsaved changes on this page. They are lost if you leave now.",
+                PrimaryButton = "Leave page",
+                SecondaryButton = "Stay",
+                PrimaryShortCut = null,
+                Icon = new Icons.Filled.Size20.Warning(),
+                IconColor = Color.Warning,
+            });
+            if (result.Cancelled) context.PreventNavigation();
+        }
+        finally
+        {
+            _asking = false;
+        }
     }
+
+    private bool _asking;
 }

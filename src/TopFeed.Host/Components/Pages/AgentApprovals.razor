@@ -16,7 +16,7 @@
     @foreach (var (status, label) in _tabs)
     {
         var count = _rows.Count(r => r.Status == status);
-        <FluentTab Id="@status" Header="@(status == "pending" ? $"{label} ({count})" : label)">
+        <FluentTab Id="@status" Header="@(status == "pending" ? $"{label} ({count}{(_capped.Contains(status) ? "+" : "")})" : label)">
             <CommandBar>
                 <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number or address">
                     <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
@@ -154,7 +154,9 @@
 
     private static readonly (string Status, string Label)[] _tabs = [("pending", "Waiting"), ("approved", "Approved"), ("rejected", "Rejected"), ("revoked", "Revoked")];
 
+    private const int MaxPerStatus = 5000;
     private List<Row> _rows = [];
+    private HashSet<string> _capped = [];
     private string _tab = "pending";
     private string? _filter;
     private readonly PaginationState _page = new() { ItemsPerPage = 25 };
@@ -166,15 +168,24 @@
     protected override async Task LoadAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        var list = await db.AgentEnrollments.AsNoTracking().OrderByDescending(e => e.RequestedAt).Take(5000)
-            .Select(e => new
-            {
-                e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
-                e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning, e.PreviewJson,
-            }).ToListAsync();
-        _rows = list.Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
-            e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
-            Json.TryRead<AgentPreview>(e.PreviewJson))).ToList();
+        // The limit applies to each tab on its own: with one limit for all, many new requests hid older approved agents.
+        var rows = new List<Row>();
+        var capped = new HashSet<string>();
+        foreach (var (status, _) in _tabs)
+        {
+            var part = await db.AgentEnrollments.AsNoTracking().Where(e => e.Status == status).OrderByDescending(e => e.RequestedAt).Take(MaxPerStatus + 1)
+                .Select(e => new
+                {
+                    e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
+                    e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning, e.PreviewJson,
+                }).ToListAsync();
+            if (part.Count > MaxPerStatus) capped.Add(status);
+            rows.AddRange(part.Take(MaxPerStatus).Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
+                e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
+                Json.TryRead<AgentPreview>(e.PreviewJson))));
+        }
+        _rows = rows;
+        _capped = capped;
         if (_selected is not null) _selected = _rows.FirstOrDefault(r => r.Id == _selected.Id);
     }
 
@@ -290,10 +301,10 @@
         _ => "",
     };
 
-    private static string Footer(string status) => status switch
+    private string Footer(string status) => (status switch
     {
         "pending" => "Requests without contact for 30 days are removed.",
         "approved" => "Revoke a credential when a device is lost or retired.",
         _ => "",
-    };
+    }) + (_capped.Contains(status) ? $" Only the newest {Fmt.Number(MaxPerStatus)} are listed." : "");
 }

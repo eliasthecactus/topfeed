@@ -99,21 +99,47 @@
         await ThemeService.SetThemeAsync(_mode);
     }
 
-    private async Task RefreshDryRunAsync()
+    // The dry-run state is the same for every signed-in user. It is read once and shared by all open pages: saving it
+    // raises SettingsStore.Changed, which reads it again. Page changes only read it again when the value is older than
+    // DryRunMaxAge (a change made directly in the database still shows up).
+    private sealed record DryRunState(bool Global, long ReadAt, bool Expired = false);
+    private static readonly TimeSpan DryRunMaxAge = TimeSpan.FromSeconds(30);
+    private static volatile DryRunState? _shared;
+    private static int _dryRunSaves;
+
+    private async Task RefreshDryRunAsync(bool force = false)
     {
-        try { _dryRun = (await Settings.DryRunAsync()).Global; }
-        catch (Exception) { _dryRun = false; }
+        var known = _shared;
+        if (!force && known is { Expired: false } && Environment.TickCount64 - known.ReadAt < DryRunMaxAge.TotalMilliseconds)
+        {
+            _dryRun = known.Global;
+            return;
+        }
+        var saves = Volatile.Read(ref _dryRunSaves);
+        try
+        {
+            var global = (await Settings.DryRunAsync()).Global;
+            // A read that started before a save must not replace what was read after it.
+            var current = saves == Volatile.Read(ref _dryRunSaves);
+            if (current) _shared = new DryRunState(global, Environment.TickCount64);
+            if (current || force) _dryRun = global;
+        }
+        catch (Exception)
+        {
+            // A short database outage must not hide the pill: keep the last known state.
+            if (_shared is { } last) _dryRun = last.Global;
+        }
     }
 
-    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = UpdateDryRunPillAsync();
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = UpdateDryRunPillAsync(force: false);
 
-    private async Task UpdateDryRunPillAsync()
+    private async Task UpdateDryRunPillAsync(bool force)
     {
         if (_disposed) return;
         try
         {
             var before = _dryRun;
-            await RefreshDryRunAsync();
+            await RefreshDryRunAsync(force);
             if (!_disposed && before != _dryRun) await InvokeAsync(StateHasChanged);
         }
         catch (ObjectDisposedException) { }
@@ -124,7 +150,10 @@
     // Dry run switched on the dry-run page (or in another browser): update the header pill without a page change.
     private void OnSettingChanged(string key)
     {
-        if (key == SettingKeys.DryRun) _ = UpdateDryRunPillAsync();
+        if (key != SettingKeys.DryRun) return;
+        Interlocked.Increment(ref _dryRunSaves);
+        if (_shared is { } known) _shared = known with { Expired = true };
+        _ = UpdateDryRunPillAsync(force: true);
     }
 
     public void Dispose()

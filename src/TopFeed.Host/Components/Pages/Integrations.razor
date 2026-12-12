@@ -233,6 +233,8 @@
     private Dictionary<string, string> _newSecrets = [];
     private HashSet<string> _secretSet = [];
     private ConnectionTestResult? _testResult;
+    // Counts the forms opened (and type changes): a test or a load that finishes for an earlier form is dropped.
+    private int _formSeq;
 
     private bool _secretsUnreadable;
 
@@ -291,6 +293,8 @@
         _secretSet = [];
         _extraSettings = [];
         _testResult = null;
+        _testing = false;
+        _formSeq++;
         if (_form is not null && _isNew)
         {
             if (t == IntegrationType.PushAgent) _form.Id = IntegrationRules.PushAgentId;
@@ -316,8 +320,13 @@
         _extraSettings = _settings.Keys.Where(k => _descriptors.All(d => d.Key != k)).ToList();
         _newSecrets = [];
         _testResult = null;
+        _testing = false;
+        _secretSet = [];
+        _secretsUnreadable = false;
+        var seq = ++_formSeq;
         // Only the names of stored secrets are used; values never leave the server or reach a form field.
         var cfg = await Store.GetConfigAsync(e.Id);
+        if (seq != _formSeq) return;
         _secretSet = cfg?.Secrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).Select(kv => kv.Key).ToHashSet() ?? [];
         _secretsUnreadable = cfg?.SecretsUnreadable ?? false;
         _panelOpen = true;
@@ -416,23 +425,30 @@
 
     private async Task TestForm()
     {
-        if (_form is null || !IsAdmin) return;
+        if (_form is not { } form || !IsAdmin || _testing) return;
+        // Everything the test uses is taken from the form now: while the test runs, the user can open another one.
+        var seq = _formSeq;
+        var (isNew, type) = (_isNew, _type);
+        var settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary();
+        var newSecrets = _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary();
+        var (id, name, useFake, interval) = (form.Id, form.Name, form.UseFake, form.IntervalMinutes);
         _testing = true;
         try
         {
-            var stored = _isNew ? null : await Store.GetConfigAsync(_form.Id);
+            var stored = isNew ? null : await Store.GetConfigAsync(id);
             var secrets = new Dictionary<string, string>(stored?.Secrets ?? new Dictionary<string, string>());
-            foreach (var (k, v) in _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value))) secrets[k] = v;
+            foreach (var (k, v) in newSecrets) secrets[k] = v;
             var cfg = new IntegrationConfig
             {
-                Id = string.IsNullOrWhiteSpace(_form.Id) ? "test" : _form.Id, Type = _type, Name = _form.Name, Enabled = true, DryRun = true, UseFake = _form.UseFake,
-                IntervalMinutes = _form.IntervalMinutes, Settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(), Secrets = secrets,
+                Id = string.IsNullOrWhiteSpace(id) ? "test" : id, Type = type, Name = name, Enabled = true, DryRun = true, UseFake = useFake,
+                IntervalMinutes = interval, Settings = settings, Secrets = secrets,
             };
-            _testResult = await TestAsync(cfg);
+            var result = await TestAsync(cfg);
+            if (seq == _formSeq) _testResult = result;
         }
         finally
         {
-            _testing = false;
+            if (seq == _formSeq) _testing = false;
         }
     }
 

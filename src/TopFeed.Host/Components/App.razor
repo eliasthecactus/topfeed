@@ -24,8 +24,7 @@
     <script src="_framework/blazor.web.js"></script>
     <script>
         window.topFeed = {
-            download: function (fileName, content, contentType) {
-                const blob = new Blob([content], { type: contentType || "text/csv" });
+            save: function (fileName, blob) {
                 const a = document.createElement("a");
                 a.href = URL.createObjectURL(blob);
                 a.download = fileName;
@@ -33,6 +32,15 @@
                 a.click();
                 a.remove();
                 setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+            },
+            download: function (fileName, content, contentType) {
+                window.topFeed.save(fileName, new Blob([content], { type: contentType || "text/csv" }));
+            },
+            // Large exports: the server sends the file in pieces. Returns at once so the call does not time out.
+            downloadStream: function (fileName, streamRef, contentType) {
+                streamRef.arrayBuffer()
+                    .then(buffer => window.topFeed.save(fileName, new Blob([buffer], { type: contentType || "text/csv" })))
+                    .catch(e => console.error("Download failed", e));
             },
             copy: function (text) { return navigator.clipboard.writeText(text); }
         };
