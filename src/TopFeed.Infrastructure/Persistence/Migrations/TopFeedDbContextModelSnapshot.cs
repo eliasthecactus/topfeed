@@ -260,6 +260,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_alerts_dedup_key");
 
+                    b.HasIndex("DeviceId")
+                        .HasDatabaseName("ix_alerts_device_id")
+                        .HasFilter("device_id is not null");
+
                     b.HasIndex("Status", "Type")
                         .HasDatabaseName("ix_alerts_status_type");
 
@@ -567,6 +571,9 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_field_history");
 
+                    b.HasIndex("At")
+                        .HasDatabaseName("ix_field_history_at");
+
                     b.HasIndex("DeviceId", "At")
                         .HasDatabaseName("ix_field_history_device_id_at");
 
@@ -606,6 +613,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
 
                     b.HasKey("ChildDeviceId")
                         .HasName("pk_relations");
+
+                    b.HasIndex("ParentDeviceId")
+                        .HasDatabaseName("ix_relations_parent_device_id")
+                        .HasFilter("parent_device_id is not null");
 
                     b.ToTable("relations", (string)null);
                 });
@@ -858,6 +869,9 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_match_candidates_source_record_entity_id")
                         .HasFilter("status = 'open'");
 
+                    b.HasIndex("SourceRecordEntityId", "Status")
+                        .HasDatabaseName("ix_match_candidates_source_record_entity_id_status");
+
                     b.ToTable("match_candidates", (string)null);
                 });
 
@@ -1017,6 +1031,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("RunId")
                         .HasDatabaseName("ix_planned_actions_run_id");
+
+                    b.HasIndex("DeviceId", "CreatedAt")
+                        .HasDatabaseName("ix_planned_actions_device_id_created_at")
+                        .HasFilter("device_id is not null");
 
                     b.ToTable("planned_actions", (string)null);
                 });
@@ -1302,11 +1320,22 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_source_records");
 
+                    b.HasIndex("ClusterId")
+                        .HasDatabaseName("ix_source_records_cluster_id")
+                        .HasFilter("cluster_id is not null");
+
                     b.HasIndex("DeviceId")
                         .HasDatabaseName("ix_source_records_device_id");
 
+                    b.HasIndex("HardwareChanged")
+                        .HasDatabaseName("ix_source_records_hardware_changed")
+                        .HasFilter("hardware_changed");
+
                     b.HasIndex("Hostname")
                         .HasDatabaseName("ix_source_records_hostname");
+
+                    b.HasIndex("MatchOutcome")
+                        .HasDatabaseName("ix_source_records_match_outcome");
 
                     b.HasIndex("NeedsMatch")
                         .HasDatabaseName("ix_source_records_needs_match")
@@ -1314,6 +1343,14 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Serial")
                         .HasDatabaseName("ix_source_records_serial");
+
+                    b.HasIndex("SmbiosUuid")
+                        .HasDatabaseName("ix_source_records_smbios_uuid")
+                        .HasFilter("smbios_uuid is not null");
+
+                    b.HasIndex("SupersededBy")
+                        .HasDatabaseName("ix_source_records_superseded_by")
+                        .HasFilter("superseded_by is not null");
 
                     b.HasIndex("IntegrationId", "RecordId")
                         .IsUnique()
@@ -1377,6 +1414,9 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_sync_runs");
+
+                    b.HasIndex("FinishedAt")
+                        .HasDatabaseName("ix_sync_runs_finished_at");
 
                     b.HasIndex("StartedAt")
                         .HasDatabaseName("ix_sync_runs_started_at");
@@ -1485,6 +1525,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.HasIndex("ClusterKey")
                         .IsUnique()
                         .HasDatabaseName("ix_unknown_clusters_cluster_key");
+
+                    b.HasIndex("Resolved")
+                        .HasDatabaseName("ix_unknown_clusters_resolved")
+                        .HasFilter("not resolved");
 
                     b.ToTable("unknown_clusters", (string)null);
                 });
