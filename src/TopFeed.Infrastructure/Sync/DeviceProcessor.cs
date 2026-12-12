@@ -9,6 +9,7 @@ using TopFeed.Core.Software;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Topdesk;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace TopFeed.Infrastructure.Sync;
 
@@ -105,7 +106,7 @@ public static class TopdeskReader
 
     public static async Task<(TopdeskReadStats Stats, string? SoftwareTemplateId)> ReadAsync(
         TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct,
-        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20)
+        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20, ILogger? log = null)
     {
         var templates = await client.GetTemplatesAsync(ct);
         TopdeskTemplate? Resolve(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
@@ -218,6 +219,31 @@ public static class TopdeskReader
                 (field, value) => OwnOption(a, field, value) ?? options.GetValueOrDefault((field, value)));
             if (d.TopdeskSerial != serial) d.TopdeskSerial = serial;
         }
+        // An asset of a mapped template that the read did not return is only taken as deleted when TOPdesk says so for
+        // that asset. Moved to a template that is not mapped, it left the scope like the assets of a template taken
+        // off the mapping page: it keeps its records, MAC addresses and software. Still there in a mapped template,
+        // the read was incomplete (below the guard above): nothing of it is touched in this run. The same when the
+        // question cannot be answered. The guard bounds how many assets are asked for.
+        foreach (var id in deleted.ToList())
+        {
+            TopdeskAsset? asset;
+            try { asset = await client.GetAssetAsync(id, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log?.LogWarning(ex, "TOPdesk asset {Asset} was not in the read and could not be checked; it is left as it is in this run", id);
+                deleted.Remove(id);
+                absent.Remove(id);
+                continue;
+            }
+            if (asset == null) continue;
+            deleted.Remove(id);
+            if (hardware.ContainsKey(asset.TemplateId))
+            {
+                log?.LogWarning("TOPdesk asset {Asset} was not in the read but exists; it is left as it is in this run", id);
+                absent.Remove(id);
+            }
+        }
+
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (scope != null)
         {
@@ -251,7 +277,8 @@ public static class TopdeskReader
             // The asset is gone, not only out of scope: its records are free again, so a machine that still reports
             // shows up as an unknown device instead of staying linked to a device nobody sees.
             var gone = deleted.Select(id => existing[id].Id).ToList();
-            await db.SourceRecords.Where(r => r.DeviceId != null && gone.Contains(r.DeviceId.Value) && !r.IsDeleted)
+            // Soft-deleted records too: one that comes back later must not come back linked to a device nobody sees.
+            await db.SourceRecords.Where(r => r.DeviceId != null && gone.Contains(r.DeviceId.Value))
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(r => r.DeviceId, (Guid?)null)
                     .SetProperty(r => r.MatchOutcome, "Unmatched")
@@ -263,7 +290,7 @@ public static class TopdeskReader
                     .SetProperty(r => r.IsWeakLink, false)
                     .SetProperty(r => r.NeedsRevalidation, false)
                     .SetProperty(r => r.HardwareChanged, false)
-                    .SetProperty(r => r.NeedsMatch, true), ct);
+                    .SetProperty(r => r.NeedsMatch, r => !r.IsDeleted), ct);
             // Nothing of the device is left either. Its MAC addresses in particular: an asset created again for the
             // same machine is a new device, and its own onboard MAC would count as shared with the deleted one.
             // Devices that only left the scope with their template keep all of this: they come back with their links.
@@ -743,6 +770,16 @@ public sealed class DeviceProcessor
         // a change in another source), so a merge alone is no second report: only a report made after the installation
         // was first missed counts as one.
         var reportedAt = complete.Count == 0 ? (DateTimeOffset?)null : complete.Max(r => r.Input.LastSeen ?? r.Entity.LastReceivedAt);
+        // A second report must come from the source that reported the installation: a complete list of another source
+        // says nothing about what this one would list. Only when the source has no current report on the device (its
+        // record is gone, or stale and so no longer counted) do the remaining sources decide.
+        DateTimeOffset? ReportedBy(string source)
+        {
+            var own = reports.Where(r => r.Input.Source.ToString() == source && !r.Input.IsStale).ToList();
+            if (own.Count == 0) return reportedAt;
+            var full = own.Where(r => !r.Outage && r.Input.Report.IsComplete).ToList();
+            return full.Count == 0 ? DateTimeOffset.MinValue : full.Max(r => r.Input.LastSeen ?? r.Entity.LastReceivedAt);
+        }
         var sourcesInOutage = reports.Where(r => r.Outage).Select(r => r.Input.Source.ToString()).ToHashSet();
 
         // Hysteresis: remove a missing install only after >= 2 reports in a row and >= 7 days,
@@ -756,10 +793,11 @@ public sealed class DeviceProcessor
             if (!upgraded && sourcesInOutage.Contains(gone.Source)) continue;
             if (gone.MissingSince is null)
             {
-                gone.MissingSince = now;
+                // Not before the report that missed it (a source clock ahead of ours): that report must not count again.
+                gone.MissingSince = reportedAt > now ? reportedAt : now;
                 gone.MissingCount = 1;
             }
-            else if (reportedAt is null || reportedAt > gone.MissingSince) gone.MissingCount++;
+            else if (ReportedBy(gone.Source) is not { } at || at > gone.MissingSince) gone.MissingCount++;
             if (upgraded || (gone.MissingCount >= 2 && now - gone.MissingSince.Value >= TimeSpan.FromDays(7)))
             {
                 db.DeviceSoftware.Remove(gone);

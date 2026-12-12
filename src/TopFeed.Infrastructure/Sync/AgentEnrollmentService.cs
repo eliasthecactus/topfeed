@@ -314,6 +314,7 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
             SELECT id AS "Value" FROM agent_enrollments
             WHERE status = {status} AND serial IS NOT NULL AND smbios_uuid IS NOT NULL
               AND lower(regexp_replace(smbios_uuid, '[^0-9A-Fa-f]', '', 'g')) = {hex}
+            ORDER BY requested_at DESC, id
             LIMIT {SameDeviceLimit}
             """).ToListAsync(ct);
     }

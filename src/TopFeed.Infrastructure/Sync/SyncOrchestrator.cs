@@ -119,7 +119,7 @@ public sealed class SyncOrchestrator(
             {
                 var target = bool.TryParse(config?["Topdesk:IncrementalReads"], out var enabled) && enabled
                     ? Json.Write(new { topdeskCfg.Id, topdeskCfg.UseFake, topdeskCfg.Settings }) : null;
-                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent);
+                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent, log);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -450,8 +450,10 @@ public sealed class SyncOrchestrator(
             if (rec is null) continue;                                   // inventory not processed yet
             if (rec.DeviceId is not null) { e.AssetCreated = true; continue; } // matched an existing asset after all
             if (rec.ClusterId is not { } clusterId) continue;
+            // Not while a decision is open for one of its records (a conflict, or a possible match with an existing
+            // asset): creating the asset now could create it a second time.
             if (await db.SourceRecords.AnyAsync(x => x.ClusterId == clusterId && !x.IsDeleted &&
-                x.MatchOutcome == "Conflict", ct)) continue;
+                (x.MatchOutcome == "Conflict" || x.MatchOutcome == "Candidate"), ct)) continue;
             PlannedAction? plan = null;
             try
             {
@@ -476,8 +478,8 @@ public sealed class SyncOrchestrator(
                     continue;
                 }
                 // Ok also stands for a creation that was only planned: the service reads the dry run settings itself, and
-                // they may have been switched on since this run started. A real creation resolves the unknown device.
-                if (!await db.UnknownClusters.AsNoTracking().AnyAsync(c => c.Id == clusterId && c.Resolved, ct))
+                // they may have been switched on since this run started.
+                if (!r.Executed)
                 {
                     await actions.HoldAsync(plan, slot);
                     continue;

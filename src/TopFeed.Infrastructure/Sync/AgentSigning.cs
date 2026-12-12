@@ -42,6 +42,8 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile List<Loaded>? _keys;
+    /// <summary>IDs of the stored keys when they were last loaded, including keys this instance cannot read.</summary>
+    private volatile List<string>? _storedIds;
     private long _checkedAt;
 
     /// <summary>
@@ -169,17 +171,30 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
         {
             var known = _keys is { Count: > 0 } k ? k : null;
             if (known is not null && IsFresh) return known;
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-            var (entity, state) = await ReadAsync(db, ct);
             if (known is not null)
             {
                 // Regular look at the stored keys: take over what another instance changed.
-                if (state.Keys.Select(x => x.Id).SequenceEqual(known.Select(x => x.Entry.Id))) return Cache(known);
-                var stored = Load(state);
-                // Never a new key here: two instances that cannot read each other's keys (different Data Protection
-                // keys) would otherwise replace each other's key at every look. Load has logged what cannot be read.
-                return Cache(stored.Count > 0 ? stored : known);
+                try
+                {
+                    await using var look = await dbFactory.CreateDbContextAsync(ct);
+                    var (_, current) = await ReadAsync(look, ct);
+                    // Compared with the stored list as it was last loaded, not with the keys that could be read: a key
+                    // this instance cannot read would otherwise mean a reload, and an error in the log, at every look.
+                    if (current.Keys.Select(x => x.Id).SequenceEqual(_storedIds ?? known.Select(x => x.Entry.Id))) return Cache(known);
+                    var stored = Load(current);
+                    // Never a new key here: two instances that cannot read each other's keys (different Data Protection
+                    // keys) would otherwise replace each other's key at every look. Load has logged what cannot be read.
+                    return Cache(stored.Count > 0 ? stored : known);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // The look failed (database not reachable for a moment): keep signing with the keys in memory.
+                    log?.LogWarning(ex, "The stored signing keys could not be read; the keys in memory stay in use");
+                    return Cache(known);
+                }
             }
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var (entity, state) = await ReadAsync(db, ct);
             var loaded = Load(state);
             if (loaded.Count == 0 || loaded[^1].Entry.Id != state.Keys[^1].Id)
             {
@@ -192,6 +207,7 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
                 {
                     await SaveAsync(db, entity, state, "system", $"{why}: {created.Entry.Id} ({Fingerprint(created.Entry.PublicKey)})", ct);
                     loaded.Add(created);
+                    _storedIds = state.Keys.Select(x => x.Id).ToList();
                 }
                 catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
                 {
@@ -209,6 +225,7 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
     private List<Loaded> Load(AgentSigningState state)
     {
         var list = new List<Loaded>();
+        _storedIds = state.Keys.Select(x => x.Id).ToList();
         foreach (var k in state.Keys)
         {
             try { list.Add(new Loaded(k, Convert.FromBase64String(protector.Unprotect(k.PrivateKeyProtected)!))); }

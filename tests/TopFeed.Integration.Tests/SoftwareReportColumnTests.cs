@@ -60,7 +60,8 @@ public sealed class SoftwareReportColumnTests
         Assert.Equal(before.Select(r => (r.Id, r.Software, r.Hash)), (await RowsAsync(p)).Select(r => (r.Id, r.Software, r.Hash)));
 
         // The same record with another report, then with none.
-        var stored = before.First(r => r.Software is not null);
+        var linked = await p.QueryAsync(x => x.SourceRecords.Where(r => r.DeviceId != null).Select(r => r.Id).ToHashSetAsync());
+        var stored = before.First(r => r.Software is not null && linked.Contains(r.Id));
         await using var db = await p.DbFactory.CreateDbContextAsync();
         var entity = await db.SourceRecords.AsNoTracking().SingleAsync(r => r.Id == stored.Id);
         var record = SourceRecordJson.Read(entity.NormalizedJson, stored.Software);

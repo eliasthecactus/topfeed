@@ -39,6 +39,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     private readonly Dictionary<string, HashSet<string>> _links = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Asset, string Field), List<IReadOnlyDictionary<string, string?>>> _grids = new();
     private readonly List<FakeTopdeskWrite> _writes = [];
+    private readonly HashSet<string> _hidden = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _failGet = new(StringComparer.OrdinalIgnoreCase);
     private int _nextAssetNumber;
     private int _nextIncidentNumber;
 
@@ -63,6 +65,24 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     /// <summary>Deletes an asset as someone would in TOPdesk (for tests).</summary>
     public bool RemoveAsset(string id) { lock (_lock) return _assets.Remove(id); }
 
+    /// <summary>Moves an asset to another template as someone would in TOPdesk (for tests).</summary>
+    public bool MoveAsset(string id, string templateId)
+    {
+        lock (_lock)
+        {
+            if (!_assets.TryGetValue(id, out var a) || Templates.All(t => t.Id != templateId)) return false;
+            a.TemplateId = templateId;
+            a.ModifiedAt = _time.GetUtcNow();
+            return true;
+        }
+    }
+
+    /// <summary>Leaves an asset out of the asset list although it exists: a read that returns only part of the inventory (for tests).</summary>
+    public void HideFromList(string id, bool hidden = true) { lock (_lock) { if (hidden) _hidden.Add(id); else _hidden.Remove(id); } }
+
+    /// <summary>Makes reading this single asset fail (for tests).</summary>
+    public void FailGetAsset(string id, bool fail = true) { lock (_lock) { if (fail) _failGet.Add(id); else _failGet.Remove(id); } }
+
     /// <summary>Current rows of a grid field (copy).</summary>
     public IReadOnlyList<IReadOnlyDictionary<string, string?>> GetGrid(string assetId, string gridFieldId)
     {
@@ -78,6 +98,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             _links.Clear();
             _grids.Clear();
             _writes.Clear();
+            _hidden.Clear();
+            _failGet.Clear();
             Seed();
         }
     }
@@ -96,7 +118,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         lock (_lock)
         {
             snapshot = _assets.Values
-                .Where(a => templateIds.Contains(a.TemplateId, StringComparer.OrdinalIgnoreCase))
+                .Where(a => templateIds.Contains(a.TemplateId, StringComparer.OrdinalIgnoreCase) && !_hidden.Contains(a.Id))
                 .Where(a => modifiedSince is null || a.ModifiedAt >= modifiedSince)
                 .OrderBy(a => a.Id, StringComparer.Ordinal)
                 .Select(ToAsset)
@@ -112,7 +134,11 @@ public sealed class FakeTopdeskClient : ITopdeskClient
 
     public Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct)
     {
-        lock (_lock) return Task.FromResult(_assets.TryGetValue(id, out var a) ? ToAsset(a) : null);
+        lock (_lock)
+        {
+            if (_failGet.Contains(id)) throw new TopdeskApiException(System.Net.HttpStatusCode.ServiceUnavailable, "GET", "assets/{id}", null);
+            return Task.FromResult(_assets.TryGetValue(id, out var a) ? ToAsset(a) : null);
+        }
     }
 
     public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
@@ -359,7 +385,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     {
         public string Id { get; } = id;
         public string Name { get; set; } = name;
-        public string TemplateId { get; } = templateId;
+        public string TemplateId { get; set; } = templateId;
         public string Status { get; set; } = status;
         public bool Archived { get; set; }
         public DateTimeOffset ModifiedAt { get; set; } = modifiedAt;
