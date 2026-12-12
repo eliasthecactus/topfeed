@@ -50,7 +50,9 @@ public static class AlertService
                 .ToList();
             var expectedAdJoined = trusted.Any(r => r.Source == nameof(SourceKind.PushAgent) && Parsed(r.Id, r.NormalizedJson).Field(FieldKeys.Domain) is not null)
                                    || trusted.Any(r => r.Source == nameof(SourceKind.Intune) && Parsed(r.Id, r.NormalizedJson).Field("join_type") is { } jt && jt.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
-                                   || !trusted.Any(r => r.Source == nameof(SourceKind.Intune));
+                                   // "Is it listed in Intune" is a question of where the device is listed: a record in
+                                   // an open conflict counts, although what it says does not.
+                                   || !recs.Any(r => r.Source == nameof(SourceKind.Intune));
             var merged = Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson) ?? new();
             // Only strong links count for posture: a weak link may belong to another device.
             string? Reported(SourceKind source, string key) => trusted.Where(r => r.Source == source.ToString() && !r.IsWeakLink)
@@ -81,7 +83,10 @@ public static class AlertService
                 FirstLinkedAt = recs.Count == 0 ? null : recs.Min(r => r.FirstSeenAt),
                 LastSourceContact = lastContact.TryGetValue(d.Id, out var lc) ? lc : null,
             };
-            candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity, LocalTime.Today(now)));
+            // A push agent or CrowdStrike record in an open conflict: the device may well have its agent, nobody knows
+            // until the decision is made. No agent gap is reported meanwhile.
+            var agentUnknown = recs.Any(r => r.InConflict && r.Source is nameof(SourceKind.PushAgent) or nameof(SourceKind.CrowdStrike));
+            candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity, LocalTime.Today(now)).Where(c => !(agentUnknown && c.Type == AlertType.AgentGap)));
             var state = AlertRules.Seen(activity, now, inactivity) switch { SeenState.NoSource => "orphan", SeenState.Inactive => "inactive", _ => "active" };
             if (state != d.ActivityState) (stateChanges.TryGetValue(state, out var ids) ? ids : stateChanges[state] = []).Add(d.Id);
 

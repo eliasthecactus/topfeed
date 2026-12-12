@@ -307,18 +307,28 @@ public sealed class MatchResolutionService(
             await tx.CommitAsync(ct);
         }
 
+        // Once the cluster is claimed, the creation is not abandoned half way: a cancelled request (a closed browser
+        // tab) would otherwise leave the asset created without TopFeed knowing, or the claim without an asset.
+        var live = isLive ? CancellationToken.None : ct;
+        var reached = false;
         var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = "manual: create asset", StartedAt = now, DryRun = dry.Global, Status = "running" };
         db.SyncRuns.Add(run);
         var actions = new ActionDispatcher(db, dry, run.Id);
-        var (payload, notes) = await DropdownPayloadAsync(db, template, t, fields, ct);
+        Dictionary<string, string?> payload;
+        List<string> notes;
         string? createdId = null;
-        var executed = await actions.RunAsync(new PlannedAction(
+        bool executed;
+        try
+        {
+        (payload, notes) = await DropdownPayloadAsync(db, template, t, fields, live);
+        executed = await actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskAssetCreate, $"new {template.Name} asset",
                 $"Create {template.Name} asset {name} for unknown device {cluster.Hostname ?? cluster.Serial ?? cluster.ClusterKey}",
                 null, Json.Write(new { template = t.Name, name, fields = payload }), $"manual action by {user}", null, causing),
             async () =>
             {
-                try { createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, ct); }
+                reached = true;
+                try { createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live); }
                 catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).ToList() is { Count: > 0 } refused)
                 {
                     // A refused field value (an unknown dropdown option, say) must not stop the asset: create it without them.
@@ -327,17 +337,21 @@ public sealed class MatchResolutionService(
                         notes.Add($"{FieldName(t, field)}: TOPdesk refused '{payload[field]}'{(message is null ? "" : $" ({message})")}");
                         payload.Remove(field);
                     }
-                    createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, ct);
+                    createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live);
                 }
-            }, ct: ct);
+            }, ct: live);
+        }
+        catch when (isLive && !reached)
+        {
+            // Nothing was sent to TOPdesk: the claim must not hold the unknown device as resolved for its 15 minutes.
+            await ReleaseClaimAsync(db, clusterId, claimKey);
+            throw;
+        }
 
         if (isLive && !executed)
         {
             // The live write failed: release the claim so the admin can retry.
-            await using var tx = await db.Database.BeginTransactionAsync(CancellationToken.None);
-            await db.Settings.Where(x => x.Key == claimKey).ExecuteDeleteAsync(CancellationToken.None);
-            await db.UnknownClusters.Where(x => x.Id == clusterId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Resolved, false), CancellationToken.None);
-            await tx.CommitAsync(CancellationToken.None);
+            await ReleaseClaimAsync(db, clusterId, claimKey);
         }
         else if (isLive)
         {
@@ -350,19 +364,27 @@ public sealed class MatchResolutionService(
         run.Status = actions.Failed > 0 ? "failed" : "ok";
         run.Summary = executed ? $"Created TOPdesk asset {createdId}" : actions.Failed > 0 ? "Create asset failed" : "Create asset planned (dry run)";
         if (executed)
-            await db.SourceRecords.Where(r => r.ClusterId == clusterId).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+            await db.SourceRecords.Where(r => r.ClusterId == clusterId).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), live);
         var leftEmpty = notes.Count == 0 ? "" : $" Left empty: {string.Join("; ", notes)}.";
         Audit(db, user, $"cluster:{cluster.ClusterKey}", "unknown device",
             (executed ? $"TOPdesk asset {createdId} created ({template.Name}, {name})" : actions.Failed > 0 ? "create asset failed" : $"create asset planned (dry run): {template.Name}, {name}") + leftEmpty, now);
-        await db.SaveChangesAsync(ct);
+        await db.SaveChangesAsync(live);
         if (actions.Failed > 0)
         {
-            var err = await db.PlannedActions.AsNoTracking().Where(p => p.RunId == run.Id).Select(p => p.Error).FirstOrDefaultAsync(ct);
+            var err = await db.PlannedActions.AsNoTracking().Where(p => p.RunId == run.Id).Select(p => p.Error).FirstOrDefaultAsync(live);
             return new(false, "TOPdesk create failed: " + err);
         }
         return executed
             ? new(true, $"TOPdesk asset created ({createdId}). The records link to it in the next run.{leftEmpty}", Executed: true)
             : new(true, $"Dry run: the asset creation was recorded as a planned action, nothing was written to TOPdesk.{leftEmpty}");
+    }
+
+    private static async Task ReleaseClaimAsync(TopFeedDbContext db, Guid clusterId, string claimKey)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(CancellationToken.None);
+        await db.Settings.Where(x => x.Key == claimKey).ExecuteDeleteAsync(CancellationToken.None);
+        await db.UnknownClusters.Where(x => x.Id == clusterId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Resolved, false), CancellationToken.None);
+        await tx.CommitAsync(CancellationToken.None);
     }
 
     /// <summary>

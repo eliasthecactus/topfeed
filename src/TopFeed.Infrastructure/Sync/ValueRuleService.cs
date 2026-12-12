@@ -27,9 +27,10 @@ public static class ValueRuleService
     }
 
     /// <summary>The record as the source sent it.</summary>
-    public static SourceRecord Original(SourceRecordEntity e)
+    /// <param name="softwareJson">Its stored software report, for who needs the whole record (the content hash covers the report).</param>
+    public static SourceRecord Original(SourceRecordEntity e, string? softwareJson = null)
     {
-        var r = Json.Read<SourceRecord>(e.NormalizedJson);
+        var r = SourceRecordJson.Read(e.NormalizedJson, softwareJson);
         return Json.TryRead<Dictionary<string, FieldValue>>(e.RawFieldsJson) is { } raw ? r with { Fields = raw } : r;
     }
 
@@ -49,16 +50,25 @@ public static class ValueRuleService
             var batch = await query.OrderBy(r => r.Id).Take(BatchSize).ToListAsync(ct);
             if (batch.Count == 0) break;
             lastId = batch[^1].Id;
+            var software = await SourceRecordJson.SoftwareOfAsync(db, batch.Select(e => e.Id).ToList(), ct);
             foreach (var e in batch)
             {
-                var original = Original(e);
+                var original = Original(e, software.GetValueOrDefault(e.Id));
                 var (result, changes) = ValueRuleEngine.Apply(rules, original);
-                var json = Json.Write(result);
+                // Rules change fields, never the software report: its column stays as it is.
+                var json = SourceRecordJson.Write(result).Normalized;
                 var rawJson = changes.Count == 0 ? null : Json.Write(original.Fields);
                 // jsonb does not keep key order or whitespace, so the stored text never equals the serializer's: compare content.
                 if (SameJson(json, e.NormalizedJson) && SameJson(rawJson, e.RawFieldsJson)) continue;
                 var hashes = RecordStore.Hashes(result);
                 if (hashes.Split('|')[0] != e.ContentHash.Split('|').FirstOrDefault()) e.NeedsMatch = true;
+                // A report that is still inside the record's JSON (and not in its column) moves to the column with it.
+                if (original.Software is not null && !software.ContainsKey(e.Id))
+                {
+                    var report = db.SourceRecordSoftware.Attach(new SourceRecordSoftwareEntity { Id = e.Id });
+                    report.Entity.SoftwareJson = SourceRecordJson.Write(result).Software;
+                    report.Property(x => x.SoftwareJson).IsModified = true;
+                }
                 e.NormalizedJson = json;
                 e.RawFieldsJson = rawJson;
                 e.ContentHash = hashes;

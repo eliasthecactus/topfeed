@@ -8,6 +8,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<SettingEntity> Settings => Set<SettingEntity>();
     public DbSet<DeviceEntity> Devices => Set<DeviceEntity>();
     public DbSet<SourceRecordEntity> SourceRecords => Set<SourceRecordEntity>();
+    public DbSet<SourceRecordSoftwareEntity> SourceRecordSoftware => Set<SourceRecordSoftwareEntity>();
     public DbSet<MacEntryEntity> MacEntries => Set<MacEntryEntity>();
     public DbSet<DeviceFieldHistoryEntity> FieldHistory => Set<DeviceFieldHistoryEntity>();
     public DbSet<TopdeskPushedStateEntity> PushedState => Set<TopdeskPushedStateEntity>();
@@ -28,6 +29,11 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<ConfigAuditEntity> ConfigAudit => Set<ConfigAuditEntity>();
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
 
+    protected override void OnConfiguring(DbContextOptionsBuilder options) =>
+        // SourceRecordSoftwareEntity shares the row of its record and has one nullable column. That a record without a
+        // software report yields no instance is what is wanted, so the model warning about it says nothing new.
+        options.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.OptionalDependentWithoutIdentifyingPropertyWarning));
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<IntegrationEntity>(e =>
@@ -45,6 +51,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.TopdeskAssetId).IsUnique();
             e.HasIndex(x => x.Dirty).HasFilter("dirty");
+            e.HasIndex(x => x.TopdeskSerial); // also finds the rows that are still null (not computed yet)
             e.Property(x => x.TopdeskFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MergedJson).HasColumnType("jsonb");
         });
@@ -56,10 +63,26 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.Serial);
             e.HasIndex(x => x.Hostname);
             e.HasIndex(x => x.NeedsMatch).HasFilter("needs_match");
+            // Looked up by value in the sync run and on the review pages. Partial where most rows have no value, and
+            // only on columns that rarely change (an index on a column written at every pull would cost every pull).
+            e.HasIndex(x => x.ClusterId).HasFilter("cluster_id is not null");
+            e.HasIndex(x => x.SmbiosUuid).HasFilter("smbios_uuid is not null");
+            e.HasIndex(x => x.SupersededBy).HasFilter("superseded_by is not null");
+            e.HasIndex(x => x.MatchOutcome);
+            e.HasIndex(x => x.HardwareChanged).HasFilter("hardware_changed");
             e.Property(x => x.NormalizedJson).HasColumnType("jsonb");
             e.Property(x => x.RawFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MatchEvidenceJson).HasColumnType("jsonb");
             e.Property(x => x.IdentityHistoryJson).HasColumnType("jsonb");
+        });
+        // The software report shares the row of its record (table splitting): a column of source_records that only
+        // queries on this entity select.
+        b.Entity<SourceRecordSoftwareEntity>(e =>
+        {
+            e.ToTable("source_records");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.SoftwareJson).HasColumnType("jsonb");
+            e.HasOne<SourceRecordEntity>().WithOne().HasForeignKey<SourceRecordSoftwareEntity>(x => x.Id);
         });
         b.Entity<MacEntryEntity>(e =>
         {
@@ -70,6 +93,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.DeviceId, x.At });
+            e.HasIndex(x => x.At); // history retention deletes by age
         });
         b.Entity<TopdeskPushedStateEntity>(e => e.HasKey(x => new { x.TopdeskAssetId, x.FieldId }));
         b.Entity<SoftwareProductEntity>(e =>
@@ -92,11 +116,16 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasKey(x => new { x.ClusterId, x.VersionId });
             e.HasIndex(x => x.VersionId);
         });
-        b.Entity<DeviceRelationEntity>(e => e.HasKey(x => x.ChildDeviceId));
+        b.Entity<DeviceRelationEntity>(e =>
+        {
+            e.HasKey(x => x.ChildDeviceId);
+            e.HasIndex(x => x.ParentDeviceId).HasFilter("parent_device_id is not null");
+        });
         b.Entity<UnknownClusterEntity>(e =>
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.ClusterKey).IsUnique();
+            e.HasIndex(x => x.Resolved).HasFilter("not resolved");
             e.Property(x => x.DetailsJson).HasColumnType("jsonb");
         });
         b.Entity<AgentEnrollmentEntity>(e =>
@@ -111,6 +140,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.SourceRecordEntityId).IsUnique().HasFilter("status = 'open'");
+            e.HasIndex(x => new { x.SourceRecordEntityId, x.Status }); // dismissed decisions of a record
             e.Property(x => x.CandidatesJson).HasColumnType("jsonb");
         });
         b.Entity<AlertEntity>(e =>
@@ -118,17 +148,20 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.DedupKey).IsUnique();
             e.HasIndex(x => new { x.Status, x.Type });
+            e.HasIndex(x => x.DeviceId).HasFilter("device_id is not null");
         });
         b.Entity<SyncRunEntity>(e =>
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.StartedAt);
+            e.HasIndex(x => x.FinishedAt); // history retention deletes by age
         });
         b.Entity<PlannedActionEntity>(e =>
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.RunId);
             e.HasIndex(x => x.CreatedAt);
+            e.HasIndex(x => new { x.DeviceId, x.CreatedAt }).HasFilter("device_id is not null");
         });
         b.Entity<TopdeskOptionEntity>(e => e.HasKey(x => new { x.FieldId, x.OptionId }));
         b.Entity<PendingChangeEntity>(e =>

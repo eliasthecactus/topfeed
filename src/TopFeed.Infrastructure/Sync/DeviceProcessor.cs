@@ -9,10 +9,51 @@ using TopFeed.Core.Software;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Topdesk;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace TopFeed.Infrastructure.Sync;
 
 public sealed record TopdeskReadStats(int Assets, int New, int Changed, int? Delta = null, int Absent = 0);
+
+/// <summary>
+/// The serial number of a TOPdesk asset in the form it is looked up by (<see cref="DeviceEntity.TopdeskSerial"/>), so
+/// the preview of a waiting agent finds the asset through an index instead of reading the fields of every asset.
+/// <para>
+/// Taken as the matcher takes it (MatchingService.BuildIndexFrom): the serial field of the device's own template,
+/// the name of the option instead of its ID for a dropdown field, then upper case with letters and digits only.
+/// Blocklists are not applied: they are settings, and the value an agent sends is checked against them before
+/// the lookup.
+/// </para>
+/// </summary>
+internal static class TopdeskSerial
+{
+    /// <summary>Setting that says which mapping the stored values were computed with.</summary>
+    public const string BasisKey = "topdesk_serial_basis";
+    public sealed record Basis(string Hash);
+
+    public static string Normalize(string? raw) =>
+        string.IsNullOrWhiteSpace(raw) ? "" : new string(raw.Trim().ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    /// <param name="optionName">Name of a dropdown option by field ID and option ID, null when it is none.</param>
+    public static string Of(TopdeskMappingConfig mapping, string? templateKey, string? templateKind,
+        IReadOnlyDictionary<string, string?> fields, Func<string, string, string?> optionName)
+    {
+        var kind = Enum.TryParse<TemplateKind>(templateKind, out var k) ? k : TemplateKind.Computer;
+        var fieldId = mapping.FieldId(templateKey, kind, FieldKeys.Serial);
+        var value = fields.GetValueOrDefault(fieldId);
+        return Normalize(value is not null && optionName(fieldId, value.Trim()) is { } name ? name : value);
+    }
+
+    /// <summary>
+    /// What the stored values depend on besides the asset: the serial field of every template and of every type.
+    /// While the mapping differs from the one of the last full read, the stored values are not used.
+    /// </summary>
+    public static string BasisOf(TopdeskMappingConfig mapping) => WriteReview.Hash(Json.Write(new
+    {
+        Templates = mapping.HardwareTemplates.Select(t => $"{t.Key}|{t.Kind}|{mapping.FieldId(t.Key, t.Kind, FieldKeys.Serial)}"),
+        Kinds = Enum.GetValues<TemplateKind>().Select(kind => $"{kind}|{mapping.FieldId(kind, FieldKeys.Serial)}"),
+    }));
+}
 
 /// <summary>Reads hardware assets from TOPdesk; devices exist only as counterparts of TOPdesk assets (spec 3.1).</summary>
 public static class TopdeskReader
@@ -44,11 +85,16 @@ public static class TopdeskReader
         d.TopdeskStatus = status;
         d.TopdeskArchived = a.Archived;
         d.TopdeskFieldsJson = Json.Write(a.Fields);
+        d.TopdeskSerial = TopdeskSerial.Of(mapping, d.TemplateKey, d.TemplateKind, a.Fields, (field, value) => OwnOption(a, field, value));
         d.IgnoreDynamicSync = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
         d.SuppressAlertsUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
         d.TopdeskReadAt = now;
         d.UpdatedAt = now;
     }
+
+    /// <summary>The name of the option an asset has in a dropdown field, as TOPdesk returned it with the asset.</summary>
+    private static string? OwnOption(TopdeskAsset a, string field, string value) =>
+        a.Options.TryGetValue(field, out var o) && string.Equals(o.Id, value, StringComparison.OrdinalIgnoreCase) ? o.Name : null;
 
     /// <summary>jsonb does not keep key order or whitespace, so compare content, not strings.</summary>
     private static bool SameFields(string? storedJson, IReadOnlyDictionary<string, string?> current)
@@ -60,7 +106,7 @@ public static class TopdeskReader
 
     public static async Task<(TopdeskReadStats Stats, string? SoftwareTemplateId)> ReadAsync(
         TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct,
-        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20)
+        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20, ILogger? log = null)
     {
         var templates = await client.GetTemplatesAsync(ct);
         TopdeskTemplate? Resolve(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
@@ -167,7 +213,37 @@ public static class TopdeskReader
             {
                 seenAssets.Add(d.Id);
             }
+            // Kept for every asset that is read, changed or not: the value also depends on the mapping, and devices
+            // stored by an earlier version have none yet.
+            var serial = TopdeskSerial.Of(mapping, template?.Key, d.TemplateKind, a.Fields,
+                (field, value) => OwnOption(a, field, value) ?? options.GetValueOrDefault((field, value)));
+            if (d.TopdeskSerial != serial) d.TopdeskSerial = serial;
         }
+        // An asset of a mapped template that the read did not return is only taken as deleted when TOPdesk says so for
+        // that asset. Moved to a template that is not mapped, it left the scope like the assets of a template taken
+        // off the mapping page: it keeps its records, MAC addresses and software. Still there in a mapped template,
+        // the read was incomplete (below the guard above): nothing of it is touched in this run. The same when the
+        // question cannot be answered. The guard bounds how many assets are asked for.
+        foreach (var id in deleted.ToList())
+        {
+            TopdeskAsset? asset;
+            try { asset = await client.GetAssetAsync(id, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log?.LogWarning(ex, "TOPdesk asset {Asset} was not in the read and could not be checked; it is left as it is in this run", id);
+                deleted.Remove(id);
+                absent.Remove(id);
+                continue;
+            }
+            if (asset == null) continue;
+            deleted.Remove(id);
+            if (hardware.ContainsKey(asset.TemplateId))
+            {
+                log?.LogWarning("TOPdesk asset {Asset} was not in the read but exists; it is left as it is in this run", id);
+                absent.Remove(id);
+            }
+        }
+
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (scope != null)
         {
@@ -176,6 +252,14 @@ public static class TopdeskReader
             state.UpdatedAt = now;
         }
         else if (state != null) db.Settings.Remove(state);
+        if (since == null)
+        {
+            // Every asset in scope was read with this mapping: the stored serial numbers are current for it.
+            var basis = await db.Settings.SingleOrDefaultAsync(s => s.Key == TopdeskSerial.BasisKey, ct);
+            var hash = Json.Write(new TopdeskSerial.Basis(TopdeskSerial.BasisOf(mapping)));
+            if (basis == null) db.Settings.Add(new SettingEntity { Key = TopdeskSerial.BasisKey, ValueJson = hash, UpdatedAt = now });
+            else if (Json.TryRead<TopdeskSerial.Basis>(basis.ValueJson) != Json.Read<TopdeskSerial.Basis>(hash)) { basis.ValueJson = hash; basis.UpdatedAt = now; }
+        }
         foreach (var id in absent)
         {
             var missing = existing[id];
@@ -193,7 +277,8 @@ public static class TopdeskReader
             // The asset is gone, not only out of scope: its records are free again, so a machine that still reports
             // shows up as an unknown device instead of staying linked to a device nobody sees.
             var gone = deleted.Select(id => existing[id].Id).ToList();
-            await db.SourceRecords.Where(r => r.DeviceId != null && gone.Contains(r.DeviceId.Value) && !r.IsDeleted)
+            // Soft-deleted records too: one that comes back later must not come back linked to a device nobody sees.
+            await db.SourceRecords.Where(r => r.DeviceId != null && gone.Contains(r.DeviceId.Value))
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(r => r.DeviceId, (Guid?)null)
                     .SetProperty(r => r.MatchOutcome, "Unmatched")
@@ -205,7 +290,7 @@ public static class TopdeskReader
                     .SetProperty(r => r.IsWeakLink, false)
                     .SetProperty(r => r.NeedsRevalidation, false)
                     .SetProperty(r => r.HardwareChanged, false)
-                    .SetProperty(r => r.NeedsMatch, true), ct);
+                    .SetProperty(r => r.NeedsMatch, r => !r.IsDeleted), ct);
             // Nothing of the device is left either. Its MAC addresses in particular: an asset created again for the
             // same machine is a new device, and its own onboard MAC would count as shared with the deleted one.
             // Devices that only left the scope with their template keep all of this: they come back with their links.
@@ -277,26 +362,62 @@ public sealed record ProcessContext(
 /// <summary>Merges dirty devices and reconciles their fields, software and hypervisor relation with TOPdesk.</summary>
 public sealed class DeviceProcessor
 {
+    /// <summary>
+    /// Devices merged per round: each round loads its devices with their records, pushed state, relation and
+    /// installations, saves and lets go of them, so memory and the cost of each save do not grow with the fleet.
+    /// Tests lower it to prove that the result does not depend on where a round ends.
+    /// </summary>
+    internal static int ChunkSize { get; set; } = 250;
+
     public async Task<int> ProcessDirtyAsync(TopFeedDbContext db, ProcessContext ctx, CancellationToken ct)
     {
-        var dirty = await db.Devices.Where(d => d.Dirty && d.TopdeskReadAt != null).ToListAsync(ct);
-        if (dirty.Count == 0) return 0;
-        var ids = dirty.Select(d => d.Id).ToList();
+        // The devices to merge are fixed here: one that stays marked (identity review, fresh read needed) is not
+        // taken again by a later round of this run.
+        var dirtyIds = await db.Devices.Where(d => d.Dirty && d.TopdeskReadAt != null).OrderBy(d => d.Id).Select(d => d.Id).ToListAsync(ct);
+        if (dirtyIds.Count == 0) return 0;
+        // The software catalog stays in memory for the whole stage and is not tracked: new products and versions are
+        // added to the context, a changed version is tracked from then on (TrackerExtensions.Tracked).
+        var productsByKey = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, ct);
+        var versionsByKey = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
+        var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId));
+        var processed = 0;
+        foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
+        {
+            processed += await ProcessChunkAsync(db, ids, catalog, ctx, ct);
+            // Everything of this round is saved: let go of it before the next one.
+            db.ReleaseSaved();
+        }
+        return processed;
+    }
+
+    private sealed record SoftwareCatalog(
+        Dictionary<string, SoftwareProductEntity> ProductsByKey,
+        Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> VersionsByKey,
+        Dictionary<Guid, Guid> ProductByVersionId);
+
+    private static async Task<int> ProcessChunkAsync(TopFeedDbContext db, Guid[] ids, SoftwareCatalog catalog, ProcessContext ctx, CancellationToken ct)
+    {
+        var (productsByKey, versionsByKey, productByVersionId) = catalog;
+        var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
+        var softwareRules = ctx.Rules.ToSoftwareRules();
+        var mergePolicy = ctx.Rules.ToMergePolicy();
+        var dirty = await db.Devices.Where(d => ids.Contains(d.Id)).OrderBy(d => d.Id).ToListAsync(ct);
         var assetIds = dirty.Select(d => d.TopdeskAssetId).ToList();
-        var records = await db.SourceRecords.Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted).ToListAsync(ct);
+        // Records are only read here. In the order they were first stored (the ID is time-ordered), so the order of a
+        // device's records, and with it the order of the sources in what is planned, does not depend on where the
+        // database happens to keep the rows.
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted)
+            .OrderBy(r => r.Id).ToListAsync(ct);
         var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
-        // Preload per-device state and software catalogs to avoid N+1 queries and O(N²) ChangeTracker.Local scans.
+        // The software reports are stored apart from the records: loaded for the records whose report counts (UpdateSoftware).
+        var software = await SourceRecordJson.SoftwareOfAsync(db,
+            records.Where(r => r.SupersededBy is null && !r.IsWeakLink && !r.IdentityUnstable).Select(r => r.Id).ToList(), ct);
+        // Preload per-device state to avoid N+1 queries and O(N²) ChangeTracker.Local scans.
         var pushedByAsset = (await db.PushedState.Where(p => assetIds.Contains(p.TopdeskAssetId)).ToListAsync(ct))
             .GroupBy(p => p.TopdeskAssetId).ToDictionary(g => g.Key, g => g.ToDictionary(p => p.FieldId));
         var relationsByDevice = await db.Relations.Where(r => ids.Contains(r.ChildDeviceId)).ToDictionaryAsync(r => r.ChildDeviceId, ct);
         var deviceSwByDevice = (await db.DeviceSoftware.Where(s => ids.Contains(s.DeviceId)).ToListAsync(ct))
             .GroupBy(s => s.DeviceId).ToDictionary(g => g.Key, g => g.ToList());
-        var productsByKey = await db.SoftwareProducts.ToDictionaryAsync(p => p.ProductKey, ct);
-        var versionsByKey = await db.SoftwareVersions.ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
-        var productByVersionId = versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId);
-        var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
-        var softwareRules = ctx.Rules.ToSoftwareRules();
-        var mergePolicy = ctx.Rules.ToMergePolicy();
 
         foreach (var d in dirty)
         {
@@ -311,7 +432,7 @@ public sealed class DeviceProcessor
             // so staleness calculations do not treat years-old null-date records as permanently fresh.
             var parsed = recs.Select(r =>
             {
-                var rec = Json.Read<SourceRecord>(r.NormalizedJson);
+                var rec = SourceRecordJson.Read(r.NormalizedJson, software.GetValueOrDefault(r.Id));
                 if (rec.LastSeen is null && r.LastSeenAt is not null) rec = rec with { LastSeen = r.LastSeenAt };
                 return (Entity: r, Record: rec);
             }).ToList();
@@ -480,6 +601,8 @@ public sealed class DeviceProcessor
             current[c.TopdeskFieldId] = c.NewValue;
         }
         d.TopdeskFieldsJson = Json.Write(current);
+        d.TopdeskSerial = TopdeskSerial.Of(ctx.Mapping, d.TemplateKey, d.TemplateKind, current, (field, value) =>
+            ctx.DropdownOptions.GetValueOrDefault(field)?.FirstOrDefault(o => string.Equals(o.Id, value, StringComparison.OrdinalIgnoreCase)).Name);
         return true;
     }
 
@@ -622,7 +745,8 @@ public sealed class DeviceProcessor
                 productByVersionId[version.Id] = product.Id;
             }
             var src = i.Source.ToString();
-            if (!version.SourcesCsv.Split(',').Contains(src)) version.SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
+            if (!version.SourcesCsv.Split(',').Contains(src))
+                db.Tracked(version).SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
             keep.Add(version.Id);
             keptProducts.Add(product.Id);
             if (!rowsByVersion.TryGetValue(version.Id, out var row))
@@ -646,6 +770,16 @@ public sealed class DeviceProcessor
         // a change in another source), so a merge alone is no second report: only a report made after the installation
         // was first missed counts as one.
         var reportedAt = complete.Count == 0 ? (DateTimeOffset?)null : complete.Max(r => r.Input.LastSeen ?? r.Entity.LastReceivedAt);
+        // A second report must come from the source that reported the installation: a complete list of another source
+        // says nothing about what this one would list. Only when the source has no current report on the device (its
+        // record is gone, or stale and so no longer counted) do the remaining sources decide.
+        DateTimeOffset? ReportedBy(string source)
+        {
+            var own = reports.Where(r => r.Input.Source.ToString() == source && !r.Input.IsStale).ToList();
+            if (own.Count == 0) return reportedAt;
+            var full = own.Where(r => !r.Outage && r.Input.Report.IsComplete).ToList();
+            return full.Count == 0 ? DateTimeOffset.MinValue : full.Max(r => r.Input.LastSeen ?? r.Entity.LastReceivedAt);
+        }
         var sourcesInOutage = reports.Where(r => r.Outage).Select(r => r.Input.Source.ToString()).ToHashSet();
 
         // Hysteresis: remove a missing install only after >= 2 reports in a row and >= 7 days,
@@ -659,10 +793,11 @@ public sealed class DeviceProcessor
             if (!upgraded && sourcesInOutage.Contains(gone.Source)) continue;
             if (gone.MissingSince is null)
             {
-                gone.MissingSince = now;
+                // Not before the report that missed it (a source clock ahead of ours): that report must not count again.
+                gone.MissingSince = reportedAt > now ? reportedAt : now;
                 gone.MissingCount = 1;
             }
-            else if (reportedAt is null || reportedAt > gone.MissingSince) gone.MissingCount++;
+            else if (ReportedBy(gone.Source) is not { } at || at > gone.MissingSince) gone.MissingCount++;
             if (upgraded || (gone.MissingCount >= 2 && now - gone.MissingSince.Value >= TimeSpan.FromDays(7)))
             {
                 db.DeviceSoftware.Remove(gone);

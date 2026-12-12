@@ -119,7 +119,7 @@ public sealed class SyncOrchestrator(
             {
                 var target = bool.TryParse(config?["Topdesk:IncrementalReads"], out var enabled) && enabled
                     ? Json.Write(new { topdeskCfg.Id, topdeskCfg.UseFake, topdeskCfg.Settings }) : null;
-                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent);
+                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent, log);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -127,6 +127,10 @@ public sealed class SyncOrchestrator(
                 throw;
             }
             await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
+            // One context serves the whole run. After each stage what it loaded is let go of (everything is saved by
+            // then), so the context never tracks the whole fleet with all records and installations at once. What the
+            // run keeps references to stays tracked: see TrackerExtensions.ReleaseSaved.
+            db.ReleaseSaved();
             if (tdStats.Delta is { } delta) summary.Add($"TOPdesk incremental read: {delta} returned");
             summary.Add($"TOPdesk: {tdStats.Assets} assets ({tdStats.New} new, {tdStats.Changed} changed)");
 
@@ -197,11 +201,14 @@ public sealed class SyncOrchestrator(
                 await MarkIntegrationAsync(db, pushCfg.Id, null, pushed, now, ct);
                 summary.Add($"Push agents: {pushed} payloads");
             }
+            db.ReleaseSaved();
 
             // 3. Matching
             var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var m = await new MatchingService(matchSettings, inUse, mapping).RunAsync(db, now, ct);
             summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
+            await db.SaveChangesAsync(ct);
+            db.ReleaseSaved();
 
             // 4. Merge + write-back. Once a day every device is re-merged (staleness depends on time).
             // The last re-merge is kept in its own setting: checking for earlier "ok" runs never fires with a 15-minute schedule.
@@ -443,8 +450,10 @@ public sealed class SyncOrchestrator(
             if (rec is null) continue;                                   // inventory not processed yet
             if (rec.DeviceId is not null) { e.AssetCreated = true; continue; } // matched an existing asset after all
             if (rec.ClusterId is not { } clusterId) continue;
+            // Not while a decision is open for one of its records (a conflict, or a possible match with an existing
+            // asset): creating the asset now could create it a second time.
             if (await db.SourceRecords.AnyAsync(x => x.ClusterId == clusterId && !x.IsDeleted &&
-                x.MatchOutcome == "Conflict", ct)) continue;
+                (x.MatchOutcome == "Conflict" || x.MatchOutcome == "Candidate"), ct)) continue;
             PlannedAction? plan = null;
             try
             {
@@ -469,8 +478,8 @@ public sealed class SyncOrchestrator(
                     continue;
                 }
                 // Ok also stands for a creation that was only planned: the service reads the dry run settings itself, and
-                // they may have been switched on since this run started. A real creation resolves the unknown device.
-                if (!await db.UnknownClusters.AsNoTracking().AnyAsync(c => c.Id == clusterId && c.Resolved, ct))
+                // they may have been switched on since this run started.
+                if (!r.Executed)
                 {
                     await actions.HoldAsync(plan, slot);
                     continue;

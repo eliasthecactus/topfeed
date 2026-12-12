@@ -15,9 +15,13 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
 {
     private readonly DeviceMatcher _matcher = new(settings);
 
+    /// <summary>For tests: runs after the last pass, before the records of this run are marked as done.</summary>
+    internal Func<Task>? BeforeFinish { get; init; }
+
     public async Task<MatchStats> RunAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
     {
         int processed = 0, linked = 0, weak = 0, conflicts = 0, candidates = 0, unmatched = 0, oos = 0;
+        var taken = new HashSet<Guid>();
         // Reconsider time-dependent matches daily, including maturing MACs.
         var cutoff = now.AddDays(-1);
         await db.SourceRecords.Where(r => !r.IsDeleted && r.ManualIdentityHash == null &&
@@ -46,15 +50,19 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var newLinks = 0;
             foreach (var e in pending)
             {
+                taken.Add(e.Id);
+                // Both early exits answer the request for a revalidation too: left set, it would stay set for good
+                // and keep the record out of the match index and the MAC index.
                 if (e.DeviceId is { } id && index.Get(id) == null)
                 {
                     e.NeedsMatch = false;
+                    e.NeedsRevalidation = false;
                     continue;
                 }
                 // Manual decisions (link or unlink) hold while the record's identity is unchanged.
                 if (e.ManualIdentityHash is { } pin)
                 {
-                    if (pin == IdentityOf(e)) { e.NeedsMatch = false; continue; }
+                    if (pin == IdentityOf(e)) { e.NeedsMatch = false; e.NeedsRevalidation = false; continue; }
                     e.ManualIdentityHash = null;
                 }
                 var record = Json.Read<SourceRecord>(e.NormalizedJson);
@@ -86,11 +94,17 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             await db.SaveChangesAsync(ct);
             if (newLinks == 0) break;
         }
+        if (BeforeFinish is { } hook) await hook();
         // Records still pending after the last pass are done for this run. Tracked copies first, so they agree with
         // the database afterwards (a later "NeedsMatch = true" on them must be seen as a change).
-        foreach (var e in db.SourceRecords.Local.Where(r => r.NeedsMatch).ToList()) e.NeedsMatch = false;
+        // Only the records this run took: a record marked meanwhile by someone else (saved rules, an asset created for
+        // an unknown device, "ignore this serial number") keeps its mark for the next run.
+        foreach (var e in db.SourceRecords.Local.Where(r => r.NeedsMatch && taken.Contains(r.Id)).ToList()) e.NeedsMatch = false;
         await db.SaveChangesAsync(ct);
-        await db.SourceRecords.Where(r => r.NeedsMatch).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, false), ct);
+        foreach (var chunk in taken.Chunk(1000))
+            await db.SourceRecords.Where(r => r.NeedsMatch && chunk.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, false), ct);
+        // A deleted record is not matched; it is marked again when it comes back.
+        await db.SourceRecords.Where(r => r.NeedsMatch && r.IsDeleted).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, false), ct);
         var clusters = await RebuildClustersAsync(db, now, ct);
         return new MatchStats(processed, linked, weak, conflicts, candidates, unmatched, oos, clusters);
     }
@@ -211,7 +225,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     private static async Task MarkSupersededAsync(TopFeedDbContext db, CancellationToken ct)
     {
         await db.SaveChangesAsync(ct);
-        var linked = await db.SourceRecords.Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink).ToListAsync(ct);
+        // Only what the decision needs is read: the records themselves (with their JSON) are loaded, and tracked, only
+        // where the decision changes something.
+        var linked = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink)
+            .Select(r => new { r.Id, r.DeviceId, r.IntegrationId, r.LastSeenAt, r.FirstSeenAt, r.SupersededBy }).ToListAsync(ct);
+        var changes = new Dictionary<Guid, Guid?>();
         foreach (var g in linked.GroupBy(r => (r.DeviceId, r.IntegrationId)))
         {
             var ordered = g.OrderByDescending(r => r.LastSeenAt ?? DateTimeOffset.MinValue).ThenByDescending(r => r.FirstSeenAt).ToList();
@@ -220,9 +238,12 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 var d = await db.Devices.FindAsync([ordered[0].DeviceId!.Value], ct);
                 if (d != null) d.Dirty = true;
             }
-            ordered[0].SupersededBy = null;
-            foreach (var old in ordered.Skip(1)) old.SupersededBy = ordered[0].Id;
+            if (ordered[0].SupersededBy != null) changes[ordered[0].Id] = null;
+            foreach (var old in ordered.Skip(1).Where(x => x.SupersededBy != ordered[0].Id)) changes[old.Id] = ordered[0].Id;
         }
+        foreach (var chunk in changes.Keys.Chunk(1000))
+            foreach (var e in await db.SourceRecords.Where(r => chunk.Contains(r.Id)).ToListAsync(ct))
+                e.SupersededBy = changes[e.Id];
     }
 
     /// <summary>MACs from classifying sources (push agent onboard adapters, vCenter vNICs) seed the MAC index.</summary>
@@ -300,6 +321,20 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                         || prefix && EF.Functions.ILike(d.TopdeskName, pattern + "%", "\\")))
                 .Select(d => d.Id).Take(PreviewLookupLimit).ToListAsync(ct))
                 candidateDeviceIds.Add(d);
+            // And the hostname field of the asset, which the full index reads as well: the asset name is often an
+            // inventory number. Same comparisons as for the name, only in the fields mapped as hostname.
+            var hostFields = FieldIds(FieldKeys.Hostname);
+            var (fullDomain, patternDomain, patternPrefix) = (full + ".%", pattern + ".%", prefix ? pattern + "%" : pattern);
+            foreach (var d in await db.Database.SqlQuery<Guid>($"""
+                    SELECT d.id AS "Value" FROM devices d
+                    WHERE d.topdesk_read_at IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM unnest({hostFields}) AS f(id)
+                        WHERE d.topdesk_fields_json ->> f.id ILIKE {full} ESCAPE '\' OR d.topdesk_fields_json ->> f.id ILIKE {fullDomain} ESCAPE '\'
+                           OR d.topdesk_fields_json ->> f.id ILIKE {pattern} ESCAPE '\' OR d.topdesk_fields_json ->> f.id ILIKE {patternDomain} ESCAPE '\'
+                           OR d.topdesk_fields_json ->> f.id ILIKE {patternPrefix} ESCAPE '\')
+                    LIMIT {PreviewLookupLimit}
+                    """).ToListAsync(ct))
+                candidateDeviceIds.Add(d);
         }
         var uuids = incoming.Ids.SmbiosUuid is { } u ? UuidNormalizer.Variants(u).ToList() : [];
         if (uuids.Count > 0)
@@ -324,22 +359,38 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             : [];
         foreach (var m in macRows) candidateDeviceIds.Add(m.DeviceId);
 
-        // Also check devices whose TOPdesk JSON holds the serial directly (assets not yet linked to any source record).
-        // Compared as the matcher does (SerialNormalizer: upper case, letters and digits only) and only in the fields
-        // mapped as serial number, not as a text search over the whole JSON document of every asset.
+        // Also check devices whose TOPdesk asset holds the serial directly (assets not yet linked to any source record).
+        // Compared as the matcher does (upper case, letters and digits only) with the stored, indexed form of the
+        // serial number (TopdeskSerial).
         if (facts.Serial is { } tdSerial)
         {
+            var basis = await db.Settings.AsNoTracking().Where(s => s.Key == TopdeskSerial.BasisKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
+            var stored = Json.TryRead<TopdeskSerial.Basis>(basis)?.Hash == TopdeskSerial.BasisOf(mapping);
+            if (stored)
+                foreach (var id in await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && d.TopdeskSerial == tdSerial)
+                             .Select(d => d.Id).Take(PreviewLookupLimit).ToListAsync(ct))
+                    candidateDeviceIds.Add(id);
+            // The scan over the fields of the assets remains for what has no stored value: devices not read since the
+            // column exists (none after the first full read), and every device while the mapping differs from the one
+            // the values were computed with (until the next run). Only the fields mapped as serial number are read,
+            // never the whole JSON document as text.
             var serialFields = SerialFieldIds();
-            var tdSerialMatches = await db.Database
-                .SqlQuery<Guid>($"""
+            var scan = stored
+                ? db.Database.SqlQuery<Guid>($"""
+                    SELECT d.id AS "Value" FROM devices d
+                    WHERE d.topdesk_serial IS NULL AND d.topdesk_read_at IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM unnest({serialFields}) AS f(id)
+                        WHERE upper(regexp_replace(d.topdesk_fields_json ->> f.id, '[^[:alnum:]]', '', 'g')) = {tdSerial})
+                    LIMIT {PreviewLookupLimit}
+                    """)
+                : db.Database.SqlQuery<Guid>($"""
                     SELECT d.id AS "Value" FROM devices d
                     WHERE d.topdesk_read_at IS NOT NULL AND EXISTS (
                         SELECT 1 FROM unnest({serialFields}) AS f(id)
                         WHERE upper(regexp_replace(d.topdesk_fields_json ->> f.id, '[^[:alnum:]]', '', 'g')) = {tdSerial})
                     LIMIT {PreviewLookupLimit}
-                    """)
-                .ToListAsync(ct);
-            foreach (var id in tdSerialMatches) candidateDeviceIds.Add(id);
+                    """);
+            foreach (var id in await scan.ToListAsync(ct)) candidateDeviceIds.Add(id);
         }
 
         if (candidateDeviceIds.Count == 0) return new MatchIndex([], []);
@@ -364,8 +415,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     private static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
     /// <summary>The TOPdesk field IDs that hold the serial number, over all templates.</summary>
-    private string[] SerialFieldIds() => mapping.HardwareTemplates.Select(t => mapping.FieldId(t.Key, t.Kind, FieldKeys.Serial))
-        .Concat(Enum.GetValues<TemplateKind>().Select(k => mapping.FieldId(k, FieldKeys.Serial)))
+    private string[] SerialFieldIds() => FieldIds(FieldKeys.Serial);
+
+    /// <summary>The TOPdesk field IDs a merged field is mapped to, over all templates.</summary>
+    private string[] FieldIds(string fieldKey) => mapping.HardwareTemplates.Select(t => mapping.FieldId(t.Key, t.Kind, fieldKey))
+        .Concat(Enum.GetValues<TemplateKind>().Select(k => mapping.FieldId(k, fieldKey)))
         .Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>
