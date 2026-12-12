@@ -308,8 +308,8 @@
                                 {
                                     <FluentSpacer />
                                     <FluentSelect TOption="Opt" TValue="string" Items="CopySources(template)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                                  @bind-Value="_copyFrom" Width="220px" AriaLabel="Copy fields from" Placeholder="Copy fields from" />
-                                    <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" Disabled="@string.IsNullOrEmpty(_copyFrom)" OnClick="() => CopyFields(template)">Copy fields</FluentButton>
+                                                  Value="@CopySource(template)" ValueChanged="v => _copyFrom[template.Key] = v" Width="220px" AriaLabel="Copy fields from" Placeholder="Copy fields from" />
+                                    <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" Disabled="@string.IsNullOrEmpty(CopySource(template))" OnClick="() => CopyFields(template)">Copy fields</FluentButton>
                                 }
                             </div>
                         }
@@ -419,7 +419,9 @@
     private Dictionary<string, IReadOnlyList<TopdeskTemplateField>> _templateFields = [];
     private IReadOnlyList<TopdeskTemplateField>? _softwareFields;
     private bool _loadingTemplates, _previewing;
-    private string? _templateError, _copyFrom;
+    private string? _templateError;
+    // The source chosen under "Copy fields from", per template tab: one shared choice let a template be copied onto itself.
+    private readonly Dictionary<string, string?> _copyFrom = [];
     private TemplatePreview? _preview;
 
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
@@ -621,13 +623,17 @@
     private List<Opt> CopySources(TemplateRow target) =>
         _v!.Templates.Where(t => t != target).Select(t => new Opt(t.Key, string.IsNullOrWhiteSpace(t.Name) ? "New template" : t.Name)).ToList();
 
+    private string? CopySource(TemplateRow target) =>
+        _copyFrom.GetValueOrDefault(target.Key) is { } key && _v!.Templates.Any(t => t != target && t.Key == key) ? key : null;
+
     private async Task CopyFields(TemplateRow target)
     {
-        if (_v!.Templates.FirstOrDefault(t => t.Key == _copyFrom) is not { } source) return;
+        var from = CopySource(target);
+        if (from is null || _v!.Templates.FirstOrDefault(t => t.Key == from) is not { } source || source == target) return;
         if (target.Fields.Count > 0
             && !await ConfirmAsync("Copy fields", $"Replace the {target.Fields.Count} fields of {target.Name} with the fields of {source.Name}?", "Replace")) return;
         target.Fields = CopyRows(source.Fields);
-        _copyFrom = null;
+        _copyFrom.Remove(target.Key);
         Changed();
     }
 

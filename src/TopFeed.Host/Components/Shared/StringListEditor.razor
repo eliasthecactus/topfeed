@@ -7,7 +7,8 @@
     @for (var i = 0; i < Items.Count; i++)
     {
         var index = i;
-        var error = Validate?.Invoke(Items[index]) ?? (Items.Count(x => string.Equals(x, Items[index], StringComparison.OrdinalIgnoreCase)) > 1 ? "Listed twice." : null);
+        var error = Validate?.Invoke(Items[index]) ?? (string.IsNullOrWhiteSpace(Items[index]) ? "Enter a value, or remove the entry."
+            : Items.Count(x => string.Equals(x, Items[index], StringComparison.OrdinalIgnoreCase)) > 1 ? "Listed twice." : null);
         <div class="tf-list-row">
             <FluentTextInput Value="@Items[index]" ValueChanged="v => Set(index, v)" Immediate="true" ImmediateDelay="250" ReadOnly="@ReadOnly"
                              Width="100%" AriaLabel="@($"{ItemLabel} {index + 1}")" Class="@(Monospace ? "tf-mono" : null)"
@@ -41,6 +42,13 @@
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public bool Monospace { get; set; }
     [Parameter] public EventCallback OnChange { get; set; }
+
+    /// <summary>True when no entry is blank and none is listed twice (the errors this editor shows by itself).</summary>
+    public static bool IsValid(IEnumerable<string> items)
+    {
+        var list = items.ToList();
+        return list.All(x => !string.IsNullOrWhiteSpace(x)) && list.Distinct(StringComparer.OrdinalIgnoreCase).Count() == list.Count;
+    }
 
     private string? NewError
     {

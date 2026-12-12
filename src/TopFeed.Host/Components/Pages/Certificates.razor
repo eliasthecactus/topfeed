@@ -87,11 +87,11 @@
         <div class="tf-form-grid">
             <div>
                 <label class="tf-file-label" for="tf-cert-file">Certificate file</label>
-                <InputFile id="tf-cert-file" OnChange="e => _certFile = e.File" accept=".pfx,.p12,.pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
+                <InputFile @key="_uploadSeq" id="tf-cert-file" OnChange="e => _certFile = Picked(e)" accept=".pfx,.p12,.pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
             </div>
             <div>
                 <label class="tf-file-label" for="tf-key-file">Private key file (optional)</label>
-                <InputFile id="tf-key-file" OnChange="e => _keyFile = e.File" accept=".key,.pem,.txt" class="tf-file" />
+                <InputFile @key="_uploadSeq" id="tf-key-file" OnChange="e => _keyFile = Picked(e)" accept=".key,.pem,.txt" class="tf-file" />
             </div>
             <FluentTextInput Label="Password (if the file or key has one)" TextInputType="TextInputType.Password" @bind-Value="_password" AutoComplete="new-password" />
         </div>
@@ -116,7 +116,7 @@
             <FluentTextInput Label="Name (optional)" @bind-Value="_caName" Placeholder="e.g. Company Root CA" Width="280px" />
             <div>
                 <label class="tf-file-label" for="tf-ca-file">CA certificate (PEM, .cer, .crt, .p7b)</label>
-                <InputFile id="tf-ca-file" OnChange="e => _caFile = e.File" accept=".pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
+                <InputFile @key="_caSeq" id="tf-ca-file" OnChange="e => _caFile = Picked(e)" accept=".pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
             </div>
             <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || _caFile is null)" OnClick="AddCa">Add</FluentButton>
         </div>
@@ -169,6 +169,23 @@
     private IBrowserFile? _certFile, _keyFile, _caFile;
     private string? _password, _cn, _sans, _org, _ou, _city, _state, _country, _selfNames, _caName;
     private string? _keySize = "2048";
+    // Raised to empty the file inputs: they are created anew, so they never show a file this page no longer holds.
+    private int _uploadSeq, _caSeq;
+
+    private void ClearUpload()
+    {
+        _certFile = _keyFile = null;
+        _uploadSeq++;
+    }
+
+    private void ClearCaUpload()
+    {
+        _caFile = null;
+        _caSeq++;
+    }
+
+    /// <summary>The chosen file, or none when the user emptied the selection.</summary>
+    private static IBrowserFile? Picked(InputFileChangeEventArgs e) => e.FileCount > 0 ? e.File : null;
 
     protected override async Task LoadAsync()
     {
@@ -227,10 +244,24 @@
         if (!await ConfirmAsync("Install certificate", "Replace the current server certificate? New connections use the new one at once. If it is wrong, browsers and agents can no longer connect until you fix it.", "Install")) return;
         await AdminAsync(async () =>
         {
-            var cert = await ReadAsync(_certFile!);
-            var key = _keyFile is null ? null : await ReadAsync(_keyFile);
+            if (_certFile is null) return;
+            byte[] cert;
+            byte[]? key;
+            try
+            {
+                cert = await ReadAsync(_certFile);
+                key = _keyFile is null ? null : await ReadAsync(_keyFile);
+            }
+            catch
+            {
+                // The browser no longer has the file (or it is too large): choose it again.
+                ClearUpload();
+                throw;
+            }
             await Server.InstallAsync(cert, key, _password, UserName);
             _password = null;
+            // Installed: the next upload starts empty instead of reusing these files (for example the old key).
+            ClearUpload();
             await LoadAsync();
         }, "Certificate installed. Reload the page to see it in the browser.");
     }
@@ -247,8 +278,20 @@
 
     private Task AddCa() => AdminAsync(async () =>
     {
-        var added = await Cas.AddAsync(_caName, await ReadAsync(_caFile!), UserName);
+        if (_caFile is null) return;
+        byte[] file;
+        try
+        {
+            file = await ReadAsync(_caFile);
+        }
+        catch
+        {
+            ClearCaUpload();
+            throw;
+        }
+        var added = await Cas.AddAsync(_caName, file, UserName);
         _caName = null;
+        ClearCaUpload();
         await LoadAsync();
         if (added.Count == 0) await ToastInfo("These certificates are already stored.");
         else await ToastSuccess($"{added.Count} certificate(s) added. They are used for new connections.");

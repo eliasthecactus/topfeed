@@ -25,6 +25,10 @@
     private FluentDialog? _dialog;
     private bool _shown;
     private bool _rendered;
+    private bool _syncing;
+    private bool _disposed;
+    private bool _hiding;
+    private TaskCompletionSource? _opened;
 
     [Parameter] public bool Open { get; set; }
     [Parameter] public EventCallback<bool> OpenChanged { get; set; }
@@ -39,46 +43,83 @@
         if (Open) _rendered = true;
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
+    protected override Task OnAfterRenderAsync(bool firstRender) => SyncAsync();
+
+    /// <summary>
+    /// Brings the dialog in line with <see cref="Open"/>. Only one run talks to the browser at a time, one step after
+    /// the other: opening and closing in quick succession otherwise left the panel in the wrong state.
+    /// </summary>
+    private async Task SyncAsync()
     {
-        if (_dialog is null) return;
-        if (Open && !_shown)
+        if (_syncing || _disposed || _dialog is null) return;
+        _syncing = true;
+        try
         {
-            _shown = true;
-            await _dialog.ShowAsync();
+            while (!_disposed && Open != _shown)
+            {
+                if (Open)
+                {
+                    _shown = true;
+                    // The browser opens the panel a moment after the call returns. Wait for it: a hide sent before
+                    // that is overtaken by the pending show and leaves an empty panel open.
+                    var opened = _opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await _dialog.ShowAsync();
+                    await Task.WhenAny(opened.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+                }
+                else
+                {
+                    _shown = false;
+                    _hiding = true;
+                    try { await _dialog.HideAsync(); }
+                    finally { _hiding = false; }
+                }
+            }
         }
-        else if (!Open && _shown)
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+        catch (TaskCanceledException) { }
+        finally
         {
-            _shown = false;
-            await _dialog.HideAsync();
+            _syncing = false;
         }
     }
 
     private async Task OnStateChange(DialogEventArgs e)
     {
-        if (e.State == DialogState.Closed)
+        if (e.State == DialogState.Open)
         {
+            _opened?.TrySetResult();
+        }
+        else if (e.State == DialogState.Closing)
+        {
+            // The browser reports "closing" before a hide asked for here returns, so one that arrives outside of a
+            // hide is the user closing the panel (Escape). A late "closed" must not close a panel opened again.
+            if (_hiding) return;
             _shown = false;
-            _rendered = false;
             if (Open) await OpenChanged.InvokeAsync(false);
+        }
+        else if (e.State == DialogState.Closed && !Open && !_shown)
+        {
+            _rendered = false;
             StateHasChanged();
         }
     }
 
     public async Task CloseAsync()
     {
-        if (_dialog is not null && _shown) await _dialog.HideAsync();
-        _shown = false;
         if (Open) await OpenChanged.InvokeAsync(false);
+        else await SyncAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         try
         {
             if (_shown && _dialog is not null) await _dialog.HideAsync();
         }
         catch (JSDisconnectedException) { }
         catch (ObjectDisposedException) { }
+        catch (TaskCanceledException) { }
     }
 }

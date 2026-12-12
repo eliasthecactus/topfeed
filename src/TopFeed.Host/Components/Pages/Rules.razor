@@ -338,6 +338,8 @@
         _valid = _v.HostnameBlocklist.All(p => ValidateRegex(p) is null)
                  && _v.MacOuiBlocklist.All(o => ValidateOui(o) is null)
                  && _v.IgnoredIpRanges.All(c => ValidateCidr(c) is null)
+                 && new[] { _v.SerialBlocklist, _v.MacOuiBlocklist, _v.HostnameBlocklist, _v.IgnoredIpRanges, _v.InUseStatuses, _v.InactiveStatuses, _v.RetiredStatuses }
+                     .All(StringListEditor.IsValid)
                  && _v.DefaultPriority.Count > 0;
         StateHasChanged();
     }

@@ -132,9 +132,15 @@ public static class Display
     /// <summary>Called at start and whenever the Fields page is saved.</summary>
     public static void SetCustomFields(IEnumerable<TopFeed.Core.Transformation.CustomField> fields)
     {
-        var list = fields.Where(f => !string.IsNullOrWhiteSpace(f.Key)).ToList();
-        var names = list.ToDictionary(f => f.FieldKey, f => string.IsNullOrWhiteSpace(f.Name) ? f.Key : f.Name, StringComparer.Ordinal);
-        var keys = list.Select(f => f.FieldKey).OrderBy(k => names[k], StringComparer.OrdinalIgnoreCase).ToList();
+        // Stored settings can list a key twice (edited by hand or saved by an older version): the first entry wins
+        // instead of failing the start. Readers always see one complete snapshot, also while this runs.
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in fields)
+        {
+            if (f is null || string.IsNullOrWhiteSpace(f.Key)) continue;
+            names.TryAdd(f.FieldKey, string.IsNullOrWhiteSpace(f.Name) ? f.Key : f.Name);
+        }
+        var keys = names.Keys.OrderBy(k => names[k], StringComparer.OrdinalIgnoreCase).ToList();
         _custom = new CustomFieldCache(names, keys);
     }
 

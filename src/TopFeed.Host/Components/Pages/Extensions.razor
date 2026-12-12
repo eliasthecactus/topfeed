@@ -166,6 +166,16 @@
         return x.HostnameList().Where(h => !_allowing.Any(a => AgentExtensions.AppliesTo(new AgentExtension { Platform = e.Platform, AllDevices = false, Hostnames = [h] }, a.Platform, a.Hostname))).ToList();
     }
 
+    /// <summary>Where an extension runs, for the confirmation: scope and number of devices that match now.</summary>
+    private string Reach(Row x)
+    {
+        var count = Matching(x).Count;
+        var now = $"{Fmt.Number(count)} device{(count == 1 ? "" : "s")} now";
+        return x.AllDevices
+            ? $"all {(x.Platform == AgentExtensions.Unix ? "Linux and macOS" : PlatformLabel(x.Platform))} devices that allow extensions, {now}"
+            : $"{Fmt.Number(x.HostnameList().Count)} listed device name{(x.HostnameList().Count == 1 ? "" : "s")}, {now}";
+    }
+
     private static void SetTarget(Row x, string? v) => x.AllDevices = v != "some";
 
     private void Add(string platform) => _v!.Add(new Row
@@ -180,6 +190,7 @@
     {
         var old = (await Settings.ExtensionsAsync()).Extensions;
         var now = DateTimeOffset.UtcNow;
+        var rollout = new List<string>();
         var list = _v!.Select(r =>
         {
             var e = r.ToExtension();
@@ -187,11 +198,17 @@
             var same = before is not null && Json.Write(WithoutStamp(before)) == Json.Write(WithoutStamp(e));
             e.UpdatedAt = same ? before!.UpdatedAt : now;
             e.UpdatedBy = same ? before!.UpdatedBy : UserName;
+            if (!same && e.Enabled) rollout.Add($"{e.Name} ({Reach(r)})");
             return e;
         }).ToList();
         var cfg = new AgentExtensionsConfig { Extensions = list };
         var errors = AgentExtensions.Validate(cfg);
         if (errors.Count > 0) { await ToastError(errors[0]); return; }
+        // New or changed scripts run with full rights on the devices: name them and their reach before they go out.
+        if (rollout.Count > 0 && !await ConfirmAsync("Roll out extensions",
+                $"Roll out {(rollout.Count == 1 ? "this extension" : $"these {rollout.Count} extensions")}? The script runs as SYSTEM or root on every matching device from its next check-in: "
+                + string.Join("; ", rollout) + ". The change is recorded in the audit log with the full script.",
+                "Roll out", destructive: true)) return;
         await Settings.SetAsync(SettingKeys.AgentExtensions, cfg, UserName);
         await LoadAsync();
         await ToastSuccess("Extensions saved. The agents pick them up at their next check-in.");

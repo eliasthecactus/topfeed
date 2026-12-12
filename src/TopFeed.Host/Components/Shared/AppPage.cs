@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Microsoft.JSInterop;
 using Icons = Microsoft.FluentUI.AspNetCore.Components.Icons;
 
 namespace TopFeed.Host.Components.Shared;
@@ -73,6 +74,11 @@ public abstract class AppPage : ComponentBase
             await action();
             if (success is not null) await ToastSuccess(success);
         }
+        catch (JSDisconnectedException ex)
+        {
+            // The browser tab was closed while the action ran: there is nobody left to tell.
+            Log.LogDebug(ex, "Admin action ended after the browser disconnected");
+        }
         catch (Exception ex)
         {
             Log.LogWarning(ex, "Admin action failed");
@@ -86,13 +92,51 @@ public abstract class AppPage : ComponentBase
 
     protected Task Report(bool ok, string message) => ok ? ToastSuccess(message) : ToastError(message);
 
-    protected Task ToastSuccess(string message) => Toasts.ShowSuccessToastAsync(message, lifetime: 5);
-    protected Task ToastError(string message) => Toasts.ShowErrorToastAsync(message, lifetime: 10);
-    protected Task ToastWarning(string message) => Toasts.ShowWarningToastAsync(message, lifetime: 8);
-    protected Task ToastInfo(string message) => Toasts.ShowInfoToastAsync(message, lifetime: 4);
+    // Fluent UI renders toast text as markup and refuses text with tags it does not allow. Messages contain names
+    // reported by agents and error texts of other systems, so they are always shown as plain text.
+    protected Task ToastSuccess(string message) => ToastAsync(m => Toasts.ShowSuccessToastAsync(m, lifetime: 5), message);
+    protected Task ToastError(string message) => ToastAsync(m => Toasts.ShowErrorToastAsync(m, lifetime: 10), message);
+    protected Task ToastWarning(string message) => ToastAsync(m => Toasts.ShowWarningToastAsync(m, lifetime: 8), message);
+    protected Task ToastInfo(string message) => ToastAsync(m => Toasts.ShowInfoToastAsync(m, lifetime: 4), message);
+
+    private async Task ToastAsync(Func<string, Task> show, string? message)
+    {
+        try
+        {
+            await show(WebUtility.HtmlEncode(message ?? string.Empty));
+        }
+        catch (Exception ex) when (IsCircuitGone(ex))
+        {
+            // The browser tab was closed: a toast for nobody must not fail the action that reports it.
+        }
+    }
+
+    /// <summary>True for the errors a toast or dialog raises when the browser disconnected in the meantime.</summary>
+    private static bool IsCircuitGone(Exception ex) => ex is JSDisconnectedException or ObjectDisposedException or TaskCanceledException;
 
     /// <summary>Shows a confirmation dialog. <paramref name="message"/> is plain text (HTML-encoded here).</summary>
     protected async Task<bool> ConfirmAsync(string title, string message, string confirm = "Confirm", bool destructive = false)
+    {
+        // A double click must not stack two dialogs: the second request counts as not confirmed.
+        if (_confirming) return false;
+        _confirming = true;
+        try
+        {
+            return await ShowConfirmAsync(title, message, confirm, destructive);
+        }
+        catch (Exception ex) when (IsCircuitGone(ex))
+        {
+            return false;
+        }
+        finally
+        {
+            _confirming = false;
+        }
+    }
+
+    private bool _confirming;
+
+    private async Task<bool> ShowConfirmAsync(string title, string message, string confirm, bool destructive)
     {
         var result = await Dialogs.ShowMessageBoxAsync(new MessageBoxOptions
         {

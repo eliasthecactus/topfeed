@@ -1,6 +1,5 @@
 @page "/dry-run"
 @inherits AppPage
-@using System.Text
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
 @inject IntegrationStore Integrations
@@ -334,19 +333,29 @@ else
         _pPanelOpen = true;
     }
 
-    private async Task ExportPendingCsv()
+    private Task ExportPendingCsv() => ExportAsync("pending", "pending changes", async db =>
     {
+        var rows = PendingQuery(db).OrderBy(p => p.Target).ThenBy(p => p.Kind).Take(CsvExport.MaxRows + 1).AsAsyncEnumerable();
+        return await CsvExport.WriteAsync(rows, "kind,status,target,summary,before,after,reason,causing_integrations,error,pending_since,last_checked",
+            p => [p.Kind, Why(p).Text, p.Target, p.Summary, p.Before, p.After, p.Reason, p.CausingIntegrations, p.Error, p.Since.ToString("u"), p.CheckedAt.ToString("u")]);
+    });
+
+    /// <summary>Writes the export to a temporary file and lets the browser fetch it in pieces (not as one message).</summary>
+    private async Task ExportAsync(string name, string what, Func<TopFeedDbContext, Task<CsvExport.Result>> write)
+    {
+        if (_exporting) return;
         _exporting = true;
         try
         {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            var rows = await PendingQuery(db).OrderBy(p => p.Target).ThenBy(p => p.Kind).Take(50_000).ToListAsync();
-            var sb = new StringBuilder("kind,status,target,summary,before,after,reason,causing_integrations,error,pending_since,last_checked\n");
-            foreach (var p in rows)
-                sb.AppendJoin(',', Fmt.Csv(p.Kind), Fmt.Csv(Why(p).Text), Fmt.Csv(p.Target), Fmt.Csv(p.Summary), Fmt.Csv(p.Before), Fmt.Csv(p.After), Fmt.Csv(p.Reason),
-                    Fmt.Csv(p.CausingIntegrations), Fmt.Csv(p.Error), Fmt.Csv(p.Since.ToString("u")), Fmt.Csv(p.CheckedAt.ToString("u"))).Append('\n');
-            await JS.InvokeVoidAsync("topFeed.download", $"topfeed-pending-{DateTime.Now:yyyyMMdd-HHmm}.csv", sb.ToString(), "text/csv;charset=utf-8");
-            await ToastSuccess($"Exported {Fmt.Number(rows.Count)} pending changes.");
+            CsvExport.Result result;
+            await using (var db = await DbFactory.CreateDbContextAsync())
+                result = await write(db);
+            // The stream reference closes (and so deletes) the file once it has been sent.
+            var file = new DotNetStreamReference(result.Content);
+            try { await JS.InvokeVoidAsync("topFeed.downloadStream", $"topfeed-{name}-{DateTime.Now:yyyyMMdd-HHmm}.csv", file, "text/csv;charset=utf-8"); }
+            catch { file.Dispose(); throw; }
+            if (result.Capped) await ToastWarning($"The export is limited to {Fmt.Number(CsvExport.MaxRows)} rows. Narrow the filter to export the rest.");
+            else await ToastSuccess($"Exported {Fmt.Number(result.Rows)} {what}.");
         }
         catch (Exception ex)
         {
@@ -451,30 +460,12 @@ else
         }
     }
 
-    private async Task ExportCsv()
+    private Task ExportCsv() => ExportAsync("changes", "changes", async db =>
     {
-        _exporting = true;
-        try
-        {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            var rows = await Query(db).OrderBy(p => p.Id).Take(50_000).ToListAsync();
-            var sb = new StringBuilder("created_at,run_id,kind,status,target,summary,before,after,reason,causing_integrations,error\n");
-            foreach (var p in rows)
-                sb.AppendJoin(',', Fmt.Csv(p.CreatedAt.ToString("u")), Fmt.Csv(p.RunId?.ToString()), Fmt.Csv(p.Kind), Fmt.Csv(p.Status), Fmt.Csv(p.Target), Fmt.Csv(p.Summary),
-                    Fmt.Csv(p.Before), Fmt.Csv(p.After), Fmt.Csv(p.Reason), Fmt.Csv(p.CausingIntegrations), Fmt.Csv(p.Error)).Append('\n');
-            await JS.InvokeVoidAsync("topFeed.download", $"topfeed-changes-{DateTime.Now:yyyyMMdd-HHmm}.csv", sb.ToString(), "text/csv;charset=utf-8");
-            if (rows.Count == 50_000) await ToastWarning("The export is limited to 50'000 rows.");
-            else await ToastSuccess($"Exported {Fmt.Number(rows.Count)} changes.");
-        }
-        catch (Exception ex)
-        {
-            await ToastError("Export failed: " + ex.Message);
-        }
-        finally
-        {
-            _exporting = false;
-        }
-    }
+        var rows = Query(db).OrderBy(p => p.Id).Take(CsvExport.MaxRows + 1).AsAsyncEnumerable();
+        return await CsvExport.WriteAsync(rows, "created_at,run_id,kind,status,target,summary,before,after,reason,causing_integrations,error",
+            p => [p.CreatedAt.ToString("u"), p.RunId?.ToString(), p.Kind, p.Status, p.Target, p.Summary, p.Before, p.After, p.Reason, p.CausingIntegrations, p.Error]);
+    });
 
     private async Task SetGlobal(bool on)
     {

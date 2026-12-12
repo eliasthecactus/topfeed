@@ -19,7 +19,7 @@
         <p class="tf-help">@ScopeHelp(_scope)</p>
         @if (_createdKey is not null)
         {
-            <FluentMessageBar Intent="MessageBarIntent.Success" Title="@($"Key \"{_createdName}\" created")" Class="tf-mt-s">
+            <FluentMessageBar Intent="MessageBarIntent.Success" Title="@System.Net.WebUtility.HtmlEncode($"Key \"{_createdName}\" created")" Class="tf-mt-s">
                 Copy it now and keep it in a safe place. It cannot be shown again.
             </FluentMessageBar>
             <CopyField Label="New key" Value="@_createdKey" />

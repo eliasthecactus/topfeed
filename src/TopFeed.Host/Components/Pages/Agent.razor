@@ -142,7 +142,7 @@
     }
     @if (_key is not null)
     {
-        <FluentMessageBar Intent="MessageBarIntent.Success" Title="@($"Using key \"{_keyName}\"")" Class="tf-mt-s">
+        <FluentMessageBar Intent="MessageBarIntent.Success" Title="@System.Net.WebUtility.HtmlEncode($"Using key \"{_keyName}\"")" Class="tf-mt-s">
             @if (_keyIsNew) { <span>Copy the key now and keep it in a safe place. It is not shown again after you leave this page.</span> }
             else { <span>The key is valid. The commands and downloads below include it.</span> }
         </FluentMessageBar>
@@ -365,6 +365,12 @@ if ($risk) { "risk_score=$risk" }</pre>
         _selfSigned = Certificates.Enabled && Certificates.Info is { IsSelfSigned: true };
         _insecure = _selfSigned;
         UpdateCommands();
+        await LoadAgentsAsync();
+    }
+
+    /// <summary>The signing key and the numbers about the agents. Leaves the schedule and the command settings alone.</summary>
+    private async Task LoadAgentsAsync()
+    {
         await using var db = await DbFactory.CreateDbContextAsync();
         _pendingCount = await db.AgentEnrollments.CountAsync(x => x.Status == "pending");
         var approved = await db.AgentEnrollments.AsNoTracking().Where(x => x.Status == "approved").ToListAsync();
@@ -458,7 +464,8 @@ if ($risk) { "risk_score=$risk" }</pre>
         var key = await Signing.CreateNewKeyAsync(UserName);
         _confirmNewKey = false;
         await ToastSuccess($"New signing key {key.Id} created. Agents switch to it at their next check-in.");
-        await LoadAsync();
+        // Not LoadAsync: it would discard unsaved changes to the schedule and the addresses.
+        await LoadAgentsAsync();
     });
 
     private async Task Download(AgentPlatform platform)
