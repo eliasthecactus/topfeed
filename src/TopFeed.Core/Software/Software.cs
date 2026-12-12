@@ -90,6 +90,22 @@ public static partial class SoftwareNormalizer
         return s.Length == 0 ? raw.Trim() : s;
     }
 
+    /// <summary>
+    /// The version in a display name, for an entry that reports no version of its own:
+    /// "Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)" gives "2.0.0.v20210717-M17".
+    /// </summary>
+    public static string? VersionFromName(string raw)
+    {
+        var s = raw.Trim();
+        s = ScopeSuffixRegex().Replace(s, " ");
+        s = ArchRegex().Replace(s, " ");
+        s = EmptyParensRegex().Replace(s, " ");
+        s = LocaleSuffixRegex().Replace(s, " ");
+        s = TrailingDashRegex().Replace(s, " ");
+        var m = TrailingVersionRegex().Match(s);
+        return m.Success ? m.Value.Trim().TrimStart('v', 'V') : null;
+    }
+
     public static ProductKey Product(SoftwareItem item, SoftwareRules rules)
     {
         var publisher = CanonicalPublisher(item.Publisher, rules);
@@ -163,7 +179,8 @@ public static class EffectiveSoftwareCalculator
                 if (SoftwareNormalizer.IsExcluded(item, rules)) continue;
                 var product = SoftwareNormalizer.Product(item, rules);
                 var g = rules.Granularity.TryGetValue(product.DisplayName, out var gg) ? gg : VersionGranularity.Full;
-                var version = SoftwareNormalizer.NormalizeVersion(item.Version, g) ?? "unknown";
+                var version = SoftwareNormalizer.NormalizeVersion(item.Version, g)
+                              ?? SoftwareNormalizer.NormalizeVersion(SoftwareNormalizer.VersionFromName(item.Name), g) ?? "unknown";
                 var candidate = new EffectiveInstall(product, version, input.Source, input.LastSeen);
                 if (!best.TryGetValue(product.Key, out var current) || IsBetter(candidate, current)) best[product.Key] = candidate;
             }

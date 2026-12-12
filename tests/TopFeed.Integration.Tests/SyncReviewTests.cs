@@ -405,6 +405,29 @@ public sealed class SyncReviewTests
     }
 
     [Fact]
+    public async Task A_new_asset_gets_the_serial_and_hostname_as_the_sources_report_them_not_the_matching_form()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        var checkedAny = false;
+        var clusters = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync());
+        foreach (var c in clusters)
+        {
+            var records = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == c.Id && !r.IsDeleted).Select(r => r.NormalizedJson).ToListAsync());
+            var parsed = records.Select(Json.Read<SourceRecord>).ToList();
+            var hostnames = parsed.Select(r => r.Field(FieldKeys.Hostname)).OfType<string>().ToList();
+            var serials = parsed.Select(r => r.Field(FieldKeys.Serial)).OfType<string>().ToList();
+            // Only devices whose sources report another form than the matching key (a domain, lower or mixed case).
+            if (!hostnames.Any(h => h != c.Hostname) && !serials.Any(s => s != c.Serial)) continue;
+            var (_, _, fields) = await p.Resolution.ProposeAssetAsync(c.Id);
+            if (c.Hostname is not null && hostnames.Count > 0) Assert.Contains(fields.Values, v => hostnames.Contains(v!));
+            if (c.Serial is not null && serials.Count > 0) Assert.Contains(fields.Values, v => serials.Contains(v!));
+            checkedAny = true;
+        }
+        Assert.True(checkedAny, "The demo data has no unknown device whose sources report another form than the matching key.");
+    }
+
+    [Fact]
     public async Task A_failure_before_TOPdesk_is_asked_releases_the_claim_on_the_unknown_device()
     {
         await using var p = await Pipeline.CreateAsync(live: true);

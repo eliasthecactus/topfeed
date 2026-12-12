@@ -295,7 +295,13 @@ public sealed class SyncOrchestrator(
                 await settings.SetAsync(WriteReview.Setting, new WriteReview("dry", "Loss detected during dry run. Review the first live preview before approval."), "scheduler", ct);
 
             // 6. Alerts + notifications
-            var alerts = await AlertService.EvaluateAsync(db, rules, notifications, mapping, now, ct);
+            var statusWrites = rules.ToStatusWrites();
+            var alerts = await AlertService.EvaluateAsync(db, rules, notifications, mapping, now, ct,
+                statusWrites is null ? null : new StatusPlan(statusWrites, causing => !actions.IsDry(WriteKind.TopdeskAssetStatus, causing)));
+            // Statuses in TOPdesk (in use / inactive): an empty plan still clears what an earlier run held back.
+            var status = await AssetStatusWriter.ApplyAsync(db, topdesk, actions, alerts.StatusChanges, now, ct);
+            if (alerts.StatusChanges.Count > 0)
+                summary.Add($"TOPdesk status: {status.Inactive} set to inactive, {status.InUse} set back to in use" + (status.Planned > 0 ? $", {status.Planned} planned (dry run)" : ""));
             summary.Add($"Alerts: {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved" +
                         (alerts.SuppressedByCircuitBreaker.Count > 0 ? $", circuit breaker: {string.Join(",", alerts.SuppressedByCircuitBreaker)}" : ""));
             summary.Add($"Preview: {actions.Serials} serial replacements, {actions.Creates} creates, {actions.Removed} fewer installations");

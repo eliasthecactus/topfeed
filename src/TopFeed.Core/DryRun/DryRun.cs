@@ -11,6 +11,10 @@ public enum WriteKind
     TopdeskRelation,
     /// <summary>The grid on a hardware asset that lists the sources the device is in.</summary>
     TopdeskSourcesGrid,
+    /// <summary>The grid on a hardware asset that lists the software installed on the device.</summary>
+    TopdeskInstalledSoftwareGrid,
+    /// <summary>The status of a hardware asset: in use or inactive, by what the sources show.</summary>
+    TopdeskAssetStatus,
     TopdeskIncident,
     Email,
 }

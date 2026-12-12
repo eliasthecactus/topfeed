@@ -89,6 +89,8 @@ Run in PowerShell as administrator. Replace the server address with yours. The *
     .\topfeed-agent.ps1 -Server https://topfeed.example.com -Install
     ```
 
+Running the command again on a device that has the agent installs the server's current script over it. The agent keeps its ID, its approval and what it learned from TopFeed. Certificate check, updates and extensions are set as the command says. Without elevation the command does not report from a device that has the agent: it would register a second agent for the user, so it stops with a message.
+
 Test and remove:
 
 ```powershell
@@ -356,7 +358,7 @@ The Agent deployment page shows which script version the server hands out and ho
 
 | Way | How |
 | --- | --- |
-| By hand on the device | Windows (elevated): `& "$env:ProgramData\TopFeed\topfeed-agent.ps1" -Update`. Linux: `sudo bash /usr/local/lib/topfeed/topfeed-agent.sh --update`. macOS: `sudo bash '/Library/Application Support/TopFeed/topfeed-agent.sh' --update`. |
+| By hand on the device | Windows (elevated): `& "$env:ProgramData\TopFeed\topfeed-agent.ps1" -Update`, or the install command again. Linux: `sudo bash /usr/local/lib/topfeed/topfeed-agent.sh --update`. macOS: `sudo bash '/Library/Application Support/TopFeed/topfeed-agent.sh' --update`. |
 | For one device from TopFeed | Device page, "Update the agent". The agent updates itself at its next check-in. Only devices that allow it (see below). |
 | For all devices | Agent deployment page, "Update older agents automatically". Every agent older than the server's script that allows it updates itself at its next check-in. |
 

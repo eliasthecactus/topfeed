@@ -70,6 +70,9 @@ public sealed record DeviceActivity
     public DateTimeOffset? LastSourceContact { get; init; }
 }
 
+/// <summary>The statuses TopFeed sets on hardware assets (Rules, Inactivity). Inactive must be in the inactive list, InUse in the in-use list.</summary>
+public sealed record StatusWrites(string Inactive, string InUse);
+
 public sealed record InactivitySettings
 {
     public TimeSpan Computer { get; init; } = TimeSpan.FromDays(60);
@@ -91,6 +94,26 @@ public sealed record InactivitySettings
 public static class AlertRules
 {
     /// <summary>Which of the three groups the TOPdesk status belongs to. An unlisted status (for example "in stock") is not checked.</summary>
+    /// <summary>
+    /// The status TopFeed gives an asset, or null to leave it: an asset "in use" that the sources show as inactive gets
+    /// <see cref="StatusWrites.Inactive"/>; an inactive asset that the sources show as active again gets
+    /// <see cref="StatusWrites.InUse"/>, but only while it still has the status TopFeed gave it (a status someone chose
+    /// stays, and the alert "still seen" asks about it). Never for an archived or excluded asset, a device in no source,
+    /// or a status in none of the lists (in stock, in repair) or in the retired list.
+    /// </summary>
+    public static string? StatusToSet(SeenState seen, string? status, bool archived, bool excluded, string? setByTopFeed,
+        InactivitySettings s, StatusWrites w)
+    {
+        if (archived || excluded || string.IsNullOrWhiteSpace(status) || seen == SeenState.NoSource) return null;
+        var target = seen switch
+        {
+            SeenState.Inactive when s.InUseStatuses.Contains(status) && StatusOf(status, s) == TopdeskState.Active => w.Inactive,
+            SeenState.Active when StatusOf(status, s) == TopdeskState.Inactive && string.Equals(setByTopFeed, status, StringComparison.OrdinalIgnoreCase) => w.InUse,
+            _ => null,
+        };
+        return target is null || string.Equals(target, status, StringComparison.OrdinalIgnoreCase) ? null : target;
+    }
+
     public static TopdeskState StatusOf(string? status, InactivitySettings s) =>
         status is null ? TopdeskState.Active
         : s.RetiredStatuses.Contains(status) ? TopdeskState.Retired
@@ -102,6 +125,14 @@ public static class AlertRules
         d.IsMobile ? s.Mobile
         : d.Template == TemplateKind.Server ? (d.ServerType == ServerType.Virtual ? s.VirtualServer : s.BareMetalServer)
         : s.Computer;
+
+    /// <summary>Why the sources show the device as inactive, in words: the disable signal, or when it was last seen.</summary>
+    public static string InactiveReason(DeviceActivity d, DateTimeOffset now, InactivitySettings s)
+    {
+        if (HardDisable(d, now) is { Signal: { } signal } h) return $"{h.Source} reports it as {signal.Reason}";
+        var days = (int)ThresholdFor(d, s).TotalDays;
+        return d.LastStrongSeen is { } seen ? $"last seen {seen.UtcDateTime:yyyy-MM-dd}, more than {days} days ago" : $"not seen by any source in {days} days since it was linked";
+    }
 
     private static (SourceKind Source, DisableSignal? Signal) HardDisable(DeviceActivity d, DateTimeOffset now) =>
         d.DisableSignals.Where(x => x.Source != SourceKind.ActiveDirectory || d.ExpectedAdJoined).OrderBy(x => x.Signal.Since ?? now).FirstOrDefault();

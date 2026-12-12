@@ -2,6 +2,7 @@
 @inherits AppPage
 @using TopFeed.Core.Merging
 @using TopFeed.Core.Matching
+@using TopFeed.Core.Reconciliation
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
 @inject AgentSigning Signing
@@ -129,7 +130,6 @@
                         <tbody>
                             @foreach (var f in _fields)
                             {
-                                var differs = f.TopdeskFieldId is not null && f.TopdeskValue != f.Value;
                                 <tr>
                                     <td><strong>@Display.Field(f.Key)</strong></td>
                                     <td class="tf-wrap">@f.Value</td>
@@ -138,9 +138,16 @@
                                         <div class="tf-muted tf-small" title="@f.Reason">updated @Fmt.Ago(f.SourceUpdatedAt)</div>
                                     </td>
                                     <td class="tf-wrap">
-                                        @if (f.TopdeskFieldId is null) { <span class="tf-muted">Not mapped</span> }
-                                        else if (differs) { <span class="tf-warning-text" title="Differs from the merged value">@(f.TopdeskValue ?? "(empty)")</span> }
-                                        else { <span>@f.TopdeskValue</span> }
+                                        @if (f.Topdesk.Count == 0) { <span class="tf-muted">Not mapped</span> }
+                                        @foreach (var c in f.Topdesk)
+                                        {
+                                            <div>
+                                                @if (f.Topdesk.Count > 1) { <span class="tf-muted tf-small">@c.FieldName: </span> }
+                                                @if (c.Differs) { <span class="tf-warning-text" title="Differs from the merged value: the sync writes @c.Wanted, unless the field was changed by hand in TOPdesk and keeps that change">@(c.Value ?? "(empty)")</span> }
+                                                else { <span>@c.Value</span> }
+                                                @if (c.Note is not null) { <div class="tf-muted tf-small">@c.Note</div> }
+                                            </div>
+                                        }
                                     </td>
                                     <td class="tf-muted tf-small">@(f.Pushed ?? "-")</td>
                                 </tr>
@@ -500,7 +507,8 @@
     private readonly GridSort<PlannedActionEntity> _aStatus = GridSort<PlannedActionEntity>.ByAscending(a => a.Status);
     [Parameter] public Guid Id { get; set; }
 
-    private sealed record FieldRow(string Key, string Value, SourceKind Source, string RecordId, DateTimeOffset? SourceUpdatedAt, string Reason, string? TopdeskFieldId, string? TopdeskValue, string? Pushed);
+    private sealed record FieldRow(string Key, string Value, SourceKind Source, string RecordId, DateTimeOffset? SourceUpdatedAt, string Reason, IReadOnlyList<TopdeskCell> Topdesk, string? Pushed);
+    private sealed record TopdeskCell(string FieldName, string? Value, bool Differs, string? Wanted, string? Note);
     private sealed record RecordRow(SourceRecordEntity Entity, SourceRecord? Record, List<CandidateScore> Evidence);
     private sealed record IdRow(DateTimeOffset At, string Source, string? Hostname, string? Serial, string? Uuid);
     private sealed record AdapterRow(string Source, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
@@ -578,15 +586,31 @@
         var template = mapping.For(_d.TemplateKey, kind);
         _templateName = template?.Name ?? Display.Template(_d.TemplateKind);
         _suggestedTemplate = mapping.Template(_d.SuggestedTemplateKey)?.Name;
-        var fieldMap = template?.Fields.GroupBy(m => m.FieldKey).ToDictionary(g => g.Key, g => g.First().TopdeskFieldId) ?? [];
+        var fieldMap = template?.Fields.GroupBy(m => m.FieldKey).ToDictionary(g => g.Key, g => g.ToList()) ?? [];
+        // Compared the way the sync compares (TopdeskDiff): the value it would send (the option of a dropdown field),
+        // ignoring case and spaces at the ends; a TOPdesk field belongs to the first value mapped to it.
+        var options = await TopdeskReader.OptionsAsync(db, default);
+        var owner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in template?.Fields ?? []) owner.TryAdd(m.TopdeskFieldId.Trim(), m.FieldKey);
         _fields = merged.OrderBy(kv => Display.Field(kv.Key)).Select(kv =>
         {
-            var tdId = fieldMap.GetValueOrDefault(kv.Key);
-            var p = tdId is null ? null : pushed.GetValueOrDefault(tdId);
-            return new FieldRow(kv.Key, kv.Value.Value, kv.Value.Source, kv.Value.RecordId, kv.Value.SourceUpdatedAt, kv.Value.Reason,
-                tdId, tdId is null ? null : td.GetValueOrDefault(tdId), p is null ? null : $"{p.Value} ({Fmt.Date(p.PushedAt)})");
+            var cells = new List<TopdeskCell>();
+            string? lastPushed = null;
+            foreach (var m in fieldMap.GetValueOrDefault(kv.Key) ?? [])
+            {
+                var current = td.GetValueOrDefault(m.TopdeskFieldId);
+                if (lastPushed is null && pushed.GetValueOrDefault(m.TopdeskFieldId) is { } p) lastPushed = $"{p.Value} ({Fmt.Date(p.PushedAt)})";
+                string? wanted = null, note = null;
+                if (owner.GetValueOrDefault(m.TopdeskFieldId.Trim()) is { } first && first != kv.Key)
+                    note = $"This TOPdesk field gets the value of {Display.Field(first)}.";
+                else if (DropdownValue.Resolve(kv.Value.Value, m.WithOptions(options.GetValueOrDefault(m.TopdeskFieldId)).DropdownOptions) is { } w) wanted = w;
+                else note = $"The TOPdesk field has no option for '{kv.Value.Value}', so TopFeed does not write it. Add a translation on the TOPdesk mapping page.";
+                var differs = wanted is not null && !string.Equals(current?.Trim(), wanted.Trim(), StringComparison.OrdinalIgnoreCase);
+                cells.Add(new TopdeskCell(m.TopdeskFieldId, current, differs, wanted, note));
+            }
+            return new FieldRow(kv.Key, kv.Value.Value, kv.Value.Source, kv.Value.RecordId, kv.Value.SourceUpdatedAt, kv.Value.Reason, cells, lastPushed);
         }).ToList();
-        var mappedIds = fieldMap.Values.ToHashSet();
+        var mappedIds = fieldMap.Values.SelectMany(l => l).Select(m => m.TopdeskFieldId).ToHashSet();
         _topdeskOnly = td.Where(kv => !mappedIds.Contains(kv.Key)).OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value);
 
         var recs = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == Id).OrderBy(r => r.Source).ThenByDescending(r => r.LastSeenAt).ToListAsync();

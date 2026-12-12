@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.5.4'
+$AgentVersion = '1.5.5'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -1752,12 +1752,13 @@ if (-not $Install -and $installed) {
     if ($installed.PSObject.Properties['non_persistent_vdi'] -and $installed.non_persistent_vdi) { $NonPersistentVdi = [switch]$true }
 }
 
-# Started via "irm | iex" without parameters: install when elevated, otherwise report once.
+# Started via "irm | iex" without parameters: install when elevated, also over an installed agent (that is how the
+# command updates it: ID, secret and state are kept), otherwise report once.
 $action = 'run'
 if ($Uninstall) { $action = 'uninstall' } elseif ($Update) { $action = 'update' } elseif ($Install) { $action = 'install' }
 elseif ($Scheduled) { $action = 'scheduled' }
 elseif ($env:TOPFEED_ACTION) { $action = $env:TOPFEED_ACTION.ToLowerInvariant() }
-elseif (-not $PSCommandPath -and -not $installed -and -not $DryRun -and (Test-Admin)) { $action = 'install' }
+elseif (-not $PSCommandPath -and -not $DryRun -and (Test-Admin)) { $action = 'install' }
 
 # An explicit -Insecure or -Insecure:$false wins, then TOPFEED_INSECURE (1 or 0), then the value written into the script,
 # then the installed setting (scheduled runs only; a new install without -Insecure switches it off again).
@@ -1800,6 +1801,11 @@ if ($Insecure -and $action -ne 'uninstall') {
 }
 
 try {
+    # The command run without elevation on a device where the agent is installed: a report from here would register a
+    # second agent, with its ID and secret in this user's profile. Stops instead.
+    if ($action -eq 'run' -and -not $PSCommandPath -and -not $DryRun -and -not (Test-Admin) -and $env:ProgramData -and [IO.Directory]::Exists($InstallDir)) {
+        throw "The TopFeed agent is installed on this device. Run the command in PowerShell as administrator to install it again or update it; nothing was sent."
+    }
     switch ($action) {
         'uninstall' { Uninstall-Agent; return }
         'update' {

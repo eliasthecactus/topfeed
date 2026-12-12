@@ -236,6 +236,20 @@ Edited on the **Rules** page.
 | Statuses that mean "in use" | `in use`, `in gebrauch`, `active`, `aktiv` |
 | Statuses that mean "inactive" | `inactive`, `inaktiv` |
 | Statuses that mean "retired" | `archived`, `archiviert`, `retired`, `disposed`, `ausgemustert` |
+| Set the status in TOPdesk | off |
+| Status for inactive devices | one of the "inactive" statuses |
+| Status for devices seen again | one of the "in use" statuses |
+
+With **Set the status in TOPdesk** on, TopFeed keeps the status of hardware assets in line with what the sources show:
+
+- An asset with an "in use" status that the sources show as **inactive** (not seen for longer than the days above, or reported as disabled) gets the status for inactive devices.
+- An asset that TopFeed set inactive gets the status for devices seen again as soon as a source reports it as active. A status that someone else set, even an inactive one, is left as it is; the alert "Inactive or retired device still seen" asks about it instead.
+- Never changed: retired and archived assets, assets excluded from sync, devices that no source knows any more ("Only in TOPdesk" stays an alert), and statuses in none of the three lists, for example "in stock".
+- Right before the write TopFeed reads the asset again. If its status changed in the meantime, nothing is written.
+- A device TopFeed sets inactive raises no "Inactive device" alert. In dry run the change is only planned, and the alert stays.
+- An asset someone sets back to in use while the sources still show it as inactive is set to inactive again in the next run. To keep an asset out, use the "Exclude from sync" field.
+
+The writes have their own dry run switch, "Set assets to in use or inactive". To see first which assets would change, put that switch in dry run, then turn the setting on and look at the planned changes on the Dry run page.
 
 ### Relations and software
 
@@ -301,6 +315,7 @@ The rules are used in two places:
 | Serial number | `serial` |
 | Hostname | `hostname` |
 | Sources (data grid, optional) | empty: not written |
+| Installed software (data grid, optional) | empty: not written |
 | Software: product name | `product` |
 | Software: version | `version` |
 | Software: publisher | `publisher` |
@@ -323,6 +338,17 @@ The **Sources** grid lists the systems a device is in, one row per linked record
 
 The grid is written only when its rows change. The last-seen date is left out on purpose, because it would cause one write per device per day. The grid has its own dry run switch, "Update the list of sources on assets". For assets that are archived or excluded from sync, nothing is written.
 
+The **Installed software** grid lists the software of a device on its asset, as the device page in TopFeed shows it: one row per title and version, sorted by name, without the excluded titles. It is off until you choose a grid field. Columns:
+
+| Column ID | Content |
+| --- | --- |
+| `product` | Product name, as in the software catalog |
+| `version` | Version, with the version detail of the product |
+| `publisher` | Publisher |
+| `source` | Source of the version: Push agent, Intune, CrowdStrike Falcon or vCenter |
+
+As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher or source changes. A browser update therefore rewrites the grid of each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
+
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
 
 ### Field mapping
@@ -335,6 +361,8 @@ Per hardware template, a list of rows. A new template starts with the fields of 
 | TOPdesk field | The target field ID |
 | When changed in TOPdesk | "Respect manual edits" (default) or "TopFeed always wins" |
 | Value translation | For dropdown fields: TopFeed value to TOPdesk option ID, for values that differ from the option name (equal names are translated by themselves) |
+
+A TopFeed value can go into several TOPdesk fields, for example the hostname into "Hostname" and into "Asset tag": add a row for each. TopFeed reads the value back (for matching and the serial number) from the first of these rows; "Read from this field" under another row moves that one to the top. A TOPdesk field can take only one value: the page refuses to save two rows with the same TOPdesk field.
 
 The defaults are listed under [Write-back](merging.md#write-back-and-manual-changes-in-topdesk).
 

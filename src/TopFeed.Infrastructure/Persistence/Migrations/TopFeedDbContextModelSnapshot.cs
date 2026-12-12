@@ -452,9 +452,17 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("server_type");
 
+                    b.Property<string>("SoftwareGridHash")
+                        .HasColumnType("text")
+                        .HasColumnName("software_grid_hash");
+
                     b.Property<string>("SourcesGridHash")
                         .HasColumnType("text")
                         .HasColumnName("sources_grid_hash");
+
+                    b.Property<string>("StatusSetByTopFeed")
+                        .HasColumnType("text")
+                        .HasColumnName("status_set_by_top_feed");
 
                     b.Property<string>("SuggestedTemplateKey")
                         .HasColumnType("text")

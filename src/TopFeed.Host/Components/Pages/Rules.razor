@@ -165,6 +165,22 @@
             </SectionCard>
         </div>
         <FluentMessageBar Intent="MessageBarIntent.Info">A status that is in none of the three lists (for example "in stock") is not checked. A status listed as both inactive and retired counts as retired.</FluentMessageBar>
+
+        <SectionCard Title="Set the status in TOPdesk" Description="TopFeed sets an asset that is in use to inactive when the sources show it as inactive (the days above, or reported as disabled), and back to in use when a source sees it again. It only changes back a status it set itself, and never touches retired, archived or excluded assets, or a status in none of the lists.">
+            <FluentSwitch @bind-Value="_v.SetTopdeskStatus" @bind-Value:after="Changed" Disabled="!IsAdmin" Label="Set the status in TOPdesk" />
+            @if (_v.SetTopdeskStatus)
+            {
+                <div class="tf-cols-2 tf-mt-s">
+                    <FluentSelect TOption="string" TValue="string" Label="Status for inactive devices" Items="_v.InactiveStatuses.Where(s => !string.IsNullOrWhiteSpace(s) && !_v.RetiredStatuses.Contains(s, StringComparer.OrdinalIgnoreCase)).ToList()"
+                                  @bind-Value="_v.StatusForInactive" @bind-Value:after="Changed" Disabled="!IsAdmin" Placeholder="Choose a status" Width="100%"
+                                  Message="@(StatusError(_v.StatusForInactive, _v.InactiveStatuses, "inactive"))" MessageState="@(StatusError(_v.StatusForInactive, _v.InactiveStatuses, "inactive") is null ? null : MessageState.Error)" />
+                    <FluentSelect TOption="string" TValue="string" Label="Status for devices seen again" Items="_v.InUseStatuses.Where(s => !string.IsNullOrWhiteSpace(s)).ToList()"
+                                  @bind-Value="_v.StatusForInUse" @bind-Value:after="Changed" Disabled="!IsAdmin" Placeholder="Choose a status" Width="100%"
+                                  Message="@(StatusError(_v.StatusForInUse, _v.InUseStatuses, "in use"))" MessageState="@(StatusError(_v.StatusForInUse, _v.InUseStatuses, "in use") is null ? null : MessageState.Error)" />
+                </div>
+                <p class="tf-help tf-mt-s">Write the statuses exactly as TOPdesk names them. To see first which assets would change, put "Set assets to in use or inactive" in dry run on the Dry run page: the changes are then only planned. To keep an asset out, use the "Exclude from sync" field in TOPdesk.</p>
+            }
+        </SectionCard>
     </FluentTab>
 
     <FluentTab Id="other" Header="Relations & software" IconStart="@(new Icons.Regular.Size20.Server())">
@@ -278,6 +294,9 @@
         public List<string> InUseStatuses { get; set; } = [];
         public List<string> InactiveStatuses { get; set; } = [];
         public List<string> RetiredStatuses { get; set; } = [];
+        public bool SetTopdeskStatus { get; set; }
+        public string StatusForInactive { get; set; } = "";
+        public string StatusForInUse { get; set; } = "";
         public RelationTarget RelationTarget { get; set; }
         public int PlacementStableHours { get; set; }
         public int PushOnlySoftwareMinDevices { get; set; }
@@ -330,6 +349,9 @@
             InUseStatuses = r.InUseStatuses.ToList(),
             InactiveStatuses = r.InactiveStatuses.ToList(),
             RetiredStatuses = r.RetiredStatuses.ToList(),
+            SetTopdeskStatus = r.SetTopdeskStatus,
+            StatusForInactive = r.StatusForInactive,
+            StatusForInUse = r.StatusForInUse,
             RelationTarget = r.RelationTarget,
             PlacementStableHours = r.PlacementStableHours,
             PushOnlySoftwareMinDevices = r.PushOnlySoftwareMinDevices,
@@ -348,7 +370,8 @@
                  && _v.HostnameSuffixes.All(x => ValidateSuffix(x) is null)
                  && new[] { _v.SerialBlocklist, _v.MacOuiBlocklist, _v.HostnameBlocklist, _v.HostnameSuffixes, _v.IgnoredIpRanges, _v.InUseStatuses, _v.InactiveStatuses, _v.RetiredStatuses }
                      .All(StringListEditor.IsValid)
-                 && _v.DefaultPriority.Count > 0;
+                 && _v.DefaultPriority.Count > 0
+                 && (!_v.SetTopdeskStatus || StatusError(_v.StatusForInactive, _v.InactiveStatuses, "inactive") is null && StatusError(_v.StatusForInUse, _v.InUseStatuses, "in use") is null);
         StateHasChanged();
     }
 
@@ -365,6 +388,11 @@
         try { _ = new Regex(p, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); return null; }
         catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
     }
+
+    private string? StatusError(string? status, List<string> list, string what) =>
+        string.IsNullOrWhiteSpace(status) ? "Choose a status."
+        : !list.Contains(status.Trim(), StringComparer.OrdinalIgnoreCase) ? $"Not in the list of statuses meaning \"{what}\"."
+        : what == "inactive" && _v!.RetiredStatuses.Contains(status.Trim(), StringComparer.OrdinalIgnoreCase) ? "This status also means retired." : null;
 
     private static string? ValidateSuffix(string x)
     {
@@ -428,6 +456,9 @@
             InUseStatuses = v.InUseStatuses.ToList(),
             InactiveStatuses = v.InactiveStatuses.ToList(),
             RetiredStatuses = v.RetiredStatuses.ToList(),
+            SetTopdeskStatus = v.SetTopdeskStatus,
+            StatusForInactive = (v.StatusForInactive ?? "").Trim(),
+            StatusForInUse = (v.StatusForInUse ?? "").Trim(),
             RelationTarget = v.RelationTarget,
             PlacementStableHours = v.PlacementStableHours,
             PushOnlySoftwareMinDevices = v.PushOnlySoftwareMinDevices,

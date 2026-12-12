@@ -75,9 +75,17 @@ public static class TopdeskDiff
         var changes = new List<FieldChange>();
         var conflicts = new List<ManualChangeConflict>();
         var skipped = new List<string>();
+        // One value per TOPdesk field: a mapping saved before the mapping page refused a second value for a field gives
+        // the field to its first value, instead of both overwriting each other at every run.
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var m in mappings)
         {
+            if (!taken.Add(m.TopdeskFieldId.Trim()))
+            {
+                skipped.Add($"{m.FieldKey}: TOPdesk field {m.TopdeskFieldId} already gets another value");
+                continue;
+            }
             if (!desired.Fields.TryGetValue(m.FieldKey, out var mf)) continue;
             var want = DropdownValue.Resolve(mf.Value, m.DropdownOptions);
             if (want is null)

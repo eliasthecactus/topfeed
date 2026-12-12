@@ -243,23 +243,37 @@
                                     @foreach (var r in rows)
                                     {
                                         var row = r;
-                                        var dup = rows.Count(x => x.FieldKey == row.FieldKey) > 1;
+                                        // A value may go into several TOPdesk fields; TopFeed reads it back (matching, serial number) from the first.
+                                        var first = rows.First(x => x.FieldKey == row.FieldKey);
+                                        var extra = !ReferenceEquals(first, row) && !string.IsNullOrWhiteSpace(row.FieldKey);
+                                        // Two values in one TOPdesk field would overwrite each other at every run.
+                                        var tdDup = !string.IsNullOrWhiteSpace(row.TopdeskFieldId) && rows.Count(x => string.Equals(x.TopdeskFieldId, row.TopdeskFieldId, StringComparison.OrdinalIgnoreCase)) > 1;
                                         <tr>
                                             <td>
                                                 <FluentSelect TOption="string" TValue="string" Items="_fieldKeys" OptionText="k => Display.Field(k)" @bind-Value="row.FieldKey" @bind-Value:after="Changed"
-                                                              Disabled="!IsAdmin" Width="100%" AriaLabel="TopFeed value"
-                                                              Message="@(dup ? "Mapped twice." : null)" MessageState="@(dup ? MessageState.Error : null)" />
+                                                              Disabled="!IsAdmin" Width="100%" AriaLabel="TopFeed value" />
+                                                @if (extra)
+                                                {
+                                                    <div class="tf-muted tf-small">
+                                                        Also written here. TopFeed reads the value back from @FieldName(tdFields, first.TopdeskFieldId).
+                                                        @if (IsAdmin)
+                                                        {
+                                                            <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" OnClick="() => { rows.Remove(row); rows.Insert(rows.IndexOf(first), row); Changed(); }">Read from this field</FluentButton>
+                                                        }
+                                                    </div>
+                                                }
                                             </td>
                                             <td>
                                                 @if (tdFields is { Count: > 0 })
                                                 {
                                                     <FluentSelect TOption="TopdeskTemplateField" TValue="string" Items="WithCurrent(tdFields, row.TopdeskFieldId)" OptionText="f => FieldLabel(f)" OptionValue="f => f?.Id"
-                                                                  @bind-Value="row.TopdeskFieldId" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="TOPdesk field" Placeholder="Choose a field" />
+                                                                  @bind-Value="row.TopdeskFieldId" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="TOPdesk field" Placeholder="Choose a field"
+                                                                  Message="@(tdDup ? "This TOPdesk field gets another value as well." : null)" MessageState="@(tdDup ? MessageState.Error : null)" />
                                                 }
                                                 else
                                                 {
                                                     <FluentTextInput @bind-Value="row.TopdeskFieldId" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="TOPdesk field ID" Placeholder="TOPdesk field ID"
-                                                                     Message="@(string.IsNullOrWhiteSpace(row.TopdeskFieldId) ? "Required." : null)" MessageState="@(string.IsNullOrWhiteSpace(row.TopdeskFieldId) ? MessageState.Error : null)" />
+                                                                     Message="@(string.IsNullOrWhiteSpace(row.TopdeskFieldId) ? "Required." : tdDup ? "This TOPdesk field gets another value as well." : null)" MessageState="@(string.IsNullOrWhiteSpace(row.TopdeskFieldId) || tdDup ? MessageState.Error : null)" />
                                                 }
                                             </td>
                                             <td>
@@ -324,6 +338,7 @@
             @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", HardwareFields(), () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", HardwareFields(), () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
             @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", HardwareFields(), () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
+            @SpecialField("Installed software", "Optional. A grid field that lists the software installed on the device. Columns: product, version, publisher, source. Leave empty to write nothing.", HardwareFields(), () => _v.Special.InstalledSoftwareGridFieldId, v => _v.Special.InstalledSoftwareGridFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
             @SpecialField("Product name", null, _softwareFields, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
@@ -388,6 +403,7 @@
         public string IgnoreFieldId { get; set; } = "";
         public string SuppressAlertsFieldId { get; set; } = "";
         public string SourcesGridFieldId { get; set; } = "";
+        public string InstalledSoftwareGridFieldId { get; set; } = "";
         public string SoftwareProductFieldId { get; set; } = "";
         public string SoftwareVersionFieldId { get; set; } = "";
         public string SoftwarePublisherFieldId { get; set; } = "";
@@ -430,7 +446,7 @@
     private bool CanSave => _v is not null && RulesValid
         && _v.Templates.All(t => TemplateNameError(t) is null && TemplateReferenceError(t) is null)
         && _v.Templates.All(t => t.Fields.All(r => !string.IsNullOrWhiteSpace(r.FieldKey) && !string.IsNullOrWhiteSpace(r.TopdeskFieldId) && PairListEditor.IsValid(r.Options))
-                                 && t.Fields.GroupBy(r => r.FieldKey).All(g => g.Count() == 1));
+                                 && t.Fields.GroupBy(r => r.TopdeskFieldId.Trim(), StringComparer.OrdinalIgnoreCase).All(g => g.Count() == 1));
 
     private Dictionary<string, List<(string Id, string Name)>> _seenOptions = [];
 
@@ -453,7 +469,7 @@
             }).ToList(),
             Special = new Special
             {
-                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId,
+                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus,
             },
@@ -637,6 +653,9 @@
         Changed();
     }
 
+    private static string FieldName(IReadOnlyList<TopdeskTemplateField>? fields, string id) =>
+        fields?.FirstOrDefault(f => f.Id == id) is { } f ? $"\"{f.Name}\"" : $"\"{id}\"";
+
     private void AddRow(TemplateRow template)
     {
         var used = template.Fields.Select(r => r.FieldKey).ToHashSet();
@@ -729,7 +748,7 @@
             Templates = null,
             Fields = null,
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
-            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
+            SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(),
         };
     }

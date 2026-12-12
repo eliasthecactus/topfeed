@@ -7,7 +7,21 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Infrastructure.Sync;
 
-public sealed record AlertStats(int Open, int New, int Resolved, IReadOnlyList<AlertType> SuppressedByCircuitBreaker);
+public sealed record AlertStats(int Open, int New, int Resolved, IReadOnlyList<AlertType> SuppressedByCircuitBreaker)
+{
+    /// <summary>Statuses to set in TOPdesk (Rules, Inactivity, "Set the status in TOPdesk"); written by <see cref="AssetStatusWriter"/>.</summary>
+    public IReadOnlyList<StatusChange> StatusChanges { get; init; } = [];
+}
+
+/// <summary>A status TopFeed sets on a hardware asset because of what the sources show.</summary>
+public sealed record StatusChange(Guid DeviceId, string AssetId, string Name, string From, string To, bool ToInactive, string Reason, IReadOnlyList<string> Causing);
+
+/// <summary>
+/// For <see cref="AlertService.EvaluateAsync"/>: the statuses TopFeed sets, and whether a change for a device with
+/// these causing integrations is really written in this run. When it is, the alerts are evaluated against the new
+/// status, so a device TopFeed sets inactive does not also raise "Inactive device".
+/// </summary>
+public sealed record StatusPlan(StatusWrites Writes, Func<IReadOnlyList<string>, bool> IsWritten);
 
 /// <summary>
 /// Evaluates alert conditions and stores them (spec 9, 10). Sending is done by the notification step.
@@ -16,9 +30,10 @@ public sealed record AlertStats(int Open, int New, int Resolved, IReadOnlyList<A
 public static class AlertService
 {
     public static async Task<AlertStats> EvaluateAsync(TopFeedDbContext db, RulesConfig rules, NotificationConfig notifications, TopdeskMappingConfig mapping,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct, StatusPlan? statusPlan = null)
     {
         var candidates = new List<AlertCandidate>();
+        var statusChanges = new List<StatusChange>();
         var inactivity = rules.ToInactivity();
         var mergePolicy = rules.ToMergePolicy();
 
@@ -29,7 +44,7 @@ public static class AlertService
         // it counts: it may belong to another device, so what it says (disabled, last seen, join type, encryption) is
         // not taken for this one.
         var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
-            .Select(r => new { r.Id, r.DeviceId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, InConflict = r.MatchOutcome == "Conflict", r.NormalizedJson }).ToListAsync(ct);
+            .Select(r => new { r.Id, r.DeviceId, r.IntegrationId, r.Source, r.LastSeenAt, r.FirstSeenAt, r.IsDisabled, r.IsHidden, r.IsWeakLink, InConflict = r.MatchOutcome == "Conflict", r.NormalizedJson }).ToListAsync(ct);
         // Records of a source this version no longer knows are left out instead of stopping the alert step.
         var byDevice = records.Where(r => Enum.TryParse<SourceKind>(r.Source, out _)).GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
         // Last delivery per device, deleted records included: tells how long a device has been in no source.
@@ -86,8 +101,20 @@ public static class AlertService
             // A push agent or CrowdStrike record in an open conflict: the device may well have its agent, nobody knows
             // until the decision is made. No agent gap is reported meanwhile.
             var agentUnknown = recs.Any(r => r.InConflict && r.Source is nameof(SourceKind.PushAgent) or nameof(SourceKind.CrowdStrike));
+            var seen = AlertRules.Seen(activity, now, inactivity);
+            if (statusPlan is not null && !d.TopdeskArchived
+                && AlertRules.StatusToSet(seen, d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.StatusSetByTopFeed, inactivity, statusPlan.Writes) is { } to)
+            {
+                var causing = recs.Select(r => r.IntegrationId).Distinct().ToList();
+                var why = seen == SeenState.Inactive
+                    ? $"the sources show it as inactive: {AlertRules.InactiveReason(activity, now, inactivity)}"
+                    : $"a source sees it again ({(activity.LastStrongSeen is { } ls2 ? ls2.UtcDateTime.ToString("yyyy-MM-dd") : "recently")}) after TopFeed set it to {d.TopdeskStatus}";
+                statusChanges.Add(new StatusChange(d.Id, d.TopdeskAssetId, d.TopdeskName, d.TopdeskStatus!, to, seen == SeenState.Inactive, why, causing));
+                // Written in this run: the alerts see the asset as it will be.
+                if (statusPlan.IsWritten(causing)) activity = activity with { TopdeskStatus = to, TopdeskStatusChangedAt = now };
+            }
             candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity, LocalTime.Today(now)).Where(c => !(agentUnknown && c.Type == AlertType.AgentGap)));
-            var state = AlertRules.Seen(activity, now, inactivity) switch { SeenState.NoSource => "orphan", SeenState.Inactive => "inactive", _ => "active" };
+            var state = seen switch { SeenState.NoSource => "orphan", SeenState.Inactive => "inactive", _ => "active" };
             if (state != d.ActivityState) (stateChanges.TryGetValue(state, out var ids) ? ids : stateChanges[state] = []).Add(d.Id);
 
             // Security posture (spec 5.3): agent-reported encryption vs. Intune. Same exclusions as the device rules.
@@ -288,6 +315,6 @@ public static class AlertService
             resolved++;
         }
         await db.SaveChangesAsync(ct);
-        return new AlertStats(existing.Values.Count(a => a.Status == "open"), newByType.Values.Sum(l => l.Count), resolved, suppressed);
+        return new AlertStats(existing.Values.Count(a => a.Status == "open"), newByType.Values.Sum(l => l.Count), resolved, suppressed) { StatusChanges = statusChanges };
     }
 }

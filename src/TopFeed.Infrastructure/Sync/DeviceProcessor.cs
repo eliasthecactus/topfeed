@@ -379,7 +379,8 @@ public sealed class DeviceProcessor
         // added to the context, a changed version is tracked from then on (TrackerExtensions.Tracked).
         var productsByKey = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, ct);
         var versionsByKey = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
-        var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId));
+        var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId),
+            versionsByKey.Values.ToDictionary(v => v.Id), productsByKey.Values.ToDictionary(p => p.Id));
         var processed = 0;
         foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
         {
@@ -393,11 +394,13 @@ public sealed class DeviceProcessor
     private sealed record SoftwareCatalog(
         Dictionary<string, SoftwareProductEntity> ProductsByKey,
         Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> VersionsByKey,
-        Dictionary<Guid, Guid> ProductByVersionId);
+        Dictionary<Guid, Guid> ProductByVersionId,
+        Dictionary<Guid, SoftwareVersionEntity> VersionById,
+        Dictionary<Guid, SoftwareProductEntity> ProductById);
 
     private static async Task<int> ProcessChunkAsync(TopFeedDbContext db, Guid[] ids, SoftwareCatalog catalog, ProcessContext ctx, CancellationToken ct)
     {
-        var (productsByKey, versionsByKey, productByVersionId) = catalog;
+        var (productsByKey, versionsByKey, productByVersionId, versionById, productById) = catalog;
         var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
         var softwareRules = ctx.Rules.ToSoftwareRules();
         var mergePolicy = ctx.Rules.ToMergePolicy();
@@ -493,7 +496,8 @@ public sealed class DeviceProcessor
             var executedBefore = ctx.Actions.Executed;
             // A template that is not (or no longer) on the mapping page has no fields to write, and waiting does not
             // change that: the device is finished without writes to its asset, like an ignored one.
-            if (d.IgnoreDynamicSync || d.TopdeskArchived || ctx.Mapping.Template(d.TemplateKey) is not { } template) d.ManualConflictsJson = null;
+            var writable = !(d.IgnoreDynamicSync || d.TopdeskArchived || ctx.Mapping.Template(d.TemplateKey) is null);
+            if (!writable || ctx.Mapping.Template(d.TemplateKey) is not { } template) d.ManualConflictsJson = null;
             else
             {
                 var pushed = pushedByAsset.TryGetValue(d.TopdeskAssetId, out var pm) ? pm : pushedByAsset[d.TopdeskAssetId] = new();
@@ -506,7 +510,8 @@ public sealed class DeviceProcessor
                 await ReconcileSourcesGridAsync(d, parsed, causing, ctx, ct);
             }
             var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
-            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.Now);
+            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.Now);
+            if (writable) await ReconcileInstalledSoftwareGridAsync(d, currentSw, versionById, productById, causing, ctx, ct);
             d.Dirty = false;
             d.DirtyReason = null;
             d.UpdatedAt = ctx.Now;
@@ -647,6 +652,41 @@ public sealed class DeviceProcessor
         if (ok) d.SourcesGridHash = hash; // only when really written
     }
 
+    /// <summary>
+    /// The grid on the asset that lists the software installed on the device, as the device page shows it (installations
+    /// that a source no longer lists stay until they are removed after two reports and 7 days). Written only when a
+    /// title, version, publisher or source changes, and only when a grid field is configured.
+    /// </summary>
+    private static async Task ReconcileInstalledSoftwareGridAsync(DeviceEntity d, List<DeviceSoftwareEntity> installed,
+        Dictionary<Guid, SoftwareVersionEntity> versionById, Dictionary<Guid, SoftwareProductEntity> productById,
+        IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
+    {
+        var fieldId = ctx.Mapping.InstalledSoftwareGridFieldId;
+        if (string.IsNullOrWhiteSpace(fieldId)) return;
+        var rows = InstalledSoftwareGrid.Order(installed
+            .Select(s => (Install: s, Version: versionById.GetValueOrDefault(s.VersionId)))
+            .Where(x => x.Version is not null && productById.TryGetValue(x.Version.ProductId, out var p) && !p.Excluded)
+            .Select(x =>
+            {
+                var p = productById[x.Version!.ProductId];
+                var source = Enum.TryParse<SourceKind>(x.Install.Source, out var k) ? SourcesGridBuilder.DisplayName(k) : x.Install.Source;
+                return new InstalledSoftwareRow(p.DisplayName, x.Version.Version, p.Publisher, source);
+            }));
+        var hash = InstalledSoftwareGrid.Hash(fieldId, rows);
+        if (hash == d.SoftwareGridHash || (rows.Count == 0 && d.SoftwareGridHash is null)) return;
+        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+                WriteKind.TopdeskInstalledSoftwareGrid, d.TopdeskAssetId,
+                $"Installed software of {d.TopdeskName}: {rows.Count} title(s)",
+                null, Json.Write(rows), "the installed software changed", d.Id, causing),
+            async () =>
+            {
+                await CheckTargetAsync(d, ctx, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(InstalledSoftwareGrid.ToTopdesk).ToList(), ct);
+            },
+            PendingSlot.Device(d.Id, "software"), ct);
+        if (ok) d.SoftwareGridHash = hash; // only when really written
+    }
+
     /// <summary>Hypervisor (parent) → VM (child) link from vCenter placement, debounced (spec 16.3).</summary>
     private static async Task ReconcileRelationAsync(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs,
         Dictionary<Guid, DeviceRelationEntity> relationsByDevice, ProcessContext ctx, CancellationToken ct)
@@ -706,6 +746,8 @@ public sealed class DeviceProcessor
         Dictionary<string, SoftwareProductEntity> productsByKey,
         Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> versionsByKey,
         Dictionary<Guid, Guid> productByVersionId,
+        Dictionary<Guid, SoftwareVersionEntity> versionById,
+        Dictionary<Guid, SoftwareProductEntity> productById,
         MergePolicy policy, SoftwareRules rules, IReadOnlySet<string> integrationsInOutage, DateTimeOffset now)
     {
         var withSw = parsed.Where(p => p.Record.Software is not null && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
@@ -735,6 +777,7 @@ public sealed class DeviceProcessor
                 product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = i.Product.Key, DisplayName = i.Product.DisplayName, Publisher = i.Product.Publisher, CreatedAt = now };
                 db.SoftwareProducts.Add(product);
                 productsByKey[i.Product.Key] = product;
+                productById[product.Id] = product;
             }
             else ProductCatalog.Refresh(db, product, i.Product);
             if (product.Excluded) continue;
@@ -744,6 +787,7 @@ public sealed class DeviceProcessor
                 db.SoftwareVersions.Add(version);
                 versionsByKey[(product.Id, i.Version)] = version;
                 productByVersionId[version.Id] = product.Id;
+                versionById[version.Id] = version;
             }
             var src = i.Source.ToString();
             if (!version.SourcesCsv.Split(',').Contains(src))

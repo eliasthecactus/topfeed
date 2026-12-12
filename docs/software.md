@@ -20,9 +20,9 @@ Each raw entry goes through four steps.
 
 **2. Publisher name.** Known variants are unified, for example "Microsoft Corporation" becomes "Microsoft", "Google LLC" becomes "Google" and the author name that 7-Zip reports as publisher becomes "7-Zip". A Store app's publisher given as a certificate subject ("CN=Contoso Ltd., O=Contoso Ltd., C=CH") becomes its organisation, "Contoso Ltd.".
 
-**3. Product name.** Install scope notes ("(current user)", "(all users)", "- (remove only)"), architecture markers, language suffixes, a trailing version number and "Update N" are removed. "7-Zip 24.08 (x64)", "7-Zip 23.01 (x64 edition)" and "DBeaver 25.0.5 (current user)" become "7-Zip" and "DBeaver".
+**3. Product name.** Install scope notes ("(current user)", "(all users)", "- (remove only)"), architecture markers, language suffixes, a trailing version number and "Update N" are removed. "7-Zip 24.08 (x64)", "7-Zip 23.01 (x64 edition)" and "DBeaver 25.0.5 (current user)" become "7-Zip" and "DBeaver". An entry that reports no version of its own takes the one from its name ("2.0.0" from "Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)"); without one there either, the version is "unknown".
 
-The push agent (Windows, from 1.5.4) reports a Store app with the name and publisher from its manifest ("HEVC Video Extensions", "Microsoft Corporation"). Older agents report the package name ("Microsoft.HEVCVideoExtension") without a publisher. A product keeps its key either way; its name and publisher in the catalog are updated when a better one is reported: a missing publisher is filled in, a package name gives way to a readable one, and a name the current rules would clean is replaced.
+The push agent (Windows, from 1.5.4) reports a Store app with the name and publisher from its manifest ("HEVC Video Extensions", "Microsoft Corporation"). Older agents report the package name ("Microsoft.HEVCVideoExtension") without a publisher. A product keeps its key either way; its name and publisher in the catalog are updated when a better one is reported: a missing publisher is filled in, a package name gives way to a readable one, and a name the current rules would clean, or that is the current name plus a leftover of earlier rules ("7-Zip 23.01 ( edition)"), is replaced.
 
 **4. Product key.** The key decides whether two entries are the same product:
 
@@ -90,6 +90,8 @@ Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 - When the "installed on" list of a software asset has been empty for 90 days, the asset is set to the "unused" status. It is not deleted. When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.
 
 On the **Software catalog** page you choose which products are tracked in TOPdesk ("Track in TOPdesk").
+
+The other direction, the software of one device on its hardware asset, is the optional **Installed software** grid (see [Special fields](configuration.md#special-fields)). It lists every title of the device, tracked or not.
 
 The catalog removes what nothing reports any more: a version that no device has and that has no TOPdesk software asset, and then a product left without versions. A product you set to not tracked stays, so the decision is kept. This also clears the products that the name rules now merge into one, for example one product per 7-Zip release from before. The version detail chosen for a product is stored under its name: set it again if a product was renamed.
 

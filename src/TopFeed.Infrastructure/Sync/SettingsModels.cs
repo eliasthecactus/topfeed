@@ -132,6 +132,19 @@ public sealed record RulesConfig
     public List<string> InUseStatuses { get; init; } = new InactivitySettings().InUseStatuses.ToList();
     public List<string> InactiveStatuses { get; init; } = new InactivitySettings().InactiveStatuses.ToList();
     public List<string> RetiredStatuses { get; init; } = new InactivitySettings().RetiredStatuses.ToList();
+    /// <summary>TopFeed sets hardware assets to in use or inactive by what the sources show. Off by default.</summary>
+    public bool SetTopdeskStatus { get; init; }
+    /// <summary>Status for an asset in use that the sources show as inactive; one of <see cref="InactiveStatuses"/>.</summary>
+    public string StatusForInactive { get; init; } = "";
+    /// <summary>Status for an asset TopFeed set inactive that is seen again; one of <see cref="InUseStatuses"/>.</summary>
+    public string StatusForInUse { get; init; } = "";
+
+    /// <summary>The statuses to set, or null when the setting is off or a status is not in its list (then nothing is written).</summary>
+    public StatusWrites? ToStatusWrites() =>
+        SetTopdeskStatus && InactiveStatuses.Contains(StatusForInactive.Trim(), StringComparer.OrdinalIgnoreCase)
+                         && InUseStatuses.Contains(StatusForInUse.Trim(), StringComparer.OrdinalIgnoreCase)
+                         && !RetiredStatuses.Contains(StatusForInactive.Trim(), StringComparer.OrdinalIgnoreCase)
+            ? new StatusWrites(StatusForInactive.Trim(), StatusForInUse.Trim()) : null;
 
     public RelationTarget RelationTarget { get; init; } = RelationTarget.Host;
     public int PlacementStableHours { get; init; } = 24;
@@ -254,6 +267,8 @@ public sealed record TopdeskMappingConfig
     public string SoftwareGridFieldId { get; init; } = "installed_on";
     /// <summary>Grid field on hardware assets that lists the sources a device is in. Empty: the grid is not written.</summary>
     public string SourcesGridFieldId { get; init; } = "";
+    /// <summary>Grid field on hardware assets that lists the software installed on the device. Empty: not written.</summary>
+    public string InstalledSoftwareGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
     /// <summary>Status given back to unused software that is installed again. Empty: TopFeed leaves the status alone.</summary>
     public string SoftwareActiveStatus { get; init; } = "";

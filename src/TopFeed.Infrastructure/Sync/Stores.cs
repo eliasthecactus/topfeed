@@ -249,6 +249,8 @@ public sealed record PendingSlot(string Scope, string Key)
     public static PendingSlot Device(Guid deviceId, string what) => new(DeviceScope(deviceId), $"{what}:{deviceId}");
     public const string SoftwareScope = "software";
     public static PendingSlot Software(Guid versionId, string what) => new(SoftwareScope, $"sw-{what}:{versionId}");
+    public const string StatusScope = "asset-status";
+    public static PendingSlot Status(Guid deviceId) => new(StatusScope, $"status:{deviceId}");
     public const string AgentAssetScope = "agent-assets";
     public static PendingSlot AgentAsset(Guid enrollmentId) => new(AgentAssetScope, $"agent-asset:{enrollmentId}");
 }

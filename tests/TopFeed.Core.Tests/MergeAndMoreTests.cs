@@ -154,6 +154,21 @@ public class SoftwareTests
     public void Names_are_cleaned(string raw, string expected) => Assert.Equal(expected, SoftwareNormalizer.CleanName(raw));
 
     [Theory]
+    [InlineData("Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)", "2.0.0.v20210717-M17")]
+    [InlineData("DBeaver 25.0.5 (current user)", "25.0.5")]
+    [InlineData("Apache Directory Studio - (remove only)", null)]
+    [InlineData("Microsoft 365", null)]
+    public void A_version_is_read_from_the_name(string raw, string? expected) => Assert.Equal(expected, SoftwareNormalizer.VersionFromName(raw));
+
+    [Fact]
+    public void An_entry_without_a_version_takes_the_one_in_its_name()
+    {
+        var installs = EffectiveSoftwareCalculator.Calculate(
+            [new SoftwareInput(SourceKind.PushAgent, Now, new SoftwareReport([new SoftwareItem("Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)", null)], true))], Rules);
+        Assert.Equal("2.0.0", Assert.Single(installs).Version);
+    }
+
+    [Theory]
     [InlineData("Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135")]
     [InlineData("Realtek Audio Driver")]
     [InlineData("Microsoft.WindowsCalculator")]
@@ -258,6 +273,29 @@ public class DiffAndDryRunTests
         var cs = TopdeskDiff.Compute(Desired("EliteBook"), new Dictionary<string, string?> { ["f_model"] = "EliteBook" },
             new Dictionary<string, string?>(), [new FieldMapping(FieldKeys.Model, "f_model")]);
         Assert.True(cs.IsEmpty);
+    }
+
+    [Fact]
+    public void One_value_can_go_into_two_TOPdesk_fields()
+    {
+        var cs = TopdeskDiff.Compute(Desired("EliteBook"), new Dictionary<string, string?> { ["f_model"] = "EliteBook" }, new Dictionary<string, string?>(),
+            [new FieldMapping(FieldKeys.Model, "f_model"), new FieldMapping(FieldKeys.Model, "f_label")]);
+        var change = Assert.Single(cs.Changes);
+        Assert.Equal(("f_label", "EliteBook"), (change.TopdeskFieldId, change.NewValue));
+    }
+
+    [Fact]
+    public void A_TOPdesk_field_mapped_twice_takes_the_first_value_only()
+    {
+        var desired = new MergedDevice(new Dictionary<string, MergedField>
+        {
+            [FieldKeys.OsVersion] = new("26200.9457", SourceKind.PushAgent, "p", Now, "priority"),
+            ["custom_windows_release"] = new("25H2", SourceKind.PushAgent, "p", Now, "priority"),
+        }, Now);
+        var cs = TopdeskDiff.Compute(desired, new Dictionary<string, string?>(), new Dictionary<string, string?>(),
+            [new FieldMapping(FieldKeys.OsVersion, "f_os"), new FieldMapping("custom_windows_release", "f_os")]);
+        Assert.Equal("26200.9457", Assert.Single(cs.Changes).NewValue);
+        Assert.Contains(cs.Skipped, s => s.StartsWith("custom_windows_release"));
     }
 
     [Fact]
@@ -559,5 +597,33 @@ public class SourcesGridTests
         Assert.Equal(hash, TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("sources", rows));
         Assert.NotEqual(hash, TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("sources", rows.Take(2).ToList()));
         Assert.NotEqual(hash, TopFeed.Core.Reconciliation.SourcesGridBuilder.Hash("other_field", rows));
+    }
+}
+
+public class StatusToSetTests
+{
+    private static readonly InactivitySettings S = new();
+    private static readonly StatusWrites W = new("inactive", "in use");
+
+    [Theory]
+    [InlineData(SeenState.Inactive, "in use", null, "inactive")]
+    [InlineData(SeenState.Inactive, "In Use", null, "inactive")]
+    [InlineData(SeenState.Active, "inactive", "inactive", "in use")]
+    [InlineData(SeenState.Active, "inactive", null, null)]          // someone else set it inactive: theirs
+    [InlineData(SeenState.Active, "inaktiv", "inactive", null)]     // changed since TopFeed set it
+    [InlineData(SeenState.Active, "in use", null, null)]
+    [InlineData(SeenState.Inactive, "inactive", "inactive", null)]
+    [InlineData(SeenState.Inactive, "in stock", null, null)]        // in none of the lists
+    [InlineData(SeenState.Inactive, "disposed", null, null)]        // retired
+    [InlineData(SeenState.NoSource, "in use", null, null)]          // "Only in TOPdesk" stays an alert
+    [InlineData(SeenState.Inactive, null, null, null)]
+    public void Status_to_set(SeenState seen, string? status, string? setByTopFeed, string? expected) =>
+        Assert.Equal(expected, AlertRules.StatusToSet(seen, status, false, false, setByTopFeed, S, W));
+
+    [Fact]
+    public void Archived_and_excluded_assets_are_left_alone()
+    {
+        Assert.Null(AlertRules.StatusToSet(SeenState.Inactive, "in use", true, false, null, S, W));
+        Assert.Null(AlertRules.StatusToSet(SeenState.Inactive, "in use", false, true, null, S, W));
     }
 }

@@ -10,13 +10,18 @@ public static class ProductCatalog
     /// <summary>
     /// Brings a stored product's name and publisher up to date with what is reported now. Only when the stored values
     /// are worse, so two sources that name a product differently do not rename it back and forth: a missing publisher,
-    /// a name the current name rules would clean ("7-Zip 23.01 ( edition)"), or a Store package's identity name
-    /// ("Microsoft.PowerAutomateDesktop") where a readable name is reported now.
+    /// a name the current name rules would clean ("DBeaver 25.0.5 (current user)"), a name that is the reported one
+    /// plus a leftover ("7-Zip 23.01 ( edition)", stored by earlier rules, for "7-Zip"), or a Store package's identity
+    /// name ("Microsoft.PowerAutomateDesktop") where a readable name is reported now. A name only ever gets shorter or
+    /// readable, so it settles.
     /// </summary>
     public static void Refresh(TopFeedDbContext db, SoftwareProductEntity product, ProductKey reported)
     {
-        var name = product.DisplayName != reported.DisplayName
-                   && (SoftwareNormalizer.CleanName(product.DisplayName) != product.DisplayName || IsPackageIdentity(product.DisplayName) && !IsPackageIdentity(reported.DisplayName));
+        var stored = product.DisplayName;
+        var name = stored != reported.DisplayName && reported.DisplayName.Length > 0
+                   && (SoftwareNormalizer.CleanName(stored) != stored
+                       || stored.StartsWith(reported.DisplayName + " ", StringComparison.OrdinalIgnoreCase)
+                       || IsPackageIdentity(stored) && !IsPackageIdentity(reported.DisplayName));
         var publisher = product.Publisher is null && reported.Publisher is not null;
         if (!name && !publisher) return;
         db.Tracked(product);

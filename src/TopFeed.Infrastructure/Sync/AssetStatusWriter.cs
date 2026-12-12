@@ -1,0 +1,54 @@
+using TopFeed.Core.DryRun;
+using TopFeed.Infrastructure.Persistence;
+using TopFeed.Infrastructure.Topdesk;
+using Microsoft.EntityFrameworkCore;
+
+namespace TopFeed.Infrastructure.Sync;
+
+/// <summary>
+/// Sets hardware assets to in use or inactive (Rules, Inactivity, "Set the status in TOPdesk"). Each change goes
+/// through the dispatcher (write kind <see cref="WriteKind.TopdeskAssetStatus"/>): in dry run it is only planned. Right
+/// before the write the asset is read again; when its status is no longer the one the decision rests on, or it was
+/// archived meanwhile, nothing is written.
+/// </summary>
+public static class AssetStatusWriter
+{
+    public sealed record Result(int Inactive, int InUse, int Planned);
+
+    public static async Task<Result> ApplyAsync(TopFeedDbContext db, ITopdeskClient topdesk, ActionDispatcher actions,
+        IReadOnlyList<StatusChange> changes, DateTimeOffset now, CancellationToken ct)
+    {
+        // Every status decision is made again in each run: what is no longer planned leaves the pending list.
+        actions.Cover(PendingSlot.StatusScope);
+        int inactive = 0, inUse = 0, planned = 0;
+        foreach (var c in changes)
+        {
+            var written = await actions.RunAsync(new PlannedAction(
+                    WriteKind.TopdeskAssetStatus, c.AssetId, $"Status of {c.Name}: {c.From} to {c.To}",
+                    Json.Write(new { status = c.From }), Json.Write(new { status = c.To }), c.Reason, c.DeviceId, c.Causing),
+                async () =>
+                {
+                    var asset = await topdesk.GetAssetAsync(c.AssetId, ct)
+                                ?? throw new InvalidOperationException($"{c.Name} is no longer in TOPdesk; the status was not set.");
+                    if (asset.Archived) throw new InvalidOperationException($"{c.Name} was archived meanwhile; the status was not set.");
+                    // The single-asset response may come without a status: then the one just read with the list counts.
+                    if (asset.Status is { } now2 && !string.Equals(now2.Trim(), c.From.Trim(), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"The status of {c.Name} changed in TOPdesk to {now2} since it was read; the status was not set.");
+                    await topdesk.SetStatusAsync(c.AssetId, c.To, ct);
+                },
+                PendingSlot.Status(c.DeviceId), ct);
+            if (!written)
+            {
+                if (actions.IsDry(WriteKind.TopdeskAssetStatus, c.Causing)) planned++;
+                continue;
+            }
+            await db.Devices.Where(d => d.Id == c.DeviceId).ExecuteUpdateAsync(u => u
+                .SetProperty(d => d.TopdeskStatus, c.To)
+                .SetProperty(d => d.TopdeskStatusChangedAt, now)
+                .SetProperty(d => d.StatusSetByTopFeed, c.To), ct);
+            if (c.ToInactive) inactive++; else inUse++;
+        }
+        await actions.SavePendingAsync(ct);
+        return new Result(inactive, inUse, planned);
+    }
+}

@@ -1,6 +1,7 @@
 using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Matching;
+using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Integrations;
@@ -211,7 +212,7 @@ public sealed class MatchResolutionService(
                 ?? throw new InvalidOperationException("Unknown device not found.");
         var mapping = await settings.MappingAsync(ct);
         var template = SuggestedTemplate(mapping, c.SuggestedTemplate);
-        var fields = await ProposeFieldsAsync(db, c, mapping, template, ct);
+        var fields = await ProposeFieldsAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
         var name = (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
         return (name, template, fields);
     }
@@ -223,31 +224,48 @@ public sealed class MatchResolutionService(
         var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct)
                 ?? throw new InvalidOperationException("Unknown device not found.");
         var mapping = await settings.MappingAsync(ct);
-        return await ProposeFieldsAsync(db, c, mapping, mapping.Template(templateKey), ct);
+        return await ProposeFieldsAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), mapping.Template(templateKey), ct);
     }
 
+    /// <summary>
+    /// The values the sync would write once the asset exists: the records merged with the source priority, value rules
+    /// and DNS suffixes of the Rules page, so a new asset does not start out different from what TopFeed then wants
+    /// (a serial number in the matching form "VMWARE42...", a hostname in lower case, the value of whichever record came
+    /// first). A field the merge leaves empty (all its sources timed out, say) takes the first record's value.
+    /// </summary>
     private static async Task<Dictionary<string, string?>> ProposeFieldsAsync(TopFeedDbContext db, UnknownClusterEntity c, TopdeskMappingConfig mapping,
-        AssetTemplate? template, CancellationToken ct)
+        MergePolicy policy, AssetTemplate? template, CancellationToken ct)
     {
-        var records = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == c.Id && !r.IsDeleted).ToListAsync(ct);
-        var parsed = records.Select(r => Json.Read<SourceRecord>(r.NormalizedJson)).ToList();
-        string? First(string key) => parsed.Select(p => p.Field(key)).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == c.Id && !r.IsDeleted).OrderBy(r => r.Id).ToListAsync(ct);
+        var parsed = records.Select(r =>
+        {
+            var rec = Json.Read<SourceRecord>(r.NormalizedJson);
+            if (rec.LastSeen is null && r.LastSeenAt is not null) rec = rec with { LastSeen = r.LastSeenAt };
+            return (Entity: r, Record: rec);
+        }).ToList();
+        var merged = new FieldMerger(policy).Merge(
+            parsed.Select(p => new LinkedRecord(p.Record, p.Entity.SupersededBy is not null, p.Entity.IdentityUnstable, p.Entity.IsWeakLink)).ToList(),
+            DateTimeOffset.UtcNow).Fields;
+        string? Value(string key) =>
+            merged.TryGetValue(key, out var f) && !string.IsNullOrWhiteSpace(f.Value) ? f.Value
+            : parsed.Select(p => p.Record.Field(key)).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
         var fields = new Dictionary<string, string?>();
         foreach (var m in template?.Fields ?? [])
         {
             var v = m.FieldKey switch
             {
-                FieldKeys.Serial => c.Serial ?? First(m.FieldKey),
-                FieldKeys.Hostname => c.Hostname ?? First(m.FieldKey),
-                _ => First(m.FieldKey),
+                FieldKeys.Serial => Value(m.FieldKey) ?? c.Serial,
+                FieldKeys.Hostname => Value(m.FieldKey) ?? c.Hostname,
+                _ => Value(m.FieldKey),
             };
-            if (!string.IsNullOrWhiteSpace(v)) fields[m.TopdeskFieldId] = v;
+            if (!string.IsNullOrWhiteSpace(v)) fields.TryAdd(m.TopdeskFieldId, v);
         }
         // Serial number and hostname are what later finds the asset again, so they are written even if not in the mapping.
         var kind = template?.Kind ?? TemplateKind.Computer;
-        if (c.Serial is not null) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Serial), c.Serial);
-        if (c.Hostname is not null && kind is not (TemplateKind.Phone or TemplateKind.Tablet)) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Hostname), c.Hostname);
+        if ((Value(FieldKeys.Serial) ?? c.Serial) is { } serial) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Serial), serial);
+        if (kind is not (TemplateKind.Phone or TemplateKind.Tablet) && (Value(FieldKeys.Hostname) ?? c.Hostname) is { } host)
+            fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Hostname), host);
         return fields;
     }
 

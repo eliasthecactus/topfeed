@@ -17,6 +17,8 @@ Every outgoing action has a kind:
 | Update software device lists | Writes the "installed on" list of a software asset. |
 | Link virtual machines to hosts | Creates or removes the asset link between a VM and its host. |
 | Update the list of sources on assets | Writes the "sources" grid of a hardware asset, if a grid field is configured. |
+| Update the list of installed software on assets | Writes the "installed software" grid of a hardware asset, if a grid field is configured. |
+| Set assets to in use or inactive | Sets the status of a hardware asset by what the sources show, if "Set the status in TOPdesk" is on (Rules, Inactivity). |
 | Create TOPdesk incidents | Sends an alert as an incident. |
 | Send e-mails | Sends alert e-mails, digests and the baseline report. |
 
