@@ -211,7 +211,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     private static async Task MarkSupersededAsync(TopFeedDbContext db, CancellationToken ct)
     {
         await db.SaveChangesAsync(ct);
-        var linked = await db.SourceRecords.Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink).ToListAsync(ct);
+        // Only what the decision needs is read: the records themselves (with their JSON) are loaded, and tracked, only
+        // where the decision changes something.
+        var linked = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink)
+            .Select(r => new { r.Id, r.DeviceId, r.IntegrationId, r.LastSeenAt, r.FirstSeenAt, r.SupersededBy }).ToListAsync(ct);
+        var changes = new Dictionary<Guid, Guid?>();
         foreach (var g in linked.GroupBy(r => (r.DeviceId, r.IntegrationId)))
         {
             var ordered = g.OrderByDescending(r => r.LastSeenAt ?? DateTimeOffset.MinValue).ThenByDescending(r => r.FirstSeenAt).ToList();
@@ -220,9 +224,12 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 var d = await db.Devices.FindAsync([ordered[0].DeviceId!.Value], ct);
                 if (d != null) d.Dirty = true;
             }
-            ordered[0].SupersededBy = null;
-            foreach (var old in ordered.Skip(1)) old.SupersededBy = ordered[0].Id;
+            if (ordered[0].SupersededBy != null) changes[ordered[0].Id] = null;
+            foreach (var old in ordered.Skip(1).Where(x => x.SupersededBy != ordered[0].Id)) changes[old.Id] = ordered[0].Id;
         }
+        foreach (var chunk in changes.Keys.Chunk(1000))
+            foreach (var e in await db.SourceRecords.Where(r => chunk.Contains(r.Id)).ToListAsync(ct))
+                e.SupersededBy = changes[e.Id];
     }
 
     /// <summary>MACs from classifying sources (push agent onboard adapters, vCenter vNICs) seed the MAC index.</summary>

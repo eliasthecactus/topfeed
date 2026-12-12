@@ -16,6 +16,7 @@ public static class UnlinkedSoftware
     {
         // Products and versions created while merging must be stored first: they are looked up by key below.
         await db.SaveChangesAsync(ct);
+        db.ReleaseSaved();
         var softwareRules = rules.ToSoftwareRules();
         var mergePolicy = rules.ToMergePolicy();
         var clusterIds = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.Id).ToListAsync(ct);
@@ -24,8 +25,9 @@ public static class UnlinkedSoftware
             .Select(r => new { ClusterId = r.ClusterId!.Value, r.NormalizedJson })
             .ToListAsync(ct);
 
-        var products = await db.SoftwareProducts.ToDictionaryAsync(p => p.ProductKey, StringComparer.Ordinal, ct);
-        var versions = await db.SoftwareVersions.ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
+        // The catalog and the stored rows are read without tracking: only what changes is tracked and saved.
+        var products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, StringComparer.Ordinal, ct);
+        var versions = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
         var rows = new Dictionary<(Guid, Guid), ClusterSoftwareEntity>();
         var now = DateTimeOffset.UtcNow;
         foreach (var cluster in records.GroupBy(r => r.ClusterId))
@@ -56,19 +58,21 @@ public static class UnlinkedSoftware
                 }
                 var src = i.Source.ToString();
                 if (!version.SourcesCsv.Split(',').Contains(src))
-                    version.SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
+                    db.Tracked(version).SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
                 rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen };
             }
         }
         // Persist the delta together with any new products and versions in one SaveChanges transaction.
         var count = rows.Keys.Select(k => k.Item1).Distinct().Count();
-        foreach (var old in await db.ClusterSoftware.ToListAsync(ct))
+        foreach (var old in await db.ClusterSoftware.AsNoTracking().ToListAsync(ct))
         {
             if (!rows.Remove((old.ClusterId, old.VersionId), out var current))
             {
                 db.ClusterSoftware.Remove(old);
                 continue;
             }
+            if (old.Source == current.Source && old.LastSeenAt == current.LastSeenAt) continue;
+            db.Tracked(old);
             old.Source = current.Source;
             old.LastSeenAt = current.LastSeenAt;
         }

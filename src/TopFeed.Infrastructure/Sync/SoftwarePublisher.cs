@@ -15,14 +15,21 @@ public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, 
 /// </summary>
 public static class SoftwarePublisher
 {
+    /// <summary>Versions published per round. Tests lower it to prove that the result does not depend on it.</summary>
+    internal static int BatchSize { get; set; } = 128;
+
     public static async Task<SoftwareStats> PublishAsync(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
         TopdeskMappingConfig mapping, RulesConfig rules, string? softwareTemplate,
         IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct)
     {
         if (softwareTemplate is null) return new(0, 0, 0, 0);
 
-        var products = await db.SoftwareProducts.ToDictionaryAsync(p => p.Id, ct);
-        var versions = await db.SoftwareVersions.ToListAsync(ct);
+        // Changes of the stages before (new products and versions among them) are stored first; nothing tracked so far
+        // is needed here, and each round below saves and lets go of what it loaded.
+        await db.SaveChangesAsync(ct);
+        db.ReleaseSaved();
+        var products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);
+        var versionIds = await db.SoftwareVersions.OrderBy(v => v.Id).Select(v => v.Id).ToListAsync(ct);
         var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null)
             .Select(d => new { d.Id, d.TopdeskName, d.TopdeskAssetId, d.TopdeskArchived, d.TopdeskStatus, d.IgnoreDynamicSync, d.MergedJson })
             .ToDictionaryAsync(d => d.Id, ct);
@@ -31,19 +38,22 @@ public static class SoftwarePublisher
         var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
         int created = 0, grids = 0, unused = 0;
 
-        // Bound memory use without keeping a database reader open during TOPdesk writes.
-        foreach (var batch in versions.Chunk(128))
+        // Bound memory use without keeping a database reader open during TOPdesk writes. Only the versions of a round
+        // are tracked, so the save after each created asset does not walk the whole catalog.
+        foreach (var ids in versionIds.Chunk(Math.Max(1, BatchSize)))
         {
-            var ids = batch.Select(v => v.Id).ToArray();
+            var batch = await db.SoftwareVersions.Where(v => ids.Contains(v.Id)).OrderBy(v => v.Id).ToListAsync(ct);
             var installs = await db.DeviceSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId)).ToListAsync(ct);
             var byVersion = installs.ToLookup(i => i.VersionId);
             // Installations on devices that are not in TOPdesk yet count as a source of the version too.
             var unlinked = (await db.ClusterSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId))
                 .Select(i => new { i.VersionId, i.Source }).Distinct().ToListAsync(ct)).ToLookup(i => i.VersionId, i => i.Source);
             foreach (var version in batch) await PublishVersionAsync(version, byVersion[version.Id].ToList(), unlinked[version.Id]);
+            await db.SaveChangesAsync(ct);
+            db.ReleaseSaved();
         }
         await db.SaveChangesAsync(ct);
-        return new SoftwareStats(versions.Count, created, grids, unused);
+        return new SoftwareStats(versionIds.Count, created, grids, unused);
 
         async Task PublishVersionAsync(SoftwareVersionEntity v, IReadOnlyList<DeviceSoftwareEntity> installed, IEnumerable<string> unlinkedSources)
         {

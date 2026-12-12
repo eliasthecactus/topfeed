@@ -127,6 +127,10 @@ public sealed class SyncOrchestrator(
                 throw;
             }
             await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
+            // One context serves the whole run. After each stage what it loaded is let go of (everything is saved by
+            // then), so the context never tracks the whole fleet with all records and installations at once. What the
+            // run keeps references to stays tracked: see TrackerExtensions.ReleaseSaved.
+            db.ReleaseSaved();
             if (tdStats.Delta is { } delta) summary.Add($"TOPdesk incremental read: {delta} returned");
             summary.Add($"TOPdesk: {tdStats.Assets} assets ({tdStats.New} new, {tdStats.Changed} changed)");
 
@@ -197,11 +201,14 @@ public sealed class SyncOrchestrator(
                 await MarkIntegrationAsync(db, pushCfg.Id, null, pushed, now, ct);
                 summary.Add($"Push agents: {pushed} payloads");
             }
+            db.ReleaseSaved();
 
             // 3. Matching
             var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var m = await new MatchingService(matchSettings, inUse, mapping).RunAsync(db, now, ct);
             summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
+            await db.SaveChangesAsync(ct);
+            db.ReleaseSaved();
 
             // 4. Merge + write-back. Once a day every device is re-merged (staleness depends on time).
             // The last re-merge is kept in its own setting: checking for earlier "ok" runs never fires with a 15-minute schedule.

@@ -31,29 +31,98 @@ public static class RecordStore
         return r with { Fields = fields, IntegrationId = integration };
     }
 
+    /// <summary>
+    /// Records stored per round: only the stored records of a round are loaded and tracked, then saved and let go of.
+    /// A source with 50'000 records would otherwise be held in memory with every software list at once.
+    /// </summary>
+    internal static int BatchSize { get; set; } = 500;
+
     /// <param name="isFullSnapshot">True for pull sources returning the complete set; false for push ingest.</param>
     /// <param name="isComplete">False when the adapter reported missing pages (never delete then).</param>
+    /// <remarks>
+    /// All or nothing: the rounds run in one transaction (the caller's, if it has one). The stored records are not
+    /// tracked by <paramref name="db"/> afterwards.
+    /// </remarks>
     public static async Task<UpsertStats> UpsertAsync(
         TopFeedDbContext db, string integrationId, IReadOnlyList<SourceRecord> incoming, bool isFullSnapshot, bool isComplete,
         MatchSettings settings, DateTimeOffset now, CancellationToken ct)
     {
-        // A full snapshot needs every record of the integration (to see which ones are missing); a push batch only its own.
-        var stored = db.SourceRecords.Where(r => r.IntegrationId == integrationId);
-        if (!isFullSnapshot)
-        {
-            var batchIds = incoming.Select(r => r.RecordId).Distinct().ToList();
-            stored = stored.Where(r => batchIds.Contains(r.RecordId));
-        }
-        var existing = await stored.ToDictionaryAsync(r => r.RecordId, ct);
         var valueRules = await ValueRuleService.LoadRulesAsync(db, ct);
         int created = 0, changed = 0, missing = 0, deleted = 0;
         var seen = new HashSet<string>();
         var dirtyDevices = new HashSet<Guid>();
+        // The first record of an ID wins, as before.
+        var distinct = incoming.Where(raw => seen.Add(raw.RecordId)).ToList();
+        var guard = false;
+        var batch = new Dictionary<string, SourceRecordEntity>();
 
-        foreach (var raw in incoming)
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
+        {
+            foreach (var round in distinct.Chunk(Math.Max(1, BatchSize)))
+            {
+                var ids = round.Select(r => r.RecordId).ToList();
+                batch = await db.SourceRecords.Where(r => r.IntegrationId == integrationId && ids.Contains(r.RecordId)).ToDictionaryAsync(r => r.RecordId, ct);
+                foreach (var raw in round) Store(raw, batch);
+                await db.SaveChangesAsync(ct);
+                foreach (var e in batch.Values) db.Entry(e).State = EntityState.Detached;
+                batch.Clear();
+            }
+
+            if (isFullSnapshot)
+            {
+                // A full snapshot shows which records are missing: every stored record of the integration that is not
+                // deleted and was not returned. Only what the decision needs is read, not the records themselves.
+                var active = await db.SourceRecords.AsNoTracking().Where(r => r.IntegrationId == integrationId && !r.IsDeleted)
+                    .Select(r => new { r.Id, r.RecordId, r.DeviceId, r.MissingRuns }).ToListAsync(ct);
+                var activeBefore = active.Count;
+                var missingRecords = active.Where(x => !seen.Contains(x.RecordId)).ToList();
+                missing = missingRecords.Count;
+                // Deletion guard: complete run and at most 5 % fewer records; otherwise wait for 2 consecutive confirmations.
+                var bigDrop = activeBefore > 0 && missing > Math.Max(1, activeBefore * 0.05);
+                guard = !isComplete || bigDrop;
+                if (isComplete && missing > 0)
+                {
+                    var remove = missingRecords.Where(m => !bigDrop || m.MissingRuns + 1 >= 2).ToList();
+                    var removeIds = remove.Select(m => m.Id).ToHashSet();
+                    deleted = remove.Count;
+                    foreach (var m in remove) if (m.DeviceId is { } d) dirtyDevices.Add(d);
+                    foreach (var chunk in missingRecords.Select(m => m.Id).Chunk(1000))
+                        await db.SourceRecords.Where(r => chunk.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.MissingRuns, r => r.MissingRuns + 1), ct);
+                    foreach (var chunk in removeIds.Chunk(1000))
+                        await db.SourceRecords.Where(r => chunk.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.IsDeleted, true), ct);
+                    // Copies the context may still track from before this call are brought in line (see DeviceDirty).
+                    foreach (var m in missingRecords)
+                    {
+                        if (db.SourceRecords.Local.FindEntry(m.Id) is not { } tracked) continue;
+                        tracked.Entity.MissingRuns = m.MissingRuns + 1;
+                        tracked.Property(x => x.MissingRuns).OriginalValue = m.MissingRuns + 1;
+                        if (!removeIds.Contains(m.Id)) continue;
+                        tracked.Entity.IsDeleted = true;
+                        tracked.Property(x => x.IsDeleted).OriginalValue = true;
+                    }
+                }
+            }
+
+            if (dirtyDevices.Count > 0)
+            {
+                var ids = dirtyDevices.ToList();
+                await DeviceDirty.MarkAsync(db, db.Devices.Where(d => ids.Contains(d.Id)), d => dirtyDevices.Contains(d.Id), "source data changed", ct);
+            }
+            await db.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            // Nothing of a failed call may reach the database with a later save of the same context.
+            foreach (var e in batch.Values) db.Entry(e).State = EntityState.Detached;
+            throw;
+        }
+        return new UpsertStats(incoming.Count, created, changed, missing, deleted, guard);
+
+        void Store(SourceRecord raw, Dictionary<string, SourceRecordEntity> existing)
         {
             var enriched = Enrich(raw with { IntegrationId = integrationId });
-            if (!seen.Add(enriched.RecordId)) continue;
             var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
             var normalizedJson = Json.Write(r);
             var identityHash = Hash(IdentityPart(r));
@@ -127,36 +196,6 @@ public static class RecordStore
                 if (e.DeviceId is { } d) dirtyDevices.Add(d);
             }
         }
-
-        var guard = false;
-        if (isFullSnapshot)
-        {
-            var activeBefore = existing.Values.Count(x => !x.IsDeleted);
-            var missingRecords = existing.Values.Where(x => !x.IsDeleted && !seen.Contains(x.RecordId)).ToList();
-            missing = missingRecords.Count;
-            // Deletion guard: complete run and at most 5 % fewer records; otherwise wait for 2 consecutive confirmations.
-            var bigDrop = activeBefore > 0 && missing > Math.Max(1, activeBefore * 0.05);
-            guard = !isComplete || bigDrop;
-            foreach (var m in missingRecords)
-            {
-                if (!isComplete) continue;
-                m.MissingRuns++;
-                if (!bigDrop || m.MissingRuns >= 2)
-                {
-                    m.IsDeleted = true;
-                    deleted++;
-                    if (m.DeviceId is { } d) dirtyDevices.Add(d);
-                }
-            }
-        }
-
-        if (dirtyDevices.Count > 0)
-        {
-            var ids = dirtyDevices.ToList();
-            await DeviceDirty.MarkAsync(db, db.Devices.Where(d => ids.Contains(d.Id)), d => dirtyDevices.Contains(d.Id), "source data changed", ct);
-        }
-        await db.SaveChangesAsync(ct);
-        return new UpsertStats(incoming.Count, created, changed, missing, deleted, guard);
     }
 
     internal static string Hashes(SourceRecord r) => $"{Hash(IdentityPart(r))}|{Hash(ContentPart(r))}";

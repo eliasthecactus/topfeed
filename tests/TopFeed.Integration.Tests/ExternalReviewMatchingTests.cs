@@ -364,8 +364,12 @@ public sealed class ExternalReviewMatchingTests
         var renamed = record with { Ids = record.Ids with { Hostname = "renamed-" + record.Ids.Hostname } };
         await using (var db = await p.DbFactory.CreateDbContextAsync())
         {
+            // The record store lets go of the records once they are saved, so what it loaded is taken from the tracker's events.
+            var loaded = new List<Guid>();
+            db.ChangeTracker.Tracked += (_, e) => { if (e.FromQuery && e.Entry.Entity is SourceRecordEntity r) loaded.Add(r.Id); };
             await RecordStore.UpsertAsync(db, PushIngest.IntegrationId, [renamed], isFullSnapshot: false, isComplete: true, settings, DateTimeOffset.UtcNow, default);
-            Assert.Equal(stored.Id, Assert.Single(db.ChangeTracker.Entries<SourceRecordEntity>()).Entity.Id);
+            Assert.Equal(stored.Id, Assert.Single(loaded));
+            Assert.Empty(db.ChangeTracker.Entries<SourceRecordEntity>());
         }
 
         var after = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().SingleAsync(r => r.Id == stored.Id));

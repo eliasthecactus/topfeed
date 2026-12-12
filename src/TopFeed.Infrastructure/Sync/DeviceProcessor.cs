@@ -277,26 +277,59 @@ public sealed record ProcessContext(
 /// <summary>Merges dirty devices and reconciles their fields, software and hypervisor relation with TOPdesk.</summary>
 public sealed class DeviceProcessor
 {
+    /// <summary>
+    /// Devices merged per round: each round loads its devices with their records, pushed state, relation and
+    /// installations, saves and lets go of them, so memory and the cost of each save do not grow with the fleet.
+    /// Tests lower it to prove that the result does not depend on where a round ends.
+    /// </summary>
+    internal static int ChunkSize { get; set; } = 250;
+
     public async Task<int> ProcessDirtyAsync(TopFeedDbContext db, ProcessContext ctx, CancellationToken ct)
     {
-        var dirty = await db.Devices.Where(d => d.Dirty && d.TopdeskReadAt != null).ToListAsync(ct);
-        if (dirty.Count == 0) return 0;
-        var ids = dirty.Select(d => d.Id).ToList();
+        // The devices to merge are fixed here: one that stays marked (identity review, fresh read needed) is not
+        // taken again by a later round of this run.
+        var dirtyIds = await db.Devices.Where(d => d.Dirty && d.TopdeskReadAt != null).OrderBy(d => d.Id).Select(d => d.Id).ToListAsync(ct);
+        if (dirtyIds.Count == 0) return 0;
+        // The software catalog stays in memory for the whole stage and is not tracked: new products and versions are
+        // added to the context, a changed version is tracked from then on (TrackerExtensions.Tracked).
+        var productsByKey = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, ct);
+        var versionsByKey = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
+        var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId));
+        var processed = 0;
+        foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
+        {
+            processed += await ProcessChunkAsync(db, ids, catalog, ctx, ct);
+            // Everything of this round is saved: let go of it before the next one.
+            db.ReleaseSaved();
+        }
+        return processed;
+    }
+
+    private sealed record SoftwareCatalog(
+        Dictionary<string, SoftwareProductEntity> ProductsByKey,
+        Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> VersionsByKey,
+        Dictionary<Guid, Guid> ProductByVersionId);
+
+    private static async Task<int> ProcessChunkAsync(TopFeedDbContext db, Guid[] ids, SoftwareCatalog catalog, ProcessContext ctx, CancellationToken ct)
+    {
+        var (productsByKey, versionsByKey, productByVersionId) = catalog;
+        var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
+        var softwareRules = ctx.Rules.ToSoftwareRules();
+        var mergePolicy = ctx.Rules.ToMergePolicy();
+        var dirty = await db.Devices.Where(d => ids.Contains(d.Id)).OrderBy(d => d.Id).ToListAsync(ct);
         var assetIds = dirty.Select(d => d.TopdeskAssetId).ToList();
-        var records = await db.SourceRecords.Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted).ToListAsync(ct);
+        // Records are only read here. In the order they were first stored (the ID is time-ordered), so the order of a
+        // device's records, and with it the order of the sources in what is planned, does not depend on where the
+        // database happens to keep the rows.
+        var records = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted)
+            .OrderBy(r => r.Id).ToListAsync(ct);
         var byDevice = records.GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
-        // Preload per-device state and software catalogs to avoid N+1 queries and O(N²) ChangeTracker.Local scans.
+        // Preload per-device state to avoid N+1 queries and O(N²) ChangeTracker.Local scans.
         var pushedByAsset = (await db.PushedState.Where(p => assetIds.Contains(p.TopdeskAssetId)).ToListAsync(ct))
             .GroupBy(p => p.TopdeskAssetId).ToDictionary(g => g.Key, g => g.ToDictionary(p => p.FieldId));
         var relationsByDevice = await db.Relations.Where(r => ids.Contains(r.ChildDeviceId)).ToDictionaryAsync(r => r.ChildDeviceId, ct);
         var deviceSwByDevice = (await db.DeviceSoftware.Where(s => ids.Contains(s.DeviceId)).ToListAsync(ct))
             .GroupBy(s => s.DeviceId).ToDictionary(g => g.Key, g => g.ToList());
-        var productsByKey = await db.SoftwareProducts.ToDictionaryAsync(p => p.ProductKey, ct);
-        var versionsByKey = await db.SoftwareVersions.ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
-        var productByVersionId = versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId);
-        var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
-        var softwareRules = ctx.Rules.ToSoftwareRules();
-        var mergePolicy = ctx.Rules.ToMergePolicy();
 
         foreach (var d in dirty)
         {
@@ -622,7 +655,8 @@ public sealed class DeviceProcessor
                 productByVersionId[version.Id] = product.Id;
             }
             var src = i.Source.ToString();
-            if (!version.SourcesCsv.Split(',').Contains(src)) version.SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
+            if (!version.SourcesCsv.Split(',').Contains(src))
+                db.Tracked(version).SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
             keep.Add(version.Id);
             keptProducts.Add(product.Id);
             if (!rowsByVersion.TryGetValue(version.Id, out var row))
