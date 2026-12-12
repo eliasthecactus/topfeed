@@ -52,6 +52,12 @@ public sealed class DeviceEntity
     public bool IgnoreDynamicSync { get; set; }
     public DateOnly? SuppressAlertsUntil { get; set; }
     public string TopdeskFieldsJson { get; set; } = "{}";
+    /// <summary>
+    /// The serial number in TOPdesk, as it is compared (<see cref="Sync.TopdeskSerial"/>): upper case, letters and digits
+    /// only, taken from the serial field of the device's template. Empty when the asset has none; null when it was
+    /// not computed yet (devices stored before the column existed, until the next full TOPdesk read).
+    /// </summary>
+    public string? TopdeskSerial { get; set; }
     public DateTimeOffset? TopdeskReadAt { get; set; }
 
     public string ServerType { get; set; } = "Unknown";

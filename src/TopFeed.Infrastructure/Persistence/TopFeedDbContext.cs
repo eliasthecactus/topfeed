@@ -45,6 +45,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.TopdeskAssetId).IsUnique();
             e.HasIndex(x => x.Dirty).HasFilter("dirty");
+            e.HasIndex(x => x.TopdeskSerial); // also finds the rows that are still null (not computed yet)
             e.Property(x => x.TopdeskFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MergedJson).HasColumnType("jsonb");
         });

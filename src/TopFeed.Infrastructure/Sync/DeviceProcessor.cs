@@ -14,6 +14,46 @@ namespace TopFeed.Infrastructure.Sync;
 
 public sealed record TopdeskReadStats(int Assets, int New, int Changed, int? Delta = null, int Absent = 0);
 
+/// <summary>
+/// The serial number of a TOPdesk asset in the form it is looked up by (<see cref="DeviceEntity.TopdeskSerial"/>), so
+/// the preview of a waiting agent finds the asset through an index instead of reading the fields of every asset.
+/// <para>
+/// Taken as the matcher takes it (MatchingService.BuildIndexFrom): the serial field of the device's own template,
+/// the name of the option instead of its ID for a dropdown field, then upper case with letters and digits only.
+/// Blocklists are not applied: they are settings, and the value an agent sends is checked against them before
+/// the lookup.
+/// </para>
+/// </summary>
+internal static class TopdeskSerial
+{
+    /// <summary>Setting that says which mapping the stored values were computed with.</summary>
+    public const string BasisKey = "topdesk_serial_basis";
+    public sealed record Basis(string Hash);
+
+    public static string Normalize(string? raw) =>
+        string.IsNullOrWhiteSpace(raw) ? "" : new string(raw.Trim().ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    /// <param name="optionName">Name of a dropdown option by field ID and option ID, null when it is none.</param>
+    public static string Of(TopdeskMappingConfig mapping, string? templateKey, string? templateKind,
+        IReadOnlyDictionary<string, string?> fields, Func<string, string, string?> optionName)
+    {
+        var kind = Enum.TryParse<TemplateKind>(templateKind, out var k) ? k : TemplateKind.Computer;
+        var fieldId = mapping.FieldId(templateKey, kind, FieldKeys.Serial);
+        var value = fields.GetValueOrDefault(fieldId);
+        return Normalize(value is not null && optionName(fieldId, value.Trim()) is { } name ? name : value);
+    }
+
+    /// <summary>
+    /// What the stored values depend on besides the asset: the serial field of every template and of every type.
+    /// While the mapping differs from the one of the last full read, the stored values are not used.
+    /// </summary>
+    public static string BasisOf(TopdeskMappingConfig mapping) => WriteReview.Hash(Json.Write(new
+    {
+        Templates = mapping.HardwareTemplates.Select(t => $"{t.Key}|{t.Kind}|{mapping.FieldId(t.Key, t.Kind, FieldKeys.Serial)}"),
+        Kinds = Enum.GetValues<TemplateKind>().Select(kind => $"{kind}|{mapping.FieldId(kind, FieldKeys.Serial)}"),
+    }));
+}
+
 /// <summary>Reads hardware assets from TOPdesk; devices exist only as counterparts of TOPdesk assets (spec 3.1).</summary>
 public static class TopdeskReader
 {
@@ -44,11 +84,16 @@ public static class TopdeskReader
         d.TopdeskStatus = status;
         d.TopdeskArchived = a.Archived;
         d.TopdeskFieldsJson = Json.Write(a.Fields);
+        d.TopdeskSerial = TopdeskSerial.Of(mapping, d.TemplateKey, d.TemplateKind, a.Fields, (field, value) => OwnOption(a, field, value));
         d.IgnoreDynamicSync = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
         d.SuppressAlertsUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
         d.TopdeskReadAt = now;
         d.UpdatedAt = now;
     }
+
+    /// <summary>The name of the option an asset has in a dropdown field, as TOPdesk returned it with the asset.</summary>
+    private static string? OwnOption(TopdeskAsset a, string field, string value) =>
+        a.Options.TryGetValue(field, out var o) && string.Equals(o.Id, value, StringComparison.OrdinalIgnoreCase) ? o.Name : null;
 
     /// <summary>jsonb does not keep key order or whitespace, so compare content, not strings.</summary>
     private static bool SameFields(string? storedJson, IReadOnlyDictionary<string, string?> current)
@@ -167,6 +212,11 @@ public static class TopdeskReader
             {
                 seenAssets.Add(d.Id);
             }
+            // Kept for every asset that is read, changed or not: the value also depends on the mapping, and devices
+            // stored by an earlier version have none yet.
+            var serial = TopdeskSerial.Of(mapping, template?.Key, d.TemplateKind, a.Fields,
+                (field, value) => OwnOption(a, field, value) ?? options.GetValueOrDefault((field, value)));
+            if (d.TopdeskSerial != serial) d.TopdeskSerial = serial;
         }
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (scope != null)
@@ -176,6 +226,14 @@ public static class TopdeskReader
             state.UpdatedAt = now;
         }
         else if (state != null) db.Settings.Remove(state);
+        if (since == null)
+        {
+            // Every asset in scope was read with this mapping: the stored serial numbers are current for it.
+            var basis = await db.Settings.SingleOrDefaultAsync(s => s.Key == TopdeskSerial.BasisKey, ct);
+            var hash = Json.Write(new TopdeskSerial.Basis(TopdeskSerial.BasisOf(mapping)));
+            if (basis == null) db.Settings.Add(new SettingEntity { Key = TopdeskSerial.BasisKey, ValueJson = hash, UpdatedAt = now });
+            else if (Json.TryRead<TopdeskSerial.Basis>(basis.ValueJson) != Json.Read<TopdeskSerial.Basis>(hash)) { basis.ValueJson = hash; basis.UpdatedAt = now; }
+        }
         foreach (var id in absent)
         {
             var missing = existing[id];
@@ -513,6 +571,8 @@ public sealed class DeviceProcessor
             current[c.TopdeskFieldId] = c.NewValue;
         }
         d.TopdeskFieldsJson = Json.Write(current);
+        d.TopdeskSerial = TopdeskSerial.Of(ctx.Mapping, d.TemplateKey, d.TemplateKind, current, (field, value) =>
+            ctx.DropdownOptions.GetValueOrDefault(field)?.FirstOrDefault(o => string.Equals(o.Id, value, StringComparison.OrdinalIgnoreCase)).Name);
         return true;
     }
 

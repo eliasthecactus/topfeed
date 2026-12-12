@@ -331,22 +331,38 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             : [];
         foreach (var m in macRows) candidateDeviceIds.Add(m.DeviceId);
 
-        // Also check devices whose TOPdesk JSON holds the serial directly (assets not yet linked to any source record).
-        // Compared as the matcher does (SerialNormalizer: upper case, letters and digits only) and only in the fields
-        // mapped as serial number, not as a text search over the whole JSON document of every asset.
+        // Also check devices whose TOPdesk asset holds the serial directly (assets not yet linked to any source record).
+        // Compared as the matcher does (upper case, letters and digits only) with the stored, indexed form of the
+        // serial number (TopdeskSerial).
         if (facts.Serial is { } tdSerial)
         {
+            var basis = await db.Settings.AsNoTracking().Where(s => s.Key == TopdeskSerial.BasisKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
+            var stored = Json.TryRead<TopdeskSerial.Basis>(basis)?.Hash == TopdeskSerial.BasisOf(mapping);
+            if (stored)
+                foreach (var id in await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && d.TopdeskSerial == tdSerial)
+                             .Select(d => d.Id).Take(PreviewLookupLimit).ToListAsync(ct))
+                    candidateDeviceIds.Add(id);
+            // The scan over the fields of the assets remains for what has no stored value: devices not read since the
+            // column exists (none after the first full read), and every device while the mapping differs from the one
+            // the values were computed with (until the next run). Only the fields mapped as serial number are read,
+            // never the whole JSON document as text.
             var serialFields = SerialFieldIds();
-            var tdSerialMatches = await db.Database
-                .SqlQuery<Guid>($"""
+            var scan = stored
+                ? db.Database.SqlQuery<Guid>($"""
+                    SELECT d.id AS "Value" FROM devices d
+                    WHERE d.topdesk_serial IS NULL AND d.topdesk_read_at IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM unnest({serialFields}) AS f(id)
+                        WHERE upper(regexp_replace(d.topdesk_fields_json ->> f.id, '[^[:alnum:]]', '', 'g')) = {tdSerial})
+                    LIMIT {PreviewLookupLimit}
+                    """)
+                : db.Database.SqlQuery<Guid>($"""
                     SELECT d.id AS "Value" FROM devices d
                     WHERE d.topdesk_read_at IS NOT NULL AND EXISTS (
                         SELECT 1 FROM unnest({serialFields}) AS f(id)
                         WHERE upper(regexp_replace(d.topdesk_fields_json ->> f.id, '[^[:alnum:]]', '', 'g')) = {tdSerial})
                     LIMIT {PreviewLookupLimit}
-                    """)
-                .ToListAsync(ct);
-            foreach (var id in tdSerialMatches) candidateDeviceIds.Add(id);
+                    """);
+            foreach (var id in await scan.ToListAsync(ct)) candidateDeviceIds.Add(id);
         }
 
         if (candidateDeviceIds.Count == 0) return new MatchIndex([], []);

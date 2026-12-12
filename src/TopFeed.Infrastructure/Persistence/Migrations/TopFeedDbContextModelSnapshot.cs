@@ -500,6 +500,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("topdesk_read_at");
 
+                    b.Property<string>("TopdeskSerial")
+                        .HasColumnType("text")
+                        .HasColumnName("topdesk_serial");
+
                     b.Property<string>("TopdeskStatus")
                         .HasColumnType("text")
                         .HasColumnName("topdesk_status");
@@ -526,6 +530,9 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.HasIndex("TopdeskAssetId")
                         .IsUnique()
                         .HasDatabaseName("ix_devices_topdesk_asset_id");
+
+                    b.HasIndex("TopdeskSerial")
+                        .HasDatabaseName("ix_devices_topdesk_serial");
 
                     b.ToTable("devices", (string)null);
                 });
