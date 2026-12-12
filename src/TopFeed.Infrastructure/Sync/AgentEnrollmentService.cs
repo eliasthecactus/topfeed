@@ -100,12 +100,23 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         if (e.Status == "approved")
             foreach (var old in await SameMachineAsync(db, e, ct)) { old.Status = "revoked"; old.DecidedAt = now; old.DecisionNote = "replaced: the device was set up again"; }
         // One waiting request per device: an agent that registers again (reinstall, lost credential) replaces its
-        // older requests, so the admin decides once. Flag a replaced waiting request on unauthenticated enrolments so
-        // an admin notices if another machine substituted a pending request.
+        // older requests, so the admin decides once. An enrolment without a key proves nothing, though: the agent ID,
+        // serial number and UUID in it are only claims, and whoever knows them could otherwise remove the request (and
+        // the held inventory) of the real device. Such an enrolment therefore replaces only requests from its own
+        // address. A request from elsewhere stays and both wait, flagged, for the admin (whose decision on one
+        // settles the others).
         var others = await OtherRequestsAsync(db, e, ct);
-        if (approvedVia is null && others.Count > 0)
+        var replaced = approvedVia is not null ? others : others.Where(o => remoteIp is not null && o.RemoteIp == remoteIp).ToList();
+        if (approvedVia is null && replaced.Count < others.Count)
+        {
+            const string duplicate = "Another waiting request from a different address claims the same device (same agent ID, or same serial number and UUID). "
+                + "Expected after a reinstall from another network; otherwise one of them may be impersonating the device. Check both before approving one.";
+            e.Warning ??= duplicate;
+            foreach (var o in others.Except(replaced)) o.Warning ??= duplicate;
+        }
+        else if (approvedVia is null && replaced.Count > 0)
             e.Warning ??= "This request replaced an earlier waiting request for the same device. Expected after a reinstall; otherwise another machine may be impersonating it.";
-        CloseOtherRequests(db, e, others, "revoked", "replaced by a newer request from the same device", now);
+        CloseOtherRequests(db, e, replaced, "revoked", ReplacedNote, now);
         db.AgentEnrollments.Add(e);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
@@ -271,13 +282,10 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         var serial = SerialNormalizer.Normalize(e.Serial);
         var uuid = UuidNormalizer.Normalize(e.SmbiosUuid);
         if (serial is null || uuid is null) return [];
-        // Project only identity columns (never load PendingPayloadJson blobs into memory).
-        var candidates = await db.AgentEnrollments.AsNoTracking()
-            .Where(x => x.Status == "approved" && x.AgentId != e.AgentId && x.Serial != null && x.SmbiosUuid != null)
-            .Select(x => new { x.Id, x.Serial, x.SmbiosUuid }).ToListAsync(ct);
-        var ids = candidates.Where(x => SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid)
-            .Select(x => x.Id).ToList();
-        return ids.Count == 0 ? [] : await db.AgentEnrollments.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
+        var ids = await SameUuidAsync(db, "approved", uuid, ct);
+        if (ids.Count == 0) return [];
+        var candidates = await db.AgentEnrollments.Where(x => ids.Contains(x.Id) && x.Status == "approved" && x.AgentId != e.AgentId).ToListAsync(ct);
+        return candidates.Where(x => SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
     }
 
     /// <summary>
@@ -287,15 +295,32 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
     {
         var serial = SerialNormalizer.Normalize(e.Serial);
         var uuid = UuidNormalizer.Normalize(e.SmbiosUuid);
-        // Project only identity columns so large PendingPayloadJson blobs are not loaded on anonymous enrolments.
-        var pending = await db.AgentEnrollments.AsNoTracking()
-            .Where(x => x.Status == "pending" && x.Id != e.Id)
-            .Select(x => new { x.Id, x.AgentId, x.Serial, x.SmbiosUuid }).ToListAsync(ct);
-        var ids = pending.Where(x => x.AgentId == e.AgentId
-                || serial is not null && uuid is not null && SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid)
-            .Select(x => x.Id).ToList();
-        return ids.Count == 0 ? [] : await db.AgentEnrollments.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
+        var ids = serial is not null && uuid is not null ? await SameUuidAsync(db, "pending", uuid, ct) : [];
+        var candidates = await db.AgentEnrollments
+            .Where(x => x.Status == "pending" && x.Id != e.Id && (x.AgentId == e.AgentId || ids.Contains(x.Id))).ToListAsync(ct);
+        return candidates.Where(x => x.AgentId == e.AgentId
+            || SerialNormalizer.Normalize(x.Serial) == serial && UuidNormalizer.Normalize(x.SmbiosUuid) == uuid).ToList();
     }
+
+    /// <summary>
+    /// IDs of the enrolments in a status whose SMBIOS UUID is the given one, compared in the database as
+    /// <see cref="UuidNormalizer.Normalize"/> does (hex digits only, any case). Enrolment is open to anyone, so the
+    /// table is never loaded to compare in memory; the callers check the few rows found with the real normalizers.
+    /// </summary>
+    private static async Task<List<Guid>> SameUuidAsync(TopFeedDbContext db, string status, string normalizedUuid, CancellationToken ct)
+    {
+        var hex = normalizedUuid.Replace("-", "", StringComparison.Ordinal);
+        return await db.Database.SqlQuery<Guid>($"""
+            SELECT id AS "Value" FROM agent_enrollments
+            WHERE status = {status} AND serial IS NOT NULL AND smbios_uuid IS NOT NULL
+              AND lower(regexp_replace(smbios_uuid, '[^0-9A-Fa-f]', '', 'g')) = {hex}
+            LIMIT {SameDeviceLimit}
+            """).ToListAsync(ct);
+    }
+
+    /// <summary>Most enrolments of one machine looked at; real machines have one or two.</summary>
+    private const int SameDeviceLimit = 200;
+    private const string ReplacedNote = "replaced by a newer request from the same device";
 
     private static void CloseOtherRequests(TopFeedDbContext db, AgentEnrollmentEntity e, List<AgentEnrollmentEntity> others, string status, string note, DateTimeOffset now)
     {
@@ -338,11 +363,18 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         return new(true, to == "rejected" ? "Rejected. The device's inventory is not accepted." : "Revoked. The agent has to enrol again.");
     }
 
-    /// <summary>Pending requests older than <paramref name="maxAge"/> are removed (the agent enrols again on its next run).</summary>
+    /// <summary>
+    /// Pending requests older than <paramref name="maxAge"/> are removed (the agent enrols again on its next run), and
+    /// with them the waiting requests a newer request replaced that long ago. Those were never approved and anyone can
+    /// produce them, so they must not pile up; an agent still using such a secret is told to enrol again either way.
+    /// Returns the number of pending requests removed.
+    /// </summary>
     public async Task<int> ExpireAsync(TimeSpan maxAge, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var cutoff = DateTimeOffset.UtcNow - maxAge;
+        await db.AgentEnrollments.Where(e => e.Status == "revoked" && e.DecidedBy == "system" && e.ApprovedVia == null
+            && e.DecisionNote == ReplacedNote && e.DecidedAt < cutoff).ExecuteDeleteAsync(ct);
         return await db.AgentEnrollments.Where(e => e.Status == "pending" && (e.LastContactAt ?? e.RequestedAt) < cutoff).ExecuteDeleteAsync(ct);
     }
 

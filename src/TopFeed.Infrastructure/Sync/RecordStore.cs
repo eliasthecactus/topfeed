@@ -37,7 +37,14 @@ public static class RecordStore
         TopFeedDbContext db, string integrationId, IReadOnlyList<SourceRecord> incoming, bool isFullSnapshot, bool isComplete,
         MatchSettings settings, DateTimeOffset now, CancellationToken ct)
     {
-        var existing = await db.SourceRecords.Where(r => r.IntegrationId == integrationId).ToDictionaryAsync(r => r.RecordId, ct);
+        // A full snapshot needs every record of the integration (to see which ones are missing); a push batch only its own.
+        var stored = db.SourceRecords.Where(r => r.IntegrationId == integrationId);
+        if (!isFullSnapshot)
+        {
+            var batchIds = incoming.Select(r => r.RecordId).Distinct().ToList();
+            stored = stored.Where(r => batchIds.Contains(r.RecordId));
+        }
+        var existing = await stored.ToDictionaryAsync(r => r.RecordId, ct);
         var valueRules = await ValueRuleService.LoadRulesAsync(db, ct);
         int created = 0, changed = 0, missing = 0, deleted = 0;
         var seen = new HashSet<string>();
@@ -72,7 +79,9 @@ public static class RecordStore
                 {
                     var prev = Json.TryRead<SourceRecord>(e.NormalizedJson);
                     e.NeedsMatch = true;
-                    e.NeedsRevalidation = e.DeviceId is not null && IdentityChecks.NeedsRevalidation(prev, r, settings);
+                    // Never cleared here: a revalidation asked for earlier (an earlier batch, "ignore this serial
+                    // number") stands until matching has done it.
+                    e.NeedsRevalidation |= e.DeviceId is not null && IdentityChecks.NeedsRevalidation(prev, r, settings);
                 }
                 if (oldContent != contentHash || oldIdentity != identityHash)
                 {

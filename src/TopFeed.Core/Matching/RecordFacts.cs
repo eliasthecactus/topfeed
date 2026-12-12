@@ -62,9 +62,11 @@ public sealed record RecordFacts
         var osFamily = Enum.TryParse<OsFamily>(osFamilyRaw, true, out var f) ? f : OsNormalizer.Family(osName ?? osFamilyRaw);
         var deviceType = r.Field(FieldKeys.DeviceType)?.ToLowerInvariant();
 
-        var ips = r.Adapters.SelectMany(a => a.IpAddresses ?? []).Append(r.Field(FieldKeys.IpAddress))
+        // An address counts as "recent" only with a time: without one, two records that never reported a last-seen
+        // date would look as if they had the address at the same moment.
+        var ips = r.LastSeen is not { } seenAt ? [] : r.Adapters.SelectMany(a => a.IpAddresses ?? []).Append(r.Field(FieldKeys.IpAddress))
             .Where(ip => !string.IsNullOrWhiteSpace(ip)).Distinct()
-            .Select(ip => (ip!, r.LastSeen ?? DateTimeOffset.MinValue)).ToList();
+            .Select(ip => (ip!, seenAt)).ToList();
 
         return new RecordFacts
         {

@@ -164,7 +164,13 @@ public sealed class DeviceMatcher(MatchSettings settings)
     {
         if (f.Hostname is null) return Unmatched("no usable identifier");
         if (HostnameNormalizer.IsBlocked(f.Hostname, _s.HostnameBlocklist))
-            return new MatchResult { Outcome = MatchOutcome.OutOfScope, Reason = $"hostname '{f.Hostname}' is blocklisted" };
+        {
+            // A default name (DESKTOP-XXXXXXX, ubuntu) says nothing, but a machine with a valid serial number is still
+            // a real device: it is not in TOPdesk yet (the serial step found nothing) and becomes an unknown device.
+            return f.Serial is not null
+                ? Unmatched($"hostname '{f.Hostname}' is blocklisted; serial number not found")
+                : new MatchResult { Outcome = MatchOutcome.OutOfScope, Reason = $"hostname '{f.Hostname}' is blocklisted" };
+        }
         if (f.IsMobile) return Unmatched("hostname matching disabled for mobile devices");
 
         var candidates = index.ByHostname(f.Hostname);

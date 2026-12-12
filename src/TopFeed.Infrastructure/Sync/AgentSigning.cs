@@ -42,6 +42,14 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile List<Loaded>? _keys;
+    private long _checkedAt;
+
+    /// <summary>
+    /// How long the keys in memory are used before the stored ones are looked at again. Another instance (or a
+    /// restore of the database) can add or revoke a key; without the check this instance would keep signing with a
+    /// revoked key and never hand out the new one.
+    /// </summary>
+    public TimeSpan RefreshInterval { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Key ID: the first 16 hex characters of the SHA-256 of the public key (DER).</summary>
     public static string IdOf(string publicKey) => Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(publicKey)))[..16];
@@ -117,7 +125,7 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
             var created = NewKey(user);
             state.Keys.Add(created.Entry);
             await SaveAsync(db, entity, state, user, $"new signing key {created.Entry.Id} ({Fingerprint(created.Entry.PublicKey)})", ct);
-            _keys = Load(state);
+            Cache(Load(state));
             return Info(created.Entry, true);
         }
         finally { _gate.Release(); }
@@ -139,21 +147,39 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
             var removed = state.Keys.RemoveAll(k => k.Id == keyId);
             if (removed == 0) return false;
             await SaveAsync(db, entity, state, user, $"revoked older signing key {keyId}", ct);
-            _keys = Load(state);
+            Cache(Load(state));
             return true;
         }
         finally { _gate.Release(); }
     }
 
+    private bool IsFresh => Environment.TickCount64 - Interlocked.Read(ref _checkedAt) < (long)RefreshInterval.TotalMilliseconds;
+
+    private List<Loaded> Cache(List<Loaded> keys)
+    {
+        Interlocked.Exchange(ref _checkedAt, Environment.TickCount64);
+        return _keys = keys;
+    }
+
     private async Task<List<Loaded>> KeysAsync(CancellationToken ct)
     {
-        if (_keys is { Count: > 0 } cached) return cached;
+        if (_keys is { Count: > 0 } cached && IsFresh) return cached;
         await _gate.WaitAsync(ct);
         try
         {
-            if (_keys is { Count: > 0 } again) return again;
+            var known = _keys is { Count: > 0 } k ? k : null;
+            if (known is not null && IsFresh) return known;
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var (entity, state) = await ReadAsync(db, ct);
+            if (known is not null)
+            {
+                // Regular look at the stored keys: take over what another instance changed.
+                if (state.Keys.Select(x => x.Id).SequenceEqual(known.Select(x => x.Entry.Id))) return Cache(known);
+                var stored = Load(state);
+                // Never a new key here: two instances that cannot read each other's keys (different Data Protection
+                // keys) would otherwise replace each other's key at every look. Load has logged what cannot be read.
+                return Cache(stored.Count > 0 ? stored : known);
+            }
             var loaded = Load(state);
             if (loaded.Count == 0 || loaded[^1].Entry.Id != state.Keys[^1].Id)
             {
@@ -175,7 +201,7 @@ public sealed class AgentSigning(IDbContextFactory<TopFeedDbContext> dbFactory, 
                     loaded = Load(reloaded);
                 }
             }
-            return _keys = loaded;
+            return Cache(loaded);
         }
         finally { _gate.Release(); }
     }

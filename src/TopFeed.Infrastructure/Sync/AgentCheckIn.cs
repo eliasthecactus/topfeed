@@ -88,7 +88,10 @@ public sealed partial class AgentEnrollmentService
         var now = DateTimeOffset.UtcNow;
         var cfg = await settings.AgentAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var e = await db.AgentEnrollments.FirstAsync(x => x.Id == enrollmentId, ct);
+        var e = await db.AgentEnrollments.FirstOrDefaultAsync(x => x.Id == enrollmentId, ct);
+        // Removed between authentication and here (a waiting request that expired): nothing is due; the next
+        // check-in is told to enrol again.
+        if (e is null) return new CheckInAnswer(false, "not accepted", cfg.CheckEvery, false, latestVersion, []);
         e.LastCheckInAt = now;
         e.LastContactAt = now;
         if (Clip(req.AgentVersion, 40) is { } version) e.AgentVersion = version;
@@ -104,7 +107,8 @@ public sealed partial class AgentEnrollmentService
         if (e.UpdateRequestedAt is not null && !AgentVersions.IsOlder(e.AgentVersion, latestVersion)) e.UpdateRequestedAt = null;
         if (e.FastUntil <= now) e.FastUntil = null;
         var (report, reason) = Decide(e, cfg, now);
-        var update = AgentSchedule.WantsUpdate(e, cfg, latestVersion);
+        // Only an approved agent is told to replace itself: a waiting registration can come from anyone.
+        var update = e.Status == "approved" && AgentSchedule.WantsUpdate(e, cfg, latestVersion);
         await db.SaveChangesAsync(ct);
         var servers = cfg.Addresses.Where(a => a.Fallback && AgentAddress.Check(a.Url) is null).Select(a => AgentAddress.Clean(a.Url)).Distinct().ToList();
         // Extensions only for approved devices that allow them: a pending registration can come from anyone.

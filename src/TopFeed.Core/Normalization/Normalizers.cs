@@ -155,8 +155,21 @@ public static class UuidNormalizer
         if (s is not null && s != n) yield return s;
     }
 
-    /// <summary>Normalizes a GUID-like ID (Entra device ID, objectGUID, Intune ID) to lowercase canonical form.</summary>
-    public static string? NormalizeId(string? raw) => Normalize(raw) ?? (string.IsNullOrWhiteSpace(raw) ? null : raw.Trim().ToLowerInvariant());
+    /// <summary>
+    /// Normalizes a source ID used as identity anchor (Entra device ID, objectGUID, Intune ID, Falcon AID, ...): GUIDs
+    /// to lowercase canonical form, other IDs trimmed and lowercased. Placeholders are no ID and give null: the
+    /// all-zero and all-F GUID (Graph reports the all-zero GUID as azureADDeviceId of devices that are not Entra
+    /// joined), and values without any character other than '0' ("0", "0000-0000").
+    /// </summary>
+    public static string? NormalizeId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var hex = raw.Where(Uri.IsHexDigit).ToArray();
+        // 32 hex digits are a GUID: canonical form, or no ID at all when Normalize rejects it as a placeholder.
+        if (hex.Length == 32) return Normalize(raw);
+        var id = raw.Trim().ToLowerInvariant();
+        return id.Where(char.IsLetterOrDigit).All(c => c == '0') ? null : id;
+    }
 }
 
 public enum MacRejectReason

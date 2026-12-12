@@ -13,6 +13,28 @@ namespace TopFeed.Infrastructure.Sync;
 public sealed record ResolutionResult(bool Ok, string Message);
 
 /// <summary>
+/// Record of a TOPdesk asset being created for an unknown device, kept in the settings table (key
+/// <c>cluster_claim:&lt;cluster ID&gt;</c>) until a sync run that started after the asset existed has matched.
+/// A run that started earlier may have read TOPdesk without the asset: its records still look unknown, and without the
+/// claim the cluster rebuild would open the cluster again, ready for a second asset.
+/// </summary>
+/// <param name="StartedAt">When the cluster was claimed.</param>
+/// <param name="CreatedAt">When TOPdesk had created the asset; null while the call runs.</param>
+public sealed record ClusterClaim(DateTimeOffset StartedAt, DateTimeOffset? CreatedAt)
+{
+    public const string KeyPrefix = "cluster_claim:";
+
+    /// <summary>A claim without result is given up after this time (the process stopped during the TOPdesk call).</summary>
+    public static readonly TimeSpan InProgressTimeout = TimeSpan.FromMinutes(15);
+
+    public static string Key(Guid clusterId) => KeyPrefix + clusterId.ToString("N");
+
+    /// <summary>True while a sync run that started at <paramref name="runStartedAt"/> must leave the cluster resolved.</summary>
+    public bool Holds(DateTimeOffset runStartedAt, DateTimeOffset clock) =>
+        CreatedAt is { } created ? runStartedAt <= created : clock - StartedAt < InProgressTimeout;
+}
+
+/// <summary>
 /// Manual match resolution from the admin UI (spec 5.10): bind, unbind, dismiss, shared MAC/serial handling and creating a
 /// TOPdesk asset for an unknown device. Every change is written to <c>config_audit</c> (area "binding") and every TOPdesk
 /// write goes through <see cref="ActionDispatcher"/>, so dry run is respected.
@@ -264,15 +286,23 @@ public sealed class MatchResolutionService(
         var causing = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == clusterId).Select(r => r.IntegrationId).Distinct().ToListAsync(ct);
 
         var isLive = !dry.IsDry(WriteKind.TopdeskAssetCreate, causing);
-        // Atomically claim the cluster before calling TOPdesk so concurrent clicks or sync runs cannot create duplicate assets.
+        var now = DateTimeOffset.UtcNow;
+        // Atomically claim the cluster before calling TOPdesk so concurrent clicks cannot create duplicate assets. The
+        // claim is also recorded (ClusterClaim), in the same transaction: a sync run that read TOPdesk before the asset
+        // existed still sees the device as unknown and would otherwise open the cluster again for a second asset.
+        var claimKey = ClusterClaim.Key(clusterId);
         if (isLive)
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             var claimed = await db.UnknownClusters.Where(x => x.Id == clusterId && !x.Resolved)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Resolved, true), ct);
             if (claimed == 0) return new(false, "Unknown device is already resolved.");
+            await db.Settings.Where(x => x.Key == claimKey).ExecuteDeleteAsync(ct);
+            db.Settings.Add(new SettingEntity { Key = claimKey, ValueJson = Json.Write(new ClusterClaim(now, null)), UpdatedAt = now, UpdatedBy = user });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
 
-        var now = DateTimeOffset.UtcNow;
         var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = "manual: create asset", StartedAt = now, DryRun = dry.Global, Status = "running" };
         db.SyncRuns.Add(run);
         var actions = new ActionDispatcher(db, dry, run.Id);
@@ -297,9 +327,20 @@ public sealed class MatchResolutionService(
                 }
             }, ct: ct);
 
-        // If the live write failed, release the claim so the admin can retry.
         if (isLive && !executed)
+        {
+            // The live write failed: release the claim so the admin can retry.
+            await using var tx = await db.Database.BeginTransactionAsync(CancellationToken.None);
+            await db.Settings.Where(x => x.Key == claimKey).ExecuteDeleteAsync(CancellationToken.None);
             await db.UnknownClusters.Where(x => x.Id == clusterId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Resolved, false), CancellationToken.None);
+            await tx.CommitAsync(CancellationToken.None);
+        }
+        else if (isLive)
+        {
+            // The asset exists from now on: the claim holds against every sync run that started before this moment.
+            var done = Json.Write(new ClusterClaim(now, DateTimeOffset.UtcNow));
+            await db.Settings.Where(x => x.Key == claimKey).ExecuteUpdateAsync(s => s.SetProperty(x => x.ValueJson, done), CancellationToken.None);
+        }
 
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.Status = actions.Failed > 0 ? "failed" : "ok";

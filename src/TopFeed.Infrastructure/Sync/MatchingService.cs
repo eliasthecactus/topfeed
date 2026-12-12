@@ -34,7 +34,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         // Several passes: a record linked in pass 1 contributes its anchors, so records of other sources can link in pass 2.
         for (var pass = 0; pass < 3; pass++)
         {
-            var pending = await db.SourceRecords.Where(r => r.NeedsMatch && !r.IsDeleted).ToListAsync(ct);
+            var pending = await PendingAsync(db, ct);
             if (pending.Count == 0) break;
             var index = await BuildIndexAsync(db, now, ct);
             var ids = pending.Select(r => r.Id).ToArray();
@@ -86,9 +86,43 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             await db.SaveChangesAsync(ct);
             if (newLinks == 0) break;
         }
+        // Records still pending after the last pass are done for this run. Tracked copies first, so they agree with
+        // the database afterwards (a later "NeedsMatch = true" on them must be seen as a change).
+        foreach (var e in db.SourceRecords.Local.Where(r => r.NeedsMatch).ToList()) e.NeedsMatch = false;
+        await db.SaveChangesAsync(ct);
         await db.SourceRecords.Where(r => r.NeedsMatch).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, false), ct);
         var clusters = await RebuildClustersAsync(db, now, ct);
         return new MatchStats(processed, linked, weak, conflicts, candidates, unmatched, oos, clusters);
+    }
+
+    /// <summary>
+    /// The records to match, with their state as it is in the database. NeedsMatch and NeedsRevalidation are also set
+    /// with bulk updates that bypass the change tracker (above, the TOPdesk read, "ignore this serial number"), while
+    /// the same context may already track the record from the source read. A plain query would hand back the tracked
+    /// copy with its old values: "NeedsMatch = false" would then be no change, the record would stay pending in the
+    /// database and be processed again in the next pass. All changes of the context are saved before this is called.
+    /// </summary>
+    private static async Task<List<SourceRecordEntity>> PendingAsync(TopFeedDbContext db, CancellationToken ct)
+    {
+        var fresh = await db.SourceRecords.AsNoTracking().Where(r => r.NeedsMatch && !r.IsDeleted).ToListAsync(ct);
+        var pending = new List<SourceRecordEntity>(fresh.Count);
+        var local = db.SourceRecords.Local;
+        foreach (var f in fresh)
+        {
+            if (local.FindEntry(f.Id) is { } tracked)
+            {
+                tracked.OriginalValues.SetValues(f);
+                tracked.CurrentValues.SetValues(f);
+                tracked.State = EntityState.Unchanged;
+                pending.Add(tracked.Entity);
+            }
+            else
+            {
+                db.SourceRecords.Attach(f);
+                pending.Add(f);
+            }
+        }
+        return pending;
     }
 
     private static async Task ApplyAsync(TopFeedDbContext db, SourceRecordEntity e, MatchResult r,
@@ -247,14 +281,24 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         }
         if (facts.Hostname is { } host)
         {
+            // The hostname comes from an agent nobody approved yet: it is data, never a pattern ("%" would load the
+            // whole fleet). Names are equal, or equal on the first 15 characters when one side is a NetBIOS name
+            // (HostnameNormalizer.AreEquivalent), so only a name of exactly 15 characters is looked up as a prefix.
             var lookup = HostnameNormalizer.LookupKey(host);
+            var (full, pattern) = (EscapeLike(host), EscapeLike(lookup));
+            var prefix = host.Length == 15;
             foreach (var id in await db.SourceRecords.AsNoTracking()
-                .Where(r => r.DeviceId != null && !r.IsDeleted && r.Hostname != null && r.Hostname.StartsWith(lookup))
-                .Select(r => r.DeviceId!.Value).Distinct().ToListAsync(ct))
+                .Where(r => r.DeviceId != null && !r.IsDeleted && r.Hostname != null
+                    && (r.Hostname == host || r.Hostname == lookup || prefix && EF.Functions.Like(r.Hostname, pattern + "%", "\\")))
+                .Select(r => r.DeviceId!.Value).Distinct().Take(PreviewLookupLimit).ToListAsync(ct))
                 candidateDeviceIds.Add(id);
+            // TOPdesk names are stored as entered: any case, possibly with a domain.
             foreach (var d in await db.Devices.AsNoTracking()
-                .Where(d => d.TopdeskName != null && EF.Functions.ILike(d.TopdeskName, lookup + "%"))
-                .Select(d => d.Id).ToListAsync(ct))
+                .Where(d => d.TopdeskName != null
+                    && (EF.Functions.ILike(d.TopdeskName, full, "\\") || EF.Functions.ILike(d.TopdeskName, full + ".%", "\\")
+                        || EF.Functions.ILike(d.TopdeskName, pattern, "\\") || EF.Functions.ILike(d.TopdeskName, pattern + ".%", "\\")
+                        || prefix && EF.Functions.ILike(d.TopdeskName, pattern + "%", "\\")))
+                .Select(d => d.Id).Take(PreviewLookupLimit).ToListAsync(ct))
                 candidateDeviceIds.Add(d);
         }
         var uuids = incoming.Ids.SmbiosUuid is { } u ? UuidNormalizer.Variants(u).ToList() : [];
@@ -281,20 +325,18 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         foreach (var m in macRows) candidateDeviceIds.Add(m.DeviceId);
 
         // Also check devices whose TOPdesk JSON holds the serial directly (assets not yet linked to any source record).
-        if (facts.Serial is not null)
+        // Compared as the matcher does (SerialNormalizer: upper case, letters and digits only) and only in the fields
+        // mapped as serial number, not as a text search over the whole JSON document of every asset.
+        if (facts.Serial is { } tdSerial)
         {
-            static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
-            var rawSerial = (incoming.Ids.Serial ?? incoming.Field(FieldKeys.Serial))?.Trim();
-            var pat1 = "%" + EscapeLike(facts.Serial) + "%";
-            var pat2 = !string.IsNullOrEmpty(rawSerial) && !string.Equals(rawSerial, facts.Serial, StringComparison.OrdinalIgnoreCase)
-                ? "%" + EscapeLike(rawSerial) + "%"
-                : pat1;
+            var serialFields = SerialFieldIds();
             var tdSerialMatches = await db.Database
                 .SqlQuery<Guid>($"""
-                    SELECT id AS "Value" FROM devices
-                    WHERE topdesk_fields_json IS NOT NULL
-                      AND (topdesk_fields_json::text ILIKE {pat1} ESCAPE '\' OR topdesk_fields_json::text ILIKE {pat2} ESCAPE '\')
-                    LIMIT 50
+                    SELECT d.id AS "Value" FROM devices d
+                    WHERE d.topdesk_read_at IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM unnest({serialFields}) AS f(id)
+                        WHERE upper(regexp_replace(d.topdesk_fields_json ->> f.id, '[^[:alnum:]]', '', 'g')) = {tdSerial})
+                    LIMIT {PreviewLookupLimit}
                     """)
                 .ToListAsync(ct);
             foreach (var id in tdSerialMatches) candidateDeviceIds.Add(id);
@@ -307,7 +349,38 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             .Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && !r.NeedsRevalidation && r.SupersededBy == null)
             .Select(r => new LinkedPreviewRow(r.DeviceId, r.NormalizedJson, r.Serial, r.Manufacturer, r.Hostname))
             .ToListAsync(ct);
-        return BuildIndexFrom(devices, linked, macRows, now);
+        // Only the options of the fields read below: this runs for every upload of a pending agent.
+        var optionFields = devices.Select(d => (d.TemplateKey, Kind: Enum.TryParse<TemplateKind>(d.TemplateKind, out var k) ? k : TemplateKind.Computer)).Distinct()
+            .SelectMany(t => EvidenceFields.Select(key => mapping.FieldId(t.TemplateKey, t.Kind, key))).Distinct(StringComparer.Ordinal).ToList();
+        return BuildIndexFrom(devices, linked, macRows, await OptionNamesAsync(db, optionFields, ct), now);
+    }
+
+    /// <summary>The TOPdesk fields <see cref="BuildIndexFrom"/> reads as matching evidence.</summary>
+    private static readonly string[] EvidenceFields = [FieldKeys.Serial, FieldKeys.Manufacturer, FieldKeys.Hostname, FieldKeys.Model, FieldKeys.OsName];
+
+    /// <summary>Most devices one lookup of a preview adds to its index (a real machine matches one or two).</summary>
+    private const int PreviewLookupLimit = 50;
+
+    private static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    /// <summary>The TOPdesk field IDs that hold the serial number, over all templates.</summary>
+    private string[] SerialFieldIds() => mapping.HardwareTemplates.Select(t => mapping.FieldId(t.Key, t.Kind, FieldKeys.Serial))
+        .Concat(Enum.GetValues<TemplateKind>().Select(k => mapping.FieldId(k, FieldKeys.Serial)))
+        .Distinct(StringComparer.Ordinal).ToArray();
+
+    /// <summary>
+    /// Names of the TOPdesk dropdown options, per field ID and option ID. A dropdown field of an asset is stored with
+    /// the ID of its option (a UUID in TOPdesk), while the sources report the name ("HP"): compared without this
+    /// translation, every device with a dropdown manufacturer would contradict its own records.
+    /// </summary>
+    private static async Task<Dictionary<string, Dictionary<string, string>>> OptionNamesAsync(TopFeedDbContext db, List<string>? fieldIds, CancellationToken ct)
+    {
+        var options = db.TopdeskOptions.AsNoTracking();
+        if (fieldIds is not null) options = options.Where(o => fieldIds.Contains(o.FieldId));
+        return (await options.Select(o => new { o.FieldId, o.OptionId, o.Name }).ToListAsync(ct))
+            .GroupBy(o => o.FieldId, StringComparer.Ordinal).ToDictionary(g => g.Key,
+                g => g.GroupBy(o => o.OptionId, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.First().Name, StringComparer.OrdinalIgnoreCase),
+                StringComparer.Ordinal);
     }
 
     private sealed record LinkedPreviewRow(Guid? DeviceId, string NormalizedJson, string? Serial, string? Manufacturer, string? Hostname);
@@ -320,10 +393,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             .Select(r => new LinkedPreviewRow(r.DeviceId, r.NormalizedJson, r.Serial, r.Manufacturer, r.Hostname))
             .ToListAsync(ct);
         var macRows = await db.MacEntries.AsNoTracking().ToListAsync(ct);
-        return BuildIndexFrom(devices, linked, macRows, now);
+        return BuildIndexFrom(devices, linked, macRows, await OptionNamesAsync(db, null, ct), now);
     }
 
-    private MatchIndex BuildIndexFrom(List<DeviceEntity> devices, List<LinkedPreviewRow> linked, List<MacEntryEntity> macRows, DateTimeOffset now)
+    private MatchIndex BuildIndexFrom(List<DeviceEntity> devices, List<LinkedPreviewRow> linked, List<MacEntryEntity> macRows,
+        Dictionary<string, Dictionary<string, string>> optionNames, DateTimeOffset now)
     {
         var byDevice = linked.GroupBy(l => l.DeviceId!.Value).ToDictionary(g => g.Key, g => g.ToList());
 
@@ -335,7 +409,13 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             // Values from a name-only link (Active Directory) would confirm the very link they came from.
             string? M(string k) => merged.TryGetValue(k, out var f) && !f.ByName ? f.Value : null;
             var kind = Enum.TryParse<TemplateKind>(d.TemplateKind, out var tk) ? tk : TemplateKind.Computer;
-            string? Td(string key) => tdFields.GetValueOrDefault(mapping.FieldId(d.TemplateKey, kind, key));
+            // The value of a TOPdesk field as text: for a dropdown field the name of its option instead of the option ID.
+            string? Td(string key)
+            {
+                var fieldId = mapping.FieldId(d.TemplateKey, kind, key);
+                var value = tdFields.GetValueOrDefault(fieldId);
+                return value is not null && optionNames.GetValueOrDefault(fieldId)?.GetValueOrDefault(value.Trim()) is { } name ? name : value;
+            }
 
             var serials = new List<(string?, string)>();
             var tdSerial = SerialNormalizer.Normalize(Td(FieldKeys.Serial), settings.SerialBlocklist);
@@ -429,7 +509,8 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         // with hardware identifiers are never joined by name alone, because names are reused.
         var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < recs.Count; i++)
-            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers && facts[i].Hostname is { } h)
+            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers && facts[i].Hostname is { } h
+                && !HostnameNormalizer.IsBlocked(h, settings.HostnameBlocklist)) // a default name (DESKTOP-XXXXXXX) is nobody's name
                 byName.TryAdd(h, i);
         for (var i = 0; i < recs.Count; i++)
         {
@@ -438,8 +519,19 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         }
 
         var keysInUse = unlinked.Select(r => $"{r.IntegrationId}:{r.RecordId}").ToArray();
-        var clusters = await db.UnknownClusters.Where(c => !c.Resolved || keysInUse.Contains(c.ClusterKey)).ToListAsync(ct);
-        var byId = clusters.Where(c => !c.Resolved).ToDictionary(c => c.Id);
+        var memberOf = unlinked.Where(r => r.ClusterId != null).Select(r => r.ClusterId!.Value).Distinct().ToArray();
+        var clusters = await db.UnknownClusters.Where(c => !c.Resolved || keysInUse.Contains(c.ClusterKey) || memberOf.Contains(c.Id)).ToListAsync(ct);
+        // Clusters for which a TOPdesk asset is being created or was created after this run started (ClusterClaim): the
+        // run may have read TOPdesk without the asset, so the records still look unknown. Such a cluster stays resolved
+        // and keeps its records; opened again, a second asset could be created for the same machine. Read after the
+        // clusters: a claim is committed together with "resolved", so every claimed cluster seen above has its claim here.
+        var claimRows = await db.Settings.AsNoTracking().Where(x => x.Key.StartsWith(ClusterClaim.KeyPrefix))
+            .Select(x => new { x.Key, x.ValueJson }).ToListAsync(ct);
+        var clock = DateTimeOffset.UtcNow;
+        var held = claimRows.Where(x => Json.TryRead<ClusterClaim>(x.ValueJson)?.Holds(now, clock) == true)
+            .Select(x => Guid.TryParseExact(x.Key[ClusterClaim.KeyPrefix.Length..], "N", out var id) ? id : Guid.Empty).ToHashSet();
+        var settled = claimRows.Select(x => x.Key).Where(k => !held.Contains(Guid.TryParseExact(k[ClusterClaim.KeyPrefix.Length..], "N", out var id) ? id : Guid.Empty)).ToList();
+        var byId = clusters.Where(c => !c.Resolved || held.Contains(c.Id)).ToDictionary(c => c.Id);
         var byKey = clusters.ToDictionary(c => c.ClusterKey);
         var touched = new HashSet<Guid>();
         foreach (var group in Enumerable.Range(0, recs.Count).GroupBy(Find))
@@ -462,7 +554,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 db.UnknownClusters.Add(existing);
                 byKey.Add(key, existing);
             }
-            else if (existing.Resolved)
+            else if (existing.Resolved && !held.Contains(existing.Id))
             {
                 existing.Resolved = false;
                 existing.FirstSeenAt = members.Min(m => m.Entity.FirstSeenAt);
@@ -494,6 +586,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         }
         foreach (var c in clusters.Where(c => !touched.Contains(c.Id))) c.Resolved = true;
         await db.SaveChangesAsync(ct);
-        return touched.Count;
+        if (settled.Count > 0) await db.Settings.Where(x => settled.Contains(x.Key)).ExecuteDeleteAsync(ct);
+        return touched.Count(id => !held.Contains(id));
     }
 }
