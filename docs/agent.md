@@ -121,7 +121,16 @@ What `-Install` creates:
 | Log | `%ProgramData%\TopFeed\agent.log` |
 | Secret | `%ProgramData%\TopFeed\agent-secret`, protected with DPAPI (machine scope). Without administrator rights: `%LOCALAPPDATA%\TopFeed`, DPAPI user scope. |
 
-`%ProgramData%` lets every user create folders, so the agent takes over only what belongs to it. `-Install` closes the folder for everyone but SYSTEM and Administrators. If the folder already exists, the folder and everything in it must belong to SYSTEM or Administrators, files must not be writable by other users, and nothing may be a link (junction, symbolic link). Otherwise the installation stops, names the item and changes nothing: check it and remove it, then install again. An earlier installation of the agent passes this check, so installing again and updating work as before. Without `-Install`, an elevated run keeps the agent secret in the folder only when SYSTEM and Administrators alone control it, and it ignores a `config.json` that other users could have written.
+`%ProgramData%` lets every user create folders, so `-Install` never keeps a folder that is already there. It creates a new folder that only SYSTEM and Administrators can open from the moment it exists, copies into it what the earlier folder holds and SYSTEM and Administrators control alone (`config.json`, the agent ID and secret, the state, `custom.d`, `managed.d`, the log), then moves the earlier folder away, moves the new one into its place and deletes the earlier one. Before the scheduled task is registered it checks that `%ProgramData%\TopFeed` is the folder it created. So a folder another user prepared, or still holds open, is not taken over, whatever its owner and permissions look like.
+
+- A file is not copied when it belongs to another user, when other users can change it, when it is a link (junction, symbolic link) or when it has a second name elsewhere (hard link). The installation goes on; the log names each such file. The earlier folder then stays as `TopFeed.old-<id>` beside the new one until the next installation or update, so you can check the file and copy it back as administrator. The hard-link check uses what PowerShell and `fsutil` report and counts as best effort.
+- Links are removed, never followed, also by `-Uninstall`.
+- If the earlier folder cannot be moved because it is in use (a console standing in it, an open file), nothing is changed and the installation ends with an error. Close what uses the folder and install again.
+- If the installation fails while the folder is not under the sole control of SYSTEM and Administrators and a scheduled task of an earlier installation exists, the task is removed and the log and the Application event log say so: SYSTEM must not run a script from a folder others can write to.
+- A scheduled run that finds the folder open to other users does nothing and writes one entry to the Application event log (source "TopFeed Agent").
+- Without `-Install`, an elevated run uses the folder only when SYSTEM and Administrators alone control it, and creates it that way when it is missing.
+
+Agents installed with 1.5.2 or older get the new folder with their next update or installation.
 
 For Intune or GPO deployment, download the script from the Agent deployment page. The server address, and the enrollment key if you chose one, are already written into it. Then run it with `-Install`.
 
@@ -183,7 +192,7 @@ What `--install` creates:
 
 Without root, the agent ID and secret are kept in the home directory (`~/.topfeed-agent-id`, `~/.topfeed-agent-secret`).
 
-As root the agent uses its folders (script, configuration, state) only when each is a real folder (no symlink) that belongs to root and is not writable by group or others, and when the folders above it belong to root and are not writable by everyone. `--install` also stops when one of them already contains something root did not create: an entry of another user, a symlink, or a folder writable by group or others. The message names the folder or entry; check it and remove it, then run the command again. A scheduled run that finds such a folder stops without reading the configuration or sending anything.
+As root the agent uses its folders (script, configuration, state) only when each is a real folder (no symlink) that belongs to root and is not writable by group or others, and when the folders above it belong to root and are not writable by everyone. Folders above that are symbolic links are followed, and the folders the link leads through must pass as well. `--install` also stops when one of them already contains something root did not create: an entry of another user, a symlink, or a folder writable by group or others. The message names the folder or entry; check it and remove it, then run the command again. A scheduled run that finds such a folder stops without reading the configuration or sending anything. The exception is `custom.d`: a file of another user, a symlink or a file writable by others in it does not stop an installation or update. The agent does not run it and the installation log names it.
 
 The Unix script takes a run lock, so two runs on the same machine do not overlap. A lock left behind by a run that died is removed after 30 minutes.
 
@@ -351,6 +360,8 @@ The Agent deployment page shows which script version the server hands out and ho
 | For one device from TopFeed | Device page, "Update the agent". The agent updates itself at its next check-in. Only devices that allow it (see below). |
 | For all devices | Agent deployment page, "Update older agents automatically". Every agent older than the server's script that allows it updates itself at its next check-in. |
 
+An automatic update that fails is not tried again at every check-in. The agent remembers the version and tries it again 24 hours later; the reason is in the agent's log on the device (the check-in has no field for it, so TopFeed does not show it). An update by hand tries at once.
+
 ### Allowing updates from TopFeed
 
 From agent 1.5 the device decides whether TopFeed may start an update. It is off by default; install with `-AllowUpdate` / `--allow-update` (or `TOPFEED_ALLOW_UPDATE=1`, or the switch "Allow updates started by TopFeed" on the Agent deployment page, step 4) to allow it. Without it the agent tells in its log that a newer version is available, and only the update command on the device replaces it. The device page shows the setting under "Updates from TopFeed".
@@ -373,7 +384,7 @@ TopFeed has its own signing key (RSA 3072, created on the first start). It signs
 - install an update only when the script carries TopFeed's signature with that key,
 - follow a check-in answer (report due, update, other addresses, check-in interval) only when it is signed with that key and repeats the random value and the agent ID the agent sent. An old answer played again does not count.
 
-From agent 1.5.2 the install command checks the same way: started from the one-line command, the script fetches the copy it installs from the server once more, and installs it only when it carries TopFeed's signature with the key in the running script and is a valid agent script. An agent without a key keeps the other addresses from a check-in answer only when the answer came over a verified HTTPS connection. Downloads that start on HTTPS do not follow a redirect to plain HTTP, and on Windows the agent follows no redirect at all for an HTTPS address.
+From agent 1.5.2 the install command checks the same way: started from the one-line command, the script fetches the copy it installs from the server once more, and installs it only when it carries TopFeed's signature with the key in the running script and is a valid agent script. An agent without a key keeps the other addresses from a check-in answer only when the answer came over a verified HTTPS connection. Downloads that start on HTTPS do not follow a redirect to plain HTTP, and on Windows the agent follows no redirect at all for an HTTPS address. When the server answers with a redirect, the agent does not try again: it logs where the redirect points, so you can use that address as server address (from agent 1.5.3).
 
 This holds also for agents that skip the certificate check, so they update themselves as well. It also protects against anything between the agent and TopFeed that could change traffic, for example a reverse proxy.
 
@@ -454,6 +465,12 @@ The full payload format is in the [API reference](api.md#post-apiv1ingestdevice)
 | "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
+| "The server ... answered with a redirect to ..." | The address answers with a redirect (HTTP 301, 302, 307, 308), for example from `http` to `https`, to another host name or to a sign-in page of a proxy. The agent does not follow it. | Use the address named in the message as server address (install again with it). If it is a sign-in page, exclude `/api/v1/` and `/agent/` from the proxy's sign-in. |
+| "Not taken over into the new ..." (Windows) | The installation left out files that SYSTEM and Administrators do not control alone. | Check the named files in `TopFeed.old-<id>`. To keep one, copy it into `%ProgramData%\TopFeed` as administrator. |
+| "... is ignored: it does not belong to root" (Linux, macOS) | A file in `custom.d` is not root's. It is not run. | `chown root` and `chmod 700` the file, or remove it. |
+| "... could not be replaced by the new folder, because it is in use" (Windows) | A program stands in `%ProgramData%\TopFeed` or has a file open there. Nothing was changed. | Close it and install or update again. |
+| "THE TASK WAS REMOVED" (Windows, also in the Application event log) | The installation failed and the folder is not under the sole control of SYSTEM and Administrators. The device no longer reports. | Check the folder, run `-Uninstall`, install again. |
+| "The automatic update to agent ... failed; the agent tries it again in 24 hours" | See the lines before it for the reason. | Fix the cause, or run the update by hand on the device. |
 | "TopFeed not reachable for the check-in; reporting on the agent's own schedule" | No address answered the check-in. | The agent reports on its own interval until TopFeed answers again. Check the network, or add another address (see [Several server addresses](#several-server-addresses)). |
 | "Reached TopFeed at ... (... did not answer)" | The agent's own address did not answer, another one did. | Nothing, if that is expected (for example a notebook outside the office). |
 | "TopFeed offers agent ..., but the certificate check is off and the agent has no TopFeed key" | An update is available, but the agent can check neither the server nor the script. | Run the install command on the device again. |

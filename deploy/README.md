@@ -77,7 +77,7 @@ For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=
 - If the application or PostgreSQL ends, the container exits and the restart policy acts.
 - `shm_size: 256mb` and `stop_grace_period: 60s` are set in `docker-compose.full.yml`; with `docker run` use `--shm-size 256m --stop-timeout 60`.
 - Backup: `docker compose -f docker-compose.full.yml exec topfeed topfeed-backup` writes a dump and the key ring to `/data/backups` and removes files older than `BACKUP_RETENTION_DAYS` (14). It is not scheduled: call it from cron on the host and copy the files away.
-- Restore: offline, with the container stopped. Application and PostgreSQL run in the same container, so there is no way to stop only the application; never run `pg_restore --clean` against the running container. `topfeed-restore` (the script `full/restore.sh`, part of the image) runs in a one-off container of the same image on the same volume, starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one (a failed restore leaves the old database as it was). It refuses to run while the TopFeed container is up.
+- Restore: offline, with the container stopped. Application and PostgreSQL run in the same container, so there is no way to stop only the application; never run `pg_restore --clean` against the running container. `topfeed-restore` (the script `full/restore.sh`, part of the image) runs in a one-off container of the same image on the same volume, starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one in a single transaction (a failed or interrupted restore leaves the old database as it was). It refuses to run while the TopFeed container is up.
 
   ```sh
   docker compose -f docker-compose.full.yml stop topfeed
@@ -87,7 +87,16 @@ For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=
   curl -fsS http://127.0.0.1:8080/health/ready
   ```
 
-  File names are looked up in `/data/backups`. Only if the key ring was lost as well, give its archive as second argument (`dp-keys-<timestamp>.tar.gz`); the key ring in `/data/keys` is then replaced. With `docker run` instead of Compose: `docker stop topfeed`, then `docker run --rm -v <volume>:/data --entrypoint topfeed-restore <image> <dump>`, then `docker start topfeed`. An image built before the script was part of it does not have `topfeed-restore`: mount the script instead (`-v "$PWD/full/restore.sh:/restore.sh:ro" --entrypoint bash <image> /restore.sh <dump>`). On an empty volume the script creates the database cluster first, which is the way to move to a new volume. Take a backup of the current state before you restore over it.
+  File names are looked up as given, then in `/data/backups`. On the volume the dump came from the key ring is still in `/data/keys`, so the dump is all you give. With `docker run` instead of Compose: `docker stop topfeed`, then `docker run --rm -v <volume>:/data --entrypoint topfeed-restore <image> <dump>`, then `docker start topfeed`. An image built before the script was part of it does not have `topfeed-restore`: mount the script instead (`-v "$PWD/full/restore.sh:/restore.sh:ro" --entrypoint bash <image> /restore.sh <dump>`). Take a backup of the current state before you restore over it.
+
+  Moving to a new volume needs the dump **and** the key ring archive of the same backup: without the key ring none of the stored secrets can be decrypted. A new volume has neither file, so mount the folder that holds them (readable for UID 1654) and give both paths:
+
+  ```sh
+  docker run --rm -v <new volume>:/data -v "$PWD/backups:/restore:ro" --entrypoint topfeed-restore <image> \
+    /restore/topfeed-<timestamp>.dump /restore/dp-keys-<timestamp>.tar.gz
+  ```
+
+  The script creates the database cluster on the empty volume. It stops without changing anything when `/data/keys` has no key ring and no archive was given; `--without-keys` before the dump restores anyway (enter every secret again afterwards). Key files already in `/data/keys` are never deleted: with an archive they are moved to `/data/keys.before-restore-<timestamp>`. An archive without key files is refused.
 - A later image with a newer PostgreSQL major version refuses to start on the old data directory. Take a backup with the previous image and restore into a fresh volume.
 
 ## 3. Configuration reference
@@ -274,7 +283,7 @@ Only if the key ring was lost as well (new host, deleted volume), restore it int
 ```sh
 docker compose stop topfeed
 docker run --rm -v topfeed_dp-keys:/keys -v "$PWD/backups:/restore:ro" postgres:17 \
-  bash -c 'rm -f /keys/*.xml && tar -xzf /restore/dp-keys-<timestamp>.tar.gz -C /keys && chown -R 1654:1654 /keys && chmod 700 /keys'
+  bash -c 'mkdir -p /keys/before-restore && (mv /keys/*.xml /keys/before-restore/ 2>/dev/null || true) && tar -xzf /restore/dp-keys-<timestamp>.tar.gz -C /keys && chown -R 1654:1654 /keys && chmod 700 /keys'
 docker compose start topfeed
 ```
 

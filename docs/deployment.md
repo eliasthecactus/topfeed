@@ -81,7 +81,7 @@ docker exec topfeed topfeed-backup
 
 This writes `topfeed-<timestamp>.dump` and `dp-keys-<timestamp>.tar.gz` to `/data/backups` and deletes files older than `BACKUP_RETENTION_DAYS` (14). Nothing schedules it for you: call it from cron on the host, and copy the files to another system.
 
-Restore in the all-in-one container: stop the container first. The application and PostgreSQL share it, so the database cannot be restored while it runs. The image contains the restore script as `topfeed-restore` (`deploy/full/restore.sh` in the repository). It runs in a one-off container of the same image on the same volume. It starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one, so a restore that fails leaves the old database as it was. It refuses to run while the TopFeed container is up.
+Restore in the all-in-one container: stop the container first. The application and PostgreSQL share it, so the database cannot be restored while it runs. The image contains the restore script as `topfeed-restore` (`deploy/full/restore.sh` in the repository). It runs in a one-off container of the same image on the same volume. It starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one in a single transaction, so a restore that fails or is interrupted leaves the old database as it was. It refuses to run while the TopFeed container is up.
 
 ```bash
 docker stop topfeed
@@ -90,7 +90,20 @@ docker run --rm -v topfeed-data:/data --entrypoint topfeed-restore \
 docker start topfeed
 ```
 
-Use your volume and the image version the container runs. The dump is looked up in `/data/backups`. Only if the key ring was lost as well, add its archive as second argument (`dp-keys-<timestamp>.tar.gz`). On an empty volume the script creates the database first; that is how you move to a new volume.
+Use your volume and the image version the container runs. The dump is looked up as given, then in `/data/backups`. On the volume the dump came from, the key ring is still in `/data/keys` and the dump is all you give.
+
+Move to a new volume: the dump alone is not enough. The secrets in it (integration credentials, the HTTPS private key) can only be read with the key ring from the same backup, and a new volume has neither file. Mount the folder with both backup files and give both:
+
+```bash
+docker run --rm -v topfeed-data-new:/data -v "$PWD/backups:/restore:ro" --entrypoint topfeed-restore \
+  ghcr.io/eliasthecactus/topfeed-full:latest \
+  /restore/topfeed-<timestamp>.dump /restore/dp-keys-<timestamp>.tar.gz
+```
+
+The script creates the database first on an empty volume. Then start the container with the new volume. The backup files must be readable for UID 1654 (`chmod a+r`).
+
+- Without a key ring in `/data/keys` and without a key ring archive the script stops and changes nothing. `--without-keys` before the dump restores anyway; every stored secret must then be entered again and the HTTPS certificate installed again.
+- With a key ring archive, key files that are already in `/data/keys` are not deleted. They are moved to `/data/keys.before-restore-<timestamp>`; remove that folder once everything works. An archive without key files is refused.
 
 !!! warning "PostgreSQL major versions"
     The data folder belongs to PostgreSQL 17. If a later image moves to a newer major version, it refuses to start on the old folder and tells you so. Then start the previous image, run `topfeed-backup`, and restore the dump into a fresh volume.
@@ -349,7 +362,7 @@ docker compose start topfeed
 
 ```bash
 docker run --rm -v topfeed_dp-keys:/keys -v "$PWD/backups:/restore:ro" postgres:17 \
-  bash -c 'rm -f /keys/*.xml && tar -xzf /restore/dp-keys-<timestamp>.tar.gz -C /keys && chown -R 1654:1654 /keys && chmod 700 /keys'
+  bash -c 'mkdir -p /keys/before-restore && (mv /keys/*.xml /keys/before-restore/ 2>/dev/null || true) && tar -xzf /restore/dp-keys-<timestamp>.tar.gz -C /keys && chown -R 1654:1654 /keys && chmod 700 /keys'
 ```
 
 ## Upgrade

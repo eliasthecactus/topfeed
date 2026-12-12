@@ -72,7 +72,7 @@ CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.5.2"
+AGENT_VERSION="1.5.3"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -162,16 +162,27 @@ read_file() { [ -r "$1" ] && trim "$(cat "$1" 2>/dev/null)"; }
 # As root the agent reads its settings from, keeps its secret in and runs scripts from its own folders. A folder another
 # user created there beforehand (or a symlink) would hand that user the agent's rights, so the agent uses a folder only
 # when root_dir_ok holds: a real folder (no symlink) that belongs to root and is not writable by group or others, and
-# every folder above it belongs to root and is not writable by everyone.
-root_dir_ok() {
+# every folder above it belongs to root and is not writable by everyone. "Above it" is checked twice: along the path
+# as written and along the physical path, because a folder above may be a symlink (/usr/local -> /opt/local) and then
+# the folders the link leads through count as well.
+dir_chain_ok() {
     local p="$1"
-    case "$p" in /*) ;; *) return 1 ;; esac
-    [ ! -L "$p" ] && [ -n "$(find "$p" -maxdepth 0 -type d -user root ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
-    while [ "$p" != "/" ]; do
+    [ -n "$(find "$p/." -maxdepth 0 -type d -uid 0 ! -perm -020 ! -perm -002 2>/dev/null)" ] || return 1
+    while [ "$p" != "/" ] && [ -n "$p" ]; do
         p="$(dirname "$p")"
-        [ -n "$(find "$p/." -maxdepth 0 -type d -user root ! -perm -002 2>/dev/null)" ] || return 1
+        [ -n "$(find "$p/." -maxdepth 0 -type d -uid 0 ! -perm -002 2>/dev/null)" ] || return 1
     done
     return 0
+}
+
+root_dir_ok() {
+    local p="$1" real
+    case "$p" in /*) ;; *) return 1 ;; esac
+    [ ! -L "$p" ] && [ -d "$p" ] || return 1
+    real="$(cd -P "$p" 2>/dev/null && pwd -P)" || return 1
+    case "$real" in /*) ;; *) return 1 ;; esac
+    dir_chain_ok "$p" || return 1
+    [ "$real" = "$p" ] || dir_chain_ok "$real"
 }
 
 unsafe_dir_text() {
@@ -185,8 +196,26 @@ make_dir() {
 }
 
 # First entry below DIR that root did not create: not owned by root, a symlink, or a folder writable by group or others.
+# custom.d is not looked at: the agent runs only what passes its own check there (run_value_scripts), so a file of
+# another user in it is left out with a warning (custom_dir_warnings) and does not stop an installation or update.
 foreign_entry() {
-    find "$1" -mindepth 1 \( ! -user root -o -type l -o \( -type d \( -perm -020 -o -perm -002 \) \) \) -print 2>/dev/null | head -n 1
+    find "$1" -mindepth 1 \( -path "$CUSTOM_DIR" -prune \) -o \( ! -uid 0 -o -type l -o \( -type d \( -perm -020 -o -perm -002 \) \) \) -print 2>/dev/null | head -n 1
+}
+
+# Says what in custom.d the agent will not run, and why. Nothing is changed.
+custom_dir_warnings() {
+    local f
+    [ -e "$CUSTOM_DIR" ] || [ -L "$CUSTOM_DIR" ] || return 0
+    if ! root_dir_ok "$CUSTOM_DIR"; then
+        log WARN "$CUSTOM_DIR is not a folder that only root controls (a symlink, another owner or writable by group or others); the agent runs no script from it. The installation goes on."
+        return 0
+    fi
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        log WARN "$f is ignored: it does not belong to root, is a symlink or is writable by group or others. The agent runs only files of root in $CUSTOM_DIR. The installation goes on."
+    done <<EOF_FOREIGN
+$(find "$CUSTOM_DIR" -mindepth 1 \( ! -uid 0 -o -type l -o -perm -020 -o -perm -002 \) -print 2>/dev/null | head -n 20)
+EOF_FOREIGN
 }
 
 agent_id() {
@@ -536,7 +565,7 @@ run_value_scripts() {
         printf '\n' >> "$out"
         [ "$rc" = 0 ] || log WARN "$label $f ended with exit code $rc (124: stopped after ${CUSTOM_TIMEOUT}s)."
     done <<EOF_CUSTOM
-$(find "$dir" -mindepth 1 -maxdepth 1 -type f -user root -perm -u+x ! -perm -g+w ! -perm -o+w 2>/dev/null | LC_ALL=C sort)
+$(find "$dir" -mindepth 1 -maxdepth 1 -type f -uid 0 -perm -u+x ! -perm -g+w ! -perm -o+w 2>/dev/null | LC_ALL=C sort)
 EOF_CUSTOM
 }
 
@@ -643,19 +672,48 @@ RESP_STATUS=""
 # POST a JSON file with retries for network errors, 429 and 5xx. Prints the HTTP code ("000" when unreachable);
 # the body is in $RESPONSE_FILE. Extra arguments are curl header options.
 post_json() {
-    local url="$1" file="$2" attempt code wait
+    local url="$1" file="$2" attempt code wait out
     shift 2
     for attempt in 1 2 3 4; do
-        # $CURL_TLS is empty or "-k" (unquoted on purpose).
-        code="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -w '%{http_code}' --max-time 60 \
-            -H 'Content-Type: application/json; charset=utf-8' "$@" --data-binary "@$file" "$url" 2>/dev/null)" || code="000"
-        case "$code" in 429|5??|000) ;; *) echo "$code"; return ;; esac
+        # $CURL_TLS is empty or "-k" (unquoted on purpose). curl does not follow redirects here.
+        out="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -w '%{http_code} %{redirect_url}' --max-time 60 \
+            -H 'Content-Type: application/json; charset=utf-8' "$@" --data-binary "@$file" "$url" 2>/dev/null)" || out="000 "
+        code="${out%% *}"
+        case "$code" in
+            # A redirect is an answer, not an outage: trying again does not help. Said here, once.
+            3??) log ERROR "$(redirect_text "$url" "${out#* }")"; echo "$code"; return ;;
+            429|5??|000) ;;
+            *) echo "$code"; return ;;
+        esac
         wait=$(( (1 << attempt) * 15 + RANDOM % 30 ))
         [ "$wait" -gt 300 ] && wait=300
         log WARN "Request to $url failed (HTTP $code); attempt $attempt of 4"
         [ "$attempt" -lt 4 ] && sleep "$wait"
     done
     echo "$code"
+}
+
+# What to tell the administrator when the server answers with a redirect. redirect_text URL LOCATION
+redirect_text() {
+    local url="$1" to path="" bare plain=""
+    to="$(printf '%s' "${2:-}" | tr -d '[:cntrl:]' | cut -c1-300)"
+    if [ -z "$to" ]; then
+        echo "The server answered $url with a redirect instead of an answer. The agent does not follow redirects: use the address the server redirects to as --server."
+        return
+    fi
+    case "$to" in http://*) plain=" That address is plain HTTP: the agent secret would be sent unencrypted." ;; esac
+    # Same path as the request under another address: that address is the server to use.
+    bare="${url%%\?*}"
+    case "$bare" in
+        */api/v1/*) path="/api/v1/${bare##*/api/v1/}" ;;
+        */agent/*) path="/agent/${bare##*/agent/}" ;;
+    esac
+    bare="${to%%\?*}"
+    if [ -n "$path" ] && [ "${bare%"$path"}" != "$bare" ] && [ -n "${bare%"$path"}" ]; then
+        echo "The server answered with a redirect to ${bare%"$path"}. Use that address as --server.$plain"
+    else
+        echo "The server answered $url with a redirect to $to instead of an answer (a sign-in page or a proxy in front of TopFeed?). The agent does not follow redirects: use the address TopFeed itself answers on as --server.$plain"
+    fi
 }
 
 # Stops at once with a clear message when the device does not trust the server certificate (curl exit 60, or 51 for
@@ -703,6 +761,7 @@ enroll() {
         code="$(post_json "${SERVER%/}/api/v1/agent/enroll" "$req")"
     fi
     rm -f "$req"
+    case "$code" in 3??) log ERROR "Registration failed: the server answered with a redirect (see above)."; return 1 ;; esac
     if [ "$code" != 200 ]; then
         log ERROR "Registration failed (HTTP $code): $(head -c 500 "$RESPONSE_FILE" 2>/dev/null)"
         return 1
@@ -743,6 +802,7 @@ send_payload() {
                 rm -f "$SECRET_FILE"; key="" ;;
             403) log ERROR "This device was rejected by an administrator. No inventory is accepted."; rm -f "$RESPONSE_FILE"; return 1 ;;
             000) log ERROR "Server not reachable; the next scheduled run tries again."; rm -f "$RESPONSE_FILE"; return 1 ;;
+            3??) log ERROR "The inventory was not sent: the server answered with a redirect (see above)."; rm -f "$RESPONSE_FILE"; return 1 ;;
             *) log ERROR "Server rejected the inventory (HTTP $code): $(head -c 500 "$RESPONSE_FILE" 2>/dev/null)"; rm -f "$RESPONSE_FILE"; return 1 ;;
         esac
     done
@@ -828,6 +888,8 @@ update_mode() {
 now_s() { date +%s; }
 
 state_get() { [ -r "$STATE_FILE" ] && sed -n "s/^$1=\([0-9]*\)$/\1/p" "$STATE_FILE" | head -n 1; }
+# The same for a version number (digits and dots).
+state_get_version() { [ -r "$STATE_FILE" ] && sed -n "s/^$1=\([0-9.]*\)$/\1/p" "$STATE_FILE" | head -n 1; }
 
 state_set() {
     local key="$1" value="$2" tmp
@@ -864,6 +926,22 @@ save_fallback_servers() {
     FALLBACK_SERVERS="$servers"
 }
 
+# An automatic update that failed is not tried again at every check-in (each try is a download): the version and the
+# time are remembered in the state file, and the next try for that version is 24 hours later.
+update_recently_failed() {
+    local version="$1" at
+    [ "$(state_get_version UPDATE_FAILED_VERSION)" = "$version" ] || return 1
+    at="$(state_get UPDATE_FAILED_AT)"
+    [ -n "$at" ] || return 1
+    [ $(( $(now_s) - at )) -ge 0 ] && [ $(( $(now_s) - at )) -lt 86400 ]
+}
+
+remember_update_failure() {
+    state_set UPDATE_FAILED_VERSION "$1"
+    state_set UPDATE_FAILED_AT "$(now_s)"
+    log WARN "The automatic update to agent $1 failed (see the lines above); the agent tries it again in 24 hours. --update on the device tries at once."
+}
+
 own_schedule_due() {
     local last
     last="$(state_get LAST_REPORT_AT)"
@@ -877,7 +955,7 @@ own_schedule_due() {
 CHECKIN_CODE="000"; CHECKIN_SERVER=""; CHECKIN_VERIFIED=0
 platform_name() { if [ "$OS_KIND" = "Darwin" ]; then echo macos; else echo linux; fi; }
 check_in() {
-    local agent="$1" secret="$2" s req hdr key trust offered nonce valid
+    local agent="$1" secret="$2" s req hdr key trust offered nonce valid out
     req="$(mktemp)"; hdr="$(mktemp)"
     key="$(signing_key)"
     for s in $(server_list); do
@@ -885,8 +963,12 @@ check_in() {
         printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s","platform":"%s","allow_update":%s,"allow_extensions":%s}' \
             "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode "$s")" "$(platform_name)" \
             "$([ "$ALLOW_UPDATE" = 1 ] && echo true || echo false)" "$([ "$ALLOW_EXTENSIONS" = 1 ] && echo true || echo false)" > "$req"
-        CHECKIN_CODE="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -D "$hdr" -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json; charset=utf-8' \
-            -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" --data-binary "@$req" "$s/api/v1/agent/checkin" 2>/dev/null)" || CHECKIN_CODE="000"
+        out="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -D "$hdr" -w '%{http_code} %{redirect_url}' --max-time 30 -H 'Content-Type: application/json; charset=utf-8' \
+            -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" --data-binary "@$req" "$s/api/v1/agent/checkin" 2>/dev/null)" || out="000 "
+        CHECKIN_CODE="${out%% *}"
+        case "$CHECKIN_CODE" in
+            3??) log WARN "Check-in at $s failed: $(redirect_text "$s/api/v1/agent/checkin" "${out#* }")"; CHECKIN_CODE="000" ;;
+        esac
         [ "$CHECKIN_CODE" = "000" ] && continue
         CHECKIN_SERVER="$s"; CHECKIN_VERIFIED=0
         if [ "$CHECKIN_CODE" = 200 ]; then
@@ -921,7 +1003,7 @@ check_in() {
 # Scheduled run: check in, then decide. Exit codes: 0 report due (SERVER may now be the address that answered),
 # 10 nothing due, 11 updated (the new script already reported), 1 error.
 scheduled_decision() {
-    local agent="$1" secret="" next minutes reason latest
+    local agent="$1" secret="" next minutes reason latest latest_key
     next="$(state_get NEXT_CHECK_AT)"
     # TopFeed may ask for fewer check-ins than the schedule runs; the schedule itself always runs every 10 minutes.
     if [ -n "$next" ] && [ "$(now_s)" -lt "$next" ]; then return 10; fi
@@ -954,8 +1036,12 @@ scheduled_decision() {
                     log INFO "TopFeed offers agent $latest, but this device does not allow updates from TopFeed (--allow-update). Run --update on the device."
                 elif [ "$(update_mode)" = none ]; then
                     log WARN "TopFeed offers agent $latest, but the certificate check is off and the agent has no TopFeed key (or no openssl), so it does not replace itself. Run the install command again."
-                elif update_agent auto; then
-                    rm -f "$RESPONSE_FILE"; return 11
+                else
+                    case "$latest" in ''|*[!0-9.]*) latest_key=0 ;; *) latest_key="$latest" ;; esac
+                    if ! update_recently_failed "$latest_key"; then
+                        if update_agent auto; then rm -f "$RESPONSE_FILE"; return 11; fi
+                        remember_update_failure "$latest_key"
+                    fi
                 fi
             fi
             if [ "$(json_raw report)" != true ]; then rm -f "$RESPONSE_FILE"; return 10; fi
@@ -982,7 +1068,7 @@ sha256_of() { openssl dgst -sha256 "$1" 2>/dev/null | sed 's/^.*= *//'; }
 # ("name:sha256;..."): downloads new and changed extensions, checks each against its SHA-256 from the signed list, and
 # removes the ones no longer listed.
 sync_extensions() {
-    local agent="$1" secret="$2" manifest="$3" entry name sum path tmp f wanted=" " count=0 existed
+    local agent="$1" secret="$2" manifest="$3" entry name sum path tmp f wanted=" " count=0 existed out
     local base="${CHECKIN_SERVER:-$SERVER}"
     [ "$ALLOW_EXTENSIONS" = 1 ] && have openssl || return 0
     mkdir -p "$MANAGED_DIR" && chmod 700 "$MANAGED_DIR" || return 0
@@ -996,9 +1082,12 @@ sync_extensions() {
         path="$MANAGED_DIR/$name"
         [ -f "$path" ] && [ "$(sha256_of "$path")" = "$sum" ] && continue
         tmp="$(mktemp "$MANAGED_DIR/.tmp.XXXXXX")" || continue
-        if ! curl -fsS $CURL_TLS --max-time 60 -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" -o "$tmp" "${base%/}/api/v1/agent/extensions/$name" 2>/dev/null; then
-            log WARN "Extension $name could not be downloaded."; rm -f "$tmp"; continue
-        fi
+        out="$(curl -fsS $CURL_TLS --max-time 60 -w '%{http_code} %{redirect_url}' -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" -o "$tmp" "${base%/}/api/v1/agent/extensions/$name" 2>/dev/null)" || out="000 "
+        case "${out%% *}" in
+            200) ;;
+            3??) log WARN "Extension $name could not be downloaded: $(redirect_text "${base%/}/api/v1/agent/extensions/$name" "${out#* }")"; rm -f "$tmp"; continue ;;
+            *) log WARN "Extension $name could not be downloaded."; rm -f "$tmp"; continue ;;
+        esac
         if [ "$(sha256_of "$tmp")" != "$sum" ]; then
             log WARN "Extension $name does not match the signed list from TopFeed; it was not installed."; rm -f "$tmp"; continue
         fi
@@ -1033,7 +1122,7 @@ curl_proto() {
 # openssl) the download must carry TopFeed's signature with that key. It must be a valid agent script (version line,
 # syntax). Fails after logging why; the caller removes FILE.
 download_agent() {
-    local file="$1" key url hdr version
+    local file="$1" key url hdr version probe
     key="$(signing_key)"
     url="${SERVER%/}/agent/unix"
     [ -n "$key" ] && url="$url?key=$(key_id "$key")"
@@ -1041,7 +1130,13 @@ download_agent() {
     # $CURL_TLS and the protocol options are unquoted on purpose.
     # shellcheck disable=SC2046
     if ! curl -fsSL $CURL_TLS $(curl_proto "$url") --max-time 60 -D "$hdr" "$url" -o "$file"; then
-        log ERROR "Downloading the agent from $SERVER failed."; rm -f "$hdr"; return 1
+        # A redirect that leaves HTTPS is not followed; say where the server wanted to send the agent.
+        probe="$(curl -sS $CURL_TLS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' "$url" 2>/dev/null)" || probe=""
+        case "$probe" in
+            3??\ *) log ERROR "Downloading the agent from $SERVER failed: $(redirect_text "$url" "${probe#* }")" ;;
+            *) log ERROR "Downloading the agent from $SERVER failed." ;;
+        esac
+        rm -f "$hdr"; return 1
     fi
     if [ -n "$key" ] && ! verify_signature "$key" "$SCRIPT_CONTEXT" "$file" "$(signature_header "$hdr")"; then
         log ERROR "The downloaded agent is not signed with the TopFeed key this agent trusts ($(key_id "$key")); nothing was changed."
@@ -1113,12 +1208,13 @@ install_agent() {
     [ -n "$SERVER" ] || die "The server is required: --server https://..."
     local target="$INSTALL_DIR/topfeed-agent.sh" self="${BASH_SOURCE[0]:-}" d bad tmp=""
     # The folders must be root's alone, and so must everything already in them: a folder or file another user put
-    # there beforehand is not taken over.
+    # there beforehand is not taken over. The exception is custom.d: what is not root's there is only left out.
     for d in "$INSTALL_DIR" "$STATE_DIR" "$(dirname "$CONFIG_FILE")"; do
         make_dir "$d" || die "$(unsafe_dir_text "$d")"
         bad="$(foreign_entry "$d")"
         [ -z "$bad" ] || die "$bad was not created by root (it belongs to another user, is a symlink or is a folder writable by others). Check and remove it, then install again."
     done
+    custom_dir_warnings
     # The script is written next to its place and moved there: a running agent (an update starts this installation
     # from the old script) keeps reading its own file, and a download that fails leaves the installed script alone.
     if [ -n "$self" ] && [ -f "$self" ] && [ "$self" != "$target" ]; then
