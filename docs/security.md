@@ -22,7 +22,7 @@ flowchart LR
         DB[("PostgreSQL")]
         KEY[("Key ring")]
     end
-    AG -->|"/api/v1/ingest/*, /api/v1/agent/enroll, /agent/*"| PX
+    AG -->|"/api/v1/ingest/*, /api/v1/agent/*, /agent/*"| PX
     AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
     PX --> APP
@@ -94,7 +94,7 @@ flowchart LR
 | Reuse an approved agent's secret for another machine | The serial number or UUID differs, the payload is held and the agent returns to pending. |
 | Register a new agent that claims the serial of an existing machine | The request carries a warning. If an admin approves it, the old agent is revoked. The decision is in the audit log. |
 | Send huge or deeply nested payloads | Rejected: 10 MB body limit, JSON depth 16, limits on list sizes. |
-| Flood the ingest endpoint | Rate limit per agent ID (10 per hour) and per client address (1'000 per hour, `Ingest:PerAddressPerHour`). The per-agent limit is keyed on the `X-Agent-Id` header before authentication, so a sender that varies the header is only stopped by the per-address limit. Devices behind one NAT address share that limit; raise it if needed. |
+| Flood the ingest endpoint | Rate limit per agent (10 per hour) and per client address (1'000 per hour, `Ingest:PerAddressPerHour`). The per-agent limit is counted per enrolled agent after its ID and secret were checked, so a sender that only names or makes up an `X-Agent-Id` cannot use up an agent's requests; requests without a valid credential are held by the per-address limit. Devices behind one NAT address share that limit; raise it if needed. |
 
 Inventory data is **claims made by a device**. TopFeed treats it accordingly: matching needs hard identifiers, hostname alone never creates a full link, and everything can be reviewed in dry run.
 
@@ -120,7 +120,7 @@ Consequences:
 - The application serves HTTPS itself on port 8443 (published as 443 by the compose files) with the certificate from the Certificates page. Plain HTTP on port 8080 is bound to `127.0.0.1` by the compose files. It redirects to HTTPS, except `/health/*`.
 - A reverse proxy in front is optional.
 - If forwarded headers are enabled, only the proxies and networks you list are trusted for `X-Forwarded-*`. Without that, rate limits and the recorded source address would see the proxy's address or a forged one.
-- If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/enroll` and `/agent/*`. Keep the admin UI on the internal network. See [Deployment](deployment.md#publish-only-what-agents-need).
+- If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Deployment](deployment.md#publish-only-what-agents-need).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.
 
 Outbound connections go to TOPdesk, Microsoft Graph, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.

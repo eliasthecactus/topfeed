@@ -72,6 +72,7 @@ VOLUME ["/data"]
 
 COPY --chmod=755 deploy/full/entrypoint.sh /usr/local/bin/topfeed-full
 COPY --chmod=755 deploy/full/backup.sh /usr/local/bin/topfeed-backup
+COPY --chmod=755 deploy/full/restore.sh /usr/local/bin/topfeed-restore
 COPY --from=build --chown=root:root /app/publish ./
 
 USER $APP_UID

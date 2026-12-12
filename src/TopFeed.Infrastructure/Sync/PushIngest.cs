@@ -79,9 +79,9 @@ public static class PushIngest
         foreach (var (name, value) in new[] { ("Bitlocker", p.Security?.Bitlocker), ("Tpm", p.Security?.Tpm), ("BiosPassword", p.Security?.BiosPassword) })
             if (value is not null && Json.Write(value).Length > MaxSecurityJsonLength) Add($"Security.{name}", $"must not exceed {MaxSecurityJsonLength} characters");
         Check(p.Identity, "Identity.");
-        for (var i = 0; i < p.NetworkAdapters.Count; i++)
+        for (var i = 0; i < (p.NetworkAdapters?.Count ?? 0); i++)
         {
-            var a = p.NetworkAdapters[i];
+            var a = p.NetworkAdapters![i];
             if (a is null) { Add($"NetworkAdapters[{i}]", "must not be null"); continue; }
             Check(a, $"NetworkAdapters[{i}].");
             if (string.IsNullOrWhiteSpace(a.Mac)) Add($"NetworkAdapters[{i}].Mac", "is required");
@@ -125,8 +125,15 @@ public static class PushIngest
         return null;
     }
 
+    /// <summary>
+    /// The source record of a payload. Payloads also get here without the checks of the HTTP endpoint (the queue, held
+    /// inventory of an approved request), so a list that is null counts as empty and a null entry in a list is skipped.
+    /// </summary>
     public static SourceRecord ToRecord(PushPayload p, DateTimeOffset receivedAt)
     {
+        ArgumentNullException.ThrowIfNull(p);
+        // JSON "network_adapters": null sets the property to null in spite of its type.
+        var adapters = ((IEnumerable<PushAdapter?>?)p.NetworkAdapters ?? []).OfType<PushAdapter>().ToList();
         var f = new Dictionary<string, FieldValue>();
         void Put(string k, string? v) { if (!string.IsNullOrWhiteSpace(v)) f[k] = new FieldValue(v.Trim(), p.CollectedAt); }
         Put(FieldKeys.Model, p.Model);
@@ -141,7 +148,7 @@ public static class PushIngest
         Put(FieldKeys.OsBuild, p.Os?.Build);
         Put(FieldKeys.Cpu, p.Hardware?.Cpu);
         if (p.Hardware?.RamMb is > 0) Put(FieldKeys.RamMb, p.Hardware.RamMb.Value.ToString());
-        var disk = p.Hardware?.Disks?.Sum(d => d.SizeGb ?? 0);
+        var disk = p.Hardware?.Disks?.Sum(d => d?.SizeGb ?? 0);
         if (disk is > 0) Put(FieldKeys.DiskTotalGb, disk.Value.ToString());
         Put(FieldKeys.Domain, p.Identity?.Domain);
         Put(FieldKeys.LastLoggedOnUser, p.Identity?.LastUserUpn);
@@ -152,7 +159,7 @@ public static class PushIngest
         if (p.Security?.BiosPassword is not null) Put(FieldKeys.BiosPassword, Json.Write(p.Security.BiosPassword));
         if (p.Vdi is not null) Put("vdi", p.Vdi);
         Put(FieldKeys.AgentVersion, p.AgentVersion);
-        var ip = p.NetworkAdapters.SelectMany(a => a.Ips ?? []).FirstOrDefault();
+        var ip = adapters.SelectMany(a => a.Ips ?? []).FirstOrDefault(i => !string.IsNullOrWhiteSpace(i));
         Put(FieldKeys.IpAddress, ip);
         foreach (var (key, value) in p.CustomValues ?? [])
             if (CustomFields.IsValidKey(key)) Put(CustomFields.Prefix + key, CustomText(value));
@@ -171,13 +178,13 @@ public static class PushIngest
                 FalconAid = p.Identity?.FalconAid, SplashtopId = p.Identity?.SplashtopId, AgentId = p.AgentId.ToString(),
             },
             Fields = f,
-            Adapters = p.NetworkAdapters.Select(a => new NetworkAdapter(
+            Adapters = adapters.Where(a => !string.IsNullOrWhiteSpace(a.Mac)).Select(a => new NetworkAdapter(
                 a.Mac,
                 Enum.TryParse<AdapterType>(a.Type?.Replace("_", ""), true, out var t) ? t : AdapterType.Unknown,
                 Enum.TryParse<BusType>(a.Bus, true, out var b) ? b : BusType.Unknown,
-                a.Physical, a.Description, a.Ips)).ToList(),
+                a.Physical, a.Description, a.Ips?.Where(i => !string.IsNullOrWhiteSpace(i)).ToList())).ToList(),
             Software = p.Software is null ? null : new SoftwareReport(
-                p.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher,
+                p.Software.Where(s => !string.IsNullOrWhiteSpace(s?.Name)).Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher,
                     string.Equals(s.Scope, "user", StringComparison.OrdinalIgnoreCase) ? SoftwareScope.User : SoftwareScope.Machine,
                     s.UpgradeCode, s.PackageFamilyName, s.Architecture)).ToList(),
                 p.SoftwareInventoryComplete, p.AllUserProfilesEnumerated),
@@ -223,6 +230,7 @@ public static class PushIngest
             }
             try
             {
+                // A payload that cannot be read or turned into a record fails alone; the rest of the batch goes on.
                 records.Add(ToRecord(Json.Read<PushPayload>(q.PayloadJson), q.ReceivedAt));
                 q.Status = "done";
             }

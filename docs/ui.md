@@ -105,7 +105,7 @@ Path `/software`. Two tabs.
 
 Path `/agent-approvals`. Tabs **Waiting**, **Approved**, **Rejected**, **Revoked**.
 
-A waiting request shows what the agent states about its machine, any warning, and under "Would write to" what approval would lead to. Actions: **Approve** (optional note, optional "Create the TOPdesk asset in the next sync run"), **Reject**, and on approved agents **Revoke access**. A device has at most one waiting request: a newer one replaces the older (Revoked tab, "replaced by a newer request from the same device"), and a decision settles the others. See [Enrolment and approval](agent-enrolment.md).
+A waiting request shows what the agent states about its machine, any warning, and under "Would write to" what approval would lead to. Actions: **Approve** (optional note, optional "Create the TOPdesk asset in the next sync run"), **Reject**, and on approved agents **Revoke access**. A newer request of the same device replaces the older waiting one when it comes from the same address (Revoked tab, "replaced by a newer request from the same device"). From a different address both stay waiting, each with a warning. A decision on one settles the others. See [Enrolment and approval](agent-enrolment.md).
 
 ## Alerts
 

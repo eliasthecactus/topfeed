@@ -127,7 +127,8 @@ else
         // Entra ID metadata and keys over the same TLS check as all other outbound connections (uploaded CAs, e.g. a
         // TLS-inspecting proxy). Configure runs before the handler builds its backchannel client.
         builder.Services.AddOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
-            .Configure<TopFeed.Infrastructure.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false));
+            // The identity provider may answer metadata, key and token requests with a redirect; only this backchannel follows them.
+            .Configure<TopFeed.Infrastructure.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false, allowAutoRedirect: true));
     }
 }
 builder.Services.AddAuthorizationBuilder()

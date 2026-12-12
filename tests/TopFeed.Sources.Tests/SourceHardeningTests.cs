@@ -74,7 +74,7 @@ public class SourceHardeningTests
 
         await Task.Delay(150);
 
-        await Assert.ThrowsAsync<SourceApiException>(async () => await stream.ReadAsync(buffer));
+        await Assert.ThrowsAsync<SourceApiException>(async () => await stream.ReadExactlyAsync(buffer));
     }
 
     [Fact]

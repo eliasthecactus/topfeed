@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Restore inside the all-in-one image, offline: the TopFeed container must be stopped. Run it in a one-off container
-# of the same image with the same /data volume (see deploy/README.md, "The all-in-one image"):
+# of the same image with the same /data volume (see deploy/README.md, "The all-in-one image"). The image has this
+# script as topfeed-restore:
 #   docker compose -f docker-compose.full.yml stop topfeed
-#   docker compose -f docker-compose.full.yml run --rm --no-deps -v "$PWD/full/restore.sh:/restore.sh:ro" \
-#     --entrypoint bash topfeed /restore.sh topfeed-<timestamp>.dump [dp-keys-<timestamp>.tar.gz]
+#   docker compose -f docker-compose.full.yml run --rm --no-deps \
+#     --entrypoint topfeed-restore topfeed topfeed-<timestamp>.dump [dp-keys-<timestamp>.tar.gz]
 #   docker compose -f docker-compose.full.yml start topfeed
 # It starts PostgreSQL alone (the application is not started, nothing else is connected), restores the dump into a
 # new database and only then puts it in place of the old one: a restore that fails leaves the old database as it was.
@@ -21,7 +22,7 @@ STAGING=topfeed_restore
 log() { echo "topfeed-restore: $*"; }
 fail() { echo "topfeed-restore: $*" >&2; exit 1; }
 
-dump=${1:?usage: restore.sh <dump file> [key ring archive]}
+dump=${1:?usage: topfeed-restore <dump file> [key ring archive]}
 keys=${2:-}
 [ -f "$dump" ] || dump="$DATA/backups/$dump"
 [ -f "$dump" ] || fail "dump not found: $1"

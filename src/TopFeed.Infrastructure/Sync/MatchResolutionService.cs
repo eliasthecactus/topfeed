@@ -10,7 +10,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Infrastructure.Sync;
 
-public sealed record ResolutionResult(bool Ok, string Message);
+/// <param name="Executed">
+/// True only when the action was really carried out in TOPdesk (set by <see cref="MatchResolutionService.CreateAssetForClusterAsync"/>
+/// when the asset was created). False for a failure and for a dry run, where <paramref name="Ok"/> is true but nothing was written.
+/// </param>
+public sealed record ResolutionResult(bool Ok, string Message, bool Executed = false);
 
 /// <summary>
 /// Record of a TOPdesk asset being created for an unknown device, kept in the settings table (key
@@ -357,7 +361,7 @@ public sealed class MatchResolutionService(
             return new(false, "TOPdesk create failed: " + err);
         }
         return executed
-            ? new(true, $"TOPdesk asset created ({createdId}). The records link to it in the next run.{leftEmpty}")
+            ? new(true, $"TOPdesk asset created ({createdId}). The records link to it in the next run.{leftEmpty}", Executed: true)
             : new(true, $"Dry run: the asset creation was recorded as a planned action, nothing was written to TOPdesk.{leftEmpty}");
     }
 

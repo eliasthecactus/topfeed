@@ -44,8 +44,8 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
     /// its host is one this server is known under (<see cref="IsKnownHost"/>). Empty for any other host: the download is
     /// anonymous and signed, so a made-up <c>Host</c> header must not end up in a signed script. A script without an
     /// address asks for <c>-Server</c> / <c>--server</c>, which the one-liners of the Agent deployment page always pass.
-    /// In Development the address of the request is used as it is; so it is when the service is built by hand without
-    /// a host environment (tests). The application always gets the environment from the container.
+    /// Only in Development the address of the request is used as it is. A service built without a host environment
+    /// follows the strict rule as well.
     /// </summary>
     public string ServerFor(HttpRequest request, IEnumerable<string> addresses)
     {
@@ -57,7 +57,7 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
         if (!string.IsNullOrWhiteSpace(configured)) return configured.TrimEnd('/');
         // The extra addresses are alternatives (an external proxy, say), not the primary address: a script fetched over
         // another address keeps that address (configuration.md). Set Agent:PublicUrl to pin one address for all scripts.
-        if (environment is null || environment.IsDevelopment() || IsKnownHost(request.Host.Host, list)) return origin;
+        if (environment?.IsDevelopment() == true || IsKnownHost(request.Host.Host, list)) return origin;
         return "";
     }
 

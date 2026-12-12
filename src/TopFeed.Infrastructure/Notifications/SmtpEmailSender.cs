@@ -95,14 +95,12 @@ public sealed class SmtpEmailSender : IEmailSender
         return mime;
     }
 
-    /// <summary>MimeKit accepts "name" without a domain by default; a mail server would refuse or misroute such an address.</summary>
-    private static readonly ParserOptions StrictAddresses = new() { AllowAddressesWithoutDomain = false };
-
     /// <summary>One mailbox (optionally with a display name) with local part and domain, or null. Never throws.</summary>
     internal static MailboxAddress? ParseAddress(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.IndexOfAny(['\r', '\n']) >= 0) return null;
-        if (!MailboxAddress.TryParse(StrictAddresses, value.Trim(), out var address)) return null;
+        if (!MailboxAddress.TryParse(value.Trim(), out var address)) return null;
+        // MimeKit accepts "name" without a domain; a mail server would refuse or misroute such an address.
         var at = address.Address.LastIndexOf('@');
         return at > 0 && at < address.Address.Length - 1 ? address : null;
     }

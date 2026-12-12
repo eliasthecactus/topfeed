@@ -80,7 +80,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.5.1",
+  "agent_version": "1.5.2",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",

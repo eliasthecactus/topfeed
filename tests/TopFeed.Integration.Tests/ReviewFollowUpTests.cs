@@ -93,14 +93,20 @@ public sealed class ReviewFollowUpTests
     }
 
     [Fact]
-    public void A_script_fetched_over_an_unlisted_address_keeps_that_address()
+    public void A_script_gets_the_address_of_the_request_only_for_a_known_host()
     {
+        // Built without a host environment: the strict rule applies, as in production.
         var scripts = new AgentScripts(new ConfigurationBuilder().Build());
         var ctx = new DefaultHttpContext();
         ctx.Request.Scheme = "https";
+        // A host the server is not known under: no address in the script.
         ctx.Request.Host = new HostString("topfeed.corp.example.ch");
-        Assert.Equal("https://topfeed.corp.example.ch", scripts.ServerFor(ctx.Request, ["https://topfeed.example.ch"]));
+        Assert.Equal("", scripts.ServerFor(ctx.Request, ["https://topfeed.example.ch"]));
+        // A host from the addresses of the Agent deployment page: that address.
         ctx.Request.Host = new HostString("topfeed.example.ch");
         Assert.Equal("https://topfeed.example.ch", scripts.ServerFor(ctx.Request, ["https://topfeed.example.ch/"]));
+        // A known host (localhost) keeps the address of the request, port included.
+        ctx.Request.Host = new HostString("localhost:8443");
+        Assert.Equal("https://localhost:8443", scripts.ServerFor(ctx.Request, ["https://topfeed.example.ch"]));
     }
 }
