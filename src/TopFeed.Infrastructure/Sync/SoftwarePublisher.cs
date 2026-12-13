@@ -80,19 +80,25 @@ public static class SoftwarePublisher
                 catch (TopdeskApiException) { nameMax = null; }
                 nameMaxFromTopdesk = nameMax is not null;
             }
-            var name = FitName(display, version, Math.Min(nameMax ?? 250, 250));
-            try { return await client.CreateAssetAsync(softwareTemplate, name, fields, ct); }
+            // The admin's own pattern: sent as it is (cut to the length TOPdesk takes), also when the template numbers its assets.
+            var own = AssetIdPattern.Expand(mapping.SoftwareAssetIdPattern, key => key switch
+            {
+                "product" => display, "version" => version, "publisher" => Sanitize(product.Publisher, 200), _ => null,
+            });
+            string NameOf(int max) => own is null ? FitName(display, version, max) : own.Length <= max ? own : own[..Math.Max(1, max - 1)].TrimEnd() + "…";
+            var name = NameOf(Math.Min(nameMax ?? 250, 250));
+            try { return await client.CreateAssetAsync(softwareTemplate, name, fields, ct, keepName: own is not null); }
             // A length TopFeed only learned can still be too long for a longer name: then shorter ones are tried again.
             catch (TopdeskApiException ex) when (NameTooLong(ex) && !nameMaxFromTopdesk)
             {
                 var refused = name.Length;
                 foreach (var len in NameFallbackLengths.Where(l => l < refused))
                 {
-                    var shorter = FitName(display, version, len);
+                    var shorter = NameOf(len);
                     if (shorter.Length >= refused) continue;
                     try
                     {
-                        var id = await client.CreateAssetAsync(softwareTemplate, shorter, fields, ct);
+                        var id = await client.CreateAssetAsync(softwareTemplate, shorter, fields, ct, keepName: own is not null);
                         nameMax = len;
                         return id;
                     }

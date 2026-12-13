@@ -139,7 +139,7 @@ public sealed class ExternalReviewMatchingTests
         public async Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct) => await inner.GetAssetAsync(id, ct) is { } a ? Translate(a) : null;
         public Task<ConnectionTestResult> TestAsync(CancellationToken ct) => inner.TestAsync(ct);
         public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.UpdateAssetAsync(id, fields, ct);
-        public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.CreateAssetAsync(templateId, name, fields, ct);
+        public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false) => inner.CreateAssetAsync(templateId, name, fields, ct, keepName);
         public Task SetStatusAsync(string id, string status, CancellationToken ct) => inner.SetStatusAsync(id, status, ct);
         public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) => inner.GetDropdownOptionsAsync(fieldId, ct);
         public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);

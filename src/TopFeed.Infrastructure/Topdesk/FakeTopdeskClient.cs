@@ -184,10 +184,15 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) =>
         Task.FromResult(!NoFieldLengths && string.Equals(fieldId, "name", StringComparison.OrdinalIgnoreCase) ? NameMaxLength : null);
 
-    public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    /// <summary>Templates that number their assets: a create without a name of its own gets "A-0001" and so on.</summary>
+    public HashSet<string> NumberedTemplates { get; } = new(StringComparer.Ordinal);
+    private int _numbered;
+
+    public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false)
     {
         lock (_lock)
         {
+            if (!keepName && NumberedTemplates.Contains(templateId)) name = $"A-{++_numbered:0000}";
             if (NameMaxLength is { } maxName && name.Length > maxName)
                 throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets",
                     "{\"errors\":[{\"fieldName\":\"name\",\"fieldTitle\":\"Asset-ID\",\"message\":\"Feldwert ist zu lang\"}]}");

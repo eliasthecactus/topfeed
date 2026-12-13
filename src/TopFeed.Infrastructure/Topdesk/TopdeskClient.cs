@@ -474,10 +474,10 @@ public sealed class TopdeskClient : ITopdeskClient
     /// Creates an asset. When the template numbers its assets itself (automatic numbering), the name is left out and
     /// TOPdesk gives the next number, as for an asset created by hand; <paramref name="name"/> is used only otherwise.
     /// </summary>
-    public async Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
+    public async Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false)
     {
         var isBoolean = await BooleanFieldsAsync(fields.Values, templateId, ct).ConfigureAwait(false);
-        var numbered = await NumbersAssetsAsync(templateId, ct).ConfigureAwait(false);
+        var numbered = !keepName && await NumbersAssetsAsync(templateId, ct).ConfigureAwait(false);
         JsonNode? node;
         try { node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, numbered ? null : name, fields, isBoolean), ct).ConfigureAwait(false); }
         catch (TopdeskApiException ex) when (numbered && ex.FieldErrors().Any(e => string.Equals(e.Field, "name", StringComparison.OrdinalIgnoreCase)))

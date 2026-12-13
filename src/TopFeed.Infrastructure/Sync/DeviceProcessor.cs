@@ -414,10 +414,10 @@ public sealed class DeviceProcessor
         if (dirtyIds.Count == 0) return 0;
         // The software catalog stays in memory for the whole stage and is not tracked: new products and versions are
         // added to the context, a changed version is tracked from then on (TrackerExtensions.Tracked).
-        var productsByKey = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, ct);
+        var productsByKey = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));
         var versionsByKey = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
         var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId),
-            versionsByKey.Values.ToDictionary(v => v.Id), productsByKey.Values.ToDictionary(p => p.Id));
+            versionsByKey.Values.ToDictionary(v => v.Id), productsByKey.Values.DistinctBy(p => p.Id).ToDictionary(p => p.Id));
         var processed = 0;
         foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
         {
@@ -883,11 +883,11 @@ public sealed class DeviceProcessor
         var keptProducts = new HashSet<Guid>();
         foreach (var i in installs)
         {
-            if (!productsByKey.TryGetValue(i.Product.Key, out var product))
+            if (!ProductCatalog.TryFind(productsByKey, i.Product, out var product))
             {
                 product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = i.Product.Key, DisplayName = i.Product.DisplayName, Publisher = i.Product.Publisher, CreatedAt = now };
                 db.SoftwareProducts.Add(product);
-                productsByKey[i.Product.Key] = product;
+                ProductCatalog.Add(productsByKey, product);
                 productById[product.Id] = product;
             }
             else ProductCatalog.Refresh(db, product, i.Product);

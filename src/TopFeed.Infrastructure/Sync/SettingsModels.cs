@@ -241,6 +241,11 @@ public sealed record AssetTemplate
     /// <summary>TOPdesk template ID or name.</summary>
     public string Reference { get; init; } = "";
     public List<FieldMapping> Fields { get; init; } = [];
+    /// <summary>
+    /// Asset-ID of a new asset, for example <c>PC-{serial}</c>: TopFeed values in braces. Empty: TOPdesk's automatic
+    /// numbering when the template has it, else the hostname.
+    /// </summary>
+    public string AssetIdPattern { get; init; } = "";
 }
 
 /// <summary>Which template a device belongs in, and why.</summary>
@@ -273,6 +278,11 @@ public sealed record TopdeskMappingConfig
     /// <summary>Grid field on hardware assets that lists the network adapters of the device. Empty: not written.</summary>
     public string NetworkGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
+    /// <summary>
+    /// Asset-ID of a new software asset, for example <c>SW-{product} {version}</c> ({product}, {version}, {publisher}).
+    /// Empty: TOPdesk's automatic numbering when the template has it, else "product version".
+    /// </summary>
+    public string SoftwareAssetIdPattern { get; init; } = "";
     /// <summary>Status given back to unused software that is installed again. Empty: TopFeed leaves the status alone.</summary>
     public string SoftwareActiveStatus { get; init; } = "";
 

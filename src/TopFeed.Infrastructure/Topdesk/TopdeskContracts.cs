@@ -34,7 +34,11 @@ public interface ITopdeskClient
     Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct);
 
     Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct);
-    Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct);
+    /// <summary>
+    /// Creates an asset. <paramref name="name"/> is its Asset-ID; it is left to TOPdesk's automatic numbering when the
+    /// template has it, unless <paramref name="keepName"/> (a name from the admin's own pattern).
+    /// </summary>
+    Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false);
 
     /// <summary>The options of a dropdown field (ID and name); null when the field is no dropdown with options of its own.</summary>
     Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct);

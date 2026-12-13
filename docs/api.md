@@ -47,8 +47,8 @@ Registers an agent ID with a secret. Called by the agent on its first run.
   "manufacturer": "LENOVO",
   "model": "ThinkPad T14 Gen 4",
   "os_name": "Windows 11 Pro",
-  "agent_version": "1.6.2",
-  "reason": "no saved credential in C:\\ProgramData\\TopFeed\\agent-secret. Running as NT AUTHORITY\\SYSTEM, agent 1.6.2."
+  "agent_version": "1.6.3",
+  "reason": "no saved credential in C:\\ProgramData\\TopFeed\\agent-secret. Running as NT AUTHORITY\\SYSTEM, agent 1.6.3."
 }
 ```
 
@@ -81,7 +81,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.6.2",
+  "agent_version": "1.6.3",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",

@@ -27,7 +27,7 @@ public static class UnlinkedSoftware
         var software = await SourceRecordJson.SoftwareOfAsync(db, records.Select(r => r.Id).ToList(), ct);
 
         // The catalog and the stored rows are read without tracking: only what changes is tracked and saved.
-        var products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.ProductKey, StringComparer.Ordinal, ct);
+        var products = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));
         var versions = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
         var rows = new Dictionary<(Guid, Guid), ClusterSoftwareEntity>();
         var now = DateTimeOffset.UtcNow;
@@ -41,14 +41,14 @@ public static class UnlinkedSoftware
                 freshest is not null && p.LastSeen is not null && freshest.Value - p.LastSeen.Value > mergePolicy.TimeoutFor(p.Source))).ToList();
             foreach (var i in EffectiveSoftwareCalculator.Calculate(inputs, softwareRules))
             {
-                if (!products.TryGetValue(i.Product.Key, out var product))
+                if (!ProductCatalog.TryFind(products, i.Product, out var product))
                 {
                     product = new SoftwareProductEntity
                     {
                         Id = Guid.CreateVersion7(), ProductKey = i.Product.Key, DisplayName = i.Product.DisplayName, Publisher = i.Product.Publisher, CreatedAt = now,
                     };
                     db.SoftwareProducts.Add(product);
-                    products[i.Product.Key] = product;
+                    ProductCatalog.Add(products, product);
                 }
                 else ProductCatalog.Refresh(db, product, i.Product);
                 if (product.Excluded) continue;

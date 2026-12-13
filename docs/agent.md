@@ -379,6 +379,9 @@ The device page shows under "Replaces itself" whether an agent can update itself
 
 Agents before 1.3 do not know `-Update` / `--update`. Run the install command from the Agent deployment page on the device again: it replaces the script and keeps the registration.
 
+!!! warning "Windows agents 1.5 to 1.6.2 without extensions allowed"
+    On Windows these agents cannot update themselves: the update stops with "The update did not complete; the previous script stays installed" and nothing above it. The old script started the new one with `-AllowExtensions:$false` (or `-AllowUpdate:$false`), which Windows PowerShell 5.1 does not pass on to a script. Run the install command from the Agent deployment page on the device once (as administrator): it installs the current agent and keeps the registration. From 1.6.3 on, updates work, and a failed update shows what the installation said, on the screen and as the reason on the device page.
+
 ## Signed updates and answers
 
 TopFeed has its own signing key (RSA 3072, created on the first start). It signs every agent script it hands out and every check-in answer. Agents from 1.4 save the public key when they are installed and from then on:

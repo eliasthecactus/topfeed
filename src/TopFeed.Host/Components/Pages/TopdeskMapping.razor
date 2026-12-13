@@ -234,6 +234,22 @@
                     var rows = template.Fields;
                     var tdFields = _templateFields.GetValueOrDefault(template.Key);
                     <FluentTab Header="@($"{(string.IsNullOrWhiteSpace(template.Name) ? "New template" : template.Name)} ({rows.Count})")" @key="template.Key">
+                        @{ var patternError = PatternError(template.AssetIdPattern); }
+                        <div class="tf-setting tf-mt-s">
+                            <div class="tf-setting-label">
+                                <span class="tf-label">Asset-ID of new assets</span>
+                                <div class="tf-help">
+                                    A pattern of your own, for example <code>PC-{serial}</code> or <code>{hostname}</code>: TopFeed values in braces
+                                    (hostname, serial, manufacturer, model and the other TopFeed values of the field list). TOPdesk needs every Asset-ID to be unique.
+                                    Leave it empty to use TOPdesk's automatic numbering when the template has it, else the hostname.
+                                    A device that lacks a value of the pattern gets its hostname. Assets that exist keep their Asset-ID.
+                                </div>
+                            </div>
+                            <div class="tf-setting-control">
+                                <FluentTextInput @bind-Value="template.AssetIdPattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Asset-ID of new assets"
+                                                 Placeholder="TOPdesk numbering or hostname" Message="@patternError" MessageState="@(patternError is null ? null : MessageState.Error)" />
+                            </div>
+                        </div>
                         <div class="tf-grid-scroll tf-mt-s">
                             <table class="tf-table tf-mapping-table">
                                 <thead>
@@ -346,6 +362,20 @@
             @SpecialField("Version", null, _softwareFields, () => _v.Special.SoftwareVersionFieldId, v => _v.Special.SoftwareVersionFieldId = v)
             @SpecialField("Publisher", null, _softwareFields, () => _v.Special.SoftwarePublisherFieldId, v => _v.Special.SoftwarePublisherFieldId = v)
             @SpecialField("Installed on", "The list of devices that have this version installed.", _softwareFields, () => _v.Special.SoftwareGridFieldId, v => _v.Special.SoftwareGridFieldId = v)
+            @{ var swPatternError = PatternError(_v.Special.SoftwareAssetIdPattern, SoftwarePlaceholders); }
+            <div class="tf-setting">
+                <div class="tf-setting-label">
+                    <span class="tf-label">Asset-ID of new software assets</span>
+                    <div class="tf-help">
+                        A pattern of your own, for example <code>SW-{product} {version}</code>, with {product}, {version} and {publisher}. Too long a name is cut to what TOPdesk takes.
+                        Leave it empty to use TOPdesk's automatic numbering when the template has it, else "product version". Assets that exist keep their Asset-ID.
+                    </div>
+                </div>
+                <div class="tf-setting-control">
+                    <FluentTextInput @bind-Value="_v.Special.SoftwareAssetIdPattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Asset-ID of new software assets"
+                                     Placeholder="TOPdesk numbering or product version" Message="@swPatternError" MessageState="@(swPatternError is null ? null : MessageState.Error)" />
+                </div>
+            </div>
             <div class="tf-setting">
                 <div class="tf-setting-label">
                     <span class="tf-label">Status for unused software</span>
@@ -379,6 +409,22 @@
         public List<PairListEditor.Pair> Options { get; set; } = [];
         [System.Text.Json.Serialization.JsonIgnore] public bool ShowOptions { get; set; }
     }
+    private static readonly string[] SoftwarePlaceholders = ["product", "version", "publisher"];
+
+    /// <summary>An Asset-ID pattern that cannot work: braces that do not close, or a placeholder TopFeed has no value for.</summary>
+    private static string? PatternError(string? pattern, IReadOnlyCollection<string>? known = null)
+    {
+        if (string.IsNullOrWhiteSpace(pattern)) return null;
+        if (pattern.Count(c => c == '{') != pattern.Count(c => c == '}')) return "A brace is not closed.";
+        var names = AssetIdPattern.Placeholders(pattern);
+        if (names.Count == 0) return "Use at least one value in braces, for example {hostname}: a fixed text would give every asset the same Asset-ID.";
+        var unknown = names.Where(n => known is null
+            ? !Display.AllFieldKeys.Contains(AssetIdPattern.Key(n), StringComparer.OrdinalIgnoreCase)
+            : !known.Contains(n.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
+        return unknown.Count == 0 ? null
+            : $"Unknown value {string.Join(", ", unknown.Select(n => "{" + n + "}"))}. Use {string.Join(", ", (known ?? ["hostname", "serial", "manufacturer", "model"]).Select(n => "{" + n + "}"))}" + (known is null ? " or another TopFeed value." : ".");
+    }
+
     private sealed class TemplateRow
     {
         public string Key { get; set; } = "";
@@ -386,6 +432,7 @@
         public TemplateKind Kind { get; set; } = TemplateKind.Computer;
         public string Reference { get; set; } = "";
         public List<Row> Fields { get; set; } = [];
+        public string AssetIdPattern { get; set; } = "";
     }
     private sealed class CondRow
     {
@@ -412,6 +459,7 @@
         public string SoftwareGridFieldId { get; set; } = "";
         public string SoftwareUnusedStatus { get; set; } = "";
         public string SoftwareActiveStatus { get; set; } = "";
+        public string SoftwareAssetIdPattern { get; set; } = "";
     }
     private sealed class Vm
     {
@@ -446,7 +494,8 @@
     private bool RulesValid => _v is not null && _v.Rules.All(r => r.Conditions.Count > 0 && _v.Templates.Any(t => t.Key == r.Template)
         && r.Conditions.All(c => TemplateRuleEngine.Validate(c.ToCondition()) is null));
     private bool CanSave => _v is not null && RulesValid
-        && _v.Templates.All(t => TemplateNameError(t) is null && TemplateReferenceError(t) is null)
+        && _v.Templates.All(t => TemplateNameError(t) is null && TemplateReferenceError(t) is null && PatternError(t.AssetIdPattern) is null)
+        && PatternError(_v.Special.SoftwareAssetIdPattern, SoftwarePlaceholders) is null
         && _v.Templates.All(t => t.Fields.All(r => !string.IsNullOrWhiteSpace(r.FieldKey) && !string.IsNullOrWhiteSpace(r.TopdeskFieldId) && PairListEditor.IsValid(r.Options))
                                  && t.Fields.GroupBy(r => r.TopdeskFieldId.Trim(), StringComparer.OrdinalIgnoreCase).All(g => g.Count() == 1));
 
@@ -461,7 +510,7 @@
         {
             Templates = m.HardwareTemplates.Select(t => new TemplateRow
             {
-                Key = t.Key, Name = t.Name, Kind = t.Kind, Reference = t.Reference, Fields = ToRows(t.Fields),
+                Key = t.Key, Name = t.Name, Kind = t.Kind, Reference = t.Reference, Fields = ToRows(t.Fields), AssetIdPattern = t.AssetIdPattern,
             }).ToList(),
             SoftwareTemplate = m.SoftwareTemplate,
             Rules = m.TemplateRules.Select(r => new RuleRow
@@ -474,6 +523,7 @@
                 IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus,
+                SoftwareAssetIdPattern = m.SoftwareAssetIdPattern,
             },
         };
         _snapshot = Json.Write(_v);
@@ -741,7 +791,7 @@
         {
             HardwareTemplates = v.Templates.Select(t => new AssetTemplate
             {
-                Key = t.Key, Name = t.Name.Trim(), Kind = t.Kind, Reference = t.Reference.Trim(),
+                Key = t.Key, Name = t.Name.Trim(), Kind = t.Kind, Reference = t.Reference.Trim(), AssetIdPattern = t.AssetIdPattern.Trim(),
                 Fields = t.Fields.Select(r => new FieldMapping(r.FieldKey, r.TopdeskFieldId.Trim(), r.Ownership,
                     r.Options.Count == 0 ? null : r.Options.ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase))).ToList(),
             }).ToList(),
@@ -752,6 +802,7 @@
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
             SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), NetworkGridFieldId = v.Special.NetworkGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(),
+            SoftwareAssetIdPattern = v.Special.SoftwareAssetIdPattern.Trim(),
         };
     }
 

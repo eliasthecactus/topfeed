@@ -281,6 +281,22 @@ Software assets use one more template, by default `Software`. Leave it empty to 
 
 A mapping saved by TopFeed 0.2 (one template per type) is converted on first read: each type becomes one entry with its fields. Nothing has to be done.
 
+### Asset-ID of new assets
+
+Each hardware template (on its tab under **Field mapping**) and the software template (under **Special fields**) can have a pattern for the Asset-ID of the assets TopFeed creates. A pattern is text with TopFeed values in braces; the case does not matter.
+
+| Template | Values | Example | Gives |
+| --- | --- | --- | --- |
+| Hardware | `{hostname}`, `{serial}`, `{manufacturer}`, `{model}` and every other TopFeed value of the field list | `PC-{serial}` | `PC-5CG1234XYZ` |
+| Software | `{product}`, `{version}`, `{publisher}` | `SW-{product} {version}` | `SW-7-Zip 24.08` |
+
+- **Empty pattern** (the default): TOPdesk's automatic numbering when the template has it switched on, else the hostname (hardware) or "product version" (software).
+- **With a pattern** the Asset-ID is sent even when the template numbers its assets.
+- **A value is missing** (a machine without a serial number, say): a hardware asset gets its hostname, a software asset TOPdesk's numbering or "product version", so a pattern never gives the same Asset-ID to many assets. TOPdesk needs every Asset-ID to be unique; choose values that are, like the serial number or the hostname.
+- A software name that is too long is cut to the length TOPdesk takes.
+- On the Devices page the pattern only fills in the proposed name; it can be changed before the asset is created.
+- Assets that exist keep their Asset-ID: the pattern applies to new assets only.
+
 ### Assignment rules
 
 Assignment rules decide which template a device belongs in. They are checked from top to bottom, and the first rule whose conditions all hold decides. Without a matching rule a device goes in the first template of its type. There are no rules by default.
@@ -325,6 +341,7 @@ The rules are used in two places:
 | Software: installed on (data grid) | `installed_on` |
 | Software: status for unused software | `unused` |
 | Software: status for software in use again | empty (the status is left as it is) |
+| Software: Asset-ID of new software assets | empty (see [Asset-ID of new assets](#asset-id-of-new-assets)) |
 
 **How TopFeed writes a grid.** In TOPdesk each row of a data grid is a small asset of its own, and the asset lists the IDs of its rows. TopFeed reads the rows and columns of the grid, keeps the rows that are still right, updates a row whose key is the same but whose other values changed (a network adapter with a new IP address, say), deletes the rows no longer wanted, creates the new ones and then saves the list of rows on the asset, as the asset card does. A grid that is already right is only read. Should TOPdesk refuse to update a row, TopFeed replaces it instead. The first write of a grid creates all its rows, so it takes one request per row; after that only changes are written. Columns are found by their ID, else by their name: TOPdesk gives a column named "name" the ID `name-1`, and that works. Columns TopFeed does not know stay empty, values longer than the column are cut. In the Special fields list, choose the grid itself (its ID starts with `@gridwidgetfield_`); its title works too.
 

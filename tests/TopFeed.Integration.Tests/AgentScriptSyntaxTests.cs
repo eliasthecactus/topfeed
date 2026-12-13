@@ -20,4 +20,14 @@ public sealed class AgentScriptSyntaxTests
             .Select(m => m.Value).ToList();
         Assert.Empty(bad);
     }
+
+    [Fact]
+    public void The_update_passes_no_switch_with_a_value_to_the_new_script()
+    {
+        // powershell.exe 5.1 passes "$false" after -File as text, which a switch does not take: the new script stopped
+        // before its first line and every update from 1.5 to 1.6.2 failed on devices without -AllowExtensions.
+        var bad = Regex.Matches(WindowsAgent(), @"\$argList\s*\+=\s*'-\w+:\$(true|false)'").Select(m => m.Value).ToList();
+        Assert.Empty(bad);
+        Assert.Contains("$env:TOPFEED_ALLOW_EXTENSIONS = if ($AllowExtensions)", WindowsAgent());
+    }
 }

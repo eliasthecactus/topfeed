@@ -129,6 +129,16 @@ public sealed class SyncOrchestrator(
             await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
             // Columns added to a grid in TOPdesk get filled: the grids are written again when their columns change.
             await GridColumnWatch.CheckAsync(db, topdesk, mapping, now, log, ct);
+            // Products with the same name and publisher are one (an MSI and an EXE install of 7-Zip, say).
+            var mergedProducts = await ProductCatalog.MergeSameNamedAsync(db, ct);
+            if (mergedProducts.Merged > 0)
+            {
+                summary.Add($"Software catalog: {mergedProducts.Merged} product(s) merged into one of the same name");
+                if (mergedProducts.LeftInTopdesk.Count > 0)
+                    log.LogWarning("Merging products left {Count} TOPdesk software asset(s) without a version in TopFeed: {Assets}",
+                        mergedProducts.LeftInTopdesk.Count, string.Join(", ", mergedProducts.LeftInTopdesk));
+            }
+            db.ReleaseSaved();
             // One context serves the whole run. After each stage what it loaded is let go of (everything is saved by
             // then), so the context never tracks the whole fleet with all records and installations at once. What the
             // run keeps references to stays tracked: see TrackerExtensions.ReleaseSaved.

@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.6.2'
+$AgentVersion = '1.6.3'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -1487,22 +1487,42 @@ function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
     if ($installed.PSObject.Properties['insecure'] -and $installed.insecure) { $argList += '-Insecure' }
     if ($installed.PSObject.Properties['no_software'] -and $installed.no_software) { $argList += '-NoSoftware' }
     if ($installed.PSObject.Properties['non_persistent_vdi'] -and $installed.non_persistent_vdi) { $argList += '-NonPersistentVdi' }
-    if ($AllowUpdate) { $argList += '-AllowUpdate' } else { $argList += '-AllowUpdate:$false' }
-    if ($AllowExtensions) { $argList += '-AllowExtensions' } else { $argList += '-AllowExtensions:$false' }
+    # The two switches go over as TOPFEED_ALLOW_* (1 or 0), not as "-AllowUpdate:$false": Windows PowerShell 5.1 passes
+    # "$false" after -File as text, which a switch does not take, and the new script stopped before its first line.
+    if ($AllowUpdate) { $argList += '-AllowUpdate' }
+    if ($AllowExtensions) { $argList += '-AllowExtensions' }
+    $savedEnv = @{ TOPFEED_ALLOW_UPDATE = $env:TOPFEED_ALLOW_UPDATE; TOPFEED_ALLOW_EXTENSIONS = $env:TOPFEED_ALLOW_EXTENSIONS }
+    $env:TOPFEED_ALLOW_UPDATE = if ($AllowUpdate) { '1' } else { '0' }
+    $env:TOPFEED_ALLOW_EXTENSIONS = if ($AllowExtensions) { '1' } else { '0' }
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     # The installation puts a new folder in place of this one. Windows refuses that while a process stands in the
     # folder, and PowerShell starts a program in its current location: so neither this process nor the new one does.
     Exit-InstallFolder
     Push-Location -LiteralPath $env:SystemRoot
-    try { & $ps @argList } finally { Pop-Location }
+    # What the installation says is shown (and kept for the reason TopFeed shows), not returned with this function's result.
+    $said = New-Object System.Collections.ArrayList
+    try {
+        # In its own scope with Continue: under Stop, Windows PowerShell 5.1 would throw at the first line on stderr.
+        & { $ErrorActionPreference = 'Continue'; & $ps @argList 2>&1 } | ForEach-Object {
+            $text = if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { [string]$_ }
+            if ($text.Trim()) { [void]$said.Add($text.Trim()); Write-Host "  $text" }
+        }
+    } finally {
+        Pop-Location
+        foreach ($n in $savedEnv.Keys) {
+            if ($null -eq $savedEnv[$n]) { Remove-Item -Path "Env:$n" -ErrorAction SilentlyContinue } else { Set-Item -Path "Env:$n" -Value $savedEnv[$n] }
+        }
+    }
     $exit = $LASTEXITCODE
     # Everything was checked with the folder as it was; it is a new one now.
     $script:TrustedItems = @{}
     if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue }
     $now = Invoke-Safely { Get-Content $target -Raw }
     if ($now -and [regex]::IsMatch($now, "(?m)^\`$AgentVersion = '$([regex]::Escape($version))'")) { Write-AgentLog "Agent $version is installed."; return $true }
-    $script:UpdateError = "The installation of agent $version ended with exit code $exit; the previous script stays installed."
-    Write-AgentLog 'The update did not complete; the previous script stays installed. See the lines above.' 'ERROR'
+    $last = @($said | Select-Object -Last 3) -join ' '
+    if ($last.Length -gt 600) { $last = $last.Substring(0, 600) + '...' }
+    $script:UpdateError = "The installation of agent $version ended with exit code $exit$(if ($last) { ": $last" } else { '' }); the previous script stays installed."
+    Write-AgentLog "The update did not complete; the previous script stays installed. $(if ($last) { "The installation said: $last" } else { 'The installation said nothing.' })" 'ERROR'
     return $false
 }
 

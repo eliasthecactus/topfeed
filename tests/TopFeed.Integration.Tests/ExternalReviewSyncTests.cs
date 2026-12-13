@@ -630,7 +630,7 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public Task<TopFeed.Infrastructure.Integrations.ConnectionTestResult> TestAsync(CancellationToken ct) => inner.TestAsync(ct);
     public Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct) => inner.GetAssetAsync(id, ct);
     public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.UpdateAssetAsync(id, fields, ct);
-    public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.CreateAssetAsync(templateId, name, fields, ct);
+    public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false) => inner.CreateAssetAsync(templateId, name, fields, ct, keepName);
     public Task SetStatusAsync(string id, string status, CancellationToken ct) => inner.SetStatusAsync(id, status, ct);
     public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) =>
         NoDropdownEndpoint ? Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(null) : inner.GetDropdownOptionsAsync(fieldId, ct);

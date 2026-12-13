@@ -212,8 +212,9 @@ public sealed class MatchResolutionService(
                 ?? throw new InvalidOperationException("Unknown device not found.");
         var mapping = await settings.MappingAsync(ct);
         var template = SuggestedTemplate(mapping, c.SuggestedTemplate);
-        var fields = await ProposeFieldsAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
-        var name = (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
+        var (fields, value) = await ProposeAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
+        // The template's own Asset-ID pattern ("PC-{serial}"), else the hostname.
+        var name = AssetIdPattern.Expand(template?.AssetIdPattern, value) ?? (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
         return (name, template, fields);
     }
 
@@ -224,7 +225,7 @@ public sealed class MatchResolutionService(
         var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct)
                 ?? throw new InvalidOperationException("Unknown device not found.");
         var mapping = await settings.MappingAsync(ct);
-        return await ProposeFieldsAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), mapping.Template(templateKey), ct);
+        return (await ProposeAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), mapping.Template(templateKey), ct)).Fields;
     }
 
     /// <summary>
@@ -233,8 +234,9 @@ public sealed class MatchResolutionService(
     /// (a serial number in the matching form "VMWARE42...", a hostname in lower case, the value of whichever record came
     /// first). A field the merge leaves empty (all its sources timed out, say) takes the first record's value.
     /// </summary>
-    private static async Task<Dictionary<string, string?>> ProposeFieldsAsync(TopFeedDbContext db, UnknownClusterEntity c, TopdeskMappingConfig mapping,
-        MergePolicy policy, AssetTemplate? template, CancellationToken ct)
+    /// <returns>The fields by TOPdesk field ID, and the merged value of a TopFeed field key (for an Asset-ID pattern).</returns>
+    private static async Task<(Dictionary<string, string?> Fields, Func<string, string?> Value)> ProposeAsync(TopFeedDbContext db, UnknownClusterEntity c,
+        TopdeskMappingConfig mapping, MergePolicy policy, AssetTemplate? template, CancellationToken ct)
     {
         var records = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == c.Id && !r.IsDeleted).OrderBy(r => r.Id).ToListAsync(ct);
         var parsed = records.Select(r =>
@@ -266,7 +268,13 @@ public sealed class MatchResolutionService(
         if ((Value(FieldKeys.Serial) ?? c.Serial) is { } serial) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Serial), serial);
         if (kind is not (TemplateKind.Phone or TemplateKind.Tablet) && (Value(FieldKeys.Hostname) ?? c.Hostname) is { } host)
             fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Hostname), host);
-        return fields;
+        string? Any(string key) => Value(merged.Keys.FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) ?? key);
+        return (fields, key => key switch
+        {
+            FieldKeys.Serial => Any(key) ?? c.Serial,
+            FieldKeys.Hostname => Any(key) ?? c.Hostname,
+            _ => Any(key),
+        });
     }
 
     /// <summary>The template stored as suggestion. Unknown devices from 0.2 hold a type ("Server (Virtual, Os)") instead of a key.</summary>
@@ -308,6 +316,8 @@ public sealed class MatchResolutionService(
         var causing = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == clusterId).Select(r => r.IntegrationId).Distinct().ToListAsync(ct);
 
         var isLive = !dry.IsDry(WriteKind.TopdeskAssetCreate, causing);
+        // A template with an Asset-ID pattern of its own gets the name; one without leaves it to TOPdesk's numbering, if any.
+        var keepName = !string.IsNullOrWhiteSpace(template.AssetIdPattern);
         var now = DateTimeOffset.UtcNow;
         // Atomically claim the cluster before calling TOPdesk so concurrent clicks cannot create duplicate assets. The
         // claim is also recorded (ClusterClaim), in the same transaction: a sync run that read TOPdesk before the asset
@@ -346,7 +356,7 @@ public sealed class MatchResolutionService(
             async () =>
             {
                 reached = true;
-                try { createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live); }
+                try { createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live, keepName); }
                 catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).ToList() is { Count: > 0 } refused)
                 {
                     // A refused field value (an unknown dropdown option, say) must not stop the asset: create it without them.
@@ -355,7 +365,7 @@ public sealed class MatchResolutionService(
                         notes.Add($"{FieldName(t, field)}: TOPdesk refused '{payload[field]}'{(message is null ? "" : $" ({message})")}");
                         payload.Remove(field);
                     }
-                    createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live);
+                    createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live, keepName);
                 }
             }, ct: live);
         }
