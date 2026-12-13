@@ -478,7 +478,7 @@ Logs go to the container's standard output (`docker compose logs topfeed`). Set 
 1. Choose the administrator password (see [First start](#first-start-the-administrator)). The dashboard shows the "Dry run" pill.
 2. **Certificates**: install a certificate your devices trust, and add your company certificate authority if your internal systems use one.
 3. **Integrations**: add TOPdesk first, then the sources. Use "Test connection".
-4. **TOPdesk mapping**: choose the templates, add [assignment rules](configuration.md#assignment-rules) if you have several templates of one type (for example Notebook and Desktop), and map the fields.
+4. **TOPdesk mapping**: choose the templates, choose the fallback template and add [routing rules](configuration.md#template-routing) if you have more templates (for example Notebook and Desktop), and map the fields.
 5. **Notifications**: mail server and recipient groups.
 6. Run a sync and check the [Devices](ui.md#machines-not-linked-to-an-asset) page (tabs Needs a decision and Not in TOPdesk) and the planned changes.
 7. Follow [Going live](dry-run.md#going-live).

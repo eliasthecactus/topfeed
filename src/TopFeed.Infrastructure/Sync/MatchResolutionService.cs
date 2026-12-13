@@ -270,11 +270,12 @@ public sealed class MatchResolutionService(
             };
             if (!string.IsNullOrWhiteSpace(v)) fields.TryAdd(m.TopdeskFieldId, v);
         }
-        // Serial number and hostname are what later finds the asset again, so they are written even if not in the mapping.
-        var kind = template?.Kind ?? TemplateKind.Computer;
-        if ((Value(FieldKeys.Serial) ?? c.Serial) is { } serial) fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Serial), serial);
-        if (kind is not (TemplateKind.Phone or TemplateKind.Tablet) && (Value(FieldKeys.Hostname) ?? c.Hostname) is { } host)
-            fields.TryAdd(mapping.FieldId(template?.Key, kind, FieldKeys.Hostname), host);
+        // Serial number and hostname are what later finds the asset again, so they are written even if not in the mapping
+        // (in the field of the fallback template). A phone or tablet has no hostname worth keeping.
+        var type = DeviceClassifier.Classify(new MergedDevice(merged, null)).Type;
+        if ((Value(FieldKeys.Serial) ?? c.Serial) is { } serial) fields.TryAdd(mapping.FieldId(template?.Key, FieldKeys.Serial), serial);
+        if (type is not (DeviceType.Phone or DeviceType.Tablet) && (Value(FieldKeys.Hostname) ?? c.Hostname) is { } host)
+            fields.TryAdd(mapping.FieldId(template?.Key, FieldKeys.Hostname), host);
         string? Any(string key) => Value(merged.Keys.FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) ?? key);
         return (fields, key => key switch
         {
@@ -284,13 +285,16 @@ public sealed class MatchResolutionService(
         });
     }
 
-    /// <summary>The template stored as suggestion. Unknown devices from 0.2 hold a type ("Server (Virtual, Os)") instead of a key.</summary>
+    /// <summary>
+    /// The template stored as suggestion. Unknown devices from 0.2 hold a type ("Server (Virtual, Os)") instead of a
+    /// key: routed by that type alone.
+    /// </summary>
     public static AssetTemplate? SuggestedTemplate(TopdeskMappingConfig mapping, string? suggested)
     {
         if (mapping.Template(suggested) is { } t) return t;
         var head = suggested?.Split(' ', '(')[0];
-        var kind = Enum.TryParse<TemplateKind>(head, true, out var k) && k != TemplateKind.Software ? k : TemplateKind.Computer;
-        return mapping.FirstOfKind(kind) ?? mapping.HardwareTemplates.FirstOrDefault();
+        var type = Enum.TryParse<DeviceType>(head, true, out var k) ? k : DeviceType.Computer;
+        return mapping.Choose(_ => [], new Classification(type, ServerType.Unknown, ServerRole.Unknown, "stored type")).Template;
     }
 
     /// <summary>

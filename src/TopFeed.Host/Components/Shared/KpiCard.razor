@@ -1,16 +1,18 @@
 @if (Href is null)
 {
-    <div class="tf-kpi @ToneClass">@Body</div>
+    <div class="tf-kpi @ToneClass" title="@Tip">@Body</div>
 }
 else
 {
-    <a class="tf-kpi tf-kpi-link @ToneClass" href="@Href">@Body</a>
+    <a class="tf-kpi tf-kpi-link @ToneClass" href="@Href" title="@Tip">@Body</a>
 }
 
 @code {
     [Parameter, EditorRequired] public string Label { get; set; } = "";
     [Parameter] public int? Value { get; set; }
     [Parameter] public string? Hint { get; set; }
+    /// <summary>Tooltip: what the number counts.</summary>
+    [Parameter] public string? Tip { get; set; }
     [Parameter] public string? Href { get; set; }
     [Parameter, EditorRequired] public Icon Icon { get; set; } = default!;
     /// <summary>Optional accent: "warning", "danger", "success".</summary>

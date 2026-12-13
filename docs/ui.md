@@ -25,8 +25,12 @@ Navigation:
 | --- | --- |
 | Overview | Dashboard |
 | Inventory | Devices, Software catalog, Explore |
-| Operations | Agent approvals, Alerts, Dry run, Sync runs |
-| Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Agent deployment, API keys, Certificates, Audit log |
+| Operations | Alerts, Dry run, Sync runs |
+| Push agent | Deployment, Approvals, Extensions |
+| Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications |
+| System | API keys, Certificates, Audit log |
+
+Hold the mouse over a button, badge, number or column header, or move to it with the keyboard, to see what it means or does.
 
 ## Dashboard
 
@@ -47,7 +51,7 @@ Filters:
 | --- | --- |
 | Search | Name, hostname, serial number |
 | Type | Computer, Server, Phone, Tablet |
-| Template | One of the hardware templates, or "In the wrong template" for assets an assignment rule puts in another template. Shown when there is more than one template. |
+| Template | One of the hardware templates, or "In the wrong template" for assets a flagging routing rule puts in another template. Shown when there is more than one template. |
 | Class | Physical, virtual, server, mobile |
 | Activity | Active, Inactive (no fresh data within the inactivity threshold, or a source reports the device as disabled), No source. Set by the alert step of each sync run, see [limitations](status.md#behaviour-you-might-not-expect). |
 | Reported by | Devices that a chosen source knows |
@@ -87,7 +91,7 @@ Opening a machine shows its values, its records, its software (already in the so
 
 - **Link to this asset** for one of the proposed assets: all records of the machine are linked to it
 - **Link all records** to an asset you search for, or **Link** a single record
-- **Create asset** in TOPdesk with the template the [assignment rules](configuration.md#assignment-rules) choose (respects dry run). The template can be changed; values typed for fields that the other template also has are kept. Dropdown fields offer the known options of the TOPdesk field; a value without a matching option is shown as a note and left empty.
+- **Create asset** in TOPdesk with the template [template routing](configuration.md#template-routing) chooses (respects dry run). The template can be changed; values typed for fields that the other template also has are kept. Dropdown fields offer the known options of the TOPdesk field; a value without a matching option is shown as a note and left empty.
 - **None of these assets**: closes the decision and leaves the records unlinked
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 
@@ -99,7 +103,7 @@ Path `/software`. Two tabs.
 
 **Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
 
-**Names and exclusions.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns. Added to the built-in lists. See [Software inventory](software.md).
+**Names and settings.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns, added to the built-in lists. Below them, when software goes to TOPdesk: the minimum number of devices for software only push agents report, and after how long software no device reports counts as unused. See [Software inventory](software.md).
 
 ## Explore
 
@@ -146,8 +150,8 @@ Switching "Dry run" off asks for confirmation. See the [configuration reference]
 
 Path `/topdesk-mapping`. Four tabs.
 
-- **Templates**: the hardware templates TopFeed reads (several per type are possible, for example Notebook and Desktop) and the software template.
-- **Assignment rules**: which template a device belongs in, with **Try the rules**. See [Assignment rules](configuration.md#assignment-rules).
+- **Templates**: the hardware templates TopFeed reads, the fallback template and the software template.
+- **Template routing**: which template a device belongs in, with **Try the routing**. See [Template routing](configuration.md#template-routing).
 - **Field mapping**: per hardware template, which TopFeed value goes to which TOPdesk field, what happens when the field was changed in TOPdesk, and value translations for dropdown fields. **Copy fields** takes the fields of another template.
 - **Special fields**: exclude from sync, mute alerts until, serial number, hostname, the optional sources grid, and the software fields.
 
@@ -155,7 +159,7 @@ Path `/topdesk-mapping`. Four tabs.
 
 ## Rules
 
-Path `/rules`. Four tabs: **Source priority** (default order, per-field order and mode, staleness timeouts), **Matching** (thresholds, points, time windows, ignore lists, shared MAC addresses), **Inactivity** (thresholds and status lists), **Relations & software**. Every number shows its default. See the [configuration reference](configuration.md#rules).
+Path `/rules`. Four tabs: **Source priority** (default order, per-field order and mode, staleness timeouts), **Matching** (thresholds, points, time windows, ignore lists, shared MAC addresses), **Inactivity** (thresholds and status lists), **Virtual machines** (which asset a VM is linked to, and how long its placement must be stable). Every number shows its default. See the [configuration reference](configuration.md#rules).
 
 ## Fields
 
@@ -171,7 +175,7 @@ Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, dig
 
 ## Agent deployment
 
-Path `/agent`. Step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), choose what TopFeed may do on the device (updates started by TopFeed, extensions; both off by default), then copy the install command or download the script for Windows or for Linux and macOS. "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
+Path `/agent`. Two tabs. **Install**, step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), choose what TopFeed may do on the device (updates started by TopFeed, extensions; both off by default), then copy the install command or download the script for Windows or for Linux and macOS. **Schedule and updates**: "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
 
 ## API keys
 

@@ -7,9 +7,9 @@
 
 <CommandBar>
     <FluentSelect TOption="Opt" TValue="string" Label="Area" Items="_areaOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                  Value="@(_area ?? "")" ValueChanged="v => Filter(() => _area = string.IsNullOrEmpty(v) ? null : v)" Width="190px" />
-    <FluentTextInput Label="User" Value="@_user" ValueChanged="v => Filter(() => _user = v)" Immediate="true" ImmediateDelay="400" Width="200px" Placeholder="Name or e-mail" />
-    <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Setting, record or value">
+                  Value="@(_area ?? "")" ValueChanged="v => Filter(() => _area = string.IsNullOrEmpty(v) ? null : v)" Width="190px" title="Show only the entries of one area" />
+    <FluentTextInput Label="User" Value="@_user" ValueChanged="v => Filter(() => _user = v)" Immediate="true" ImmediateDelay="400" Width="200px" Placeholder="Name or e-mail" title="Show only the entries of users whose name contains this text" />
+    <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Setting, record or value" title="Searches the name of the setting or record and its old and new values">
         <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
     </FluentTextInput>
 </CommandBar>
@@ -21,8 +21,8 @@
                 <TemplateColumn Title="When" SortBy="@(GridSorting.Server<ConfigAuditEntity>())" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending" Width="160px"><span class="tf-nowrap" title="@Fmt.Time(context.At)">@Fmt.Time(context.At)</span></TemplateColumn>
                 <TemplateColumn Title="User" SortBy="@(GridSorting.Server<ConfigAuditEntity>())">@context.User</TemplateColumn>
                 <TemplateColumn Title="Area" SortBy="@(GridSorting.Server<ConfigAuditEntity>())" Width="160px">@Display.AuditArea(context.Area)</TemplateColumn>
-                <TemplateColumn Title="What" SortBy="@(GridSorting.Server<ConfigAuditEntity>())">@Display.SettingKey(context.Key)</TemplateColumn>
-                <TemplateColumn Title="Change"><span class="tf-muted tf-wrap">@Summary(context)</span></TemplateColumn>
+                <TemplateColumn Title="What" SortBy="@(GridSorting.Server<ConfigAuditEntity>())" HeaderTooltip="The setting or record that was changed">@Display.SettingKey(context.Key)</TemplateColumn>
+                <TemplateColumn Title="Change" HeaderTooltip="The new value, or a summary. Click the entry to compare before and after."><span class="tf-muted tf-wrap" title="@FullValue(context)">@Summary(context)</span></TemplateColumn>
             </ChildContent>
             <EmptyContent><EmptyState Title="No entries" Text="Nothing matches the filters. Changes appear here as soon as someone saves a setting or links a record." /></EmptyContent>
             <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
@@ -62,6 +62,13 @@
         var n = Fmt.MaskSecrets(a.NewValue);
         if (n is not null && !n.TrimStart().StartsWith('{') && !n.TrimStart().StartsWith('[')) return Fmt.Short(n, 140);
         return a.OldValue is null ? "Created" : n is null ? "Removed" : "Changed (open for details)";
+    }
+
+    /// <summary>The whole new value as a tooltip, when the summary cuts it short.</summary>
+    private static string? FullValue(ConfigAuditEntity a)
+    {
+        var n = Fmt.MaskSecrets(a.NewValue);
+        return n is not null && n.Length > 140 && !n.TrimStart().StartsWith('{') && !n.TrimStart().StartsWith('[') ? n : null;
     }
 
     private void Open(ConfigAuditEntity a)

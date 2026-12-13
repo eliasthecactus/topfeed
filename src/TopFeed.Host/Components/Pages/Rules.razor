@@ -18,7 +18,7 @@
 }
 
 <FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
-    <FluentTab Id="priority" Header="Source priority" IconStart="@(new Icons.Regular.Size20.TableSimple())">
+    <FluentTab Id="priority" Header="Source priority" title="Which source supplies each field, how the hostname is written and when a source's values stop counting." IconStart="@(new Icons.Regular.Size20.TableSimple())">
         <SectionCard Title="Default order" Description="Used for every field that has no order of its own. The first source that has a current value wins.">
             <SourceOrderEditor Items="_v.DefaultPriority" ReadOnly="!IsAdmin" AriaLabel="Default source order" OnChange="Changed" />
         </SectionCard>
@@ -27,7 +27,7 @@
             <div class="tf-grid-scroll">
                 <table class="tf-table tf-priority-table">
                     <thead>
-                        <tr><th style="width:200px">Field</th><th style="width:210px">How the value is chosen</th><th style="width:130px">Use default</th><th>Source order (highest first)</th></tr>
+                        <tr><th style="width:200px">Field</th><th style="width:210px" title="Priority order: the first source in the order with a current value wins. Freshest value wins: the most recently reported value wins.">How the value is chosen</th><th style="width:130px" title="On: the field follows the default order. Off: it has its own order.">Use default</th><th>Source order (highest first)</th></tr>
                     </thead>
                     <tbody>
                         @foreach (var row in _v.Fields)
@@ -37,10 +37,11 @@
                                 <td><strong>@Display.Field(r.Key)</strong></td>
                                 <td>
                                     <FluentSelect TOption="MasteringMode" TValue="MasteringMode" Items="Enum.GetValues<MasteringMode>()" OptionText="m => Display.Mode(m)"
-                                                  Value="r.Mode" ValueChanged="m => { r.Mode = m; Changed(); }" Disabled="!IsAdmin" Width="190px" AriaLabel="@($"How {Display.Field(r.Key)} is chosen")" />
+                                                  Value="r.Mode" ValueChanged="m => { r.Mode = m; Changed(); }" Disabled="!IsAdmin" Width="190px" AriaLabel="@($"How {Display.Field(r.Key)} is chosen")"
+                                                  title="@(r.Mode == MasteringMode.Freshest ? "The most recently reported value wins; the source order only breaks ties." : "The first source in the order that has a current value wins.")" />
                                 </td>
                                 <td>
-                                    <FluentSwitch Value="r.UseDefault" ValueChanged="v => SetUseDefault(r, v)" Disabled="!IsAdmin" AriaLabel="@($"Use default order for {Display.Field(r.Key)}")" />
+                                    <FluentSwitch Value="r.UseDefault" ValueChanged="v => SetUseDefault(r, v)" Disabled="!IsAdmin" AriaLabel="@($"Use default order for {Display.Field(r.Key)}")" title="@(r.UseDefault ? "Follows the default order. Switch off to give this field its own order." : "This field has its own order. Switch on to follow the default order again.")" />
                                 </td>
                                 <td>
                                     @if (r.Mode == MasteringMode.Freshest)
@@ -78,7 +79,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Id="matching" Header="Matching" IconStart="@(new Icons.Regular.Size20.LinkMultiple())">
+    <FluentTab Id="matching" Header="Matching" title="How records are linked to devices by hostname scoring, and which serials, MAC addresses, hostnames and IP ranges are ignored." IconStart="@(new Icons.Regular.Size20.LinkMultiple())">
         <SectionCard Title="Hostname matching" Description="When serial number and MAC address do not decide, TopFeed scores the evidence for a hostname match. A record is linked when the best device reaches the threshold and leads the runner-up clearly.">
             <NumberSetting Label="Link threshold" Help="Minimum score to link a record to a device automatically." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.MatchThreshold" @bind-Value:after="Changed" Default="_ds.MatchThreshold" />
@@ -144,7 +145,7 @@
         <SharedMacs />
     </FluentTab>
 
-    <FluentTab Id="inactivity" Header="Inactivity" IconStart="@(new Icons.Regular.Size20.Clock())">
+    <FluentTab Id="inactivity" Header="Inactivity" title="When devices count as inactive, which TOPdesk statuses mean in use, inactive or retired, and whether TopFeed sets the status." IconStart="@(new Icons.Regular.Size20.Clock())">
         <SectionCard Title="Inactive after" Description="A device counts as inactive when no source has reported it for this long.">
             <NumberSetting Label="Notebooks and desktops" Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveComputerDays" @bind-Value:after="Changed" Default="_dr.InactiveComputerDays" />
             <NumberSetting Label="Phones and tablets" Help="Company-owned mobile devices." Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveMobileDays" @bind-Value:after="Changed" Default="_dr.InactiveMobileDays" />
@@ -167,7 +168,7 @@
         <FluentMessageBar Intent="MessageBarIntent.Info">A status that is in none of the three lists (for example "in stock") is not checked. A status listed as both inactive and retired counts as retired.</FluentMessageBar>
 
         <SectionCard Title="Set the status in TOPdesk" Description="TopFeed sets an asset that is in use to inactive when the sources show it as inactive (the days above, or reported as disabled), and back to in use when a source sees it again. It only changes back a status it set itself, and never touches retired, archived or excluded assets, or a status in none of the lists.">
-            <FluentSwitch @bind-Value="_v.SetTopdeskStatus" @bind-Value:after="Changed" Disabled="!IsAdmin" Label="Set the status in TOPdesk" />
+            <FluentSwitch @bind-Value="_v.SetTopdeskStatus" @bind-Value:after="Changed" Disabled="!IsAdmin" Label="Set the status in TOPdesk" title="On: TopFeed writes the statuses chosen below to TOPdesk, unless dry run holds them back." />
             @if (_v.SetTopdeskStatus)
             {
                 <div class="tf-cols-2 tf-mt-s">
@@ -183,7 +184,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Id="other" Header="Relations & software" IconStart="@(new Icons.Regular.Size20.Server())">
+    <FluentTab Id="other" Header="Virtual machines" title="Whether virtual machines are linked to their host in TOPdesk, and how long a placement must be stable first." IconStart="@(new Icons.Regular.Size20.Server())">
         <SectionCard Title="Virtual machine placement">
             <div class="tf-setting">
                 <div class="tf-setting-label">
@@ -197,13 +198,6 @@
             </div>
             <NumberSetting Label="Placement stable after" Help="A virtual machine must stay on the same host this long before the relation in TOPdesk is updated. Prevents churn during live migrations."
                            Unit="hours" Min="0" Max="720" ReadOnly="!IsAdmin" @bind-Value="_v.PlacementStableHours" @bind-Value:after="Changed" Default="_dr.PlacementStableHours" />
-        </SectionCard>
-        <SectionCard Title="Software">
-            <NumberSetting Label="Minimum devices for agent-only software" Help="Software reported only by push agents is created in TOPdesk once it is installed on at least this many devices."
-                           Unit="devices" Min="1" Max="10000" ReadOnly="!IsAdmin" @bind-Value="_v.PushOnlySoftwareMinDevices" @bind-Value:after="Changed" Default="_dr.PushOnlySoftwareMinDevices" />
-            <NumberSetting Label="Software unused after" Help="Software that no device has reported for this long is marked as unused in TOPdesk."
-                           Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.SoftwareUnusedAfterDays" @bind-Value:after="Changed" Default="_dr.SoftwareUnusedAfterDays" />
-            <p class="tf-help tf-mt">Product names, publishers, exclusions and version detail are managed in the <a href="software">software catalog</a>.</p>
         </SectionCard>
     </FluentTab>
 </FluentTabs>
@@ -299,8 +293,6 @@
         public string StatusForInUse { get; set; } = "";
         public RelationTarget RelationTarget { get; set; }
         public int PlacementStableHours { get; set; }
-        public int PushOnlySoftwareMinDevices { get; set; }
-        public int SoftwareUnusedAfterDays { get; set; }
     }
 
     private static readonly RulesConfig _dr = new();
@@ -354,8 +346,6 @@
             StatusForInUse = r.StatusForInUse,
             RelationTarget = r.RelationTarget,
             PlacementStableHours = r.PlacementStableHours,
-            PushOnlySoftwareMinDevices = r.PushOnlySoftwareMinDevices,
-            SoftwareUnusedAfterDays = r.SoftwareUnusedAfterDays,
         };
         _snapshot = Json.Write(_v);
         _valid = true;
@@ -461,8 +451,6 @@
             StatusForInUse = (v.StatusForInUse ?? "").Trim(),
             RelationTarget = v.RelationTarget,
             PlacementStableHours = v.PlacementStableHours,
-            PushOnlySoftwareMinDevices = v.PushOnlySoftwareMinDevices,
-            SoftwareUnusedAfterDays = v.SoftwareUnusedAfterDays,
         };
         _ = updated.ToMatchSettings();
         _ = updated.ToMergePolicy();

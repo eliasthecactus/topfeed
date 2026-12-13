@@ -1,9 +1,11 @@
-<span class="tf-pill tf-pill-@Tone @(Appearance == BadgeAppearance.Outline ? "tf-pill-outline" : "")" @attributes="Attributes">@(Text ?? Status)@ChildContent</span>
+<span class="tf-pill tf-pill-@Tone @(Appearance == BadgeAppearance.Outline ? "tf-pill-outline" : "")" title="@Tip" @attributes="Attributes">@(Text ?? Status)@ChildContent</span>
 
 @code {
     /// <summary>Raw status value; used for the color and as text when <see cref="Text"/> is empty.</summary>
     [Parameter] public string? Status { get; set; }
     [Parameter] public string? Text { get; set; }
+    /// <summary>Tooltip: what the badge means.</summary>
+    [Parameter] public string? Tip { get; set; }
     [Parameter] public BadgeColor? Color { get; set; }
     [Parameter] public BadgeAppearance Appearance { get; set; } = BadgeAppearance.Tint;
     [Parameter] public RenderFragment? ChildContent { get; set; }

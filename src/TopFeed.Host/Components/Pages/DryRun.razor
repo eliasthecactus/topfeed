@@ -23,7 +23,7 @@ else
         </div>
         @if (IsAdmin)
         {
-            <FluentSwitch Label="Dry run" Value="_global" ValueChanged="SetGlobal" Disabled="Busy" />
+            <FluentSwitch Label="Dry run" Value="_global" ValueChanged="SetGlobal" Disabled="Busy" title="On: TopFeed writes nothing to TOPdesk and sends no notifications. Switching it off asks for confirmation and is recorded in the audit log." />
         }
     </div>
 
@@ -33,20 +33,20 @@ else
             {
                 var kind = k;
                 <div class="tf-switch-row">
-                    <FluentSwitch Value="@_kinds.Contains(kind)" ValueChanged="v => SetKind(kind, v)" Disabled="@(!IsAdmin || Busy)" Label="@Display.WriteKind(kind)" />
+                    <FluentSwitch Value="@_kinds.Contains(kind)" ValueChanged="v => SetKind(kind, v)" Disabled="@(!IsAdmin || Busy)" Label="@Display.WriteKind(kind)" title="On: this kind of change is only planned, also when dry run is off. Off: it is written once dry run is off." />
                 </div>
             }
             @if (_global) { <p class="tf-help tf-mt-s">Dry run is on, so nothing is written whatever is set here. Choose now what stays planned-only, then switch dry run off: the choice applies from the first live run.</p> }
         </SectionCard>
         <SectionCard Title="Sources in dry run" Description="A source in dry run only plans changes caused by its own data, software included.">
-            <Actions><FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Transparent">Change</FluentAnchorButton></Actions>
+            <Actions><FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Transparent" title="Opens Integrations, where dry run is set per source.">Change</FluentAnchorButton></Actions>
             <ChildContent>
                 <ul class="tf-plain-list">
                     @foreach (var i in _integrations.Where(i => i.Type != nameof(IntegrationType.Topdesk)))
                     {
                         <li>
                             <span>@i.Name</span>
-                            @if (i.DryRun || _global) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" /> } else { <StatusBadge Text="Live" Color="BadgeColor.Success" /> }
+                            @if (i.DryRun || _global) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Tip="@(i.DryRun ? "This source is in dry run: changes caused by its data are only planned." : "Dry run is on for everything, so this source's changes are only planned.")" /> } else { <StatusBadge Text="Live" Color="BadgeColor.Success" Tip="Changes caused by this source's data are written to TOPdesk, except the kinds kept in dry run." /> }
                         </li>
                     }
                 </ul>
@@ -65,12 +65,12 @@ else
         }
         else if (IsAdmin && !_global && _review.Key != "dry")
         {
-            <FluentButton Disabled="Busy" OnClick="Approve">Approve once</FluentButton>
+            <FluentButton Disabled="Busy" OnClick="Approve" Title="Lets the next matching sync run write the paused plan, after confirmation. Valid for one hour; a larger plan needs another review.">Approve once</FluentButton>
         }
     </SectionCard>
 }
 <FluentTabs Class="tf-tabs tf-mt-m" @bind-ActiveTabId="_tab">
-<FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")">
+<FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")" title="What TopFeed would change in TOPdesk now, and why each change is still waiting.">
 <p class="tf-help">
     What TopFeed would change in TOPdesk now: the difference between TopFeed's data and TOPdesk, as of the last sync run@(_lastRun is null ? "" : $" ({Fmt.Time(_lastRun)})").
     A run starts every @SchedulerMinutes minutes and writes what it may; a change stays here while dry run holds it back or while its write fails. E-mails and incidents are events, not changes: see History.
@@ -81,7 +81,7 @@ else
     <div class="tf-summary">
         @foreach (var g in _pendingSummary)
         {
-            <span class="tf-summary-item"><StatusBadge Status="Planned" Text="@Fmt.Number(g.Count)" /> @Display.WriteKind(g.Kind)</span>
+            <span class="tf-summary-item"><StatusBadge Status="Planned" Text="@Fmt.Number(g.Count)" Tip="Number of pending changes of this kind." /> @Display.WriteKind(g.Kind)</span>
         }
     </div>
 }
@@ -96,7 +96,7 @@ else
         </FluentTextInput>
     </ChildContent>
     <End>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportPendingCsv">Export CSV</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportPendingCsv" Title="Downloads the pending changes that match the filters as a CSV file, with the values before and after.">Export CSV</FluentButton>
     </End>
 </CommandBar>
 <div class="tf-grid-card">
@@ -105,14 +105,14 @@ else
                         OnRowClick="r => { if (r.Item is { } a) OpenPending(a); }" RowClass="@(_ => "tf-row-link")">
             <ChildContent>
                 <TemplateColumn Title="Change" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="190px">@Display.WriteKind(context.Kind)</TemplateColumn>
-                <TemplateColumn Title="Status" Width="160px">@{ var w = Why(context); }<StatusBadge Text="@w.Text" Color="@w.Color" title="@w.Long" /></TemplateColumn>
+                <TemplateColumn Title="Status" Width="160px" HeaderTooltip="Why the change is still pending, or that the next sync run writes it.">@{ var w = Why(context); }<StatusBadge Text="@w.Text" Color="@w.Color" title="@w.Long" /></TemplateColumn>
                 <TemplateColumn Title="Device or item" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="170px"><span class="tf-wrap">@TargetName(context)</span></TemplateColumn>
                 <TemplateColumn Title="What changes" SortBy="@(GridSorting.Server<PendingChangeEntity>())">
                     <span class="tf-wrap">@context.Summary</span>
                     @if (context.Error is not null) { <div class="tf-danger tf-small">@context.Error</div> }
                 </TemplateColumn>
-                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="150px"><span class="tf-small tf-ellipsis" title="@Sources(context.CausingIntegrations)">@Sources(context.CausingIntegrations)</span></TemplateColumn>
-                <TemplateColumn Title="Since" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="110px"><span class="tf-small tf-nowrap">@Fmt.Ago(context.Since)</span></TemplateColumn>
+                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="150px" HeaderTooltip="The sources whose data causes this change."><span class="tf-small tf-ellipsis" title="@Sources(context.CausingIntegrations)">@Sources(context.CausingIntegrations)</span></TemplateColumn>
+                <TemplateColumn Title="Since" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="110px" HeaderTooltip="When TopFeed first found this change pending."><span class="tf-small tf-nowrap" title="@Fmt.Time(context.Since)">@Fmt.Ago(context.Since)</span></TemplateColumn>
             </ChildContent>
             <EmptyContent><EmptyState Title="Nothing pending" Text="TOPdesk matches TopFeed's data, or nothing matches the filters." /></EmptyContent>
             <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
@@ -122,14 +122,14 @@ else
 </div>
 </FluentTab>
 
-<FluentTab Id="history" Header="History">
+<FluentTab Id="history" Header="History" title="What each sync run wrote, planned in dry run or sent, kept as a record.">
 <p class="tf-help">What each sync run wrote, planned in dry run, or sent, kept as a record. For what is still to do, see Pending changes.</p>
 @if (_summary is { Count: > 0 })
 {
     <div class="tf-summary">
         @foreach (var g in _summary)
         {
-            <span class="tf-summary-item"><StatusBadge Status="@g.Status" Text="@Fmt.Number(g.Count)" /> @Display.WriteKind(g.Kind) · @Display.ActionStatus(g.Status).ToLowerInvariant()</span>
+            <span class="tf-summary-item"><StatusBadge Status="@g.Status" Text="@Fmt.Number(g.Count)" Tip="@(g.Status switch { "Planned" => "Planned in dry run, not written.", "Executed" => "Written to TOPdesk or sent.", "Failed" => "The write or send failed.", _ => null })" /> @Display.WriteKind(g.Kind) · @Display.ActionStatus(g.Status).ToLowerInvariant()</span>
         }
     </div>
 }
@@ -146,7 +146,7 @@ else
         </FluentTextInput>
     </ChildContent>
     <End>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportCsv">Export CSV</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportCsv" Title="Downloads the history entries that match the filters as a CSV file, with the values before and after.">Export CSV</FluentButton>
     </End>
 </CommandBar>
 <div class="tf-grid-card">
@@ -155,13 +155,13 @@ else
                         OnRowClick="r => { if (r.Item is { } a) Open(a); }" RowClass="@(_ => "tf-row-link")">
             <ChildContent>
                 <TemplateColumn Title="Change" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="210px">@Display.WriteKind(context.Kind)</TemplateColumn>
-                <TemplateColumn Title="Status" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="170px"><StatusBadge Status="@context.Status" Text="@Display.ActionStatus(context.Status)" /></TemplateColumn>
+                <TemplateColumn Title="Status" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="170px"><StatusBadge Status="@context.Status" Text="@Display.ActionStatus(context.Status)" Tip="@(context.Status switch { "Planned" => "Planned in dry run, not written. Still to do? See Pending changes.", "Executed" => "Written to TOPdesk or sent.", "Failed" => "The write or send failed. The error is shown below the change.", _ => null })" /></TemplateColumn>
                 <TemplateColumn Title="Device or item" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="200px"><span class="tf-wrap">@context.Target</span></TemplateColumn>
                 <TemplateColumn Title="What changes" SortBy="@(GridSorting.Server<PlannedActionEntity>())">
                     <span class="tf-wrap">@context.Summary</span>
                     @if (context.Error is not null) { <div class="tf-danger tf-small">@context.Error</div> }
                 </TemplateColumn>
-                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="160px"><span class="tf-small">@(context.CausingIntegrations ?? "-")</span></TemplateColumn>
+                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="160px" HeaderTooltip="The sources whose data caused the change."><span class="tf-small">@(context.CausingIntegrations ?? "-")</span></TemplateColumn>
             </ChildContent>
             <EmptyContent><EmptyState Title="No changes" Text="This run planned no changes, or nothing matches the filters." /></EmptyContent>
             <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>

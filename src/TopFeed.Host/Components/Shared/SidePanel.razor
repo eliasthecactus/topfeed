@@ -10,7 +10,7 @@
                     <h2>@Title</h2>
                     @if (!string.IsNullOrEmpty(Subtitle)) { <div class="tf-panel-subtitle">@Subtitle</div> }
                 </div>
-                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Close" aria-label="Close" OnClick="CloseAsync" />
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Close the panel (Esc)" aria-label="Close" OnClick="CloseAsync" />
             </div>
             <div class="tf-panel-body">@ChildContent</div>
             <div class="tf-panel-foot">

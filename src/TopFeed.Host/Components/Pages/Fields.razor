@@ -15,7 +15,7 @@
 }
 
 <FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
-    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
+    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" title="Your own fields, filled by value rules or push agent scripts, and the values agents send without a field." IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
         <SectionCard Description="A custom field holds a value per device, like the built-in fields. It is filled by a value rule (on the Value rules tab) or by a script of the push agent, and you can map it to a TOPdesk field on the TOPdesk mapping page, use it in assignment rules and in the source priority.">
             @if (_v.Fields.Count == 0)
             {
@@ -24,7 +24,7 @@
             else
             {
                 <table class="tf-table tf-table-compact">
-                    <thead><tr><th style="width:28%">Name</th><th style="width:24%">Key</th><th>Description</th><th style="width:110px">Records</th><th style="width:44px"></th></tr></thead>
+                    <thead><tr><th style="width:28%">Name</th><th style="width:24%" title="The name agent scripts use for this value. Fixed once saved.">Key</th><th>Description</th><th style="width:110px" title="Number of stored records that carry a value for this key.">Records</th><th style="width:44px"></th></tr></thead>
                     <tbody>
                         @for (var i = 0; i < _v.Fields.Count; i++)
                         {
@@ -77,7 +77,7 @@
             else
             {
                 <table class="tf-table tf-table-compact">
-                    <thead><tr><th>Name</th><th>Records</th><th></th></tr></thead>
+                    <thead><tr><th title="The key the agent scripts send.">Name</th><th title="Number of stored records that carry a value for this key.">Records</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var u in unknown)
                         {
@@ -85,7 +85,7 @@
                                 <td class="tf-mono">@u.Key</td>
                                 <td>@u.Records</td>
                                 <td style="text-align:right">
-                                    @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" OnClick="() => Adopt(u.Key)">Add as field</FluentButton> }
+                                    @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" OnClick="() => Adopt(u.Key)" Title="Adds a custom field with this key to the list above. Save to keep it.">Add as field</FluentButton> }
                                 </td>
                             </tr>
                         }
@@ -99,7 +99,7 @@ if ($risk) { "risk_score=$risk" }</pre>
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Id="rules" Header="@($"Value rules ({_v.Rules.Count})")" IconStart="@(new Icons.Regular.Size20.Wand())">
+    <FluentTab Id="rules" Header="@($"Value rules ({_v.Rules.Count})")" title="Rules that clean up or split the values a source sends, before matching and merging." IconStart="@(new Icons.Regular.Size20.Wand())">
         <SectionCard Description="A value rule changes a value a source sends, before TopFeed matches and merges the records. The rules run from top to bottom, each on the result of the ones before. The record keeps the value as the source sent it; the device page shows both. Saving recalculates all records; the devices are merged again in the next sync run.">
             @for (var i = 0; i < _v.Rules.Count; i++)
             {
@@ -110,22 +110,22 @@ if ($risk) { "risk_score=$risk" }</pre>
                     <div class="tf-candidate-head">
                         <strong>Rule @(index + 1)</strong>
                         <FluentTextInput @bind-Value="rule.Name" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Rule name" Placeholder="Name, for example Split Windows version" />
-                        <FluentSwitch Label="On" @bind-Value="rule.Enabled" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                        <FluentSwitch Label="On" @bind-Value="rule.Enabled" @bind-Value:after="Changed" Disabled="!IsAdmin" title="Off: the rule is kept but not applied." />
                         <FluentSpacer />
                         @if (IsAdmin)
                         {
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move up" Disabled="index == 0" OnClick="() => Move(_v.Rules, index, -1)" />
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowDown())" Title="Move down" Disabled="index == _v.Rules.Count - 1" OnClick="() => Move(_v.Rules, index, 1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move rule up" Disabled="index == 0" OnClick="() => Move(_v.Rules, index, -1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowDown())" Title="Move rule down" Disabled="index == _v.Rules.Count - 1" OnClick="() => Move(_v.Rules, index, 1)" />
                             <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove rule" OnClick="() => { _v.Rules.RemoveAt(index); Changed(); }" />
                         }
                     </div>
                     <div class="tf-row">
                         <FluentSelect TOption="Opt" TValue="string" Label="Source" Items="_sourceOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                      @bind-Value="rule.Source" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" />
+                                      @bind-Value="rule.Source" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" title="The rule only changes records from this source." />
                         <FluentSelect TOption="string" TValue="string" Label="Reads" Items="AllKeys()" OptionText="k => FieldName(k)" @bind-Value="rule.Field" @bind-Value:after="Changed"
-                                      Disabled="!IsAdmin" Width="220px" />
+                                      Disabled="!IsAdmin" Width="220px" title="The value the steps start from." />
                         <FluentSelect TOption="Opt" TValue="string" Label="Writes to" Items="TargetOptions()" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                      @bind-Value="rule.Target" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" />
+                                      @bind-Value="rule.Target" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" title="Where the result goes. With another field, the value read stays as it is." />
                     </div>
 
                     @if (rule.Conditions.Count > 0)
@@ -143,7 +143,8 @@ if ($risk) { "risk_score=$risk" }</pre>
                                             <FluentSelect TOption="string" TValue="string" Items="AllKeys()" OptionText="k => FieldName(k)" @bind-Value="c.Field" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test" />
                                         </td>
                                         <td style="width:22%">
-                                            <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison" />
+                                            <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison"
+                                                          title="@(c.Operator switch { ConditionOperator.Is => "The value equals this text, ignoring case.", ConditionOperator.IsNot => "The value is not this text, ignoring case. An empty value also counts.", ConditionOperator.Contains => "The value contains this text, ignoring case.", ConditionOperator.NotContains => "The value does not contain this text, ignoring case. An empty value also counts.", ConditionOperator.StartsWith => "The value starts with this text, ignoring case.", ConditionOperator.Matches => "The value matches this regular expression, ignoring case.", ConditionOperator.IsEmpty => "The value is missing or blank.", ConditionOperator.IsNotEmpty => "The value is present.", _ => null })" />
                                         </td>
                                         <td>
                                             @if (TemplateRuleEngine.NeedsValue(c.Operator))
@@ -168,7 +169,8 @@ if ($risk) { "risk_score=$risk" }</pre>
                         var step = rule.Steps[s];
                         <div class="tf-step" @key="step">
                             <span class="tf-muted tf-step-no">@(sIndex + 1)</span>
-                            <FluentSelect TOption="ValueStepKind" TValue="ValueStepKind" Items="_stepKinds" OptionText="k => StepText(k)" @bind-Value="step.Kind" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" AriaLabel="Step" />
+                            <FluentSelect TOption="ValueStepKind" TValue="ValueStepKind" Items="_stepKinds" OptionText="k => StepText(k)" @bind-Value="step.Kind" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="200px" AriaLabel="Step"
+                                          title="@(step.Kind switch { ValueStepKind.Extract => "Keeps the part of the value a regular expression finds. Further bracket groups can go to other fields.", ValueStepKind.Replace => "Replaces text in the value, ignoring case.", ValueStepKind.Before => "Keeps the text before the first occurrence of a separator.", ValueStepKind.After => "Keeps the text after the last occurrence of a separator.", ValueStepKind.Map => "Translates values with a table. Anything else is kept or becomes a fixed value.", ValueStepKind.Combine => "Builds a new value from text and other values of the record.", ValueStepKind.Upper => "Writes the value in upper case.", ValueStepKind.Lower => "Writes the value in lower case.", ValueStepKind.Title => "Writes each word with a capital first letter.", ValueStepKind.Trim => "Removes spaces at the start and end and double spaces.", ValueStepKind.Default => "Sets this value when the value is empty.", _ => null })" />
                             <div class="tf-step-body">
                                 @switch (step.Kind)
                                 {
@@ -181,23 +183,23 @@ if ($risk) { "risk_score=$risk" }</pre>
                                             var group = step.Groups[g];
                                             <div class="tf-row tf-mt-s">
                                                 <span class="tf-muted">Group</span>
-                                                <FluentTextInput Value="@group.Group.ToString()" ValueChanged="v => { group.Group = int.TryParse(v, out var n) ? n : 0; Changed(); }" ReadOnly="!IsAdmin" Width="70px" AriaLabel="Group number" />
+                                                <FluentTextInput Value="@group.Group.ToString()" ValueChanged="v => { group.Group = int.TryParse(v, out var n) ? n : 0; Changed(); }" ReadOnly="!IsAdmin" Width="70px" AriaLabel="Group number" title="Which brackets of the pattern, counted from the left. 1 is the value itself." />
                                                 <span class="tf-muted">goes to</span>
                                                 <FluentSelect TOption="Opt" TValue="string" Items="WritableOptions()" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="group.Field" @bind-Value:after="Changed"
                                                               Disabled="!IsAdmin" Width="220px" AriaLabel="Field for this group" Placeholder="Choose a field" />
-                                                @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove" OnClick="() => { step.Groups.RemoveAt(gIndex); Changed(); }" /> }
+                                                @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove this group" OnClick="() => { step.Groups.RemoveAt(gIndex); Changed(); }" /> }
                                             </div>
                                         }
                                         @if (IsAdmin)
                                         {
-                                            <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { step.Groups.Add(new GroupRow { Group = step.Groups.Count + 2 }); Changed(); }">Write another group to a field</FluentButton>
+                                            <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { step.Groups.Add(new GroupRow { Group = step.Groups.Count + 2 }); Changed(); }" Title="Writes another bracket group of the pattern to a field of its own.">Write another group to a field</FluentButton>
                                         }
                                         break;
                                     case ValueStepKind.Replace:
                                         <div class="tf-row">
                                             <FluentTextInput Label="Find" @bind-Value="step.Pattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" />
                                             <FluentTextInput Label="Replace with" @bind-Value="step.With" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="240px" Placeholder="(empty: remove)" />
-                                            <FluentSwitch Label="Regular expression" @bind-Value="step.IsRegex" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                                            <FluentSwitch Label="Regular expression" @bind-Value="step.IsRegex" @bind-Value:after="Changed" Disabled="!IsAdmin" title="On: Find is a regular expression, and Replace with can use $1 for the first brackets. Off: plain text." />
                                         </div>
                                         break;
                                     case ValueStepKind.Before or ValueStepKind.After:
@@ -236,7 +238,7 @@ if ($risk) { "risk_score=$risk" }</pre>
                             </div>
                             @if (IsAdmin)
                             {
-                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move up" Disabled="sIndex == 0" OnClick="() => Move(rule.Steps, sIndex, -1)" />
+                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move step up" Disabled="sIndex == 0" OnClick="() => Move(rule.Steps, sIndex, -1)" />
                                 <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove step" OnClick="() => { rule.Steps.RemoveAt(sIndex); Changed(); }" />
                             }
                         </div>
@@ -245,12 +247,12 @@ if ($risk) { "risk_score=$risk" }</pre>
                     {
                         <div class="tf-row">
                             <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { rule.Steps.Add(new StepRow()); Changed(); }">Add step</FluentButton>
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Filter())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }">Add condition</FluentButton>
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Filter())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }" Title="The rule then only changes records that meet all its conditions.">Add condition</FluentButton>
                         </div>
                     }
 
                     <div class="tf-row tf-mt-s">
-                        <FluentTextInput Label="Try a value" @bind-Value="rule.Sample" Immediate="true" ImmediateDelay="200" Width="240px" Placeholder="11 (26200)" />
+                        <FluentTextInput Label="Try a value" @bind-Value="rule.Sample" Immediate="true" ImmediateDelay="200" Width="240px" Placeholder="11 (26200)" title="Runs the steps of this rule on the typed value, without its source and conditions. Nothing is saved." />
                         @if (!string.IsNullOrEmpty(rule.Sample))
                         {
                             <span class="tf-muted">@SampleResult(rule)</span>

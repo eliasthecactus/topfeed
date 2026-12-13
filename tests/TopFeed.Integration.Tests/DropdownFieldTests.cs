@@ -25,7 +25,7 @@ public sealed class DropdownFieldTests
         await using var p = await Pipeline.CreateAsync(live: true);
         await p.RunAsync();
         var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
-        var computer = mapping.HardwareTemplates.First(t => t.Kind == Core.Classification.TemplateKind.Computer && t.Fields.Any(f => f.TopdeskFieldId == "form_factor"));
+        var computer = mapping.HardwareTemplates.First(t => t.Key == "computer" && t.Fields.Any(f => f.TopdeskFieldId == "form_factor"));
         var clusters = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Take(2).ToListAsync());
         Assert.Equal(2, clusters.Count);
 
@@ -53,7 +53,7 @@ public sealed class DropdownFieldTests
         await p.RunAsync();
         var store = p.Services.GetRequiredService<SettingsStore>();
         var mapping = await store.MappingAsync();
-        var computer = mapping.HardwareTemplates.First(t => t.Kind == Core.Classification.TemplateKind.Computer && t.Fields.Any(f => f.TopdeskFieldId == "form_factor"));
+        var computer = mapping.HardwareTemplates.First(t => t.Key == "computer" && t.Fields.Any(f => f.TopdeskFieldId == "form_factor"));
         // A translation to an option that does not exist (any more) in TOPdesk.
         await store.SetAsync(SettingKeys.TopdeskMapping, mapping with
         {

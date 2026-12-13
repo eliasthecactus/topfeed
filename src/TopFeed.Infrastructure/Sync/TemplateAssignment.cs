@@ -7,8 +7,10 @@ namespace TopFeed.Infrastructure.Sync;
 
 public sealed record TemplatePreviewRow(Guid DeviceId, string Name, string Current, string Suggested, string Reason);
 
-/// <summary>What a set of assignment rules does to the current data, before it is saved.</summary>
-public sealed record TemplatePreview(int Devices, int MatchedByRule, IReadOnlyList<TemplatePreviewRow> WrongTemplate,
+/// <summary>What template routing does to the current data, before it is saved.</summary>
+/// <param name="WrongTemplate">Assets in another template than a flagging rule says: they raise "Wrong template".</param>
+/// <param name="Elsewhere">Assets in another template than a rule says that does not flag: only new assets go by it.</param>
+public sealed record TemplatePreview(int Devices, int MatchedByRule, IReadOnlyList<TemplatePreviewRow> WrongTemplate, int Elsewhere,
     IReadOnlyDictionary<string, int> UnknownBySuggestion);
 
 /// <summary>Template assignment for devices that exist in TOPdesk.</summary>
@@ -29,21 +31,23 @@ public static class TemplateAssignment
     public static async Task<TemplatePreview> PreviewAsync(TopFeedDbContext db, TopdeskMappingConfig mapping, CancellationToken ct)
     {
         var devices = await db.Devices.AsNoTracking().Where(d => !d.TopdeskArchived && d.TemplateKey != null)
-            .Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.TemplateKind, d.MergedJson }).ToListAsync(ct);
+            .Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.MergedJson }).ToListAsync(ct);
         var sources = (await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null)
                 .Select(r => new { r.DeviceId, r.Source }).Distinct().ToListAsync(ct))
             .GroupBy(r => r.DeviceId!.Value).ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(r => r.Source).ToList());
 
         var wrong = new List<TemplatePreviewRow>();
         var byRule = 0;
+        var elsewhere = 0;
         foreach (var d in devices)
         {
             var merged = new MergedDevice(Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [], null);
             var choice = ForDevice(mapping, merged, sources.GetValueOrDefault(d.Id) ?? []);
             if (!choice.ByRule || choice.Template is null) continue;
             byRule++;
-            if (choice.Template.Key != d.TemplateKey)
-                wrong.Add(new(d.Id, d.TopdeskName, mapping.Template(d.TemplateKey)?.Name ?? d.TemplateKind, choice.Template.Name, choice.Reason));
+            if (choice.Template.Key == d.TemplateKey) continue;
+            if (choice.Flag) wrong.Add(new(d.Id, d.TopdeskName, mapping.Template(d.TemplateKey)?.Name ?? "-", choice.Template.Name, choice.Reason));
+            else elsewhere++;
         }
 
         // Unknown devices: the suggestion is computed in the matching step, so it is redone here with the records.
@@ -67,6 +71,6 @@ public static class TemplateAssignment
             var name = mapping.Choose(Values, cls).Template?.Name ?? "-";
             unknown[name] = unknown.GetValueOrDefault(name) + 1;
         }
-        return new(devices.Count, byRule, wrong.OrderBy(w => w.Name).ToList(), unknown);
+        return new(devices.Count, byRule, wrong.OrderBy(w => w.Name).ToList(), elsewhere, unknown);
     }
 }

@@ -10,12 +10,12 @@
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="@($"Products ({_products.Count})")">
+    <FluentTab Header="@($"Products ({_products.Count})")" title="Every software product found on devices, with its counts, version detail and whether it is tracked in TOPdesk.">
         <CommandBar>
             <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="280px" Placeholder="Product or publisher">
                 <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
             </FluentTextInput>
-            <FluentSelect TOption="Opt" TValue="string" Label="Show" Items="_showOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_show" Width="170px" />
+            <FluentSelect TOption="Opt" TValue="string" Label="Show" title="Show all products, only those tracked in TOPdesk, or only those not tracked." Items="_showOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_show" Width="170px" />
         </CommandBar>
         <div class="tf-grid-card">
             @if (!Loaded) { <LoadingSkeleton Rows="10" /> }
@@ -24,26 +24,27 @@
                 <div class="tf-grid-scroll">
                     <FluentDataGrid TGridItem="ProductRow" Items="Filtered" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
                         <ChildContent>
-                            <TemplateColumn Title="Product" SortBy="_byName" IsDefaultSortColumn="true">
+                            <TemplateColumn Title="Product" HeaderTooltip="The product name after the product name rules on the Names and settings tab." SortBy="_byName" IsDefaultSortColumn="true">
                                 <strong>@context.Entity.DisplayName</strong>
                             </TemplateColumn>
                             <PropertyColumn Title="Publisher" Property="@(p => p.Entity.Publisher)" Sortable="true" />
-                            <TemplateColumn Title="Versions" SortBy="_byVersions" Width="100px">@context.Versions</TemplateColumn>
-                            <TemplateColumn Title="Devices" SortBy="_byDevices" Width="100px">@context.Devices</TemplateColumn>
-                            <TemplateColumn Title="Not in TOPdesk" SortBy="_byUnlinked" Width="130px">
+                            <TemplateColumn Title="Versions" HeaderTooltip="Versions in the catalog, including those only TOPdesk still has." SortBy="_byVersions" Width="100px">@context.Versions</TemplateColumn>
+                            <TemplateColumn Title="Devices" HeaderTooltip="TOPdesk assets with the product. A device with two versions counts once." SortBy="_byDevices" Width="100px">@context.Devices</TemplateColumn>
+                            <TemplateColumn Title="Not in TOPdesk" HeaderTooltip="Machines that report the product but have no TOPdesk asset yet." SortBy="_byUnlinked" Width="130px">
                                 @if (context.Unlinked > 0)
                                 {
                                     <span title="Devices that report this product but are not in TOPdesk yet. Their software is in the catalog now; the TOPdesk software asset lists them once their asset exists.">@context.Unlinked</span>
                                 }
                                 else { <span class="tf-muted">0</span> }
                             </TemplateColumn>
-                            <TemplateColumn Title="Version detail" Width="230px">
+                            <TemplateColumn Title="Version detail" HeaderTooltip="How exact the version is tracked. With &quot;Major only&quot;, 126.0.1 and 126.0.3 are the same entry. Saved immediately, applies from the next sync." Width="230px">
                                 <FluentSelect TOption="VersionGranularity" TValue="VersionGranularity" Items="Enum.GetValues<VersionGranularity>()" OptionText="g => Display.Granularity(g)"
                                               Value="Granularity(context.Entity.DisplayName)" ValueChanged="v => SetGranularity(context.Entity.DisplayName, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
                                               AriaLabel="@($"Version detail for {context.Entity.DisplayName}")" />
                             </TemplateColumn>
-                            <TemplateColumn Title="Track in TOPdesk" Width="140px">
+                            <TemplateColumn Title="Track in TOPdesk" HeaderTooltip="Whether TopFeed maintains software assets in TOPdesk for the product. Saved immediately, applies from the next sync." Width="140px">
                                 <FluentSwitch Value="!context.Entity.Excluded" ValueChanged="v => SetExcluded(context.Entity, !v)" Disabled="@(!IsAdmin || Busy)"
+                                              title="@(context.Entity.Excluded ? "Not tracked: the product gets no updates in TOPdesk. Switch on to track it again from the next sync." : "Tracked: TopFeed maintains its software assets in TOPdesk. Switch off to stop updates; assets already in TOPdesk stay as they are.")"
                                               AriaLabel="@($"Track {context.Entity.DisplayName} in TOPdesk")" />
                             </TemplateColumn>
                         </ChildContent>
@@ -55,7 +56,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="Names and exclusions">
+    <FluentTab Header="Names and settings" title="Product and publisher names, exclusion patterns and when software is written to TOPdesk. Saved with the save bar.">
         @if (_v is null)
         {
             <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
@@ -78,6 +79,12 @@
                 <StringListEditor Items="_v.PublisherExclusions" ReadOnly="!IsAdmin" ItemLabel="pattern" Placeholder="e.g. ^Contoso Test Tools$" Monospace="true" Validate="ValidateRegex" OnChange="Changed"
                                   EmptyText="No excluded publishers." />
             </SectionCard>
+            <SectionCard Title="When software is written to TOPdesk">
+                <NumberSetting Label="Minimum devices for agent-only software" Help="Software reported only by push agents is created in TOPdesk once it is installed on at least this many devices."
+                               Unit="devices" Min="1" Max="10000" ReadOnly="!IsAdmin" @bind-Value="_v.PushOnlyMinDevices" @bind-Value:after="Changed" Default="_defaults.PushOnlySoftwareMinDevices" />
+                <NumberSetting Label="Software unused after" Help="Software that no device has reported for this long is marked as unused in TOPdesk."
+                               Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.UnusedAfterDays" @bind-Value:after="Changed" Default="_defaults.SoftwareUnusedAfterDays" />
+            </SectionCard>
             <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
         }
     </FluentTab>
@@ -88,6 +95,8 @@
     private sealed class Vm
     {
         public List<PairListEditor.Pair> Aliases { get; set; } = [];
+        public int PushOnlyMinDevices { get; set; }
+        public int UnusedAfterDays { get; set; }
         public List<PairListEditor.Pair> Publishers { get; set; } = [];
         public List<string> Exclusions { get; set; } = [];
         public List<string> PublisherExclusions { get; set; } = [];
@@ -96,6 +105,7 @@
     private static readonly List<Opt> _showOptions = [new("", "All products"), new("tracked", "Tracked"), new("excluded", "Not tracked")];
     private List<ProductRow> _products = [];
     private RulesConfig _rules = new();
+    private static readonly RulesConfig _defaults = new();
     private string? _filter, _show = "";
     private readonly PaginationState _page = new() { ItemsPerPage = 25 };
     private readonly GridSort<ProductRow> _byName = GridSort<ProductRow>.ByAscending(p => p.Entity.DisplayName);
@@ -139,6 +149,8 @@
             Publishers = _rules.PublisherAliases.OrderBy(kv => kv.Key).Select(kv => new PairListEditor.Pair { Key = kv.Key, Value = kv.Value }).ToList(),
             Exclusions = _rules.ExtraSoftwareExclusions.ToList(),
             PublisherExclusions = _rules.SoftwarePublisherExclusions.ToList(),
+            PushOnlyMinDevices = _rules.PushOnlySoftwareMinDevices,
+            UnusedAfterDays = _rules.SoftwareUnusedAfterDays,
         };
         _snapshot = Json.Write(_v);
     }
@@ -187,6 +199,8 @@
             PublisherAliases = ToMap(v.Publishers),
             ExtraSoftwareExclusions = v.Exclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
             SoftwarePublisherExclusions = v.PublisherExclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
+            PushOnlySoftwareMinDevices = v.PushOnlyMinDevices,
+            SoftwareUnusedAfterDays = v.UnusedAfterDays,
         }, UserName);
         await LoadRulesAsync();
     }, "Software rules saved. They apply from the next sync run.");

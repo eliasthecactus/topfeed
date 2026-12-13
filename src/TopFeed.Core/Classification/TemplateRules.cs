@@ -13,12 +13,17 @@ public sealed record RuleCondition
     public string Value { get; init; } = "";
 }
 
-/// <summary>Assignment rule: when all conditions hold, the device belongs in <see cref="Template"/>.</summary>
+/// <summary>Template routing: when all conditions hold, the device belongs in <see cref="Template"/>.</summary>
 public sealed record TemplateRule
 {
     /// <summary>Key of the hardware template the device goes to.</summary>
     public string Template { get; init; } = "";
     public List<RuleCondition> Conditions { get; init; } = [];
+    /// <summary>
+    /// Whether an asset that is in another template raises a "Wrong template" alert. Off: the rule only decides where
+    /// new assets go.
+    /// </summary>
+    public bool Flag { get; init; } = true;
 }
 
 /// <summary>Values a rule can test besides the merged fields.</summary>
@@ -32,7 +37,7 @@ public static class RuleFields
 
 public sealed record RuleMatch(int Index, TemplateRule Rule);
 
-/// <summary>Evaluates template assignment rules in order; the first rule whose conditions all hold wins.</summary>
+/// <summary>Evaluates template routing in order; the first rule whose conditions all hold wins.</summary>
 public static class TemplateRuleEngine
 {
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);

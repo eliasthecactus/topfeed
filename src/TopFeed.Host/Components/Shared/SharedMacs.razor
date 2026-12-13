@@ -15,7 +15,7 @@
     {
         <div class="tf-grid-scroll">
             <table class="tf-table">
-                <thead><tr><th>MAC address</th><th>Seen on</th><th>Used for matching</th>@if (IsAdmin) { <th></th> }</tr></thead>
+                <thead><tr><th>MAC address</th><th title="The TOPdesk assets this address was reported for in the last 90 days">Seen on</th><th title="A shared address is not used to link records until an admin releases it">Used for matching</th>@if (IsAdmin) { <th></th> }</tr></thead>
                 <tbody>
                     @foreach (var m in _macs)
                     {
@@ -26,8 +26,8 @@
                             @if (IsAdmin)
                             {
                                 <td class="tf-nowrap">
-                                    @if (m.Cleared) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => MacShared(m.Mac)">Stop using it</FluentButton> }
-                                    else { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => MacClear(m.Mac)">Use for matching</FluentButton> }
+                                    @if (m.Cleared) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => MacShared(m.Mac)" Title="Treat the address as shared again: it no longer links records. Takes effect at once.">Stop using it</FluentButton> }
+                                    else { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => MacClear(m.Mac)" Title="Release the address so it links records again. Only if it now belongs to a single device. You can undo it.">Use for matching</FluentButton> }
                                 </td>
                             }
                         </tr>

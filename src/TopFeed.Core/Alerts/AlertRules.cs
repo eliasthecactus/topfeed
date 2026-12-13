@@ -22,7 +22,7 @@ public enum AlertType
     AgentApprovalPending,
     /// <summary>An uploaded server certificate or trusted CA certificate expires soon or has expired.</summary>
     CertificateExpiry,
-    /// <summary>An assignment rule says the device belongs in another TOPdesk template than the one it is in.</summary>
+    /// <summary>A routing rule says the device belongs in another TOPdesk template than the one it is in.</summary>
     WrongTemplate,
 }
 
@@ -41,7 +41,8 @@ public sealed record DeviceActivity
 {
     public required Guid DeviceId { get; init; }
     public required string Name { get; init; }
-    public TemplateKind Template { get; init; }
+    /// <summary>What the device is by its data.</summary>
+    public DeviceType Type { get; init; }
     public ServerType ServerType { get; init; }
     public bool IsMobile { get; init; }
     public bool IgnoreDynamicSync { get; init; }
@@ -123,7 +124,7 @@ public static class AlertRules
 
     public static TimeSpan ThresholdFor(DeviceActivity d, InactivitySettings s) =>
         d.IsMobile ? s.Mobile
-        : d.Template == TemplateKind.Server ? (d.ServerType == ServerType.Virtual ? s.VirtualServer : s.BareMetalServer)
+        : d.Type == DeviceType.Server ? (d.ServerType == ServerType.Virtual ? s.VirtualServer : s.BareMetalServer)
         : s.Computer;
 
     /// <summary>Why the sources show the device as inactive, in words: the disable signal, or when it was last seen.</summary>

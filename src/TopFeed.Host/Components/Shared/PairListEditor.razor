@@ -21,7 +21,7 @@
             @if (!ReadOnly)
             {
                 <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())"
-                              Title="Remove" aria-label="Remove row" OnClick="() => Remove(index)" />
+                              Title="@(string.IsNullOrWhiteSpace(row.Key) ? "Remove this row" : $"Remove the row {row.Key.Trim()}")" aria-label="Remove row" OnClick="() => Remove(index)" />
             }
             else { <span></span> }
         </div>

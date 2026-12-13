@@ -19,8 +19,8 @@
             }
         </div>
         <div class="tf-savebar-actions">
-            <FluentButton Disabled="@(!IsDirty || Busy)" OnClick="OnDiscard">Discard</FluentButton>
-            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(!IsDirty || Busy || !CanSave)" Loading="@Busy" OnClick="OnSave">Save</FluentButton>
+            <FluentButton Disabled="@(!IsDirty || Busy)" OnClick="OnDiscard" Title="Throw away the unsaved changes on this page and show the saved values again">Discard</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(!IsDirty || Busy || !CanSave)" Loading="@Busy" OnClick="OnSave" Title="@(IsDirty && !CanSave ? "Fix the errors marked on this page first" : "Save all changes on this page")">Save</FluentButton>
         </div>
     </div>
 }

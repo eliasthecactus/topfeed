@@ -7,11 +7,11 @@
 
 <PageHeader Title="Dashboard" Description="Overview of devices, open work and the health of all connected systems.">
     <Actions>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the figures on this page. Starts no sync.">Refresh</FluentButton>
         @if (IsAdmin)
         {
             <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Play())" Loading="@(Busy || Orchestrator.IsRunning)"
-                          Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="RunNow">Run sync now</FluentButton>
+                          Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="RunNow" Title="Reads TOPdesk and every enabled source now, also those not due yet, then writes the changes to TOPdesk and sends notifications. In dry run the changes are only planned.">Run sync now</FluentButton>
         }
     </Actions>
 </PageHeader>
@@ -51,11 +51,11 @@
     }
     else
     {
-        <KpiCard Label="Devices" Value="_c.Devices" Hint="@($"{Fmt.Number(_c.TopdeskOnly)} only in TOPdesk")" Href="inventory" Icon="@(new Icons.Regular.Size24.LaptopPerson())" />
-        <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="inventory/review?state=unknown" Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
-        <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="inventory/review" Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
-        <KpiCard Label="Open alerts" Value="_c.OpenAlerts" Hint="Need attention" Href="alerts" Icon="@(new Icons.Regular.Size24.AlertBadge())" Tone="@(_c.OpenAlerts > 0 ? "danger" : "success")" />
-        <KpiCard Label="Pending changes" Value="_c.PlannedActions" Hint="Not yet written to TOPdesk" Href="dry-run" Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
+        <KpiCard Label="Devices" Value="_c.Devices" Hint="@($"{Fmt.Number(_c.TopdeskOnly)} only in TOPdesk")" Href="inventory" Tip="TOPdesk assets TopFeed has read. The hint counts those that no source reports (no linked source record)." Icon="@(new Icons.Regular.Size24.LaptopPerson())" />
+        <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="inventory/review?state=unknown" Tip="Devices that sources report but that have no asset in TOPdesk yet. Each group of records that belongs to one device counts once." Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
+        <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="inventory/review" Tip="Possible matches between a source record and a TOPdesk asset that wait for someone to confirm or reject them." Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
+        <KpiCard Label="Open alerts" Value="_c.OpenAlerts" Hint="Need attention" Href="alerts" Tip="Alerts with status open. Acknowledged, muted and resolved alerts are not counted." Icon="@(new Icons.Regular.Size24.AlertBadge())" Tone="@(_c.OpenAlerts > 0 ? "danger" : "success")" />
+        <KpiCard Label="Pending changes" Value="_c.PlannedActions" Hint="Not yet written to TOPdesk" Href="dry-run" Tip="Changes TopFeed would make in TOPdesk now, as of the last sync run: held back by dry run, or failed and retried." Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
     }
 </div>
 
@@ -80,9 +80,9 @@
                             <a class="tf-health-name" href="@($"integrations?edit={Uri.EscapeDataString(i.Id)}")">@i.Name</a>
                             <span class="tf-muted tf-small">@Display.Integration(i.Type)</span>
                             <span class="tf-health-badges">
-                                <StatusBadge Status="@h" Text="@Display.Health(h)" />
-                                @if (i.DryRun && i.Type != nameof(IntegrationType.Topdesk)) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" /> }
-                                @if (i.UseFake) { <StatusBadge Text="Demo data" Color="BadgeColor.Informative" Appearance="BadgeAppearance.Outline" /> }
+                                <StatusBadge Status="@h" Text="@Display.Health(h)" Tip="@(h switch { "Healthy" => "The last sync succeeded and is recent.", "Degraded" => "The last sync failed or was incomplete, or there was no successful sync for more than twice the interval.", "Unhealthy" => "Three or more syncs in a row failed. A Sync failure alert is raised.", "Disabled" => "Switched off: not read in any run.", _ => null })" />
+                                @if (i.DryRun && i.Type != nameof(IntegrationType.Topdesk)) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" Tip="Changes caused by this integration's data are only planned, not written to TOPdesk." /> }
+                                @if (i.UseFake) { <StatusBadge Text="Demo data" Color="BadgeColor.Informative" Appearance="BadgeAppearance.Outline" Tip="The integration returns generated test devices instead of calling the real system." /> }
                             </span>
                             <span class="tf-muted tf-small tf-nowrap" title="@Fmt.Time(i.LastSuccessAt)">@(i.LastSuccessAt is null ? "Never synced" : "Last sync " + Fmt.Ago(i.LastSuccessAt))</span>
                             @if (!string.IsNullOrEmpty(i.LastError))
@@ -108,14 +108,14 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table tf-table-compact">
-                        <thead><tr><th>Started</th><th>What</th><th>Result</th><th>Records</th><th>Changes</th></tr></thead>
+                        <thead><tr><th>Started</th><th title="How the run was started, and the integration if it ran for one only.">What</th><th>Result</th><th title="Records the sources returned in this run.">Records</th><th title="Writes this run recorded (TOPdesk changes, incidents and e-mails). Planned means dry run: nothing was written.">Changes</th></tr></thead>
                         <tbody>
                             @foreach (var r in _runs)
                             {
                                 <tr>
                                     <td class="tf-nowrap" title="@Fmt.Time(r.Run.StartedAt)">@Fmt.Ago(r.Run.StartedAt)</td>
                                     <td>@Display.Job(r.Run.Job)@(r.Run.IntegrationId is null ? "" : $" · {r.Run.IntegrationId}")</td>
-                                    <td class="tf-nowrap"><StatusBadge Status="@r.Run.Status" Text="@Display.RunStatus(r.Run.Status)" /></td>
+                                    <td class="tf-nowrap"><StatusBadge Status="@r.Run.Status" Text="@Display.RunStatus(r.Run.Status)" Tip="@(r.Run.Status switch { "ok" => "Every source that was due was read completely, and every write succeeded or was planned in dry run.", "partial" => "The run finished, but a source failed or was incomplete, writes were paused, or a change failed. The log on the Sync runs page says which.", "failed" => "The run stopped with an error. Nothing after the failing step was done.", "running" => "The run is still in progress.", _ => null })" /></td>
                                     <td>@Fmt.Number(r.Run.RecordsReturned)</td>
                                     <td>
                                         @if (r.Actions > 0) { <a href="@($"dry-run?run={r.Run.Id}")">@Fmt.Number(r.Actions) @(r.Run.DryRun ? "planned" : "")</a> }

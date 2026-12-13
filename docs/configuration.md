@@ -253,12 +253,19 @@ The writes have their own dry run switch, "Set assets to in use or inactive". To
 
 To keep the asset status as it is and show the activity in a field of its own instead, map the TopFeed value **Activity** to that field on the TOPdesk mapping page. Its value is `Active` or `Inactive`, by the same rule as above; a device no source knows any more is `Inactive`. For a dropdown, name its options Active and Inactive, or add a translation. When a device becomes inactive or active, the field is written in the sync run after the one that noticed it. The two can also be used together.
 
-### Relations and software
+### Virtual machines
 
 | Label in the UI | Default |
 | --- | --- |
 | Link virtual machines to | Host |
 | Placement stable after | 24 hours |
+
+### Software
+
+On the Software catalog page, tab **Names and settings**.
+
+| Label in the UI | Default |
+| --- | --- |
 | Minimum devices for agent-only software | 2 |
 | Software unused after | 90 days |
 
@@ -268,18 +275,24 @@ Edited on the **TOPdesk mapping** page.
 
 ### Templates
 
-TopFeed reads the assets of every hardware template in the list. Each entry has a name in TopFeed, a type and the TOPdesk template (name or ID). Several entries can share a type, for example **Notebook** and **Desktop**, both of type Computer. The type decides the inactivity threshold and how servers are handled; the template decides the fields.
+There are hardware templates and one software template.
 
-| Name | Type | Default TOPdesk template |
-| --- | --- | --- |
-| Computer | Computer | `Computer` |
-| Server | Server | `Server` |
-| Phone | Phone | `Phone` |
-| Tablet | Tablet | `Tablet` |
+**Hardware templates.** TopFeed reads the assets of every hardware template in the list. Each entry has a name in TopFeed, the TOPdesk template (name or ID) and its own fields. Which devices belong in which template is decided by [template routing](#template-routing); one template for everything is fine too.
 
-Software assets use one more template, by default `Software`. Leave it empty to write no software.
+| Name | Default TOPdesk template |
+| --- | --- |
+| Computer (fallback template) | `Computer` |
+| Server | `Server` |
+| Phone | `Phone` |
+| Tablet | `Tablet` |
 
-A mapping saved by TopFeed 0.2 (one template per type) is converted on first read: each type becomes one entry with its fields. Nothing has to be done.
+**Fallback template.** Where a device goes when no routing rule holds. It also lends its fields: a template that does not map the serial number or the hostname is read with the field of the fallback template.
+
+**Software template.** By default `Software`. Leave it empty to write no software.
+
+**What a device is** (computer, server, phone or tablet) TopFeed takes from its data, whatever template the asset is in: the operating system, the form factor, vCenter (a VM or a host) and the device type Intune reports. It decides the [inactivity threshold](#inactivity) and whether server type and server role are set, and routing can test it as "Type (TopFeed)". The Devices page filters by it. A physical server whose data look like a desktop (a Linux tower without a server form factor, say) counts as a computer.
+
+Earlier mappings are converted on first read, and where assets go does not change: up to 0.12 every template had a type and a device without a matching rule went in the first template of its type. That becomes routing ("Type (TopFeed) is server: Server"), after your own rules and without flagging, and the first computer template becomes the fallback template. A mapping of 0.2 (one template per type) is converted the same way.
 
 ### Asset-ID of new assets
 
@@ -315,9 +328,11 @@ A cut comes before the filters: `{manufacturer[2]|upper}` gives `HP` for "HP Inc
 - On the Devices page the pattern only fills in the proposed name; it can be changed before the asset is created.
 - Assets that exist keep their Asset-ID: the pattern applies to new assets only.
 
-### Assignment rules
+### Template routing
 
-Assignment rules decide which template a device belongs in. They are checked from top to bottom, and the first rule whose conditions all hold decides. Without a matching rule a device goes in the first template of its type. There are no rules by default.
+Routing decides which template a device belongs in. The rules are checked from top to bottom, and the first rule whose conditions all hold decides. When none holds, the device goes in the fallback template.
+
+By default there are three rules: Type (TopFeed) is server, phone or tablet, to the template of that name; everything else goes in the fallback template, Computer. To put everything in one template, remove the rules. To split notebooks and desktops, add a template and a rule "Form factor is desktop".
 
 A condition tests one value of the device:
 
@@ -335,12 +350,12 @@ Comparisons: is, is not, contains, does not contain, starts with, matches (regul
 
 The form factor (chassis type) is reported by the push agent, CrowdStrike and Intune. TopFeed brings them to one vocabulary: notebook, desktop, tablet, phone, server, virtual. "Laptop" (CrowdStrike, Intune) becomes notebook, "Mini Tower" becomes desktop.
 
-The rules are used in two places:
+Routing is used in two places:
 
 - **New assets**: the template proposed when you create an asset on the Devices page, and the one used when an approved push agent creates its asset.
-- **Existing assets**: when a rule puts an asset in another template than the one it is in, the device page says so and a **Wrong template** alert is raised. TopFeed never moves an asset to another template.
+- **Existing assets**: a rule with **Flag assets that are in another template** switched on raises a **Wrong template** alert for an asset it holds for that is in another template, and the device page says so. Switched off, the rule only decides where new assets go. The default rules do not flag; new rules do. The fallback template never flags. TopFeed never moves an asset to another template.
 
-**Try the rules** runs the rules on the page, saved or not, on the current data and lists the assets that are in another template. Nothing is changed.
+**Try the routing** runs the routing on the page, saved or not, on the current data: how many assets a rule holds for, which would be flagged, and how many are in another template without being flagged. Nothing is changed.
 
 ### Special fields
 

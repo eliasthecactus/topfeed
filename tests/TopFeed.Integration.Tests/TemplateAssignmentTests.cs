@@ -36,8 +36,13 @@ public sealed class TemplateAssignmentTests
         Assert.Equal(["computer", "server", "tablet"], m.HardwareTemplates.Select(t => t.Key));
         Assert.Equal("Computer", m.Template("computer")!.Reference);
         Assert.Equal(2, m.Template("computer")!.Fields.Count);
-        Assert.Equal("srv_serial", m.FieldId("server", TemplateKind.Server, FieldKeys.Serial));
-        Assert.Equal("hostname", m.FieldId("server", TemplateKind.Server, FieldKeys.Hostname)); // falls back to the computer template
+        Assert.Equal("srv_serial", m.FieldId("server", FieldKeys.Serial));
+        Assert.Equal("hostname", m.FieldId("server", FieldKeys.Hostname)); // falls back to the fallback template, Computer
+        // The types became routing and a fallback: where assets go did not change.
+        Assert.Equal("computer", m.FallbackTemplate);
+        Assert.Equal(["server:server", "tablet:tablet"], m.TemplateRules.Select(r => $"{r.Conditions.Single().Value}:{r.Template}"));
+        Assert.All(m.TemplateRules, r => Assert.False(r.Flag));
+        Assert.All(m.HardwareTemplates, t => Assert.Null(t.Kind));
         Assert.Equal("Software", m.SoftwareTemplate);
         Assert.Equal("skip_me", m.IgnoreFieldId);
         Assert.Null(m.Templates);
@@ -65,7 +70,7 @@ public sealed class TemplateAssignmentTests
         var notebooks = devices.Where(d => Chassis(d) == "notebook").ToList();
         Assert.NotEmpty(notebooks);
         Assert.All(notebooks, d => Assert.Equal("nb", d.SuggestedTemplateKey));
-        Assert.All(notebooks, d => Assert.Equal("assignment rule 1", d.SuggestedTemplateReason));
+        Assert.All(notebooks, d => Assert.Equal("routing rule 1", d.SuggestedTemplateReason));
         Assert.All(devices.Except(notebooks), d => Assert.Null(d.SuggestedTemplateKey));
 
         // Every flagged asset gets an alert, unless it is archived, excluded from sync or muted.
@@ -80,15 +85,37 @@ public sealed class TemplateAssignmentTests
         var clusters = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync());
         var unknownNotebook = clusters.FirstOrDefault(c => c.SuggestedTemplate == "nb");
         Assert.NotNull(unknownNotebook);
-        Assert.Contains("assignment rule 1", unknownNotebook.DetailsJson);
+        Assert.Contains("routing rule 1", unknownNotebook.DetailsJson);
         var (_, template, fields) = await p.Resolution.ProposeAssetAsync(unknownNotebook.Id);
         Assert.Equal("Notebook", template?.Name);
         Assert.Contains("serial", fields.Keys);
+
+        // The same rule without flagging: it still routes new assets, but flags nothing.
+        var withRule = await settings.MappingAsync();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, withRule with { TemplateRules = [.. withRule.TemplateRules.Select(r => r with { Flag = false })] }, "test");
+        await p.RunAsync();
+        Assert.Equal(0, await p.QueryAsync(db => db.Devices.CountAsync(d => d.SuggestedTemplateKey != null)));
+        Assert.Contains(await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.SuggestedTemplate).ToListAsync()), k => k == "nb");
 
         // Without the rule nothing is flagged any more.
         await settings.SetAsync(SettingKeys.TopdeskMapping, (await settings.MappingAsync()) with { TemplateRules = [] }, "test");
         await p.RunAsync();
         Assert.Equal(0, await p.QueryAsync(db => db.Devices.CountAsync(d => d.SuggestedTemplateKey != null)));
+    }
+
+    [Fact]
+    public async Task The_type_of_a_device_comes_from_its_data()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var devices = await p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && db.SourceRecords.Any(r => r.DeviceId == d.Id)).ToListAsync());
+        Assert.Contains(devices, d => d.DeviceType == nameof(DeviceType.Server));
+        Assert.Contains(devices, d => d.DeviceType == nameof(DeviceType.Computer));
+        foreach (var d in devices)
+        {
+            var merged = new MergedDevice(Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [], null);
+            Assert.Equal(DeviceClassifier.Classify(merged).Type.ToString(), d.DeviceType);
+        }
     }
 
     [Fact]
@@ -111,5 +138,78 @@ public sealed class TemplateAssignmentTests
         Assert.All(preview.WrongTemplate, w => Assert.Equal("Notebook", w.Suggested));
         Assert.True(preview.UnknownBySuggestion.ContainsKey("Notebook"));
         Assert.Equal(0, await db.Devices.CountAsync(d => d.SuggestedTemplateKey != null));
+    }
+}
+
+public sealed class TemplateRoutingTests
+{
+    // A mapping as 0.12 stored it: every template with a type, and one rule of the user.
+    private const string Typed = """
+        {"hardwareTemplates":[
+            {"key":"nb","name":"Notebook","kind":"Computer","reference":"Notebook","fields":[{"fieldKey":"serial_number","topdeskFieldId":"nb_serial"}]},
+            {"key":"pc","name":"Desktop","kind":"Computer","reference":"Desktop","fields":[]},
+            {"key":"srv","name":"Server","kind":"Server","reference":"Server","fields":[{"fieldKey":"serial_number","topdeskFieldId":"srv_serial"}]},
+            {"key":"mob","name":"Mobile","kind":"Phone","reference":"Mobile","fields":[]}],
+         "templateRules":[{"template":"pc","conditions":[{"field":"chassis_type","operator":"Is","value":"desktop"}]}]}
+        """;
+
+    private static Classification Is(DeviceType t) => new(t, ServerType.Unknown, ServerRole.Unknown, "test");
+    private static IReadOnlyList<string> None(string _) => [];
+
+    [Fact]
+    public void Template_types_of_0_12_become_routing_after_the_users_rules_and_assets_go_where_they_went()
+    {
+        var m = Json.Read<TopdeskMappingConfig>(Typed).Upgraded();
+
+        Assert.Equal("nb", m.FallbackTemplate);
+        Assert.Equal(["pc", "srv", "mob"], m.TemplateRules.Select(r => r.Template));
+        Assert.True(m.TemplateRules[0].Flag); // the user's rule flags as before
+        Assert.All(m.TemplateRules.Skip(1), r => Assert.False(r.Flag)); // the type never flagged
+        Assert.All(m.HardwareTemplates, t => Assert.Null(t.Kind));
+        Assert.DoesNotContain("\"kind\"", Json.Write(m));
+
+        Assert.Equal("srv", m.Choose(None, Is(DeviceType.Server)).Template!.Key);
+        Assert.Equal("mob", m.Choose(None, Is(DeviceType.Phone)).Template!.Key);
+        // No tablet template: the fallback, as the first template was before.
+        Assert.Equal("nb", m.Choose(None, Is(DeviceType.Tablet)).Template!.Key);
+        var computer = m.Choose(None, Is(DeviceType.Computer));
+        Assert.Equal(("nb", false, false), (computer.Template!.Key, computer.ByRule, computer.Flag));
+        Assert.Equal("pc", m.Choose(k => k == FieldKeys.ChassisType ? ["desktop"] : [], Is(DeviceType.Computer)).Template!.Key);
+
+        // Read again after saving: nothing changes any more.
+        Assert.Equal(Json.Write(m), Json.Write(Json.Read<TopdeskMappingConfig>(Json.Write(m)).Upgraded()));
+    }
+
+    [Fact]
+    public void A_template_without_a_field_uses_the_field_of_the_fallback_template()
+    {
+        var m = Json.Read<TopdeskMappingConfig>(Typed).Upgraded();
+        Assert.Equal("srv_serial", m.FieldId("srv", FieldKeys.Serial));
+        Assert.Equal("nb_serial", m.FieldId("pc", FieldKeys.Serial));
+        Assert.Equal("nb_serial", m.FieldId("gone", FieldKeys.Serial));
+        Assert.Equal("hostname", m.FieldId("srv", FieldKeys.Hostname));
+        // The fallback template removed: the first template takes its place.
+        Assert.Equal("nb", (m with { FallbackTemplate = "gone" }).Fallback()!.Key);
+    }
+
+    [Fact]
+    public void A_new_mapping_routes_by_type_without_flagging()
+    {
+        var m = new TopdeskMappingConfig().Upgraded();
+        Assert.Equal("computer", m.FallbackTemplate);
+        Assert.Equal(["server", "phone", "tablet"], m.TemplateRules.Select(r => r.Template));
+        Assert.All(m.TemplateRules, r => Assert.False(r.Flag));
+        foreach (var t in Enum.GetValues<DeviceType>())
+            Assert.Equal(t.ToString().ToLowerInvariant(), m.Choose(None, Is(t)).Template!.Key);
+    }
+
+    [Fact]
+    public void The_inactivity_threshold_follows_what_the_device_is()
+    {
+        var s = new Core.Alerts.InactivitySettings { Computer = TimeSpan.FromDays(60), BareMetalServer = TimeSpan.FromDays(7), VirtualServer = TimeSpan.FromDays(30), Mobile = TimeSpan.FromDays(45) };
+        Core.Alerts.DeviceActivity A(DeviceType t, ServerType st = ServerType.Unknown) => new() { DeviceId = Guid.NewGuid(), Name = "x", Type = t, ServerType = st };
+        Assert.Equal(7, Core.Alerts.AlertRules.ThresholdFor(A(DeviceType.Server, ServerType.BareMetal), s).TotalDays);
+        Assert.Equal(30, Core.Alerts.AlertRules.ThresholdFor(A(DeviceType.Server, ServerType.Virtual), s).TotalDays);
+        Assert.Equal(60, Core.Alerts.AlertRules.ThresholdFor(A(DeviceType.Computer), s).TotalDays);
     }
 }

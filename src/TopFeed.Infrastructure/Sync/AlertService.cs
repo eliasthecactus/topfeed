@@ -77,7 +77,7 @@ public static class AlertService
             {
                 DeviceId = d.Id,
                 Name = d.TopdeskName,
-                Template = Enum.TryParse<TemplateKind>(d.TemplateKind, out var tk) ? tk : TemplateKind.Computer,
+                Type = Enum.TryParse<DeviceType>(d.DeviceType, out var tk) ? tk : DeviceType.Computer,
                 ServerType = Enum.TryParse<ServerType>(d.ServerType, out var st) ? st : ServerType.Unknown,
                 IsMobile = d.DeviceClass == nameof(DeviceClass.Mobile),
                 IgnoreDynamicSync = d.IgnoreDynamicSync,
@@ -129,11 +129,11 @@ public static class AlertService
                 && AlertRules.EvaluatePosture(d.Id, d.TopdeskName, Reported(SourceKind.PushAgent, FieldKeys.BitLocker), Reported(SourceKind.Intune, FieldKeys.IsEncrypted)) is { } posture)
                 candidates.Add(posture);
 
-            // Assignment rules put the device in another template. TopFeed never moves an asset, it only reports it.
+            // Template routing puts the device in another template. TopFeed never moves an asset, it only reports it.
             if (!alertsSuppressed && !d.TopdeskArchived && mapping.Template(d.SuggestedTemplateKey) is { } should)
                 candidates.Add(new AlertCandidate(AlertType.WrongTemplate, $"template:{d.Id}:{should.Key}",
                     $"{d.TopdeskName} belongs in the template {should.Name}",
-                    $"TOPdesk has it in {mapping.Template(d.TemplateKey)?.Name ?? d.TemplateKind}, but {d.SuggestedTemplateReason ?? "an assignment rule"} on the TOPdesk mapping page "
+                    $"TOPdesk has it in {mapping.Template(d.TemplateKey)?.Name ?? "a template that is not mapped"}, but {d.SuggestedTemplateReason ?? "a routing rule"} on the TOPdesk mapping page "
                     + $"puts it in {should.Name}. TopFeed does not change templates: correct the asset in TOPdesk, or adjust the rule.", d.Id));
 
             // Manual change conflicts (spec 7.2): fields a human changed in TOPdesk that TopFeed would overwrite.
@@ -182,14 +182,13 @@ public static class AlertService
         }
         // Hardware change: open until the serial number in TOPdesk is the one the record reports (as the alert advises).
         var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.MatchOutcome != "Conflict" && r.DeviceId != null && !r.IsDeleted)
-            .Join(db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Serial, r.DeviceId, d.TemplateKind, d.TemplateKey, d.TopdeskFieldsJson })
+            .Join(db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null), r => r.DeviceId, d => d.Id, (r, d) => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Serial, r.DeviceId, d.DeviceType, d.TemplateKey, d.TopdeskFieldsJson })
             .ToListAsync(ct);
         var serialBlocklist = rules.ToMatchSettings().SerialBlocklist;
         var settled = new List<Guid>();
         foreach (var h in hw)
         {
-            var kind = Enum.TryParse<TemplateKind>(h.TemplateKind, out var k) ? k : TemplateKind.Computer;
-            var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(h.TemplateKey, kind, FieldKeys.Serial));
+            var tdSerial = (Json.TryRead<Dictionary<string, string?>>(h.TopdeskFieldsJson) ?? []).GetValueOrDefault(mapping.FieldId(h.TemplateKey, FieldKeys.Serial));
             var reported = SerialNormalizer.Normalize(h.Serial, serialBlocklist);
             // Settled when TOPdesk has the reported serial, or when there is no usable serial to put there (none reported,
             // or one on the blocklist, for example after "Ignore this serial number").

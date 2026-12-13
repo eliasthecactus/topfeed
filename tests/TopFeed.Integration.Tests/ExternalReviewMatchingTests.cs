@@ -450,7 +450,7 @@ public sealed class ExternalReviewMatchingTests
         await using var p = await Pipeline.CreateAsync(live: true);
         await p.RunAsync();
         var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
-        var computer = mapping.HardwareTemplates.First(t => t.Kind == Core.Classification.TemplateKind.Computer);
+        var computer = mapping.Template("computer")!;
         var cluster = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved && c.Serial != null).OrderBy(c => c.ClusterKey).FirstAsync());
         var members = await p.QueryAsync(db => db.SourceRecords.Where(r => r.ClusterId == cluster.Id).Select(r => r.Id).ToListAsync());
         Assert.NotEmpty(members);

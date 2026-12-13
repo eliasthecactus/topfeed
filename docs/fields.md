@@ -21,7 +21,7 @@ A custom field is filled in one of two ways:
 Once a field exists you can:
 
 - map it to a TOPdesk field on the **TOPdesk mapping** page, like `model`
-- use it in **assignment rules** (which template a device belongs in)
+- use it in **template routing** (which template a device belongs in)
 - set its source order on the **Rules** page
 - see it on the device page with the source it came from
 
@@ -40,7 +40,7 @@ A rule reads one value of a record, runs it through its steps and writes the res
 | Source | All sources or one, for example only Intune |
 | Reads | The value the rule starts with |
 | Writes to | The same field (default) or another one, also a custom field |
-| Conditions | Optional, all must hold. They test the record's values, like the conditions of assignment rules. |
+| Conditions | Optional, all must hold. They test the record's values, like the conditions of template routing. |
 | Steps | Run from top to bottom, each on the result of the one before |
 
 Steps:

@@ -173,18 +173,18 @@ public static class Display
 
     // ---------- Templates, classes, ownership ----------
 
-    public static string Template(TemplateKind t) => t switch
+    /// <summary>What a device is by its data (not the TOPdesk template it is in).</summary>
+    public static string Type(DeviceType t) => t switch
     {
-        TemplateKind.Computer => "Computer",
-        TemplateKind.Server => "Server",
-        TemplateKind.Phone => "Phone",
-        TemplateKind.Tablet => "Tablet",
-        TemplateKind.Software => "Software",
+        DeviceType.Computer => "Computer",
+        DeviceType.Server => "Server",
+        DeviceType.Phone => "Phone",
+        DeviceType.Tablet => "Tablet",
         _ => t.ToString(),
     };
 
-    public static string Template(string? t) =>
-        string.IsNullOrEmpty(t) ? "-" : Enum.TryParse<TemplateKind>(t, true, out var k) ? Template(k) : t;
+    public static string Type(string? t) =>
+        string.IsNullOrEmpty(t) ? "-" : Enum.TryParse<DeviceType>(t, true, out var k) ? Type(k) : t;
 
     public static string DeviceClass(string? c) => c switch
     {
@@ -312,7 +312,7 @@ public static class Display
         Core.Alerts.AlertType.ManualChangeConflict => "Someone edited a field in TOPdesk that TopFeed also maintains.",
         Core.Alerts.AlertType.AgentApprovalPending => "A push agent registered without an enrollment key and waits for an admin to approve it.",
         Core.Alerts.AlertType.CertificateExpiry => "An uploaded server certificate or trusted CA certificate expires within 30 days or has expired.",
-        Core.Alerts.AlertType.WrongTemplate => "An assignment rule on the TOPdesk mapping page says an asset belongs in another template than the one it is in.",
+        Core.Alerts.AlertType.WrongTemplate => "A template routing rule on the TOPdesk mapping page says an asset belongs in another template than the one it is in.",
         _ => "",
     };
 

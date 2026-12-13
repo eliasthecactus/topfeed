@@ -169,7 +169,7 @@ public sealed class ExternalReviewLeftoverTests
         await using var p = await Pipeline.CreateAsync(live);
         await p.RunAsync();
         var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
-        var computer = mapping.HardwareTemplates.First(t => t.Kind == Core.Classification.TemplateKind.Computer);
+        var computer = mapping.Template("computer")!;
         var cluster = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().FirstAsync(c => !c.Resolved));
         var before = p.Topdesk.Writes.Count(w => w.Kind == "create");
 

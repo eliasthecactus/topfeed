@@ -193,7 +193,7 @@ Records that match no asset are grouped. Two records land in the same group when
 For an unknown device you can:
 
 - **link all its records** to an existing asset
-- **create an asset** in TOPdesk from the best record (push agent first, then vCenter, Intune, CrowdStrike). The template comes from the [assignment rules](configuration.md#assignment-rules), otherwise from the type TopFeed derives (computer, server, phone, tablet). Creation goes through the dry run gate.
+- **create an asset** in TOPdesk from the best record (push agent first, then vCenter, Intune, CrowdStrike). The template comes from [template routing](configuration.md#template-routing), otherwise it is the fallback template. Creation goes through the dry run gate.
 - **ignore the serial number**, if the group exists only because several machines report the same meaningless serial
 
 An unknown device that is still active after the grace period (3 days by default) raises an "Unknown device" alert. Once all records of a group are linked, the unknown device is closed.

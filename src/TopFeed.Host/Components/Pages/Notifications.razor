@@ -14,11 +14,11 @@
 }
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="Alert types" IconStart="@(new Icons.Regular.Size20.AlertBadge())">
+    <FluentTab Header="Alert types" title="Per alert type: whether it is raised, how it is sent and to whom." IconStart="@(new Icons.Regular.Size20.AlertBadge())">
         <SectionCard Description="&quot;Daily digest&quot; collects alerts of a type into one message per day instead of one message per alert.">
             <div class="tf-grid-scroll">
                 <table class="tf-table">
-                    <thead><tr><th>Alert</th><th style="width:90px">On</th><th style="width:250px">Send as</th><th style="width:210px">Recipients</th><th style="width:110px">Daily digest</th></tr></thead>
+                    <thead><tr><th>Alert</th><th style="width:90px" title="Off: alerts of this type are not raised at all, and open ones are resolved in the next run.">On</th><th style="width:250px" title="E-mail to the recipient group, a TOPdesk incident, both, or not sent (shown on the Alerts page only).">Send as</th><th style="width:210px" title="The group that gets the e-mails. Not used for TOPdesk incidents.">Recipients</th><th style="width:110px" title="On: new alerts of this type are collected into one message per day. Off: each alert is sent right after the run that raised it.">Daily digest</th></tr></thead>
                     <tbody>
                         @foreach (var t in _v.Types)
                         {
@@ -36,7 +36,7 @@
                                                   Width="190px" AriaLabel="@($"{Display.AlertType(row.Type)}: recipients")" />
                                     @if (row.Enabled && _v.Groups.FirstOrDefault(g => g.Name == row.RecipientGroup) is { Addresses.Count: 0 } && row.Channel is AlertChannel.Email or AlertChannel.Both)
                                     {
-                                        <div class="tf-warning-text tf-small">This group has no addresses.</div>
+                                        <div class="tf-warning-text tf-small" title="E-mails to this group are not sent. Each one is recorded as a failed action until you add addresses on the Recipient groups tab.">This group has no addresses.</div>
                                     }
                                 </td>
                                 <td><FluentSwitch @bind-Value="row.Digest" @bind-Value:after="Changed" Disabled="@(!IsAdmin || !row.Enabled)" AriaLabel="@($"{Display.AlertType(row.Type)}: daily digest")" /></td>
@@ -48,7 +48,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Recipient groups" IconStart="@(new Icons.Regular.Size20.Mail())">
+    <FluentTab Header="Recipient groups" title="Named lists of e-mail addresses that alert types are sent to." IconStart="@(new Icons.Regular.Size20.Mail())">
         <div class="tf-cols-2">
             @foreach (var g in _v.Groups)
             {
@@ -58,7 +58,7 @@
                     <Actions>
                         @if (IsAdmin)
                         {
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove group" Disabled="@(used > 0)"
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Delete())" Title="@(used > 0 ? "Remove group: not possible while alert types use it. Move them to another group first." : "Remove group. Takes effect when you save.")" Disabled="@(used > 0)"
                                           OnClick="() => RemoveGroup(group)">Remove</FluentButton>
                         }
                     </Actions>
@@ -75,13 +75,13 @@
                 <div class="tf-row">
                     <FluentTextInput Label="Group name" @bind-Value="_newGroup" Immediate="true" Width="260px" Placeholder="e.g. Network team"
                                      Message="@NewGroupError" MessageState="@(NewGroupError is null ? null : MessageState.Error)" />
-                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(string.IsNullOrWhiteSpace(_newGroup) || NewGroupError is not null)" OnClick="AddGroup">Add group</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(string.IsNullOrWhiteSpace(_newGroup) || NewGroupError is not null)" OnClick="AddGroup" Title="Adds an empty group. Takes effect when you save.">Add group</FluentButton>
                 </div>
             </SectionCard>
         }
     </FluentTab>
 
-    <FluentTab Header="E-mail and incidents" IconStart="@(new Icons.Regular.Size20.Settings())">
+    <FluentTab Header="E-mail and incidents" title="Mail server, the hour of the daily digest, and the fields of TOPdesk incidents." IconStart="@(new Icons.Regular.Size20.Settings())">
         <SectionCard Title="Mail server" Description="TopFeed sends e-mail through this SMTP server.">
             <div class="tf-form-grid">
                 <FluentTextInput Label="Server" @bind-Value="_v.Smtp.Host" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="smtp.example.ch" />
@@ -103,7 +103,7 @@
                     <div class="tf-field-help">The password is stored encrypted and never shown again.</div>
                     @if (_passwordSet && IsAdmin)
                     {
-                        <FluentCheckbox Label="Remove the saved password" @bind-Value="_v.ClearPassword" @bind-Value:after="Changed" />
+                        <FluentCheckbox Label="Remove the saved password" @bind-Value="_v.ClearPassword" @bind-Value:after="Changed" title="The stored password is deleted when you save." />
                     }
                 </div>
             </div>
@@ -116,8 +116,8 @@
 
         <SectionCard Title="TOPdesk incidents" Description="Used for alert types sent as TOPdesk incident.">
             <div class="tf-form-grid">
-                <FluentTextInput Label="Category" @bind-Value="_v.Smtp.IncidentCategory" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. Hardware" />
-                <FluentTextInput Label="Operator group" @bind-Value="_v.Smtp.IncidentOperatorGroup" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. IT Support" />
+                <FluentTextInput Label="Category" title="The TOPdesk incident category, by name." @bind-Value="_v.Smtp.IncidentCategory" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. Hardware" />
+                <FluentTextInput Label="Operator group" title="The TOPdesk operator group the incident is assigned to, by name." @bind-Value="_v.Smtp.IncidentOperatorGroup" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. IT Support" />
                 <div>
                     <FluentTextInput Label="Caller (e-mail of a TOPdesk person)" @bind-Value="_v.Smtp.IncidentCallerEmail" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="e.g. it-assets@example.ch"
                                      Message="@(string.IsNullOrWhiteSpace(_v.Smtp.IncidentCallerEmail) || MailAddress.TryCreate(_v.Smtp.IncidentCallerEmail, out _) ? null : "Not a valid e-mail address.")"
@@ -132,7 +132,7 @@
             <SectionCard Title="Test e-mail" Description="Sends a test message with the saved settings. It is sent even while dry run is on. Save your changes first.">
                 <div class="tf-row">
                     <FluentTextInput Label="Recipient" @bind-Value="_testRecipient" Immediate="true" Width="280px" Placeholder="you@example.ch" />
-                    <FluentButton IconStart="@(new Icons.Regular.Size20.Mail())" Disabled="@(Busy || IsDirty || !MailAddress.TryCreate(_testRecipient ?? "", out _))" OnClick="SendTest">Send test e-mail</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Mail())" Disabled="@(Busy || IsDirty || !MailAddress.TryCreate(_testRecipient ?? "", out _))" OnClick="SendTest" Title="Sends one test message now with the saved mail server settings, also in dry run. Unsaved changes are not used.">Send test e-mail</FluentButton>
                 </div>
             </SectionCard>
         }

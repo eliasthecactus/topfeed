@@ -11,7 +11,7 @@
 
 <PageHeader Title="Devices" Description="@Intro">
     <Actions>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the list from TopFeed's database. It does not read the sources or TOPdesk.">Refresh</FluentButton>
     </Actions>
 </PageHeader>
 <DeviceTabs @ref="_tabs" Active="@_state" />
@@ -38,11 +38,11 @@
                         <div class="tf-muted tf-small">Serial @(context.Serial ?? "-")</div>
                     </TemplateColumn>
                     <TemplateColumn Title="Model" SortBy="_byModel">@(context.Details?.Model ?? "-")</TemplateColumn>
-                    <TemplateColumn Title="State" SortBy="_byState">@StateText(context.State)</TemplateColumn>
-                    <TemplateColumn Title="Next step"><span class="tf-small">@NextStep(context)</span></TemplateColumn>
-                    <TemplateColumn Title="Reported by" SortBy="_bySources">@Display.Sources(context.Sources)</TemplateColumn>
-                    <TemplateColumn Title="First seen" SortBy="_byFirst">@Fmt.Date(context.FirstSeen)</TemplateColumn>
-                    <TemplateColumn Title="Last seen" SortBy="_byLast" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending">@Fmt.Ago(context.LastSeen)</TemplateColumn>
+                    <TemplateColumn Title="State" HeaderTooltip="Why the machine is listed: a likely asset to confirm, records that point to several assets, no asset in TOPdesk, or out of scope." SortBy="_byState"><span title="@(context.State switch { PossibleMatch => "A TOPdesk asset probably belongs to this machine, but the evidence is not strong enough to link it on its own. Confirm or reject it.", Conflict => "Its identifiers point to more than one asset. Choose the right one.", NotInTopdesk => "No asset matches. Create it, or link the machine if the asset exists.", OutOfScope => "Left out on purpose, for example a personal phone. Nothing to do.", _ => null })">@StateText(context.State)</span></TemplateColumn>
+                    <TemplateColumn Title="Next step" HeaderTooltip="What to do with the machine. Select the row to do it."><span class="tf-small">@NextStep(context)</span></TemplateColumn>
+                    <TemplateColumn Title="Reported by" HeaderTooltip="The sources with a record of this machine." SortBy="_bySources">@Display.Sources(context.Sources)</TemplateColumn>
+                    <TemplateColumn Title="First seen" HeaderTooltip="When TopFeed first read a record of this machine." SortBy="_byFirst">@Fmt.Date(context.FirstSeen)</TemplateColumn>
+                    <TemplateColumn Title="Last seen" HeaderTooltip="When a source last saw this machine." SortBy="_byLast" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
                 </ChildContent>
                 <EmptyContent>
                     <EmptyState Title="Nothing to review" Text="@(_state == OutOfScope ? "No records are out of scope." : "Every machine a source reports is linked to a TOPdesk asset.")" Icon="@(new Icons.Regular.Size32.DocumentSearch())" />
@@ -91,7 +91,7 @@
                         <div class="tf-candidate-head">
                             <a href="@($"inventory/{d}")"><strong>@Name(d)</strong></a>
                             <FluentSpacer />
-                            @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, d)">Link to this asset</FluentButton> }
+                            @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, d)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
                         </div>
                     </div>
                 }
@@ -100,13 +100,13 @@
                     <div class="tf-candidate">
                         <div class="tf-candidate-head">
                             <a href="@($"inventory/{score.DeviceId}")"><strong>@Name(score.DeviceId)</strong></a>
-                            <span class="tf-muted">Score @score.Score</span>
-                            @if (score.Veto is not null) { <span class="tf-danger tf-small">Ruled out: @score.Veto</span> }
+                            <span class="tf-muted" title="The sum of the evidence points below. The matching thresholds on the Rules page decide what a score leads to.">Score @score.Score</span>
+                            @if (score.Veto is not null) { <span class="tf-danger tf-small" title="Evidence that excludes this asset, whatever the score.">Ruled out: @score.Veto</span> }
                             <FluentSpacer />
-                            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, score.DeviceId)">Link to this asset</FluentButton> }
+                            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, score.DeviceId)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
                         </div>
                         <table class="tf-table tf-table-compact">
-                            <thead><tr><th>Evidence</th><th>Record</th><th>Asset</th><th>Points</th></tr></thead>
+                            <thead><tr><th>Evidence</th><th title="The value of the record.">Record</th><th title="The value of the TOPdesk asset it was compared with.">Asset</th><th title="What this evidence adds to or takes from the score. A rule-out excludes the asset whatever the score.">Points</th></tr></thead>
                             <tbody>
                                 @foreach (var e in score.Evidence)
                                 {
@@ -120,7 +120,7 @@
 
             <h3>Records</h3>
             <table class="tf-table tf-table-compact">
-                <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th>Result</th><th>Linked to</th><th>Last seen</th>@if (IsAdmin) { <th></th> }</tr></thead>
+                <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th title="What matching decided for the record, and why.">Result</th><th title="The asset the record is linked to now, if any.">Linked to</th><th>Last seen</th>@if (IsAdmin) { <th></th> }</tr></thead>
                 <tbody>
                     @foreach (var rec in _records)
                     {
@@ -130,7 +130,7 @@
                             <td>@rec.Serial</td>
                             <td>@Display.Outcome(rec.MatchOutcome)<div class="tf-muted tf-small">@rec.MatchReason</div></td>
                             <td>@if (rec.DeviceId is { } cur) { <a href="@($"inventory/{cur}")">@Name(cur)</a> } else { <span class="tf-muted">Nothing</span> }</td>
-                            <td class="tf-nowrap">@Fmt.Ago(rec.LastSeenAt)</td>
+                            <td class="tf-nowrap" title="@Fmt.Time(rec.LastSeenAt)">@Fmt.Ago(rec.LastSeenAt)</td>
                             @if (IsAdmin)
                             {
                                 <td><FluentButton Size="ButtonSize.Small" Disabled="@(_bindDevice is null || Busy)" Title="Link only this record to the asset chosen below" OnClick="() => Bind([rec.Id], _bindDevice!)">Link</FluentButton></td>
@@ -165,7 +165,7 @@
                     <FluentAutocomplete TOption="DeviceOption" TValue="string" Label="TOPdesk asset" Multiple="false" Width="380px" Placeholder="Search name or asset ID"
                                         OnOptionsSearch="SearchDevices" OptionText="@(d => d?.Label)" @bind-SelectedItem="_bindDevice" />
                     <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(_bindDevice is null || Busy)"
-                                  OnClick="() => Bind(_records.Select(x => x.Id).ToList(), _bindDevice!)">Link all records</FluentButton>
+                                  OnClick="() => Bind(_records.Select(x => x.Id).ToList(), _bindDevice!)" Title="Links every record of this machine to the asset chosen in the search field, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link all records</FluentButton>
                 </div>
 
                 @if (s.ClusterId is not null)
@@ -182,7 +182,7 @@
                     else
                     {
                         <div class="tf-form-grid">
-                            <FluentSelect TOption="Opt" TValue="string" Label="Template" Items="_templates" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                            <FluentSelect TOption="Opt" TValue="string" Label="Template" title="The TOPdesk template of the new asset. Another template loads its fields; values you typed for fields it also has are kept." Items="_templates" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                                           Value="@_newTemplate" ValueChanged="TemplateChanged" />
                             <FluentTextInput Label="Asset name" @bind-Value="_newName" Required="true" Immediate="true"
                                              Message="@(string.IsNullOrWhiteSpace(_newName) ? "A name is required." : null)" MessageState="@(string.IsNullOrWhiteSpace(_newName) ? MessageState.Error : null)" />
@@ -236,7 +236,7 @@
             <FluentButton OnClick="() => _panelOpen = false">Close</FluentButton>
             @if (_sel.ClusterId is not null && _templates.Count > 0)
             {
-                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newTemplate))" Loading="Busy" OnClick="CreateAsset">Create asset</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newTemplate))" Loading="Busy" OnClick="CreateAsset" Title="Creates the asset in TOPdesk with the template, name and values above, after a confirmation. While dry run is on, it is only recorded as a planned change.">Create asset</FluentButton>
             }
         }
         else
@@ -343,8 +343,7 @@
     {
         if (!_paramHandled) _state = StateFrom(StateParam);
         _mapping = await Settings.MappingAsync();
-        _templates = _mapping.HardwareTemplates.Select(t => new Opt(t.Key,
-            string.Equals(t.Name, Display.Template(t.Kind), StringComparison.OrdinalIgnoreCase) ? t.Name : $"{t.Name} ({Display.Template(t.Kind)})")).ToList();
+        _templates = _mapping.HardwareTemplates.Select(t => new Opt(t.Key, t.Name)).ToList();
         await using var db = await DbFactory.CreateDbContextAsync();
 
         var clusters = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).ToListAsync();
@@ -535,9 +534,9 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         var like = $"%{s}%";
         var list = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s)
-            .OrderBy(d => d.TopdeskName).Take(20).Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.TemplateKind, d.TopdeskStatus, d.TopdeskArchived }).ToListAsync();
+            .OrderBy(d => d.TopdeskName).Take(20).Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.DeviceType, d.TopdeskStatus, d.TopdeskArchived }).ToListAsync();
         e.Items = list.Select(d => new DeviceOption(d.Id,
-            $"{d.TopdeskName} ({_mapping.Template(d.TemplateKey)?.Name ?? Display.Template(d.TemplateKind)}, {(d.TopdeskArchived ? "archived" : d.TopdeskStatus)})"));
+            $"{d.TopdeskName} ({_mapping.Template(d.TemplateKey)?.Name ?? "template not mapped"}, {(d.TopdeskArchived ? "archived" : d.TopdeskStatus)})"));
     }
 
     private Task LinkTo(ReviewRow row, Guid deviceId)

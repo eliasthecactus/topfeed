@@ -22,8 +22,8 @@
     </ol>
     <p class="tf-help">Whoever is an admin in TopFeed can run code on these devices with this page, so every change is in the <a href="audit">Audit log</a> with the full script. Approved devices can read the scripts: do not put passwords into them. To see the result quickly, use "Report on every check-in for 2 hours" on a device page: the values arrive within one check-in interval.</p>
     <dl class="tf-props tf-mt-s">
-        <div><dt>Devices that run extensions</dt><dd>@(_allowing.Count == 0 ? "None yet" : string.Join(", ", _allowing.GroupBy(a => a.Platform).OrderBy(g => g.Key).Select(g => $"{g.Count()} {PlatformLabel(g.Key)}")))</dd></div>
-        <div><dt>Devices that do not</dt><dd>@_notAllowing (agents before 1.5 included)</dd></div>
+        <div><dt title="Approved agents installed with &quot;Run extensions from TopFeed&quot;, by platform.">Devices that run extensions</dt><dd>@(_allowing.Count == 0 ? "None yet" : string.Join(", ", _allowing.GroupBy(a => a.Platform).OrderBy(g => g.Key).Select(g => $"{g.Count()} {PlatformLabel(g.Key)}")))</dd></div>
+        <div><dt title="Approved agents installed without that option, or older than version 1.5. They ignore this page.">Devices that do not</dt><dd>@_notAllowing (agents before 1.5 included)</dd></div>
     </dl>
 </SectionCard>
 
@@ -44,11 +44,11 @@
             <FluentTextInput Label="Name" Value="@x.Name" ValueChanged="v => { x.Name = (v ?? string.Empty).Trim(); }" Immediate="true" ImmediateDelay="200" ReadOnly="!IsAdmin"
                              Width="min(260px, 100%)" Placeholder="risk-score" Message="Lower-case letters, digits, - and _. Also the file name on the device." />
             <FluentSelect TOption="Opt" TValue="string" Label="Platform" Items="PlatformOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                          Value="@x.Platform" ValueChanged="v => x.Platform = v ?? AgentExtensions.Windows" Disabled="!IsAdmin" Width="min(280px, 100%)" />
+                          Value="@x.Platform" ValueChanged="v => x.Platform = v ?? AgentExtensions.Windows" Disabled="!IsAdmin" Width="min(280px, 100%)" title="Which agents run the script. Windows runs PowerShell; Linux and macOS run a shell script that starts with #!." />
             <FluentTextInput Label="Description" @bind-Value="x.Description" Immediate="true" ReadOnly="!IsAdmin" Width="min(420px, 100%)" />
         </div>
         <div class="tf-switch-row tf-mt-s">
-            <FluentSwitch Label="Enabled" Value="x.Enabled" ValueChanged="v => x.Enabled = v" Disabled="!IsAdmin" />
+            <FluentSwitch Label="Enabled" Value="x.Enabled" ValueChanged="v => x.Enabled = v" Disabled="!IsAdmin" title="Off: the extension stays here, but agents remove the script at their next check-in and stop running it." />
         </div>
         <div class="tf-row tf-mt-s">
             <FluentSelect TOption="Opt" TValue="string" Label="Runs on" Items="TargetOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
@@ -56,7 +56,7 @@
         </div>
         @if (!x.AllDevices)
         {
-            <FluentTextArea Label="Device names, one per line" Value="@x.Hostnames" ValueChanged="v => x.Hostnames = v ?? string.Empty" Immediate="true" ImmediateDelay="300"
+            <FluentTextArea Label="Device names, one per line" title="A name matches the full or the short device name (before the first dot), in any case." Value="@x.Hostnames" ValueChanged="v => x.Hostnames = v ?? string.Empty" Immediate="true" ImmediateDelay="300"
                             ReadOnly="!IsAdmin" Height="120px" Resize="TextAreaResize.Vertical" Class="tf-script tf-hosts" />
         }
         <p class="tf-help">
@@ -73,12 +73,12 @@
         }
         <div class="tf-row tf-mt-s">
             <span class="tf-help">
-                @if (x.SavedHash is not null) { <span>SHA-256 <span class="tf-mono">@x.SavedHash[..16]…</span>, saved @Fmt.Time(x.UpdatedAt) by @x.UpdatedBy</span> }
+                @if (x.SavedHash is not null) { <span>SHA-256 <span class="tf-mono" title="@x.SavedHash">@x.SavedHash[..16]…</span>, saved @Fmt.Time(x.UpdatedAt) by @x.UpdatedBy</span> }
                 else { <span>Not saved yet</span> }
             </span>
             @if (IsAdmin)
             {
-                <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Delete())" OnClick="() => _v.Remove(x)">Remove</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Delete())" OnClick="() => _v.Remove(x)" Title="Removes the extension from the list. After you save, agents delete the script at their next check-in.">Remove</FluentButton>
             }
         </div>
     </SectionCard>
@@ -87,8 +87,8 @@
 @if (IsAdmin)
 {
     <div class="tf-row tf-mt-s">
-        <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => Add(AgentExtensions.Windows)">Add a Windows extension</FluentButton>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => Add(AgentExtensions.Unix)">Add a Linux and macOS extension</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => Add(AgentExtensions.Windows)" Title="Adds a PowerShell extension with an example script. Nothing reaches the devices until you save.">Add a Windows extension</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => Add(AgentExtensions.Unix)" Title="Adds a shell script extension for Linux and macOS with an example script. Nothing reaches the devices until you save.">Add a Linux and macOS extension</FluentButton>
     </div>
 }
 

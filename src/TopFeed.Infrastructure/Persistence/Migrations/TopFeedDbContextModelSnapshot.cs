@@ -421,6 +421,11 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("device_class");
 
+                    b.Property<string>("DeviceType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("device_type");
+
                     b.Property<bool>("Dirty")
                         .HasColumnType("boolean")
                         .HasColumnName("dirty");
@@ -495,11 +500,6 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.Property<string>("TemplateKey")
                         .HasColumnType("text")
                         .HasColumnName("template_key");
-
-                    b.Property<string>("TemplateKind")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("template_kind");
 
                     b.Property<bool>("TopdeskArchived")
                         .HasColumnType("boolean")

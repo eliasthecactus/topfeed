@@ -18,7 +18,7 @@
 else
 {
     <div class="tf-row tf-explore-meta">
-        <span class="tf-muted">TOPdesk data as of @Fmt.Time(_data.TopdeskReadAt) · @Fmt.Number(_data.Devices.Count) assets</span>
+        <span class="tf-muted" title="When TopFeed last read TOPdesk. Explore works on this copy.">TOPdesk data as of @Fmt.Time(_data.TopdeskReadAt) · @Fmt.Number(_data.Devices.Count) assets</span>
         <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.ArrowClockwise())" Disabled="Busy" OnClick="Reload" Title="Load the data again from TopFeed's database">Reload</FluentButton>
         @if (IsAdmin)
         {
@@ -47,12 +47,12 @@ else
             @if (_saving)
             {
                 <FluentTextInput @bind-Value="_saveName" Immediate="true" Placeholder="Name of the view" Width="220px" AriaLabel="Name of the view" />
-                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_saveName))" OnClick="SaveView">Save</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_saveName))" OnClick="SaveView" Title="Saves the view for everyone. A view with the same name is replaced.">Save</FluentButton>
                 <FluentButton OnClick="() => _saving = false">Cancel</FluentButton>
             }
             else
             {
-                <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.Save())" OnClick="() => { _saving = true; _saveName = null; }">Save this view</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.Save())" OnClick="() => { _saving = true; _saveName = null; }" Title="Keeps the filters, grouping and columns under a name, shown as a button here for everyone. It keeps the question, not the answer.">Save this view</FluentButton>
             }
         }
         else if (_views.Count == 0)
@@ -84,45 +84,45 @@ else
                 <button class="tf-chip-btn" title="Remove this filter" aria-label="Remove filter" @onclick="() => RemoveFilter(at)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button>
             </span>
         }
-        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="() => EditFilter(null)">Add filter</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="() => EditFilter(null)" Title="Adds a condition on a field. All filters must hold.">Add filter</FluentButton>
         @if (_q.Filters.Count > 0)
         {
-            <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => Change(_q with { Filters = [] })">Clear</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => Change(_q with { Filters = [] })" Title="Removes all filters.">Clear</FluentButton>
         }
     </div>
 
     @* How the result is shown *@
     <CommandBar>
         <div class="tf-row">
-            @foreach (var (key, text) in Displays)
+            @foreach (var (key, text, help) in Displays)
             {
                 var k = key;
-                <FluentButton Appearance="@(_q.Display == k ? ButtonAppearance.Primary : ButtonAppearance.Outline)" OnClick="() => SetDisplay(k)">@text</FluentButton>
+                <FluentButton Appearance="@(_q.Display == k ? ButtonAppearance.Primary : ButtonAppearance.Outline)" Title="@help" OnClick="() => SetDisplay(k)">@text</FluentButton>
             }
         </div>
         @if (_q.Display != "table")
         {
-            <FluentSelect TOption="Opt" TValue="string" Label="Group by" Items="GroupOptions(false)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+            <FluentSelect TOption="Opt" TValue="string" Label="Group by" title="The field whose values form the groups." Items="GroupOptions(false)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                           Value="@(_q.GroupBy.ElementAtOrDefault(0) ?? "")" ValueChanged="v => SetGroup(0, v)" Width="220px" />
-            <FluentSelect TOption="Opt" TValue="string" Label="Then by" Items="GroupOptions(true)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+            <FluentSelect TOption="Opt" TValue="string" Label="Then by" title="A second field that splits each group, for example Product, then Version." Items="GroupOptions(true)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                           Value="@(_q.GroupBy.ElementAtOrDefault(1) ?? "")" ValueChanged="v => SetGroup(1, v)" Width="220px" Disabled="@(_q.GroupBy.Count == 0)" />
         }
         else
         {
-            <FluentButton IconStart="@(new Icons.Regular.Size16.TableSimple())" OnClick="() => _columnsOpen = true">Columns (@_q.Columns.Count added)</FluentButton>
+            <FluentButton IconStart="@(new Icons.Regular.Size16.TableSimple())" OnClick="() => _columnsOpen = true" Title="Adds any field as a column after the columns the view always has.">Columns (@_q.Columns.Count added)</FluentButton>
         }
         <FluentTextInput Label="Search the result" Value="@_q.Search" ValueChanged="v => Change(_q with { Search = string.IsNullOrWhiteSpace(v) ? null : v })" Immediate="true" ImmediateDelay="300" Width="220px" Placeholder="Any shown value">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
         <div class="tf-commandbar-spacer"></div>
-        <FluentButton IconStart="@(new Icons.Regular.Size16.ArrowDownload())" Disabled="@(_exporting || _result is null)" OnClick="() => Export(false)">CSV</FluentButton>
-        <FluentButton IconStart="@(new Icons.Regular.Size16.DocumentTable())" Disabled="@(_exporting || _result is null)" OnClick="() => Export(true)">Excel</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size16.ArrowDownload())" Disabled="@(_exporting || _result is null)" OnClick="() => Export(false)" Title="Downloads what is shown as a CSV file: the table with its columns, or the groups with their counts. Up to 50'000 rows.">CSV</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size16.DocumentTable())" Disabled="@(_exporting || _result is null)" OnClick="() => Export(true)" Title="Downloads what is shown as an Excel file. A second sheet holds the filters, the time of the data and a link to the view.">Excel</FluentButton>
     </CommandBar>
 
     @if (_result is { } r)
     {
         @foreach (var p in r.Problems) { <p class="tf-warning-text">@p</p> }
-        <p class="tf-muted tf-mt-s">
+        <p class="tf-muted tf-mt-s" title="@(_q.View switch { ExploreView.Software => "Product versions in the result, and the distinct devices that have them.", ExploreView.Installations => "Installations in the result, and the distinct devices they are on.", _ => "TOPdesk assets in the result, after filters and search." })">
             @Fmt.Number(r.Rows.Count) @RowWord(r.Rows.Count)@(_q.View != ExploreView.Devices ? $" · {Fmt.Number(r.Devices)} devices" : "")
             @if (_q.Display != "table" && r.GroupColumns.Count > 0) { <span> · @Fmt.Number(r.Groups.Count) @(r.Groups.Count == 1 ? "group" : "groups")</span> }
         </p>
@@ -139,7 +139,7 @@ else
                                     var col = c;
                                     var sorted = string.Equals(_q.Sort ?? r.Columns[0].Key, col.Key, StringComparison.OrdinalIgnoreCase);
                                     <th aria-sort="@(sorted ? (_q.Descending ? "descending" : "ascending") : "none")">
-                                        <button class="tf-link-button tf-explore-sort" @onclick="() => SortBy(col.Key)">@col.Name @(sorted ? (_q.Descending ? "↓" : "↑") : "")</button>
+                                        <button class="tf-link-button tf-explore-sort" title="@($"Sort by {col.Name}. Click again for the other direction.")" @onclick="() => SortBy(col.Key)">@col.Name @(sorted ? (_q.Descending ? "↓" : "↑") : "")</button>
                                     </th>
                                 }
                             </tr>
@@ -191,8 +191,8 @@ else
                         <thead>
                             <tr>
                                 @foreach (var c in r.GroupColumns) { <th>@c.Name</th> }
-                                <th class="tf-num">Devices</th>
-                                <th>Share</th>
+                                <th class="tf-num" title="Distinct devices in the group. A device with two versions counts in both.">Devices</th>
+                                <th title="The devices of the group as a share of all devices in the result. Shares can add up to more than 100 %.">Share</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -263,7 +263,7 @@ else
             <div class="tf-form-stack">
                 <div class="tf-row">
                     <strong>@_editField.Name</strong>
-                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => _editField = null">Other field</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => _editField = null" Title="Choose a different field for this filter.">Other field</FluentButton>
                 </div>
                 <FluentSelect TOption="Opt" TValue="string" Label="Condition" Items="OpOptions(_editField)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                               @bind-Value="_editOp" Width="260px" />
@@ -280,7 +280,7 @@ else
                             <div class="tf-explore-filters">
                                 @foreach (var v in _editValues.ToList())
                                 {
-                                    <span class="tf-chip"><span class="tf-chip-text">@v</span><button class="tf-chip-btn" aria-label="Remove value" @onclick="() => _editValues.Remove(v)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button></span>
+                                    <span class="tf-chip"><span class="tf-chip-text">@v</span><button class="tf-chip-btn" title="Remove this value" aria-label="Remove value" @onclick="() => _editValues.Remove(v)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button></span>
                                 }
                             </div>
                         }
@@ -297,7 +297,7 @@ else
                                 @foreach (var (value, count) in VisibleSuggestions())
                                 {
                                     var val = value;
-                                    <button class="tf-explore-suggestion" @onclick="() => PickValue(val)">@val <span class="tf-muted">@Fmt.Number(count)</span></button>
+                                    <button class="tf-explore-suggestion" title="Use this value. The number counts the devices (or installations, for software fields) that have it, with the other filters applied." @onclick="() => PickValue(val)">@val <span class="tf-muted">@Fmt.Number(count)</span></button>
                                 }
                             </div>
                         }
@@ -331,7 +331,7 @@ else
         }
     </ChildContent>
     <Footer>
-        <FluentButton OnClick="() => Change(_q with { Columns = [] })">Remove all added</FluentButton>
+        <FluentButton OnClick="() => Change(_q with { Columns = [] })" Title="Removes the columns you added. The columns the view always has stay.">Remove all added</FluentButton>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _columnsOpen = false">Done</FluentButton>
     </Footer>
 </SidePanel>
@@ -363,7 +363,12 @@ else
         (ExploreView.Software, "Software", "One row per product and version, with the number of devices"),
         (ExploreView.Installations, "Installations", "One row per device and installed version"),
     ];
-    private static readonly (string, string)[] Displays = [("table", "Table"), ("groups", "Groups"), ("chart", "Chart")];
+    private static readonly (string, string, string)[] Displays =
+    [
+        ("table", "Table", "One row per item, with the columns of the view. Click a column title to sort."),
+        ("groups", "Groups", "The number of distinct devices and the share per value of the fields you group by."),
+        ("chart", "Chart", "The groups as bars, the largest first. A second field splits the bars."),
+    ];
 
     private static readonly (string, ExploreQuery)[] Examples =
     [

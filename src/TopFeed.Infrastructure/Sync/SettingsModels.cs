@@ -227,9 +227,8 @@ public sealed record RulesConfig
 }
 
 /// <summary>
-/// A TOPdesk hardware template TopFeed reads and writes. Several templates may share a type, for example "Notebook"
-/// and "Desktop" as <see cref="TemplateKind.Computer"/>. The type decides thresholds and server handling; the
-/// template decides the fields.
+/// A TOPdesk hardware template TopFeed reads and writes: the name in TopFeed, the TOPdesk template and its fields.
+/// Which devices belong in it is decided by template routing (<see cref="TopdeskMappingConfig.TemplateRules"/>).
 /// </summary>
 public sealed record AssetTemplate
 {
@@ -237,7 +236,6 @@ public sealed record AssetTemplate
     public string Key { get; init; } = "";
     /// <summary>Name shown in TopFeed.</summary>
     public string Name { get; init; } = "";
-    public TemplateKind Kind { get; init; } = TemplateKind.Computer;
     /// <summary>TOPdesk template ID or name.</summary>
     public string Reference { get; init; } = "";
     public List<FieldMapping> Fields { get; init; } = [];
@@ -246,24 +244,33 @@ public sealed record AssetTemplate
     /// numbering when the template has it, else the hostname.
     /// </summary>
     public string AssetIdPattern { get; init; } = "";
+    /// <summary>
+    /// Up to 0.12: the device type the template was for, which routed devices without a matching rule. Read once by
+    /// <see cref="TopdeskMappingConfig.Upgraded"/>, which turns it into template routing; never written again.
+    /// </summary>
+    public DeviceType? Kind { get; init; }
 }
 
 /// <summary>Which template a device belongs in, and why.</summary>
-public sealed record TemplateChoice(AssetTemplate? Template, string Reason, bool ByRule);
+/// <param name="ByRule">A routing rule decided, not the fallback template.</param>
+/// <param name="Flag">An asset in another template raises a "Wrong template" alert.</param>
+public sealed record TemplateChoice(AssetTemplate? Template, string Reason, bool ByRule, bool Flag = false);
 
 /// <summary>TOPdesk templates and field mapping (spec 16.1, "TOPdesk mapping" page). Templates are referenced by ID or name.</summary>
 public sealed record TopdeskMappingConfig
 {
     public List<AssetTemplate> HardwareTemplates { get; init; } = DefaultTemplates();
+    /// <summary>Key of the hardware template a device goes in when no routing rule holds.</summary>
+    public string FallbackTemplate { get; init; } = "computer";
     /// <summary>TOPdesk template ID or name for software assets. Empty: software is not written.</summary>
     public string SoftwareTemplate { get; init; } = "Software";
-    /// <summary>Assignment rules in order. The first rule whose conditions hold decides the template.</summary>
-    public List<TemplateRule> TemplateRules { get; init; } = [];
+    /// <summary>Template routing in order. The first rule whose conditions hold decides the template.</summary>
+    public List<TemplateRule> TemplateRules { get; init; } = DefaultRouting();
 
     /// <summary>Up to 0.2: one template per type. Read once by <see cref="Upgraded"/>, never written again.</summary>
-    public Dictionary<TemplateKind, string>? Templates { get; init; }
+    public Dictionary<string, string>? Templates { get; init; }
     /// <summary>Up to 0.2: fields per type. See <see cref="Templates"/>.</summary>
-    public Dictionary<TemplateKind, List<FieldMapping>>? Fields { get; init; }
+    public Dictionary<string, List<FieldMapping>>? Fields { get; init; }
 
     public string IgnoreFieldId { get; init; } = "ignore_dynamic_sync";
     public string SuppressAlertsFieldId { get; init; } = "suppress_alerts_until";
@@ -286,65 +293,98 @@ public sealed record TopdeskMappingConfig
     /// <summary>Status given back to unused software that is installed again. Empty: TopFeed leaves the status alone.</summary>
     public string SoftwareActiveStatus { get; init; } = "";
 
-    /// <summary>Turns a mapping stored by 0.2 or older (one template per type) into the list of templates.</summary>
+    /// <summary>
+    /// Turns a mapping stored by an earlier version into the current form. Up to 0.2 it had one template per type; up
+    /// to 0.12 every template had a type, and a device without a matching rule went in the first template of its type.
+    /// That becomes routing ("Type (TopFeed) is server → Server") after the rules of the user, which flags nothing,
+    /// as the type never did; the first computer template becomes the fallback. Where assets go does not change.
+    /// </summary>
     public TopdeskMappingConfig Upgraded()
     {
-        if (Templates is null) return this;
-        var hardware = new List<AssetTemplate>();
-        foreach (var kind in Enum.GetValues<TemplateKind>().Where(k => k != TemplateKind.Software))
+        var m = this;
+        if (Templates is not null)
         {
-            var reference = Templates.GetValueOrDefault(kind);
-            if (string.IsNullOrWhiteSpace(reference)) continue;
-            hardware.Add(new AssetTemplate
+            var hardware = new List<AssetTemplate>();
+            foreach (var (name, reference) in Templates)
             {
-                Key = kind.ToString().ToLowerInvariant(), Name = kind.ToString(), Kind = kind, Reference = reference,
-                Fields = Fields?.GetValueOrDefault(kind) ?? [],
-            });
+                if (!Enum.TryParse<DeviceType>(name, true, out var type) || string.IsNullOrWhiteSpace(reference)) continue;
+                var key = type.ToString().ToLowerInvariant();
+                hardware.Add(new AssetTemplate
+                {
+                    Key = key, Name = type.ToString(), Kind = type, Reference = reference,
+                    Fields = Fields?.FirstOrDefault(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase)).Value ?? [],
+                });
+            }
+            m = m with
+            {
+                HardwareTemplates = [.. hardware.OrderBy(t => t.Kind)],
+                SoftwareTemplate = Templates.FirstOrDefault(kv => string.Equals(kv.Key, "Software", StringComparison.OrdinalIgnoreCase)).Value ?? "",
+                Templates = null,
+                Fields = null,
+            };
         }
-        return this with
+        if (m.HardwareTemplates.Any(t => t.Kind is not null))
         {
-            HardwareTemplates = hardware,
-            SoftwareTemplate = Templates.GetValueOrDefault(TemplateKind.Software) ?? "",
-            Templates = null,
-            Fields = null,
-        };
+            var typed = m.HardwareTemplates.Select(t => (Template: t, Type: t.Kind ?? DeviceType.Computer)).ToList();
+            var fallback = typed.FirstOrDefault(t => t.Type == DeviceType.Computer).Template ?? typed[0].Template;
+            var routes = typed.Where(t => t.Type != DeviceType.Computer).GroupBy(t => t.Type).OrderBy(g => g.Key)
+                .Select(g => Route(g.Key, g.First().Template.Key));
+            // A mapping without stored rules got the default routing when it was read: the same rules, once, and only
+            // those to a template that exists.
+            var rules = m.TemplateRules.Concat(routes).DistinctBy(Json.Write).Where(r => m.Template(r.Template) is not null).ToList();
+            m = m with
+            {
+                HardwareTemplates = [.. m.HardwareTemplates.Select(t => t with { Kind = null })],
+                FallbackTemplate = fallback.Key,
+                TemplateRules = rules,
+            };
+        }
+        return m;
     }
 
     public AssetTemplate? Template(string? key) => string.IsNullOrEmpty(key) ? null : HardwareTemplates.FirstOrDefault(t => t.Key == key);
 
-    /// <summary>The first template of a type: used where only the type is known.</summary>
-    public AssetTemplate? FirstOfKind(TemplateKind kind) => HardwareTemplates.FirstOrDefault(t => t.Kind == kind);
+    /// <summary>The template a device goes in when no routing rule holds; the first template if the chosen one is gone.</summary>
+    public AssetTemplate? Fallback() => Template(FallbackTemplate) ?? HardwareTemplates.FirstOrDefault();
 
-    /// <summary>The device's template, or the first one of its type when the key is unknown (devices read before 0.3).</summary>
-    public AssetTemplate? For(string? key, TemplateKind kind) => Template(key) ?? FirstOfKind(kind);
-
-    /// <summary>TOPdesk field id for a merged field key on a template; falls back to the first Computer template, then the key itself.</summary>
-    public string FieldId(string? templateKey, TemplateKind kind, string fieldKey) =>
-        (For(templateKey, kind)?.Fields ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
-        ?? (FirstOfKind(TemplateKind.Computer)?.Fields ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
-        ?? fieldKey;
-
-    public string FieldId(TemplateKind kind, string fieldKey) => FieldId(null, kind, fieldKey);
+    /// <summary>The device's template, or the fallback template when the key is unknown (devices read before 0.3).</summary>
+    public AssetTemplate? For(string? key) => Template(key) ?? Fallback();
 
     /// <summary>
-    /// The template a device belongs in: the first assignment rule that holds, otherwise the first template of the
-    /// type TopFeed derives from the data, otherwise the first template.
+    /// TOPdesk field ID for a merged field key on a template. A template that does not map the field uses the ID of the
+    /// fallback template, then the key itself.
     /// </summary>
+    public string FieldId(string? templateKey, string fieldKey) =>
+        (For(templateKey)?.Fields ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
+        ?? (Fallback()?.Fields ?? []).FirstOrDefault(m => m.FieldKey == fieldKey)?.TopdeskFieldId
+        ?? fieldKey;
+
+    /// <summary>The template a device belongs in: the first routing rule that holds, otherwise the fallback template.</summary>
     /// <param name="values">All values of a field (merged value of a device, or the values of all records of an unknown device).</param>
+    /// <param name="cls">What the device is by its data, for "Type (TopFeed)" and a server type no source reports.</param>
     public TemplateChoice Choose(Func<string, IReadOnlyList<string>> values, Classification cls)
     {
         IReadOnlyList<string> All(string key) => key switch
         {
-            RuleFields.Type => [cls.Template.ToString().ToLowerInvariant()],
-            FieldKeys.ServerType when cls.Template == TemplateKind.Server && values(key).Count == 0 =>
+            RuleFields.Type => [cls.Type.ToString().ToLowerInvariant()],
+            FieldKeys.ServerType when cls.Type == DeviceType.Server && values(key).Count == 0 =>
                 [cls.ServerType == ServerType.Virtual ? "virtual" : "bare_metal"],
             _ => values(key),
         };
         if (TemplateRuleEngine.FirstMatch(TemplateRules, All, k => Template(k) is not null) is { } m)
-            return new(Template(m.Rule.Template), $"assignment rule {m.Index + 1}", true);
-        var t = FirstOfKind(cls.Template) ?? HardwareTemplates.FirstOrDefault();
-        return new(t, $"its type, {cls.Template.ToString().ToLowerInvariant()} ({cls.Reason})", false);
+            return new(Template(m.Rule.Template), $"routing rule {m.Index + 1}", true, m.Rule.Flag);
+        return new(Fallback(), "the fallback template (no routing rule holds)", false);
     }
+
+    /// <summary>"Type (TopFeed) is …" to a template, without flagging assets in other templates.</summary>
+    public static TemplateRule Route(DeviceType type, string template) => new()
+    {
+        Template = template, Flag = false,
+        Conditions = [new RuleCondition { Field = RuleFields.Type, Operator = ConditionOperator.Is, Value = type.ToString().ToLowerInvariant() }],
+    };
+
+    private static List<TemplateRule> DefaultRouting() =>
+        [Route(DeviceType.Server, "server"), Route(DeviceType.Phone, "phone"), Route(DeviceType.Tablet, "tablet")];
 
     private static List<AssetTemplate> DefaultTemplates()
     {
@@ -354,14 +394,14 @@ public sealed record TopdeskMappingConfig
             M(FieldKeys.Serial, "serial"), M(FieldKeys.Hostname, "hostname"), M(FieldKeys.Model, "model"), M(FieldKeys.Manufacturer, "manufacturer"),
             M(FieldKeys.OsName, "os"), M(FieldKeys.OsVersion, "os_version"),
         ];
-        static AssetTemplate T(TemplateKind kind, List<FieldMapping> fields) =>
-            new() { Key = kind.ToString().ToLowerInvariant(), Name = kind.ToString(), Kind = kind, Reference = kind.ToString(), Fields = fields };
+        static AssetTemplate T(DeviceType kind, List<FieldMapping> fields) =>
+            new() { Key = kind.ToString().ToLowerInvariant(), Name = kind.ToString(), Reference = kind.ToString(), Fields = fields };
         return
         [
-            T(TemplateKind.Computer, [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ChassisType, "form_factor"), M(FieldKeys.PrimaryUser, "primary_user")]),
-            T(TemplateKind.Server, [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ServerType, "server_type"), M(FieldKeys.ServerRole, "server_role")]),
-            T(TemplateKind.Phone, [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")]),
-            T(TemplateKind.Tablet, [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")]),
+            T(DeviceType.Computer, [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ChassisType, "form_factor"), M(FieldKeys.PrimaryUser, "primary_user")]),
+            T(DeviceType.Server, [.. common, M(FieldKeys.Cpu, "cpu"), M(FieldKeys.RamMb, "ram_mb"), M(FieldKeys.ServerType, "server_type"), M(FieldKeys.ServerRole, "server_role")]),
+            T(DeviceType.Phone, [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")]),
+            T(DeviceType.Tablet, [.. common.Where(m => m.FieldKey != FieldKeys.Hostname), M(FieldKeys.PrimaryUser, "primary_user")]),
         ];
     }
 }

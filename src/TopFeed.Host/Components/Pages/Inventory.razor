@@ -13,20 +13,20 @@
         <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Name, asset ID, hostname or serial">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
-        @Select("Type", _templateOptions, _template, v => _template = v)
+        @Select("Type", _templateOptions, _template, v => _template = v, "What the device is by its data: computer, server, phone or tablet. Not the TOPdesk template it is in.")
         @if (_assetTemplateOptions.Count > 2)
         {
-            @Select("Template", _assetTemplateOptions, _assetTemplate, v => _assetTemplate = v)
+            @Select("Template", _assetTemplateOptions, _assetTemplate, v => _assetTemplate = v, "The TOPdesk hardware template the asset is in. \"In the wrong template\": assets a template routing rule puts in another template.")
         }
-        @Select("Class", _classOptions, _class, v => _class = v)
-        @Select("Activity", _activityOptions, _activity, v => _activity = v)
-        @Select("Reported by", _sourceOptions, _source, v => _source = v)
-        @Select("Not reported by", _sourceOptions, _missingSource, v => _missingSource = v)
-        @Select("Coverage", _coverageOptions, _coverage, v => _coverage = v)
-        @if (_template == nameof(TemplateKind.Server))
+        @Select("Class", _classOptions, _class, v => _class = v, "How TopFeed classifies the device: physical, virtual machine, persistent VDI, server or mobile.")
+        @Select("Activity", _activityOptions, _activity, v => _activity = v, "Active: seen within the inactivity threshold. Inactive: not seen for longer, or reported as disabled. No source: no source reports it. Set by each sync run.")
+        @Select("Reported by", _sourceOptions, _source, v => _source = v, "Only devices that this source reports.")
+        @Select("Not reported by", _sourceOptions, _missingSource, v => _missingSource = v, "Only devices that this source does not report, for example computers without a push agent.")
+        @Select("Coverage", _coverageOptions, _coverage, v => _coverage = v, "With sources: at least one source reports the asset. Only in TOPdesk: no source reports it.")
+        @if (_template == nameof(DeviceType.Server))
         {
-            @Select("Server type", _serverTypeOptions, _serverType, v => _serverType = v)
-            @Select("Server role", _serverRoleOptions, _serverRole, v => _serverRole = v)
+            @Select("Server type", _serverTypeOptions, _serverType, v => _serverType = v, "Virtual machine or bare metal.")
+            @Select("Server role", _serverRoleOptions, _serverRole, v => _serverRole = v, "Whether the server runs an operating system or is a hypervisor host.")
         }
     </ChildContent>
     <End>
@@ -44,22 +44,22 @@
             <ChildContent>
                 <TemplateColumn Title="Name" SortBy="_byName" IsDefaultSortColumn="true" Width="170px">
                     <a href="@($"inventory/{context.Id}")" @onclick:stopPropagation="true"><strong>@context.Name</strong></a>
-                    @if (context.Ignore) { <StatusBadge Text="Excluded from sync" Color="BadgeColor.Subtle" /> }
+                    @if (context.Ignore) { <StatusBadge Text="Excluded from sync" Color="BadgeColor.Subtle" Tip="The &quot;exclude from sync&quot; field is set on the asset in TOPdesk. TopFeed never writes to it and raises no alerts for it." /> }
                 </TemplateColumn>
-                <TemplateColumn Title="Asset ID" SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px"><span class="tf-ellipsis" title="@context.AssetId">@context.AssetId</span></TemplateColumn>
-                <TemplateColumn Title="Type" SortBy="@(GridSorting.Server<DeviceRow>())" Width="190px">
-                    @(context.TemplateKey is { } tk && _templateNames.TryGetValue(tk, out var tn) ? tn : Display.Template(context.Template))
+                <TemplateColumn Title="Asset ID" HeaderTooltip="The ID of the asset in TOPdesk." SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px"><span class="tf-ellipsis" title="@context.AssetId">@context.AssetId</span></TemplateColumn>
+                <TemplateColumn Title="Type" HeaderTooltip="The TOPdesk template the asset is in. Below it: the device class, or for servers the server type and role." SortBy="@(GridSorting.Server<DeviceRow>())" Width="190px">
+                    @(context.TemplateKey is { } tk && _templateNames.TryGetValue(tk, out var tn) ? tn : Display.Type(context.Template))
                     <div class="tf-muted tf-small">@Kind(context)</div>
                 </TemplateColumn>
-                <TemplateColumn Title="TOPdesk status" SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px">@(context.Archived ? "Archived" : context.Status ?? "-")</TemplateColumn>
-                <TemplateColumn Title="Activity" SortBy="@(GridSorting.Server<DeviceRow>())" Width="110px"><StatusBadge Status="@context.Activity" Text="@Display.Activity(context.Activity)" /></TemplateColumn>
-                <TemplateColumn Title="Last seen" SortBy="_bySeen" Width="120px"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
-                <TemplateColumn Title="Reported by">
+                <TemplateColumn Title="TOPdesk status" HeaderTooltip="The asset's status in TOPdesk, or Archived for an archived asset." SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px">@(context.Archived ? "Archived" : context.Status ?? "-")</TemplateColumn>
+                <TemplateColumn Title="Activity" HeaderTooltip="Whether the sources still see the device, from the inactivity thresholds. Set by the alert step of each sync run." SortBy="@(GridSorting.Server<DeviceRow>())" Width="110px"><StatusBadge Status="@context.Activity" Text="@Display.Activity(context.Activity)" Tip="@(context.Activity switch { "active" => "Seen by a source within the inactivity threshold.", "inactive" => "Not seen for longer than the inactivity threshold, or a source reports it as disabled.", "orphan" => "No source reports this asset. It exists only in TOPdesk.", _ => null })" /></TemplateColumn>
+                <TemplateColumn Title="Last seen" HeaderTooltip="The newest last-seen date among the current records of the asset. Hover a value for the exact time." SortBy="_bySeen" Width="120px"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
+                <TemplateColumn Title="Reported by" HeaderTooltip="The sources whose records are linked to this asset. &quot;(weak)&quot;: linked by hostname only, needs review.">
                     <div class="tf-badges">
                         @if (context.Sources.Count == 0) { <span class="tf-muted">Only in TOPdesk</span> }
                         @foreach (var s in context.Sources)
                         {
-                            <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Title="@(s.Weak ? "Weak link: needs review" : null)">
+                            <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Tip="@(s.Weak ? "Weak link: needs review" : null)">
                                 @Display.Source(s.Source)@(s.Weak ? " (weak)" : "")
                             </StatusBadge>
                         }
@@ -89,7 +89,7 @@
     private const string WrongTemplate = "!wrong";
     private string? _search, _template, _serverType, _serverRole, _class, _activity, _source, _missingSource, _coverage;
 
-    private static readonly List<Opt> _templateOptions = [new("", "All"), .. Enum.GetValues<TemplateKind>().Where(t => t != TemplateKind.Software).Select(t => new Opt(t.ToString(), Display.Template(t)))];
+    private static readonly List<Opt> _templateOptions = [new("", "All"), .. Enum.GetValues<DeviceType>().Select(t => new Opt(t.ToString(), Display.Type(t)))];
     private static readonly List<Opt> _classOptions = [new("", "All"), .. Enum.GetNames<DeviceClass>().Select(c => new Opt(c, Display.DeviceClass(c)))];
     private static readonly List<Opt> _serverTypeOptions = [new("", "All"), .. Enum.GetNames<ServerType>().Select(c => new Opt(c, Display.ServerType(c)))];
     private static readonly List<Opt> _serverRoleOptions = [new("", "All"), .. Enum.GetNames<ServerRole>().Select(c => new Opt(c, Display.ServerRole(c)))];
@@ -113,11 +113,11 @@
         if (r.Item is { } i) Nav.NavigateTo($"inventory/{i.Id}");
     }
 
-    private RenderFragment Select(string label, List<Opt> options, string? value, Action<string?> set) =>
-        @<FluentSelect TOption="Opt" TValue="string" Label="@label" Items="options" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+    private RenderFragment Select(string label, List<Opt> options, string? value, Action<string?> set, string? tip = null) =>
+        @<FluentSelect TOption="Opt" TValue="string" Label="@label" title="@tip" Items="options" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                        Value="@(value ?? "")" ValueChanged="v => Filter(() => set(string.IsNullOrEmpty(v) ? null : v))" Width="140px" />;
 
-    private static string Kind(DeviceRow d) => d.Template == nameof(TemplateKind.Server)
+    private static string Kind(DeviceRow d) => d.Template == nameof(DeviceType.Server)
         ? $"{Display.ServerType(d.ServerType)} · {Display.ServerRole(d.ServerRole)}"
         : Display.DeviceClass(d.Class);
 
@@ -143,11 +143,11 @@
             q = q.Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s
                              || db.SourceRecords.Any(r => r.DeviceId == d.Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper)));
         }
-        if (_template is not null) q = q.Where(d => d.TemplateKind == _template);
+        if (_template is not null) q = q.Where(d => d.DeviceType == _template);
         if (_assetTemplate == WrongTemplate) q = q.Where(d => d.SuggestedTemplateKey != null);
         else if (_assetTemplate is not null) q = q.Where(d => d.TemplateKey == _assetTemplate);
-        if (_template == nameof(TemplateKind.Server) && _serverType is not null) q = q.Where(d => d.ServerType == _serverType);
-        if (_template == nameof(TemplateKind.Server) && _serverRole is not null) q = q.Where(d => d.ServerRole == _serverRole);
+        if (_template == nameof(DeviceType.Server) && _serverType is not null) q = q.Where(d => d.ServerType == _serverType);
+        if (_template == nameof(DeviceType.Server) && _serverRole is not null) q = q.Where(d => d.ServerRole == _serverRole);
         if (_class is not null) q = q.Where(d => d.DeviceClass == _class);
         if (_activity is not null) q = q.Where(d => d.ActivityState == _activity);
         if (_source is not null) q = q.Where(d => db.SourceRecords.Any(r => r.DeviceId == d.Id && r.Source == _source && !r.IsDeleted));
@@ -162,7 +162,7 @@
         {
             "Last seen" => asc ? q.OrderBy(d => d.LastSeenAt) : q.OrderByDescending(d => d.LastSeenAt),
             "Asset ID" => asc ? q.OrderBy(d => d.TopdeskAssetId) : q.OrderByDescending(d => d.TopdeskAssetId),
-            "Type" => asc ? q.OrderBy(d => d.TemplateKind).ThenBy(d => d.DeviceClass) : q.OrderByDescending(d => d.TemplateKind).ThenByDescending(d => d.DeviceClass),
+            "Type" => asc ? q.OrderBy(d => d.DeviceType).ThenBy(d => d.DeviceClass) : q.OrderByDescending(d => d.DeviceType).ThenByDescending(d => d.DeviceClass),
             "TOPdesk status" => asc ? q.OrderBy(d => d.TopdeskArchived).ThenBy(d => d.TopdeskStatus) : q.OrderByDescending(d => d.TopdeskArchived).ThenByDescending(d => d.TopdeskStatus),
             "Activity" => asc ? q.OrderBy(d => d.ActivityState) : q.OrderByDescending(d => d.ActivityState),
             _ => asc ? q.OrderBy(d => d.TopdeskName) : q.OrderByDescending(d => d.TopdeskName),
@@ -171,7 +171,7 @@
         var ids = page.Select(d => (Guid?)d.Id).ToList();
         var sources = await db.SourceRecords.AsNoTracking().Where(r => ids.Contains(r.DeviceId) && !r.IsDeleted)
             .Select(r => new { r.DeviceId, r.Source, r.IsWeakLink }).Distinct().ToListAsync(ct);
-        var rows = page.Select(d => new DeviceRow(d.Id, d.TopdeskName, d.TopdeskAssetId, d.TemplateKind, d.DeviceClass, d.ServerType, d.ServerRole,
+        var rows = page.Select(d => new DeviceRow(d.Id, d.TopdeskName, d.TopdeskAssetId, d.DeviceType, d.DeviceClass, d.ServerType, d.ServerRole,
             d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.ActivityState, d.LastSeenAt,
             sources.Where(s => s.DeviceId == d.Id).GroupBy(s => s.Source).Select(g => new SourceBadge(g.Key, g.All(x => x.IsWeakLink)))
                 .OrderBy(b => Display.Source(b.Source)).ToList(), d.TemplateKey)).ToList();

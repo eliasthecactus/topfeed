@@ -37,10 +37,10 @@ public sealed class DeviceEntity
     public string TopdeskAssetId { get; set; } = "";
     public string TopdeskName { get; set; } = "";
     public string? TopdeskTemplateId { get; set; }
-    public string TemplateKind { get; set; } = "Computer";
+    public string DeviceType { get; set; } = "Computer";
     /// <summary>Key of the TOPdesk mapping template the asset is in (<see cref="Sync.AssetTemplate.Key"/>).</summary>
     public string? TemplateKey { get; set; }
-    /// <summary>Template an assignment rule puts the device in when that differs from <see cref="TemplateKey"/>.</summary>
+    /// <summary>Template a routing rule puts the device in when that differs from <see cref="TemplateKey"/>.</summary>
     public string? SuggestedTemplateKey { get; set; }
     public string? SuggestedTemplateReason { get; set; }
     public string? TopdeskStatus { get; set; }

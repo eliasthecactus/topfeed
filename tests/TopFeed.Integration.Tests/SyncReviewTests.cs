@@ -305,7 +305,7 @@ public sealed class SyncReviewTests
         var week = now.AddDays(-6);
         // An active Windows computer with an agent, also seen by Intune or AD in the last days.
         var found = await p.QueryAsync(db => db.Devices
-            .Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived && d.TopdeskStatus == "in use" && d.TemplateKind == "Computer" && !d.IgnoreDynamicSync
+            .Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived && d.TopdeskStatus == "in use" && d.DeviceType == "Computer" && !d.IgnoreDynamicSync
                         && db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted && r.SupersededBy == null && r.Source == "PushAgent" && r.MatchOutcome != "Conflict")
                         && db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted && r.SupersededBy == null && alive.Contains(r.Source) && r.LastSeenAt > week && !r.IsDisabled)
                         && !db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted && (r.IsDisabled || r.IsHidden || r.MatchOutcome == "Conflict")))

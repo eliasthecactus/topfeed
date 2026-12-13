@@ -240,26 +240,26 @@ public class ClassificationTests
     public void VCenter_host_is_bare_metal_hypervisor()
     {
         var c = DeviceClassifier.Classify(Rec(SourceKind.VCenter, "host-12", b => b.F(FieldKeys.OsName, "VMware ESXi 8.0.3")));
-        Assert.Equal((TemplateKind.Server, ServerType.BareMetal, ServerRole.Hypervisor), (c.Template, c.ServerType, c.ServerRole));
+        Assert.Equal((DeviceType.Server, ServerType.BareMetal, ServerRole.Hypervisor), (c.Type, c.ServerType, c.ServerRole));
     }
 
     [Fact]
     public void VCenter_vm_is_virtual_os_server()
     {
         var c = DeviceClassifier.Classify(Rec(SourceKind.VCenter, "uuid", b => b.Parent("host-12").F(FieldKeys.OsName, "Microsoft Windows Server 2022")));
-        Assert.Equal((TemplateKind.Server, ServerType.Virtual, ServerRole.Os), (c.Template, c.ServerType, c.ServerRole));
+        Assert.Equal((DeviceType.Server, ServerType.Virtual, ServerRole.Os), (c.Type, c.ServerType, c.ServerRole));
     }
 
     [Fact]
     public void Notebook_is_computer()
     {
         var c = DeviceClassifier.Classify(Rec(SourceKind.PushAgent, "a", b => b.F(FieldKeys.OsName, "Windows 11 Enterprise").F(FieldKeys.ChassisType, "notebook")));
-        Assert.Equal(TemplateKind.Computer, c.Template);
+        Assert.Equal(DeviceType.Computer, c.Type);
     }
 
     [Fact]
     public void Iphone_is_phone() =>
-        Assert.Equal(TemplateKind.Phone, DeviceClassifier.Classify(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.OsName, "iOS 18.2"))).Template);
+        Assert.Equal(DeviceType.Phone, DeviceClassifier.Classify(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.OsName, "iOS 18.2"))).Type);
 }
 
 public class DiffAndDryRunTests
@@ -440,7 +440,7 @@ public class AlertTests
     {
         var a = AlertRules.Evaluate(new DeviceActivity
         {
-            DeviceId = Guid.NewGuid(), Name = "SRV-1", TopdeskStatus = "in use", Template = TemplateKind.Server, ServerType = ServerType.Virtual,
+            DeviceId = Guid.NewGuid(), Name = "SRV-1", TopdeskStatus = "in use", Type = DeviceType.Server, ServerType = ServerType.Virtual,
             LastStrongSeen = Now.AddDays(-1), IsWindows = true, KnownSince = Now.AddDays(-30), LinkedSources = new HashSet<SourceKind> { SourceKind.VCenter },
             LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.VCenter] = Now.AddDays(-1) },
         }, Now, S).ToList();
@@ -454,7 +454,7 @@ public class AlertTests
     {
         DeviceActivity Vm(DateTimeOffset lastOn) => new()
         {
-            DeviceId = Guid.NewGuid(), Name = "SRV-2", TopdeskStatus = "in use", Template = TemplateKind.Server, ServerType = ServerType.Virtual,
+            DeviceId = Guid.NewGuid(), Name = "SRV-2", TopdeskStatus = "in use", Type = DeviceType.Server, ServerType = ServerType.Virtual,
             LastStrongSeen = lastOn, KnownSince = Now.AddDays(-400), FirstLinkedAt = Now.AddDays(-400), LastSourceContact = Now,
             LinkedSources = new HashSet<SourceKind> { SourceKind.VCenter },
             LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.VCenter] = lastOn },
@@ -473,7 +473,7 @@ public class AlertTests
         var a = AlertRules.Evaluate(new DeviceActivity
         {
             DeviceId = Guid.NewGuid(), Name = "DEV-1", TopdeskStatus = "in use",
-            Template = source == SourceKind.VCenter ? TemplateKind.Server : TemplateKind.Computer, ServerType = ServerType.Virtual,
+            Type = source == SourceKind.VCenter ? DeviceType.Server : DeviceType.Computer, ServerType = ServerType.Virtual,
             KnownSince = Now.AddDays(-400), FirstLinkedAt = Now.AddDays(-linkedDaysAgo), LastSourceContact = Now,
             LinkedSources = new HashSet<SourceKind> { source },
             LastSeenBySource = source == SourceKind.Splashtop ? new Dictionary<SourceKind, DateTimeOffset> { [source] = Now.AddDays(-1) } : new Dictionary<SourceKind, DateTimeOffset>(),

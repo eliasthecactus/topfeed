@@ -57,8 +57,7 @@ public sealed class TopdeskSerialTests
         Assert.Contains(devices, d => d.TopdeskSerial is { Length: > 0 });
         foreach (var d in devices)
         {
-            var kind = Enum.TryParse<TemplateKind>(d.TemplateKind, out var k) ? k : TemplateKind.Computer;
-            var raw = Json.Read<Dictionary<string, string?>>(d.TopdeskFieldsJson).GetValueOrDefault(mapping.FieldId(d.TemplateKey, kind, FieldKeys.Serial));
+            var raw = Json.Read<Dictionary<string, string?>>(d.TopdeskFieldsJson).GetValueOrDefault(mapping.FieldId(d.TemplateKey, FieldKeys.Serial));
             Assert.Equal(new string((raw ?? "").ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray()), d.TopdeskSerial);
         }
     }

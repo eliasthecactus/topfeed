@@ -29,15 +29,15 @@
 <PageHeader Title="@_d.TopdeskName" Description="@($"{_templateName} · {KindText}")">
     <Breadcrumb><a href="inventory">Devices</a> <span aria-hidden="true">›</span> @_d.TopdeskName</Breadcrumb>
     <Actions>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads this device from TopFeed's database. It does not read the sources or TOPdesk.">Refresh</FluentButton>
     </Actions>
     <ChildContent>
         <div class="tf-badges tf-mt-s">
-            <StatusBadge Status="@_d.ActivityState" Text="@Display.Activity(_d.ActivityState)" />
-            @if (_d.TopdeskArchived) { <StatusBadge Text="Archived in TOPdesk" Color="BadgeColor.Subtle" /> }
-            @if (_d.IgnoreDynamicSync) { <StatusBadge Text="Excluded from sync in TOPdesk" Color="BadgeColor.Warning" /> }
-            @if (_d.Dirty) { <StatusBadge Text="@($"Update pending: {_d.DirtyReason}")" Color="BadgeColor.Informative" /> }
-            @if (_alerts.Any(a => a.Status == "open")) { <StatusBadge Text="@($"{_alerts.Count(a => a.Status == "open")} open alerts")" Color="BadgeColor.Danger" /> }
+            <StatusBadge Status="@_d.ActivityState" Text="@Display.Activity(_d.ActivityState)" Tip="@(_d.ActivityState switch { "active" => "Seen by a source within the inactivity threshold.", "inactive" => "Not seen for longer than the inactivity threshold, or a source reports it as disabled.", "orphan" => "No source reports this asset. It exists only in TOPdesk.", _ => null })" />
+            @if (_d.TopdeskArchived) { <StatusBadge Text="Archived in TOPdesk" Color="BadgeColor.Subtle" Tip="The asset is archived in TOPdesk. TopFeed shows its merged values but never writes to it." /> }
+            @if (_d.IgnoreDynamicSync) { <StatusBadge Text="Excluded from sync in TOPdesk" Color="BadgeColor.Warning" Tip="The &quot;exclude from sync&quot; field is set on the asset in TOPdesk. TopFeed never writes to it and raises no alerts for it." /> }
+            @if (_d.Dirty) { <StatusBadge Text="@($"Update pending: {_d.DirtyReason}")" Color="BadgeColor.Informative" Tip="Something changed for this device. The next sync run merges its values again and writes the result to TOPdesk, unless dry run holds it back." /> }
+            @if (_alerts.Any(a => a.Status == "open")) { <StatusBadge Text="@($"{_alerts.Count(a => a.Status == "open")} open alerts")" Color="BadgeColor.Danger" Tip="Alerts of this device that are still open. See the Alerts tab." /> }
         </div>
     </ChildContent>
 </PageHeader>
@@ -45,7 +45,7 @@
 @if (_suggestedTemplate is not null)
 {
     <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Wrong template" Class="tf-block">
-        TOPdesk has this asset in @_templateName, but @(_d.SuggestedTemplateReason ?? "an assignment rule") on the TOPdesk mapping page puts it in @_suggestedTemplate. TopFeed does not change templates: correct the asset in TOPdesk, or adjust the rule.
+        TOPdesk has this asset in @_templateName, but @(_d.SuggestedTemplateReason ?? "a routing rule") on the TOPdesk mapping page puts it in @_suggestedTemplate. TopFeed does not change templates: correct the asset in TOPdesk, or adjust the rule.
     </FluentMessageBar>
 }
 
@@ -64,14 +64,15 @@
         @Prop("TOPdesk asset ID", _d.TopdeskAssetId)
         @Prop("TOPdesk status", _d.TopdeskStatus)
         @Prop("TOPdesk template", _templateName)
-        @Prop("Device class", Display.DeviceClass(_d.DeviceClass))
-        @if (_d.TemplateKind == nameof(TemplateKind.Server)) { @Prop("Server", $"{Display.ServerType(_d.ServerType)} · {Display.ServerRole(_d.ServerRole)}") }
-        @Prop("Last seen", _d.LastSeenAt is null ? "Never" : $"{Fmt.Ago(_d.LastSeenAt)} ({Fmt.Time(_d.LastSeenAt)})")
-        @Prop("Last seen by a reliable source", Fmt.Time(_d.LastStrongSeenAt))
-        @Prop("Reported by", _records.Count == 0 ? "Only in TOPdesk" : string.Join(", ", _records.Select(r => Display.Source(r.Entity.Source)).Distinct()))
-        @Prop("Alerts muted until", _d.SuppressAlertsUntil is null ? "Not muted" : _d.SuppressAlertsUntil.Value.ToString("yyyy-MM-dd"))
-        @Prop("Values merged", Fmt.Time(_d.MergedAt))
-        @Prop("Read from TOPdesk", Fmt.Time(_d.TopdeskReadAt))
+        @Prop("Type (TopFeed)", Display.Type(_d.DeviceType), "What the device is by its data, as TopFeed classifies it. Can differ from the TOPdesk template.")
+        @Prop("Device class", Display.DeviceClass(_d.DeviceClass), "Physical, virtual machine, persistent VDI, server or mobile, from the merged values.")
+        @if (_d.DeviceType == nameof(DeviceType.Server)) { @Prop("Server", $"{Display.ServerType(_d.ServerType)} · {Display.ServerRole(_d.ServerRole)}") }
+        @Prop("Last seen", _d.LastSeenAt is null ? "Never" : $"{Fmt.Ago(_d.LastSeenAt)} ({Fmt.Time(_d.LastSeenAt)})", "The newest last-seen date among the current records, including records linked by name only.")
+        @Prop("Last seen by a reliable source", Fmt.Time(_d.LastStrongSeenAt), "The newest last-seen date among strongly linked, stable records of sources that count for activity (all but Splashtop). The inactivity alerts use this date.")
+        @Prop("Reported by", _records.Count == 0 ? "Only in TOPdesk" : string.Join(", ", _records.Select(r => Display.Source(r.Entity.Source)).Distinct()), "The sources with a record linked to this device. The Sources tab lists the records.")
+        @Prop("Alerts muted until", _d.SuppressAlertsUntil is null ? "Not muted" : _d.SuppressAlertsUntil.Value.ToString("yyyy-MM-dd"), "From the \"mute alerts until\" field of the asset in TOPdesk. No alerts are raised for the device until then.")
+        @Prop("Values merged", Fmt.Time(_d.MergedAt), "When TopFeed last merged the values of the sources for this device.")
+        @Prop("Read from TOPdesk", Fmt.Time(_d.TopdeskReadAt), "When TopFeed last read this asset from TOPdesk.")
     </dl>
 </SectionCard>
 
@@ -85,17 +86,17 @@
     <SectionCard Title="Push agent" Description="The agent on this device checks in regularly and sends its full inventory when TopFeed asks for it.">
         <dl class="tf-props">
             @Prop("Version", ag.AgentVersion is null ? "Unknown" : older ? $"{ag.AgentVersion} ({AgentScripts.Version} is available)" : ag.AgentVersion)
-            @Prop("Registration", AgentCard.Registration(ag))
+            @Prop("Registration", AgentCard.Registration(ag), "Whether an admin approved this agent. Until then nothing it reports reaches TOPdesk.")
             @if (ag.Status != "approved" && !string.IsNullOrWhiteSpace(ag.RegisterReason)) { @Prop("Why it registered", ag.RegisterReason) }
-            @Prop("Last check-in", AgentCard.LastCheckIn(ag))
-            @Prop("Last full report", AgentCard.LastReport(ag))
-            @Prop("Next full report", !checksIn ? $"On the agent's own timer" : next <= now ? $"At the next check-in{(ag.ReportRequestedAt is not null ? $" (requested by {ag.ReportRequestedBy})" : "")}" : $"Around {Fmt.Time(next)}")
+            @Prop("Last check-in", AgentCard.LastCheckIn(ag), "When the agent last asked TopFeed whether to send a report. Agents from 1.3 check in regularly.")
+            @Prop("Last full report", AgentCard.LastReport(ag), "When the agent last sent its full inventory.")
+            @Prop("Next full report", !checksIn ? $"On the agent's own timer" : next <= now ? $"At the next check-in{(ag.ReportRequestedAt is not null ? $" (requested by {ag.ReportRequestedBy})" : "")}" : $"Around {Fmt.Time(next)}", "When TopFeed expects the next full inventory, from the report schedule on the Agent deployment page.")
             @if (ag.FastUntil > now) { @Prop("Faster reports", $"On every check-in until {Fmt.Time(ag.FastUntil)}") }
             @if (ag.UpdateRequestedAt is not null && older) { @Prop("Update", AgentCard.Update(ag)) }
-            @Prop("Replaces itself", AgentTrust.Describe(path, ag.SigningKeyId))
-            @Prop("Updates from TopFeed", AgentCard.Updates(ag))
-            @Prop("Extensions", AgentCard.Extensions(ag))
-            @Prop("Reaches TopFeed at", ag.LastServerUrl ?? "-")
+            @Prop("Replaces itself", AgentTrust.Describe(path, ag.SigningKeyId), "Whether and how the agent installs a newer version of itself: checked with TopFeed's signature, over a verified connection only, or not at all.")
+            @Prop("Updates from TopFeed", AgentCard.Updates(ag), "Whether the device allows updates that TopFeed starts. Set with the install options on the device.")
+            @Prop("Extensions", AgentCard.Extensions(ag), "Whether the device runs the scripts from the Extensions page. Set with the install options on the device.")
+            @Prop("Reaches TopFeed at", ag.LastServerUrl ?? "-", "The server address the agent used at its last contact.")
         </dl>
         @if (ag.Status != "approved")
         {
@@ -108,22 +109,23 @@
         else if (IsAdmin)
         {
             <div class="tf-row tf-mt-s">
-                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="@(Busy || ag.ReportRequestedAt is not null)" OnClick="RequestReport">@(ag.ReportRequestedAt is null ? "Request data now" : "Data requested")</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="@(Busy || ag.ReportRequestedAt is not null)" OnClick="RequestReport"
+                              Title="@(ag.ReportRequestedAt is null ? "The agent sends its full inventory at its next check-in. It is merged in the next sync run." : "Already requested. The agent sends its full inventory at its next check-in.")">@(ag.ReportRequestedAt is null ? "Request data now" : "Data requested")</FluentButton>
                 @if (ag.FastUntil > now)
                 {
-                    <FluentButton Disabled="Busy" OnClick="() => SetFast(false)">Back to the normal rhythm</FluentButton>
+                    <FluentButton Disabled="Busy" OnClick="() => SetFast(false)" Title="Stops the reports on every check-in. The agent follows the normal report schedule again.">Back to the normal rhythm</FluentButton>
                 }
                 else
                 {
-                    <FluentButton IconStart="@(new Icons.Regular.Size20.Timer())" Disabled="Busy" OnClick="() => SetFast(true)">Report on every check-in for 2 hours</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Timer())" Disabled="Busy" OnClick="() => SetFast(true)" Title="The agent sends its full inventory at every check-in for the next 2 hours, then switches back by itself. Useful while testing a script in custom.d.">Report on every check-in for 2 hours</FluentButton>
                 }
                 @if (older && ag.UpdateRequestedAt is null && AgentTrust.CanUpdate(path) && ag.AllowsUpdate != false)
                 {
-                    <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Disabled="Busy" OnClick="() => RequestUpdate(true)">Update the agent to @AgentScripts.Version</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Disabled="Busy" OnClick="() => RequestUpdate(true)" Title="@($"The agent replaces its script with version {AgentScripts.Version} at its next check-in. You can withdraw the request until then.")">Update the agent to @AgentScripts.Version</FluentButton>
                 }
                 else if (older && ag.UpdateRequestedAt is not null)
                 {
-                    <FluentButton Disabled="Busy" OnClick="() => RequestUpdate(false)">Withdraw the update</FluentButton>
+                    <FluentButton Disabled="Busy" OnClick="() => RequestUpdate(false)" Title="Cancels the update request. The agent keeps its current version.">Withdraw the update</FluentButton>
                 }
             </div>
             <p class="tf-help">The agent checks in every @_agentCfg.CheckEvery minutes, so requested data arrives within that time and is merged in the next sync run.@(older && path == AgentUpdatePath.BeforeSigning ? " If it skips the certificate check, it does not replace itself: run the install command on the device again." : "")</p>
@@ -132,7 +134,7 @@
 }
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="@($"Properties ({_fields.Count})")">
+    <FluentTab Header="@($"Properties ({_fields.Count})")" title="Every merged field with its value, the source that supplied it and what TOPdesk shows.">
         <SectionCard Description="The value TopFeed chose for each field, which source it came from and what TOPdesk currently shows. Highlighted values differ from TOPdesk.">
             @if (_fields.Count == 0)
             {
@@ -142,7 +144,7 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table">
-                        <thead><tr><th>Field</th><th>Value</th><th>From</th><th>In TOPdesk</th><th>Last written</th></tr></thead>
+                        <thead><tr><th>Field</th><th title="The value TopFeed chose from the sources.">Value</th><th title="The source that supplied the value. Hover &quot;updated&quot; for why it won.">From</th><th title="What the mapped TOPdesk field shows now. Highlighted values differ from the merged value.">In TOPdesk</th><th title="The value TopFeed last wrote to the TOPdesk field, and when.">Last written</th></tr></thead>
                         <tbody>
                             @foreach (var f in _fields)
                             {
@@ -154,7 +156,7 @@
                                         <div class="tf-muted tf-small" title="@f.Reason">updated @Fmt.Ago(f.SourceUpdatedAt)</div>
                                     </td>
                                     <td class="tf-wrap">
-                                        @if (f.Topdesk.Count == 0) { <span class="tf-muted">Not mapped</span> }
+                                        @if (f.Topdesk.Count == 0) { <span class="tf-muted" title="No TOPdesk field is mapped for this value on the TOPdesk mapping page.">Not mapped</span> }
                                         @foreach (var c in f.Topdesk)
                                         {
                                             <div>
@@ -185,14 +187,14 @@
         }
     </FluentTab>
 
-    <FluentTab Header="@($"Sources ({_records.Count})")">
+    <FluentTab Header="@($"Sources ({_records.Count})")" title="The source records linked to this device and how they were matched. Admins link and unlink records here.">
         @if (IsAdmin)
         {
             <CommandBar>
                 <FluentAutocomplete TOption="RecordOption" TValue="string" Label="Link another record to this device" Multiple="false" Width="460px"
                                     Placeholder="Search hostname, serial number or record ID" OnOptionsSearch="SearchRecords"
                                     OptionText="@(r => r?.Label)" @bind-SelectedItem="_bindRecord" />
-                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(_bindRecord is null || Busy)" OnClick="BindRecord">Link record</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(_bindRecord is null || Busy)" OnClick="BindRecord" Title="Links the selected record to this device by hand, also if it is linked to another device now. Its values are merged in the next sync run. Recorded in the audit log.">Link record</FluentButton>
             </CommandBar>
         }
         <div class="tf-grid-card">
@@ -204,7 +206,7 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table">
-                        <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th>How it was matched</th><th>Last seen</th></tr></thead>
+                        <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th title="The matching step that linked the record, and flags that limit what the record supplies.">How it was matched</th><th title="When the source last saw the device in this record. Hover a value for the exact time.">Last seen</th></tr></thead>
                         <tbody>
                             @foreach (var r in _records)
                             {
@@ -216,11 +218,11 @@
                                     <td>
                                         @Display.Method(r.Entity.MatchMethod)
                                         <div class="tf-badges">
-                                            @if (r.Entity.IsWeakLink) { <StatusBadge Text="Weak link" Color="BadgeColor.Warning" /> }
-                                            @if (r.Entity.SupersededBy is not null) { <StatusBadge Text="Replaced" Color="BadgeColor.Subtle" /> }
-                                            @if (r.Entity.IdentityUnstable) { <StatusBadge Text="Identity changes" Color="BadgeColor.Danger" /> }
-                                            @if (r.Entity.IsDisabled) { <StatusBadge Text="Disabled at source" Color="BadgeColor.Warning" /> }
-                                            @if (r.Entity.HardwareChanged) { <StatusBadge Text="Hardware changed" Color="BadgeColor.Warning" /> }
+                                            @if (r.Entity.IsWeakLink) { <StatusBadge Text="Weak link" Color="BadgeColor.Warning" Tip="Linked by hostname only. Fills only fields that no strongly linked source has and does not count for last seen." /> }
+                                            @if (r.Entity.SupersededBy is not null) { <StatusBadge Text="Replaced" Color="BadgeColor.Subtle" Tip="A newer record of the same integration replaced this one. It supplies no values and is ignored by the alerts." /> }
+                                            @if (r.Entity.IdentityUnstable) { <StatusBadge Text="Identity changes" Color="BadgeColor.Danger" Tip="More than two different hostnames, serial numbers or hardware IDs within 7 days. The record keeps its link but supplies no values until it settles." /> }
+                                            @if (r.Entity.IsDisabled) { <StatusBadge Text="Disabled at source" Color="BadgeColor.Warning" Tip="The source reports the device as disabled, for example a disabled computer account. Counts as inactive." /> }
+                                            @if (r.Entity.HardwareChanged) { <StatusBadge Text="Hardware changed" Color="BadgeColor.Warning" Tip="The record kept its identity, but its serial number, manufacturer or hardware ID changed, for example after a mainboard replacement." /> }
                                         </div>
                                     </td>
                                     <td title="@Fmt.Time(r.Entity.LastSeenAt)">@Fmt.Ago(r.Entity.LastSeenAt)</td>
@@ -238,7 +240,7 @@
             <SectionCard Title="Identifier history" Description="Earlier hostnames, serial numbers and hardware IDs reported by the linked records." Class="tf-mt">
                 <div class="tf-grid-scroll">
                     <table class="tf-table tf-table-compact">
-                        <thead><tr><th>When</th><th>Source</th><th>Hostname</th><th>Serial number</th><th>Hardware ID</th></tr></thead>
+                        <thead><tr><th>When</th><th>Source</th><th>Hostname</th><th>Serial number</th><th title="The SMBIOS UUID of the mainboard.">Hardware ID</th></tr></thead>
                         <tbody>
                             @foreach (var h in _idHistory.Take(100))
                             {
@@ -251,7 +253,7 @@
         }
     </FluentTab>
 
-    <FluentTab Header="Network">
+    <FluentTab Header="Network" title="Network adapters with MAC and IP addresses, and whether each MAC address is used for matching.">
         <div class="tf-grid-card">
             @if (_adapters.Count == 0)
             {
@@ -261,7 +263,7 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table">
-                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th>IP addresses</th><th>Gateway</th><th>DNS servers</th><th>DHCP</th><th>Used for matching</th></tr></thead>
+                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th>IP addresses</th><th>Gateway</th><th>DNS servers</th><th>DHCP</th><th title="Whether the MAC address is in the matching index, and if not, why.">Used for matching</th></tr></thead>
                         <tbody>
                             @foreach (var a in _adapters)
                             {
@@ -284,7 +286,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="@($"Software ({_software.Count})")">
+    <FluentTab Header="@($"Software ({_software.Count})")" title="The software list of this device with version and the source that reported it.">
         <CommandBar>
             <FluentTextInput Label="Filter" @bind-Value="_swFilter" Immediate="true" ImmediateDelay="200" Width="260px" Placeholder="Product or publisher">
                 <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
@@ -297,9 +299,9 @@
                         <PropertyColumn Title="Product" Property="@(s => s.Product)" Sortable="true" />
                         <PropertyColumn Title="Version" Property="@(s => s.Version)" Sortable="true" />
                         <PropertyColumn Title="Publisher" Property="@(s => s.Publisher)" Sortable="true" />
-                        <TemplateColumn Title="Reported by" SortBy="_swBySource">@Display.Source(context.Source)</TemplateColumn>
-                        <TemplateColumn Title="Last seen" SortBy="_swBySeen">@Fmt.Date(context.LastSeen)</TemplateColumn>
-                        <TemplateColumn Title="In TOPdesk" SortBy="_swByTopdesk">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
+                        <TemplateColumn Title="Reported by" HeaderTooltip="The source whose report the entry comes from." SortBy="_swBySource">@Display.Source(context.Source)</TemplateColumn>
+                        <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_swBySeen">@Fmt.Date(context.LastSeen)</TemplateColumn>
+                        <TemplateColumn Title="In TOPdesk" HeaderTooltip="Whether a TOPdesk software asset exists for this product and version." SortBy="_swByTopdesk">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
                     </ChildContent>
                     <EmptyContent><EmptyState Title="No software" Text="No software is reported for this device, or nothing matches the filter." /></EmptyContent>
                 </FluentDataGrid>
@@ -308,7 +310,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="Relations">
+    <FluentTab Header="Relations" title="The host of a virtual machine, or the virtual machines on a host.">
         <SectionCard>
             @if (_parent is null && _children.Count == 0)
             {
@@ -321,14 +323,14 @@
                     <div><dt>Host</dt><dd>@if (_parent.ParentDeviceId is { } pid) { <a href="@($"inventory/{pid}")">@DeviceName(pid)</a> } else { <span>Host record @_parent.ParentHostRecordId (not in TOPdesk)</span> }</dd></div>
                     @Prop("Cluster", _parent.Cluster)
                     @Prop("On this host since", Fmt.Time(_parent.PlacementSince))
-                    @Prop("Linked in TOPdesk", _parent.LinkedParentTopdeskId is null ? "No" : "Yes")
+                    @Prop("Linked in TOPdesk", _parent.LinkedParentTopdeskId is null ? "No" : "Yes", "Whether TopFeed has linked the virtual machine to its host in TOPdesk.")
                 </dl>
             }
             @if (_children.Count > 0)
             {
                 <h3 class="tf-h3">Virtual machines on this host (@_children.Count)</h3>
                 <table class="tf-table tf-table-compact">
-                    <thead><tr><th>Virtual machine</th><th>Cluster</th><th>On this host since</th><th>Linked in TOPdesk</th></tr></thead>
+                    <thead><tr><th>Virtual machine</th><th>Cluster</th><th>On this host since</th><th title="Whether TopFeed has linked the virtual machine to this host in TOPdesk.">Linked in TOPdesk</th></tr></thead>
                     <tbody>
                         @foreach (var c in _children)
                         {
@@ -340,7 +342,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="History">
+    <FluentTab Header="History" title="Pending TOPdesk changes, value changes over time and what TopFeed wrote or planned in TOPdesk.">
         @if (_pendingChanges.Count > 0)
         {
             <SectionCard Title="Pending in TOPdesk" Description="Changes TopFeed would make in TOPdesk for this device and has not made yet, as of the last sync run.">
@@ -351,7 +353,7 @@
                         {
                             <li>
                                 <span>@Display.WriteKind(pc.Kind): @pc.Summary</span>
-                                @if (pc.State == "Failed") { <StatusBadge Text="Write failed" Color="BadgeColor.Danger" /> } else { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" /> }
+                                @if (pc.State == "Failed") { <StatusBadge Text="Write failed" Color="BadgeColor.Danger" Tip="The write to TOPdesk failed. It is tried again in the next sync run." /> } else { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Tip="Held back by dry run. Not written to TOPdesk until dry run no longer holds it back." /> }
                             </li>
                         }
                     </ul>
@@ -363,9 +365,9 @@
                 <ChildContent>
                     <TemplateColumn Title="When" SortBy="_hWhen" Width="150px"><span class="tf-nowrap">@Fmt.Time(context.At)</span></TemplateColumn>
                     <TemplateColumn Title="Field" SortBy="_hField">@Display.Field(context.FieldKey)</TemplateColumn>
-                    <TemplateColumn Title="Before"><span class="tf-wrap tf-muted">@Fmt.Short(context.OldValue, 80)</span></TemplateColumn>
-                    <TemplateColumn Title="After"><span class="tf-wrap">@Fmt.Short(context.NewValue, 80)</span></TemplateColumn>
-                    <TemplateColumn Title="From" SortBy="_hFrom">@Display.Source(context.Source)</TemplateColumn>
+                    <TemplateColumn Title="Before"><span class="tf-wrap tf-muted" title="@context.OldValue">@Fmt.Short(context.OldValue, 80)</span></TemplateColumn>
+                    <TemplateColumn Title="After"><span class="tf-wrap" title="@context.NewValue">@Fmt.Short(context.NewValue, 80)</span></TemplateColumn>
+                    <TemplateColumn Title="From" HeaderTooltip="The source that supplied the new value." SortBy="_hFrom">@Display.Source(context.Source)</TemplateColumn>
                 </ChildContent>
                 <EmptyContent><EmptyState Title="No changes yet" /></EmptyContent>
             </FluentDataGrid>
@@ -377,7 +379,7 @@
                 <ChildContent>
                     <TemplateColumn Title="When" SortBy="_aWhen" Width="150px"><span class="tf-nowrap">@Fmt.Time(context.CreatedAt)</span></TemplateColumn>
                     <TemplateColumn Title="Change" SortBy="_aKind">@Display.WriteKind(context.Kind)</TemplateColumn>
-                    <TemplateColumn Title="Status" SortBy="_aStatus"><StatusBadge Status="@context.Status" Text="@Display.ActionStatus(context.Status)" /></TemplateColumn>
+                    <TemplateColumn Title="Status" SortBy="_aStatus"><StatusBadge Status="@context.Status" Text="@Display.ActionStatus(context.Status)" Tip="@(context.Status switch { "Planned" => "Held back by dry run. Not written to TOPdesk.", "Executed" => "Written to TOPdesk.", "Failed" => "The write was attempted and failed. Select the row for the error.", _ => null })" /></TemplateColumn>
                     <TemplateColumn Title="Summary"><span class="tf-wrap">@context.Summary</span></TemplateColumn>
                 </ChildContent>
                 <EmptyContent><EmptyState Title="No TOPdesk changes" Text="Nothing was written or planned for this device." /></EmptyContent>
@@ -386,7 +388,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="@($"Alerts ({_alerts.Count})")">
+    <FluentTab Header="@($"Alerts ({_alerts.Count})")" title="The alerts raised for this device, open and closed.">
         <div class="tf-grid-card">
             @if (_alerts.Count == 0)
             {
@@ -402,7 +404,7 @@
                             <tr>
                                 <td><a href="@($"alerts?id={a.Id}")">@a.Title</a></td>
                                 <td>@Display.AlertType(a.Type)</td>
-                                <td><StatusBadge Status="@a.Status" Text="@Display.AlertStatus(a.Status)" /></td>
+                                <td><StatusBadge Status="@a.Status" Text="@Display.AlertStatus(a.Status)" Tip="@(a.Status switch { "open" => "The condition is there and nobody has handled the alert yet.", "acknowledged" => "Someone has seen the alert. It resolves when the condition is gone.", "suppressed" => "Muted for a while. It opens again after that if the condition is still there.", "resolved" => "The condition is gone, or an admin resolved the alert. It reopens if the condition returns.", _ => null })" /></td>
                                 <td>@Fmt.Time(a.FirstRaisedAt)</td>
                                 <td>@Fmt.Time(a.LastRaisedAt)</td>
                             </tr>
@@ -421,15 +423,15 @@
         {
             <dl class="tf-props">
                 @Prop("Integration", r.Entity.IntegrationId)
-                @Prop("Record ID", r.Entity.RecordId)
+                @Prop("Record ID", r.Entity.RecordId, "The ID of the device in the source.")
                 @Prop("Serial number", r.Entity.Serial)
                 @Prop("Manufacturer", r.Entity.Manufacturer)
-                @Prop("Hardware ID (SMBIOS)", r.Entity.SmbiosUuid)
-                @Prop("Ownership", r.Entity.Ownership)
-                @Prop("Matched by", $"{Display.Method(r.Entity.MatchMethod)}{(r.Entity.MatchConfidence is { } conf ? $" (confidence {conf})" : "")}")
+                @Prop("Hardware ID (SMBIOS)", r.Entity.SmbiosUuid, "The SMBIOS UUID of the mainboard.")
+                @Prop("Ownership", r.Entity.Ownership, "Company or personal device, as the source reports it. Personal devices are out of scope.")
+                @Prop("Matched by", $"{Display.Method(r.Entity.MatchMethod)}{(r.Entity.MatchConfidence is { } conf ? $" (confidence {conf})" : "")}", "The matching step that linked the record, and the confidence of the link from 0 to 100.")
                 @Prop("Linked", $"{Fmt.Time(r.Entity.BoundAt)} by {r.Entity.BoundBy ?? "automatic matching"}")
-                @Prop("Last confirmed", Fmt.Time(r.Entity.LastValidatedAt))
-                @Prop("First seen", Fmt.Time(r.Entity.FirstSeenAt))
+                @Prop("Last confirmed", Fmt.Time(r.Entity.LastValidatedAt), "When matching last checked this link.")
+                @Prop("First seen", Fmt.Time(r.Entity.FirstSeenAt), "When TopFeed first read this record.")
                 @Prop("Disabled at source", r.Record?.Disabled is { } dis ? $"{dis.Reason} since {Fmt.Date(dis.Since)}" : "No")
             </dl>
             @if (!string.IsNullOrEmpty(r.Entity.MatchReason))
@@ -450,7 +452,7 @@
                 {
                     <p><strong>@DeviceName(c.DeviceId)</strong>: score @c.Score @(c.Veto is null ? "" : $"· ruled out: {c.Veto}")</p>
                     <table class="tf-table tf-table-compact tf-block">
-                        <thead><tr><th>Evidence</th><th>Record</th><th>Device</th><th>Points</th></tr></thead>
+                        <thead><tr><th>Evidence</th><th title="The value of the record.">Record</th><th title="The value of the device it was compared with.">Device</th><th title="What this evidence adds to or takes from the score. A rule-out excludes the device whatever the score.">Points</th></tr></thead>
                         <tbody>
                             @foreach (var e in c.Evidence)
                             {
@@ -497,7 +499,7 @@
     <Footer>
         @if (IsAdmin && _record is not null)
         {
-            <FluentButton IconStart="@(new Icons.Regular.Size20.LinkDismiss())" Disabled="Busy" OnClick="() => Unbind(_record.Entity)">Unlink from this device</FluentButton>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.LinkDismiss())" Disabled="Busy" OnClick="() => Unbind(_record.Entity)" Title="Removes the link. The record stays unlinked until its serial number, hardware ID or MAC address changes, or until you link it again. Recorded in the audit log.">Unlink from this device</FluentButton>
         }
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _recordOpen = false">Close</FluentButton>
     </Footer>
@@ -582,14 +584,14 @@
     private bool _actionOpen;
     private Guid _loadedId;
 
-    private string KindText => _d is null ? "" : _d.TemplateKind == nameof(TemplateKind.Server)
+    private string KindText => _d is null ? "" : _d.DeviceType == nameof(DeviceType.Server)
         ? $"{Display.ServerType(_d.ServerType)} · {Display.ServerRole(_d.ServerRole)}" : Display.DeviceClass(_d.DeviceClass);
 
     private IQueryable<SoftwareRow> FilteredSoftware => (string.IsNullOrWhiteSpace(_swFilter) ? _software
         : _software.Where(r => r.Product.Contains(_swFilter, StringComparison.OrdinalIgnoreCase) || (r.Publisher?.Contains(_swFilter, StringComparison.OrdinalIgnoreCase) ?? false))).AsQueryable();
 
-    private static RenderFragment Prop(string label, string? value) =>
-        @<div><dt>@label</dt><dd>@(string.IsNullOrEmpty(value) ? "-" : value)</dd></div>;
+    private static RenderFragment Prop(string label, string? value, string? tip = null) =>
+        @<div><dt title="@tip">@label</dt><dd>@(string.IsNullOrEmpty(value) ? "-" : value)</dd></div>;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -619,9 +621,8 @@
         var merged = Json.TryRead<Dictionary<string, MergedField>>(_d.MergedJson) ?? [];
         var td = Json.TryRead<Dictionary<string, string?>>(_d.TopdeskFieldsJson) ?? [];
         var pushed = await db.PushedState.AsNoTracking().Where(p => p.TopdeskAssetId == _d.TopdeskAssetId).ToDictionaryAsync(p => p.FieldId);
-        var kind = Enum.TryParse<TemplateKind>(_d.TemplateKind, out var k) ? k : TemplateKind.Computer;
-        var template = mapping.For(_d.TemplateKey, kind);
-        _templateName = template?.Name ?? Display.Template(_d.TemplateKind);
+        var template = mapping.For(_d.TemplateKey);
+        _templateName = mapping.Template(_d.TemplateKey)?.Name ?? "template not mapped";
         _suggestedTemplate = mapping.Template(_d.SuggestedTemplateKey)?.Name;
         var fieldMap = template?.Fields.GroupBy(m => m.FieldKey).ToDictionary(g => g.Key, g => g.ToList()) ?? [];
         // Compared the way the sync compares (TopdeskDiff): the value it would send (the option of a dropdown field),

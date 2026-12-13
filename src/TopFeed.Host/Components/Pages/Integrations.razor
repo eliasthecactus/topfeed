@@ -21,7 +21,7 @@
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 <details class="tf-block">
-    <summary>Integration health · @_queued pending reports · @_limited TOPdesk rate limits</summary>
+    <summary title="Per integration: last success, records and failures in a row, then the summary of the last sync run. Pending reports are agent reports waiting for the next sync run; TOPdesk rate limits counts the times TOPdesk asked TopFeed to slow down since the start.">Integration health · @_queued pending reports · @_limited TOPdesk rate limits</summary>
     <ul>
         @foreach (var entry in _list)
         {
@@ -46,7 +46,7 @@
         <div class="tf-grid-scroll">
             <table class="tf-table">
                 <thead>
-                    <tr><th>Name</th><th>Health</th><th style="width:80px">On</th><th style="width:90px">Dry run</th><th style="width:100px">Demo data</th><th>Last sync</th><th style="width:150px"></th></tr>
+                    <tr><th>Name</th><th title="Whether TopFeed reads this integration successfully and on time.">Health</th><th style="width:80px" title="Off: sync runs skip this integration.">On</th><th style="width:90px" title="On: changes caused by this source's data are only planned, not written to TOPdesk.">Dry run</th><th style="width:100px" title="On: the integration returns generated test devices instead of calling the real system.">Demo data</th><th title="When this integration was last read, and how many records it returned.">Last sync</th><th style="width:150px"></th></tr>
                 </thead>
                 <tbody>
                     @foreach (var i in _list)
@@ -60,7 +60,7 @@
                                 <div class="tf-muted tf-small">@Display.Integration(e.Type) · @(known && !IntegrationRules.HasOwnInterval(et) ? "every sync run" : $"every {e.IntervalMinutes} min")</div>
                             </td>
                             <td>
-                                <StatusBadge Status="@h" Text="@Display.Health(h)" />
+                                <StatusBadge Status="@h" Text="@Display.Health(h)" Tip="@(h switch { "Healthy" => "The last read succeeded and is on time.", "Degraded" => "The last read is late or reported an error, or there was no successful read yet.", "Unhealthy" => "Three or more reads in a row failed. Check the error and test the connection.", "Disabled" => "Switched off: sync runs skip this integration.", _ => null })" />
                                 @if (!string.IsNullOrEmpty(e.LastError)) { <div class="tf-danger tf-small" title="@e.LastError">@Fmt.Short(e.LastError, 80)</div> }
                             </td>
                             <td><FluentSwitch Value="e.Enabled" ValueChanged="v => Toggle(e, x => x.Enabled = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} on")" /></td>
@@ -74,7 +74,7 @@
                                     <span class="tf-muted" title="TOPdesk is the target. Use the global or per-kind dry run switches on the Dry run page.">–</span>
                                 }
                             </td>
-                            <td><FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" /></td>
+                            <td><FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" title="@(FakeAllowed(e) ? null : "Demo data cannot be switched on in production.")" /></td>
                             <td>
                                 <span title="@Fmt.Time(e.LastRunAt)">@(e.LastRunAt is null ? "Never" : Fmt.Ago(e.LastRunAt))</span>
                                 <div class="tf-muted tf-small">@(e.LastRecordCount is { } n ? $"{Fmt.Number(n)} records" : "")</div>
@@ -86,7 +86,7 @@
                                     {
                                         <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.PlugConnected())" Title="Test connection" Disabled="Busy" OnClick="() => TestStored(e)" />
                                     }
-                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Sync this integration now" Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="() => RunNow(e)" />
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Sync this integration now: reads only this source, then matches and writes like a normal run. Dry run still applies." Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="() => RunNow(e)" />
                                 }
                                 <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Edit())" Title="@(IsAdmin ? "Edit" : "View")" OnClick="() => Edit(e)" />
                             </td>
@@ -127,7 +127,7 @@
                 }
             </div>
             <p class="tf-help tf-mt-s">@Display.IntegrationHelp(_type)</p>
-            <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_form.Enabled" Disabled="!IsAdmin" /></div>
+            <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_form.Enabled" Disabled="!IsAdmin" title="Off: sync runs skip this integration. Required settings are only checked when it is on." /></div>
             @if (HasOwnDryRun(_type.ToString()))
             {
                 <div class="tf-switch-row"><FluentSwitch Label="Dry run (only plan changes caused by this source)" @bind-Value="_form.DryRun" Disabled="!IsAdmin" /></div>
@@ -138,7 +138,7 @@
                     The encryption keys changed (for example a database restored without its key volume). Enter the secrets again and save.
                 </FluentMessageBar>
             }
-            <div class="tf-switch-row"><FluentSwitch Label="Use demo data instead of the real system" @bind-Value="_form.UseFake" Disabled="@(!IsAdmin || (Env.IsProduction() && !_form.UseFake))" /></div>
+            <div class="tf-switch-row"><FluentSwitch Label="Use demo data instead of the real system" @bind-Value="_form.UseFake" Disabled="@(!IsAdmin || (Env.IsProduction() && !_form.UseFake))" title="@(Env.IsProduction() && !_form.UseFake ? "Demo data cannot be switched on in production." : "The integration returns generated test devices; the connection settings are not used.")" /></div>
 
             <h3>Connection</h3>
             @if (_descriptors.Count == 0)
@@ -199,11 +199,11 @@
         {
             @if (!_isNew)
             {
-                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="() => Delete(_form)">Delete</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="() => Delete(_form)" Title="Deletes this integration after confirmation. Its records are marked deleted and the devices are checked again in the next sync run. Cannot be undone.">Delete</FluentButton>
             }
             @if (CanTest(_type.ToString()))
             {
-                <FluentButton IconStart="@(new Icons.Regular.Size20.PlugConnected())" Disabled="Busy" Loading="_testing" OnClick="TestForm">Test connection</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.PlugConnected())" Disabled="Busy" Loading="_testing" OnClick="TestForm" Title="Tests the values in this form, unsaved ones included, without saving them.">Test connection</FluentButton>
             }
             <FluentSpacer />
             <FluentButton OnClick="() => _panelOpen = false">Cancel</FluentButton>

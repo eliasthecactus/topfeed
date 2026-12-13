@@ -41,7 +41,8 @@
         }
         <dl class="tf-kv">
             <dt>Type</dt>
-            <dd><StatusBadge Text="@(_info.IsSelfSigned ? "Self-signed" : "Uploaded")" Color="@(_info.IsSelfSigned ? BadgeColor.Warning : BadgeColor.Success)" /></dd>
+            <dd><StatusBadge Text="@(_info.IsSelfSigned ? "Self-signed" : "Uploaded")" Color="@(_info.IsSelfSigned ? BadgeColor.Warning : BadgeColor.Success)"
+                             Tip="@(_info.IsSelfSigned ? "Created by TopFeed and renewed by itself. Browsers and push agents accept it only on devices that trust it." : "Installed by an admin, from a file or issued for a signing request. It is not renewed automatically.")" /></dd>
             <dt>Issued to</dt><dd>@_info.Subject</dd>
             <dt>Issued by</dt><dd>@_info.Issuer</dd>
             <dt>Valid for the names</dt><dd>@string.Join(", ", _info.Names)</dd>
@@ -64,9 +65,9 @@
             </FluentMessageBar>
             <pre class="tf-pem">@_csr.Pem</pre>
             <div class="tf-row">
-                <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" OnClick="CopyCsr">Copy</FluentButton>
-                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="DownloadCsr">Download .csr</FluentButton>
-                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="DiscardCsr">Discard request</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" OnClick="CopyCsr" Title="Copy the signing request (PEM) to the clipboard">Copy</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="DownloadCsr" Title="Save the signing request as a .csr file for your certificate authority">Download .csr</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="DiscardCsr" Title="Delete the request and its private key. A certificate issued for it can then no longer be installed. Asks for confirmation.">Discard request</FluentButton>
             </div>
         }
         else
@@ -79,10 +80,10 @@
                 <FluentTextInput Label="City" @bind-Value="_city" />
                 <FluentTextInput Label="Canton or state" @bind-Value="_state" />
                 <FluentTextInput Label="Country code" @bind-Value="_country" Placeholder="CH" MaxLength="2" />
-                <FluentSelect TOption="Opt" TValue="string" Label="Key" Items="_keySizes" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_keySize" />
+                <FluentSelect TOption="Opt" TValue="string" Label="Key" Items="_keySizes" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_keySize" title="Length of the RSA private key TopFeed creates for the request" />
             </div>
             <p class="tf-help">Separate several names with commas. The host name is always included.</p>
-            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.DocumentAdd())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_cn))" OnClick="CreateCsr">Create signing request</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.DocumentAdd())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_cn))" OnClick="CreateCsr" Title="Create a private key and a signing request. The current certificate stays in use until you install the issued one.">Create signing request</FluentButton>
         }
     </SectionCard>
 
@@ -99,21 +100,21 @@
             <FluentTextInput Label="Password (if the file or key has one)" TextInputType="TextInputType.Password" @bind-Value="_password" AutoComplete="new-password" />
         </div>
         <div class="tf-row tf-mt-s">
-            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.ArrowUpload())" Disabled="@(Busy || _certFile is null)" OnClick="Install">Install certificate</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.ArrowUpload())" Disabled="@(Busy || _certFile is null)" OnClick="Install" Title="Replace the server certificate with this one. New connections use it at once. Asks for confirmation.">Install certificate</FluentButton>
         </div>
     </SectionCard>
 
     <SectionCard Title="Self-signed certificate" Description="Go back to a certificate TopFeed creates and renews by itself, or create a new one for other names.">
         <div class="tf-row">
             <FluentTextInput Label="Names or IP addresses (optional)" @bind-Value="_selfNames" Placeholder="topfeed.example.ch, 10.0.0.5" Width="420px" />
-            <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="Busy" OnClick="SelfSign">Create self-signed certificate</FluentButton>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="Busy" OnClick="SelfSign" Title="Replace the server certificate with a new self-signed one. Devices that trusted the old one must trust the new one. Asks for confirmation.">Create self-signed certificate</FluentButton>
         </div>
         <p class="tf-help">The server name, "localhost" and the address from "Agent deployment" are always included.</p>
     </SectionCard>
 }
 
 <SectionCard Title="Reverse proxy" Description="When agents or browsers reach TopFeed through a reverse proxy (nginx, Caddy, a load balancer), TopFeed sees the proxy's address and plain HTTP. Name the proxy here: TopFeed then takes the client's address and HTTPS from the X-Forwarded-For, -Proto and -Host headers it sends, but only from these addresses. Takes effect at once.">
-    <FluentSwitch Label="TopFeed runs behind a reverse proxy" @bind-Value="_proxyEnabled" Disabled="@(!IsAdmin || Busy)" />
+    <FluentSwitch Label="TopFeed runs behind a reverse proxy" @bind-Value="_proxyEnabled" Disabled="@(!IsAdmin || Busy)" title="On: forwarded headers are taken from the proxies named below. Applies when you save." />
     @if (_proxyEnabled)
     {
         <div class="tf-row" style="align-items:flex-start; margin-top:12px">
@@ -148,7 +149,7 @@
     </p>
     @if (IsAdmin)
     {
-        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="SaveProxy">Save</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="SaveProxy" Title="Save the reverse proxy settings. They apply to new requests at once.">Save</FluentButton>
     }
 </SectionCard>
 
@@ -161,7 +162,7 @@
                 <label class="tf-file-label" for="tf-ca-file">CA certificate (PEM, .cer, .crt, .p7b)</label>
                 <InputFile @key="_caSeq" id="tf-ca-file" OnChange="e => _caFile = Picked(e)" accept=".pem,.crt,.cer,.der,.p7b,.txt" class="tf-file" />
             </div>
-            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || _caFile is null)" OnClick="AddCa">Add</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || _caFile is null)" OnClick="AddCa" Title="Trust the certificates in the file when TopFeed connects to other systems. Applies to new connections.">Add</FluentButton>
         </div>
         <p class="tf-help">Upload the root certificate. Add intermediate certificates too if a server does not send them. A file can contain several certificates. Host names are still checked: this never switches validation off.</p>
     }
@@ -177,17 +178,18 @@
             <ChildContent>
                 <TemplateColumn Title="Name" SortBy="_byName"><strong>@context.Name</strong><div class="tf-muted">@context.Subject</div></TemplateColumn>
                 <TemplateColumn Title="Kind" Width="130px" SortBy="_byKind">
-                    <StatusBadge Text="@(context.IsRoot ? "Root" : "Intermediate")" Color="@(context.IsRoot ? BadgeColor.Informative : BadgeColor.Subtle)" />
+                    <StatusBadge Text="@(context.IsRoot ? "Root" : "Intermediate")" Color="@(context.IsRoot ? BadgeColor.Informative : BadgeColor.Subtle)"
+                                 Tip="@(context.IsRoot ? "A root authority: TopFeed trusts the certificates it issued." : "Not trusted by itself. It only helps to build the chain to a trusted root when a server does not send it.")" />
                 </TemplateColumn>
                 <TemplateColumn Title="Valid until" Width="150px" SortBy="_byExpiry">
-                    @if (context.NotAfter < DateTimeOffset.UtcNow) { <StatusBadge Text="@($"Expired {Fmt.Date(context.NotAfter)}")" Color="BadgeColor.Danger" /> } else { @Fmt.Date(context.NotAfter) }
+                    @if (context.NotAfter < DateTimeOffset.UtcNow) { <StatusBadge Text="@($"Expired {Fmt.Date(context.NotAfter)}")" Color="BadgeColor.Danger" Tip="This certificate has expired. It no longer helps to validate the certificates of other systems." /> } else { @Fmt.Date(context.NotAfter) }
                 </TemplateColumn>
-                <TemplateColumn Title="SHA-1 fingerprint" Width="200px"><code class="tf-fingerprint">@context.Thumbprint</code></TemplateColumn>
+                <TemplateColumn Title="SHA-1 fingerprint" Width="200px" HeaderTooltip="Identifies the certificate. Compare it with the thumbprint your PKI shows."><code class="tf-fingerprint">@context.Thumbprint</code></TemplateColumn>
                 <TemplateColumn Title="Added" Width="170px" SortBy="_byAdded"><span title="@Fmt.Time(context.AddedAt)">@Fmt.Date(context.AddedAt)</span> by @context.AddedBy</TemplateColumn>
                 <TemplateColumn Title="" Width="110px">
                     @if (IsAdmin)
                     {
-                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="() => RemoveCa(context)">Remove</FluentButton>
+                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="() => RemoveCa(context)" Title="Stop trusting this authority. Connections to systems that use a certificate from it fail. Asks for confirmation.">Remove</FluentButton>
                     }
                 </TemplateColumn>
             </ChildContent>

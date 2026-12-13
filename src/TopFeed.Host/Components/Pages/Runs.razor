@@ -6,20 +6,20 @@
 
 <PageHeader Title="Sync runs" Description="Every scheduled and manual sync: how long it took, how many records the sources returned and what changed.">
     <Actions>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the list. Starts no sync.">Refresh</FluentButton>
         @if (IsAdmin)
         {
             <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Play())" Loading="@(Busy || Orchestrator.IsRunning)"
-                          Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="RunNow">Run sync now</FluentButton>
+                          Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="RunNow" Title="Reads TOPdesk and every enabled source now, also those not due yet, then writes the changes to TOPdesk and sends notifications. In dry run the changes are only planned.">Run sync now</FluentButton>
         }
     </Actions>
 </PageHeader>
 
 <CommandBar>
     <FluentSelect TOption="Opt" TValue="string" Label="Result" Items="_statusOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                  Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="170px" />
+                  Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="170px" title="Show only runs with this result." />
     <FluentSelect TOption="Opt" TValue="string" Label="Integration" Items="_integrationOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                  Value="@(_integration ?? "")" ValueChanged="v => Filter(() => _integration = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
+                  Value="@(_integration ?? "")" ValueChanged="v => Filter(() => _integration = string.IsNullOrEmpty(v) ? null : v)" Width="220px" title="Show only runs started for one integration. Runs of all sources have no integration." />
 </CommandBar>
 <div class="tf-grid-card">
     <div class="tf-grid-scroll">
@@ -27,14 +27,14 @@
                         OnRowClick="r => { if (r.Item is { } x) Open(x); }" RowClass="@(_ => "tf-row-link")">
             <ChildContent>
                 <TemplateColumn Title="Started" SortBy="@(GridSorting.Server<RunRow>())" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending" Width="170px"><span title="@Fmt.Ago(context.Run.StartedAt)">@Fmt.Time(context.Run.StartedAt)</span></TemplateColumn>
-                <TemplateColumn Title="What" SortBy="@(GridSorting.Server<RunRow>())">@Display.Job(context.Run.Job)@(context.Run.IntegrationId is null ? "" : $" · {context.Run.IntegrationId}")</TemplateColumn>
+                <TemplateColumn Title="What" HeaderTooltip="How the run was started, and the integration if it ran for one only." SortBy="@(GridSorting.Server<RunRow>())">@Display.Job(context.Run.Job)@(context.Run.IntegrationId is null ? "" : $" · {context.Run.IntegrationId}")</TemplateColumn>
                 <TemplateColumn Title="Result" SortBy="@(GridSorting.Server<RunRow>())" Width="130px">
-                    <StatusBadge Status="@context.Run.Status" Text="@Display.RunStatus(context.Run.Status)" />
-                    @if (context.Run.DryRun) { <div class="tf-muted tf-small">Dry run</div> }
+                    <StatusBadge Status="@context.Run.Status" Text="@Display.RunStatus(context.Run.Status)" Tip="@(context.Run.Status switch { "ok" => "Every source that was due was read completely, and every write succeeded or was planned in dry run.", "partial" => "The run finished, but a source failed or was incomplete, writes were paused, or a change failed. The log says which.", "failed" => "The run stopped with an error. Nothing after the failing step was done; the log has the error.", "running" => "The run is still in progress.", _ => null })" />
+                    @if (context.Run.DryRun) { <div class="tf-muted tf-small" title="This run wrote nothing to TOPdesk: its changes were only planned, because dry run was on or writes were paused.">Dry run</div> }
                 </TemplateColumn>
                 <TemplateColumn Title="Duration" SortBy="@(GridSorting.Server<RunRow>())" Width="110px">@Fmt.Duration(context.Run.StartedAt, context.Run.FinishedAt)</TemplateColumn>
-                <TemplateColumn Title="Records" SortBy="@(GridSorting.Server<RunRow>())" Width="160px">@Fmt.Number(context.Run.RecordsReturned) <span class="tf-muted tf-small">(@Fmt.Number(context.Run.RecordsChanged) changed)</span></TemplateColumn>
-                <TemplateColumn Title="TOPdesk changes" Width="150px">
+                <TemplateColumn Title="Records" HeaderTooltip="Records the sources returned in this run, and how many of them were new or changed." SortBy="@(GridSorting.Server<RunRow>())" Width="160px">@Fmt.Number(context.Run.RecordsReturned) <span class="tf-muted tf-small">(@Fmt.Number(context.Run.RecordsChanged) changed)</span></TemplateColumn>
+                <TemplateColumn Title="TOPdesk changes" HeaderTooltip="Writes this run recorded (TOPdesk changes, incidents and e-mails): done, failed or planned in dry run. Select the number to see them." Width="150px">
                     @if (context.Actions > 0) { <a href="@($"dry-run?run={context.Run.Id}")" @onclick:stopPropagation="true">@Fmt.Number(context.Actions)</a> } else { <span class="tf-muted">None</span> }
                 </TemplateColumn>
             </ChildContent>
@@ -50,14 +50,14 @@
         @if (_sel is { } s)
         {
             <dl class="tf-props tf-block">
-                <div><dt>Result</dt><dd><StatusBadge Status="@s.Run.Status" Text="@Display.RunStatus(s.Run.Status)" /></dd></div>
+                <div><dt>Result</dt><dd><StatusBadge Status="@s.Run.Status" Text="@Display.RunStatus(s.Run.Status)" Tip="@(s.Run.Status switch { "ok" => "Every source that was due was read completely, and every write succeeded or was planned in dry run.", "partial" => "The run finished, but a source failed or was incomplete, writes were paused, or a change failed. The log says which.", "failed" => "The run stopped with an error. Nothing after the failing step was done; the log has the error.", "running" => "The run is still in progress.", _ => null })" /></dd></div>
                 <div><dt>Duration</dt><dd>@Fmt.Duration(s.Run.StartedAt, s.Run.FinishedAt)</dd></div>
-                <div><dt>Integration</dt><dd>@(s.Run.IntegrationId ?? "All")</dd></div>
-                <div><dt>Dry run</dt><dd>@(s.Run.DryRun ? "Yes" : "No")</dd></div>
+                <div><dt title="The integration this run was limited to. All means TOPdesk and the sources.">Integration</dt><dd>@(s.Run.IntegrationId ?? "All")</dd></div>
+                <div><dt title="Yes: the run wrote nothing to TOPdesk. Its changes were only planned, because dry run was on or writes were paused.">Dry run</dt><dd>@(s.Run.DryRun ? "Yes" : "No")</dd></div>
                 <div><dt>Records returned</dt><dd>@Fmt.Number(s.Run.RecordsReturned)</dd></div>
-                <div><dt>Records changed</dt><dd>@Fmt.Number(s.Run.RecordsChanged)</dd></div>
-                <div><dt>Records missing</dt><dd>@Fmt.Number(s.Run.RecordsMissing)</dd></div>
-                <div><dt>TOPdesk changes</dt><dd>@Fmt.Number(s.Actions)</dd></div>
+                <div><dt title="Records that were new or differed from what the source delivered before.">Records changed</dt><dd>@Fmt.Number(s.Run.RecordsChanged)</dd></div>
+                <div><dt title="Records a source delivered before but not in this run.">Records missing</dt><dd>@Fmt.Number(s.Run.RecordsMissing)</dd></div>
+                <div><dt title="Writes this run recorded (TOPdesk changes, incidents and e-mails): done, failed or planned in dry run.">TOPdesk changes</dt><dd>@Fmt.Number(s.Actions)</dd></div>
             </dl>
             @if (!string.IsNullOrEmpty(s.Run.Error))
             {
@@ -73,7 +73,7 @@
     <Footer>
         @if (_sel is { Actions: > 0 })
         {
-            <FluentAnchorButton Href="@($"dry-run?run={_sel.Run.Id}")">Show changes</FluentAnchorButton>
+            <FluentAnchorButton Href="@($"dry-run?run={_sel.Run.Id}")" title="Opens this run's writes on the Dry run page.">Show changes</FluentAnchorButton>
         }
         <FluentSpacer />
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>

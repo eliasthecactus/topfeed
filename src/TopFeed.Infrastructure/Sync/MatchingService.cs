@@ -401,8 +401,8 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             .Select(r => new LinkedPreviewRow(r.DeviceId, r.NormalizedJson, r.Serial, r.Manufacturer, r.Hostname))
             .ToListAsync(ct);
         // Only the options of the fields read below: this runs for every upload of a pending agent.
-        var optionFields = devices.Select(d => (d.TemplateKey, Kind: Enum.TryParse<TemplateKind>(d.TemplateKind, out var k) ? k : TemplateKind.Computer)).Distinct()
-            .SelectMany(t => EvidenceFields.Select(key => mapping.FieldId(t.TemplateKey, t.Kind, key))).Distinct(StringComparer.Ordinal).ToList();
+        var optionFields = devices.Select(d => d.TemplateKey).Distinct()
+            .SelectMany(t => EvidenceFields.Select(key => mapping.FieldId(t, key))).Distinct(StringComparer.Ordinal).ToList();
         return BuildIndexFrom(devices, linked, macRows, await OptionNamesAsync(db, optionFields, ct), now);
     }
 
@@ -418,8 +418,8 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     private string[] SerialFieldIds() => FieldIds(FieldKeys.Serial);
 
     /// <summary>The TOPdesk field IDs a merged field is mapped to, over all templates.</summary>
-    private string[] FieldIds(string fieldKey) => mapping.HardwareTemplates.Select(t => mapping.FieldId(t.Key, t.Kind, fieldKey))
-        .Concat(Enum.GetValues<TemplateKind>().Select(k => mapping.FieldId(k, fieldKey)))
+    private string[] FieldIds(string fieldKey) => mapping.HardwareTemplates.Select(t => mapping.FieldId(t.Key, fieldKey))
+        .Append(mapping.FieldId(null, fieldKey))
         .Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>
@@ -462,11 +462,10 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var merged = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? new();
             // Values from a name-only link (Active Directory) would confirm the very link they came from.
             string? M(string k) => merged.TryGetValue(k, out var f) && !f.ByName ? f.Value : null;
-            var kind = Enum.TryParse<TemplateKind>(d.TemplateKind, out var tk) ? tk : TemplateKind.Computer;
             // The value of a TOPdesk field as text: for a dropdown field the name of its option instead of the option ID.
             string? Td(string key)
             {
-                var fieldId = mapping.FieldId(d.TemplateKey, kind, key);
+                var fieldId = mapping.FieldId(d.TemplateKey, key);
                 var value = tdFields.GetValueOrDefault(fieldId);
                 return value is not null && optionNames.GetValueOrDefault(fieldId)?.GetValueOrDefault(value.Trim()) is { } name ? name : value;
             }
@@ -616,7 +615,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var cls = DeviceClassifier.Classify(best.Record);
             existing.Hostname = members.Select(m => m.Entity.Hostname).FirstOrDefault(h => h is not null);
             existing.Serial = members.Select(m => m.Entity.Serial).FirstOrDefault(s => s is not null);
-            // All records of the machine count for the assignment rules, the best one first.
+            // All records of the machine count for template routing, the best one first.
             var ordered = members.OrderBy(m => m.Entity == best.Entity ? 0 : 1).ToList();
             IReadOnlyList<string> Values(string field) => field == RuleFields.Source
                 ? ordered.Select(m => m.Record.Source.ToString()).Distinct().ToList()

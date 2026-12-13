@@ -14,7 +14,7 @@
         <div class="tf-row">
             <FluentTextInput Label="Name" @bind-Value="_name" Immediate="true" Width="300px" Placeholder="e.g. Intune rollout 2026" />
             <FluentSelect TOption="Opt" TValue="string" Label="Used for" Items="_scopes" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_scope" Width="300px" />
-            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Key())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name))" OnClick="CreateKey">Create key</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Key())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name))" OnClick="CreateKey" Title="Create the key and show it once. TopFeed keeps only a hash of it.">Create key</FluentButton>
         </div>
         <p class="tf-help">@ScopeHelp(_scope)</p>
         @if (_createdKey is not null)
@@ -36,19 +36,19 @@
         <FluentDataGrid TGridItem="ApiKeyEntity" Items="_keys.AsQueryable()" DisplayMode="DataGridDisplayMode.Table" RowClass="@(k => k.Revoked ? "tf-row-off" : null)">
             <ChildContent>
                 <TemplateColumn Title="Name" SortBy="_byName"><strong>@context.Name</strong></TemplateColumn>
-                <TemplateColumn Title="Used for" SortBy="_byScope" Width="150px">@ScopeText(context.Scope)</TemplateColumn>
-                <TemplateColumn Title="Starts with" Width="150px"><code>tf_@(context.Prefix)_…</code></TemplateColumn>
+                <TemplateColumn Title="Used for" SortBy="_byScope" Width="150px" HeaderTooltip="Enrollment key: push agents that present it are approved without review. Monitoring: detailed health at /api/v1/health.">@ScopeText(context.Scope)</TemplateColumn>
+                <TemplateColumn Title="Starts with" Width="150px" HeaderTooltip="The visible start of the key, to tell keys apart. The full key is not stored, only its hash."><code>tf_@(context.Prefix)_…</code></TemplateColumn>
                 <TemplateColumn Title="Created" Width="120px" SortBy="_byCreated"><span title="@Fmt.Time(context.CreatedAt)">@Fmt.Date(context.CreatedAt)</span></TemplateColumn>
-                <TemplateColumn Title="Last used" Width="120px" SortBy="_byUsed">
+                <TemplateColumn Title="Last used" Width="120px" SortBy="_byUsed" HeaderTooltip="When a request last presented the key. Updated at most every 5 minutes.">
                     @if (context.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(context.LastUsedAt)">@Fmt.Ago(context.LastUsedAt)</span> }
                 </TemplateColumn>
                 <TemplateColumn Title="State" SortBy="_byState" Width="100px">
-                    <StatusBadge Text="@(context.Revoked ? "Revoked" : "Active")" Color="@(context.Revoked ? BadgeColor.Subtle : BadgeColor.Success)" />
+                    <StatusBadge Text="@(context.Revoked ? "Revoked" : "Active")" Color="@(context.Revoked ? BadgeColor.Subtle : BadgeColor.Success)" Tip="@StateTip(context)" />
                 </TemplateColumn>
                 <TemplateColumn Title="" Width="110px">
                     @if (IsAdmin && !context.Revoked)
                     {
-                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(context)">Revoke</FluentButton>
+                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(context)" Title="@RevokeTip(context)">Revoke</FluentButton>
                     }
                 </TemplateColumn>
             </ChildContent>
@@ -78,6 +78,15 @@
         "monitoring" => "Monitoring",
         _ => scope,
     };
+
+    private static string StateTip(ApiKeyEntity k) =>
+        k.Revoked ? "The key no longer works. A revoked key cannot be switched on again."
+        : k.Scope == "ingest" ? "The key works: push agents that present it are approved without review."
+        : "The key works: monitoring tools that send it see the state of each integration.";
+
+    private static string RevokeTip(ApiKeyEntity k) => "Stop this key from working. This cannot be undone. " + (k.Scope == "ingest"
+        ? "Agents already registered with it keep working."
+        : "Monitoring tools using it then only see the overall state.");
 
     private static string ScopeHelp(string? scope) => scope switch
     {

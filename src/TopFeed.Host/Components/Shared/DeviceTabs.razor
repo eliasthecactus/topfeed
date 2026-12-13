@@ -8,7 +8,7 @@
     @foreach (var (id, text, count) in new[] { (InTopdesk, "In TOPdesk", _inTopdesk), (Decision, "Needs a decision", _decision), (NotInTopdesk, "Not in TOPdesk", _notInTopdesk), (OutOfScope, "Out of scope", _outOfScope) })
     {
         <a href="@Href(id)" role="tab" aria-selected="@(id == Active ? "true" : "false")" aria-current="@(id == Active ? "page" : null)"
-           class="tf-tab-link @(id == Active ? "tf-tab-active" : null)">@Header(text, count)</a>
+           class="tf-tab-link @(id == Active ? "tf-tab-active" : null)" title="@Tip(id)">@Header(text, count)</a>
     }
 </nav>
 
@@ -26,6 +26,14 @@
     [Parameter, EditorRequired] public string Active { get; set; } = InTopdesk;
 
     private int? _inTopdesk, _decision, _notInTopdesk, _outOfScope;
+
+    private static string Tip(string tab) => tab switch
+    {
+        InTopdesk => "The TOPdesk hardware assets, with the sources that report them.",
+        Decision => "Machines with a likely asset that needs confirmation, or identifiers that point to more than one asset.",
+        NotInTopdesk => "Machines no TOPdesk asset matches. Once the asset exists, their records link by themselves in the next sync.",
+        _ => "Records TopFeed leaves out on purpose, for example personal devices. Nothing to do.",
+    };
 
     private static string Header(string text, int? count) => count is null ? text : $"{text} ({Fmt.Number(count.Value)})";
 

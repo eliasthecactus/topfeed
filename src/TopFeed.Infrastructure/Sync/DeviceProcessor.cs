@@ -35,23 +35,23 @@ internal static class TopdeskSerial
         string.IsNullOrWhiteSpace(raw) ? "" : new string(raw.Trim().ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
 
     /// <param name="optionName">Name of a dropdown option by field ID and option ID, null when it is none.</param>
-    public static string Of(TopdeskMappingConfig mapping, string? templateKey, string? templateKind,
+    public static string Of(TopdeskMappingConfig mapping, string? templateKey,
         IReadOnlyDictionary<string, string?> fields, Func<string, string, string?> optionName)
     {
-        var kind = Enum.TryParse<TemplateKind>(templateKind, out var k) ? k : TemplateKind.Computer;
-        var fieldId = mapping.FieldId(templateKey, kind, FieldKeys.Serial);
+        var fieldId = mapping.FieldId(templateKey, FieldKeys.Serial);
         var value = fields.GetValueOrDefault(fieldId);
         return Normalize(value is not null && optionName(fieldId, value.Trim()) is { } name ? name : value);
     }
 
     /// <summary>
-    /// What the stored values depend on besides the asset: the serial field of every template and of every type.
-    /// While the mapping differs from the one of the last full read, the stored values are not used.
+    /// What the stored values depend on besides the asset: the serial field of every template, and of the fallback
+    /// template for assets of an unknown template. While the mapping differs from the one of the last full read, the
+    /// stored values are not used.
     /// </summary>
     public static string BasisOf(TopdeskMappingConfig mapping) => WriteReview.Hash(Json.Write(new
     {
-        Templates = mapping.HardwareTemplates.Select(t => $"{t.Key}|{t.Kind}|{mapping.FieldId(t.Key, t.Kind, FieldKeys.Serial)}"),
-        Kinds = Enum.GetValues<TemplateKind>().Select(kind => $"{kind}|{mapping.FieldId(kind, FieldKeys.Serial)}"),
+        Templates = mapping.HardwareTemplates.Select(t => $"{t.Key}|{mapping.FieldId(t.Key, FieldKeys.Serial)}"),
+        Fallback = mapping.FieldId(null, FieldKeys.Serial),
     }));
 }
 
@@ -85,7 +85,7 @@ public static class TopdeskReader
         d.TopdeskStatus = status;
         d.TopdeskArchived = a.Archived;
         d.TopdeskFieldsJson = Json.Write(a.Fields);
-        d.TopdeskSerial = TopdeskSerial.Of(mapping, d.TemplateKey, d.TemplateKind, a.Fields, (field, value) => OwnOption(a, field, value));
+        d.TopdeskSerial = TopdeskSerial.Of(mapping, d.TemplateKey, a.Fields, (field, value) => OwnOption(a, field, value));
         d.IgnoreDynamicSync = IsTrue(a.Fields.GetValueOrDefault(mapping.IgnoreFieldId));
         d.SuppressAlertsUntil = LocalTime.ParseDate(a.Fields.GetValueOrDefault(mapping.SuppressAlertsFieldId));
         d.TopdeskReadAt = now;
@@ -198,9 +198,7 @@ public static class TopdeskReader
                 assetChanged = true;
             }
             var template = hardware.GetValueOrDefault(a.TemplateId);
-            // The type of a template can be changed on the mapping page while key and TOPdesk template stay the same.
-            var kindChanged = d!.TemplateKind != (template?.Kind ?? TemplateKind.Computer).ToString();
-            var templateChanged = d.TemplateKey != template?.Key || d.TopdeskTemplateId != a.TemplateId || kindChanged;
+            var templateChanged = d!.TemplateKey != template?.Key || d.TopdeskTemplateId != a.TemplateId;
             if (templateChanged)
             {
                 d.Dirty = true;
@@ -212,7 +210,6 @@ public static class TopdeskReader
             {
                 d.TopdeskName = a.Name;
                 d.TopdeskTemplateId = a.TemplateId;
-                d.TemplateKind = (template?.Kind ?? TemplateKind.Computer).ToString();
                 d.TemplateKey = template?.Key;
                 d.TopdeskStatus = a.Status;
                 d.TopdeskArchived = a.Archived;
@@ -228,7 +225,7 @@ public static class TopdeskReader
             }
             // Kept for every asset that is read, changed or not: the value also depends on the mapping, and devices
             // stored by an earlier version have none yet.
-            var serial = TopdeskSerial.Of(mapping, template?.Key, d.TemplateKind, a.Fields,
+            var serial = TopdeskSerial.Of(mapping, template?.Key, a.Fields,
                 (field, value) => OwnOption(a, field, value) ?? options.GetValueOrDefault((field, value)));
             if (d.TopdeskSerial != serial) d.TopdeskSerial = serial;
         }
@@ -484,11 +481,10 @@ public sealed class DeviceProcessor
             // Classification (spec 16.2) becomes part of the merged state.
             var fields = new Dictionary<string, MergedField>(merged.Fields);
             var cls = DeviceClassifier.Classify(merged);
-            // An asset in a server template that no source reports gets no guessed server type.
-            if (cls.Template == TemplateKind.Server || d.TemplateKind == nameof(TemplateKind.Server) && recs.Count > 0)
+            // What the device is comes from its data, whatever template the asset is in.
+            if (cls.Type == DeviceType.Server)
             {
-                // In a server template although the data look like a client: no sign of a VM or hypervisor, so bare metal.
-                var why = cls.Template == TemplateKind.Server ? cls.Reason : "server template, no sign of a virtual machine or hypervisor";
+                var why = cls.Reason;
                 fields[FieldKeys.ServerType] = new(cls.ServerType == ServerType.Virtual ? "virtual" : "bare_metal", SourceKind.Topdesk, "classifier", ctx.Now, why);
                 fields[FieldKeys.ServerRole] = new(cls.ServerRole == ServerRole.Hypervisor ? "hypervisor" : "os", SourceKind.Topdesk, "classifier", ctx.Now, why);
             }
@@ -499,10 +495,10 @@ public sealed class DeviceProcessor
                 activityState switch { "active" => "seen by a source within the inactivity threshold", "orphan" => "in no source", _ => "not seen for longer than the inactivity threshold, or reported as disabled" });
             merged = merged with { Fields = fields };
 
-            // Assignment rules: only a rule that holds flags a device, never the fallback by type.
+            // Template routing: only a rule that holds and flags raises "Wrong template", never the fallback template.
             var sources = parsed.Where(p => p.Entity.SupersededBy is null).Select(p => p.Record.Source.ToString()).Distinct().ToList();
             var choice = TemplateAssignment.ForDevice(ctx.Mapping, merged, sources, cls);
-            var wrong = choice is { ByRule: true, Template: { } target } && d.TemplateKey is not null && target.Key != d.TemplateKey;
+            var wrong = choice is { Flag: true, Template: { } target } && d.TemplateKey is not null && target.Key != d.TemplateKey;
             d.SuggestedTemplateKey = wrong ? choice.Template!.Key : null;
             d.SuggestedTemplateReason = wrong ? choice.Reason : null;
 
@@ -517,10 +513,11 @@ public sealed class DeviceProcessor
             var isVirtualClient = cls.ServerType == ServerType.Virtual
                 || string.Equals(merged.Get(FieldKeys.IsVirtual), "true", StringComparison.OrdinalIgnoreCase)
                 || Core.Normalization.ManufacturerNormalizer.IsHypervisorVendor(Core.Normalization.ManufacturerNormalizer.Normalize(merged.Get(FieldKeys.Manufacturer)));
-            d.DeviceClass = cls.Template switch
+            d.DeviceType = cls.Type.ToString();
+            d.DeviceClass = cls.Type switch
             {
-                TemplateKind.Phone or TemplateKind.Tablet => nameof(DeviceClass.Mobile),
-                TemplateKind.Server => nameof(DeviceClass.Server),
+                DeviceType.Phone or DeviceType.Tablet => nameof(DeviceClass.Mobile),
+                DeviceType.Server => nameof(DeviceClass.Server),
                 _ when vdi is not null => nameof(DeviceClass.VdiPersistent),
                 _ => isVirtualClient ? nameof(DeviceClass.Virtual) : nameof(DeviceClass.Physical),
             };
@@ -677,7 +674,7 @@ public sealed class DeviceProcessor
             current[c.TopdeskFieldId] = c.NewValue;
         }
         d.TopdeskFieldsJson = Json.Write(current);
-        d.TopdeskSerial = TopdeskSerial.Of(ctx.Mapping, d.TemplateKey, d.TemplateKind, current, (field, value) =>
+        d.TopdeskSerial = TopdeskSerial.Of(ctx.Mapping, d.TemplateKey, current, (field, value) =>
             ctx.DropdownOptions.GetValueOrDefault(field)?.FirstOrDefault(o => string.Equals(o.Id, value, StringComparison.OrdinalIgnoreCase)).Name);
         return true;
     }

@@ -8,9 +8,9 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>TOPdesk mapping · TopFeed</PageTitle>
 
-<PageHeader Title="TOPdesk mapping" Description="Which TOPdesk asset templates TopFeed uses, which template a device belongs in, and which TOPdesk field receives each value.">
+<PageHeader Title="TOPdesk mapping" Description="Which TOPdesk asset templates TopFeed uses, which template a device is routed to, and which TOPdesk field receives each value.">
     <Actions>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.CloudArrowDown())" Loading="_loadingTemplates" Disabled="_loadingTemplates" OnClick="() => LoadTemplates(true)">Reload fields from TOPdesk</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.CloudArrowDown())" Loading="_loadingTemplates" Disabled="_loadingTemplates" OnClick="() => LoadTemplates(true)" Title="Reads the templates and their fields from TOPdesk again, for the lists on this page. Changes nothing in TOPdesk.">Reload fields from TOPdesk</FluentButton>
     </Actions>
 </PageHeader>
 <ReadOnlyNotice IsAdmin="IsAdmin" />
@@ -29,11 +29,11 @@
 }
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="@($"Templates ({_v.Templates.Count})")" IconStart="@(new Icons.Regular.Size20.AppsList())">
-        <SectionCard Title="Hardware templates" Description="TopFeed reads the assets of every template listed here. Several templates can share a type, for example Notebook and Desktop as Computer. The type decides the inactivity threshold and how servers are handled; the template decides the fields.">
+    <FluentTab Header="@($"Templates ({_v.Templates.Count})")" title="The TOPdesk hardware templates TopFeed reads, the fallback template and the software template." IconStart="@(new Icons.Regular.Size20.AppsList())">
+        <SectionCard Title="Hardware templates" Description="TopFeed reads the assets of every template listed here; each template has its own fields. Which template a device belongs in is decided on the Template routing tab, and what a device is (computer, server, phone, tablet) TopFeed takes from its data, whatever template it is in.">
             <div class="tf-grid-scroll">
                 <table class="tf-table tf-mapping-table">
-                    <thead><tr><th style="width:24%">Name in TopFeed</th><th style="width:18%">Type</th><th style="width:30%">TOPdesk template</th><th>Status</th><th style="width:44px"></th></tr></thead>
+                    <thead><tr><th style="width:28%" title="The name the TopFeed pages show for this template.">Name in TopFeed</th><th style="width:36%" title="The hardware template in TOPdesk whose assets TopFeed reads and writes.">TOPdesk template</th><th title="Whether the template was found in TOPdesk.">Status</th><th style="width:44px"></th></tr></thead>
                     <tbody>
                         @foreach (var t in _v.Templates)
                         {
@@ -44,10 +44,6 @@
                                 <td>
                                     <FluentTextInput @bind-Value="row.Name" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Name in TopFeed" Placeholder="For example Notebook"
                                                      Message="@nameError" MessageState="@(nameError is null ? null : MessageState.Error)" />
-                                </td>
-                                <td>
-                                    <FluentSelect TOption="TemplateKind" TValue="TemplateKind" Items="_hardwareKinds" OptionText="k => Display.Template(k)" @bind-Value="row.Kind" @bind-Value:after="Changed"
-                                                  Disabled="!IsAdmin" Width="100%" AriaLabel="Type" />
                                 </td>
                                 <td>
                                     @if (_tdTemplates.Count > 0)
@@ -62,7 +58,10 @@
                                                          Placeholder="Template name or ID" Message="@refError" MessageState="@(refError is null ? null : MessageState.Error)" />
                                     }
                                 </td>
-                                <td class="tf-help">@TemplateHelp(row.Reference)</td>
+                                <td class="tf-help">
+                                    @TemplateHelp(row.Reference)
+                                    @if (row.Key == _v.Fallback) { <div><StatusBadge Text="Fallback template" Color="BadgeColor.Informative" Tip="Where a device goes when no routing rule holds. A template that does not map the serial number or hostname reads it from this one." /></div> }
+                                </td>
                                 <td>
                                     @if (IsAdmin)
                                     {
@@ -78,7 +77,21 @@
             @if (_v.Templates.Count == 0) { <EmptyState Title="No hardware templates" Text="TopFeed reads no hardware assets from TOPdesk." /> }
             @if (IsAdmin)
             {
-                <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddTemplate">Add template</FluentButton>
+                <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddTemplate" Title="Adds a template that starts with the fields of the fallback template.">Add template</FluentButton>
+            }
+            @if (_v.Templates.Count > 0)
+            {
+                <div class="tf-setting tf-mt">
+                    <div class="tf-setting-label">
+                        <span class="tf-label">Fallback template</span>
+                        <div class="tf-help">Where a device goes when no rule on the Template routing tab holds.</div>
+                    </div>
+                    <div class="tf-setting-control">
+                        <FluentSelect TOption="Opt" TValue="string" Items="RuleTemplateOptions(_v.Fallback)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                      @bind-Value="_v.Fallback" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="280px" AriaLabel="Fallback template"
+                                      Message="@FallbackError" MessageState="@(FallbackError is null ? null : MessageState.Error)" />
+                    </div>
+                </div>
             }
         </SectionCard>
 
@@ -104,8 +117,8 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="@($"Assignment rules ({_v.Rules.Count})")" IconStart="@(new Icons.Regular.Size20.BranchFork())">
-        <SectionCard Description="Which template a device belongs in. The rules are checked from top to bottom and the first rule whose conditions all hold decides. Without a matching rule a device goes in the first template of its type. The rules choose the template for new assets, and raise a &quot;Wrong template&quot; alert when an asset is in another template. TopFeed never moves an asset to another template.">
+    <FluentTab Header="@($"Template routing ({_v.Rules.Count})")" title="Rules that choose the template for a device, first match wins, and whether assets in another template are flagged." IconStart="@(new Icons.Regular.Size20.BranchFork())">
+        <SectionCard Description="@RoutingHelp">
             @for (var i = 0; i < _v.Rules.Count; i++)
             {
                 var index = i;
@@ -117,8 +130,8 @@
                         <FluentSpacer />
                         @if (IsAdmin)
                         {
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move up" Disabled="index == 0" OnClick="() => MoveRule(index, -1)" />
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowDown())" Title="Move down" Disabled="index == _v.Rules.Count - 1" OnClick="() => MoveRule(index, 1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowUp())" Title="Move rule up" Disabled="index == 0" OnClick="() => MoveRule(index, -1)" />
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.ArrowDown())" Title="Move rule down" Disabled="index == _v.Rules.Count - 1" OnClick="() => MoveRule(index, 1)" />
                             <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove rule" OnClick="() => { _v.Rules.RemoveAt(index); Changed(); }" />
                         }
                     </div>
@@ -133,11 +146,13 @@
                                     <td style="width:60px" class="tf-muted">@(cIndex == 0 ? "When" : "and")</td>
                                     <td style="width:24%">
                                         <FluentSelect TOption="string" TValue="string" Items="_ruleFields" OptionText="k => RuleFieldText(k)" @bind-Value="c.Field" @bind-Value:after="Changed"
-                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test" />
+                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test"
+                                                      title="@(c.Field switch { RuleFields.Type => "What TopFeed derives from the data: computer, server, phone or tablet, whatever template the asset is in.", RuleFields.Source => "A source that reports the device, for example Intune.", FieldKeys.ChassisType => "The form factor reported by the push agent, CrowdStrike or Intune: notebook, desktop, tablet, phone, server or virtual.", FieldKeys.DeviceType => "The device type Intune reports.", FieldKeys.ServerType => "For servers: virtual or bare metal.", FieldKeys.ServerRole => "For servers: os or hypervisor.", _ => null })" />
                                     </td>
                                     <td style="width:20%">
                                         <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed"
-                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison" />
+                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison"
+                                                      title="@(c.Operator switch { ConditionOperator.Is => "The value equals this text, ignoring case.", ConditionOperator.IsNot => "The value is not this text, ignoring case. An empty value also counts.", ConditionOperator.Contains => "The value contains this text, ignoring case.", ConditionOperator.NotContains => "The value does not contain this text, ignoring case. An empty value also counts.", ConditionOperator.StartsWith => "The value starts with this text, ignoring case.", ConditionOperator.Matches => "The value matches this regular expression, ignoring case.", ConditionOperator.IsEmpty => "The value is missing or blank.", ConditionOperator.IsNotEmpty => "The value is present.", _ => null })" />
                                     </td>
                                     <td>
                                         @if (!TemplateRuleEngine.NeedsValue(c.Operator))
@@ -171,7 +186,7 @@
                     <div class="tf-row tf-mt-s">
                         @if (IsAdmin)
                         {
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }">Add condition</FluentButton>
+                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }" Title="The rule holds only when all its conditions hold.">Add condition</FluentButton>
                         }
                         <FluentSpacer />
                         <span class="tf-muted">Then the template is</span>
@@ -179,31 +194,35 @@
                                       @bind-Value="rule.Template" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="240px" AriaLabel="Template" Placeholder="Choose a template"
                                       Message="@templateError" MessageState="@(templateError is null ? null : MessageState.Error)" />
                     </div>
+                    <div class="tf-mt-s" title="On: an asset this rule holds for that is in another template raises a &quot;Wrong template&quot; alert. Off: the rule only decides where new assets go.">
+                        <FluentCheckbox Label="Flag assets that are in another template" @bind-Value="rule.Flag" @bind-Value:after="Changed" Disabled="!IsAdmin" />
+                    </div>
                 </div>
             }
             @if (_v.Rules.Count == 0)
             {
-                <EmptyState Title="No assignment rules" Text="Every device goes in the first template of its type (computer, server, phone or tablet)." />
+                <EmptyState Title="No routing rules" Text="@($"Every device goes in the fallback template, {FallbackName}.")" />
             }
             <div class="tf-row tf-mt-s">
                 @if (IsAdmin)
                 {
-                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRule">Add rule</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRule" Title="Adds a rule at the bottom. Rules are checked from top to bottom; the first that holds decides.">Add rule</FluentButton>
                 }
                 <FluentButton IconStart="@(new Icons.Regular.Size20.Beaker())" Loading="_previewing" Disabled="@(_previewing || !RulesValid)" OnClick="Preview"
-                              Title="Runs the rules on this page, saved or not, on the current data. Nothing is changed.">Try the rules</FluentButton>
+                              Title="Runs the routing on this page, saved or not, on the current data. Nothing is changed.">Try the routing</FluentButton>
             </div>
             @if (_preview is { } p)
             {
                 <h3>Result on the current data</h3>
                 <p>
-                    A rule holds for @p.MatchedByRule of @p.Devices assets in TOPdesk; the others go by their type.
-                    @(p.WrongTemplate.Count == 0 ? "No asset is in another template than the rules say." : $"{p.WrongTemplate.Count} assets are in another template than the rules say.")
+                    A rule holds for @p.MatchedByRule of @p.Devices assets in TOPdesk; the others belong in the fallback template, @FallbackName.
+                    @(p.WrongTemplate.Count == 0 ? "No asset would be flagged." : $"{p.WrongTemplate.Count} assets are in another template than a flagging rule says and would raise \"Wrong template\".")
+                    @if (p.Elsewhere > 0) { <span>@p.Elsewhere more are in another template than a rule says that does not flag: nothing is raised for them.</span> }
                 </p>
                 @if (p.WrongTemplate.Count > 0)
                 {
                     <table class="tf-table tf-table-compact">
-                        <thead><tr><th>Asset</th><th>In TOPdesk</th><th>Rules say</th><th>Why</th></tr></thead>
+                        <thead><tr><th>Asset</th><th title="The template the asset is in now.">In TOPdesk</th><th title="The template the routing chooses for the asset.">Routing says</th><th title="The routing rule that holds for the asset.">Why</th></tr></thead>
                         <tbody>
                             @foreach (var w in p.WrongTemplate.Take(50))
                             {
@@ -221,7 +240,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Field mapping" IconStart="@(new Icons.Regular.Size20.TableSimple())">
+    <FluentTab Header="Field mapping" title="Per template: the Asset-ID of new assets and which TOPdesk field receives each TopFeed value." IconStart="@(new Icons.Regular.Size20.TableSimple())">
         <SectionCard Description="&quot;Respect manual edits&quot; leaves a field alone when someone changed it in TOPdesk since TopFeed last wrote it. &quot;TopFeed always wins&quot; overwrites it in every sync.">
             @if (_v.Templates.Count == 0)
             {
@@ -233,7 +252,7 @@
                     var template = t;
                     var rows = template.Fields;
                     var tdFields = _templateFields.GetValueOrDefault(template.Key);
-                    <FluentTab Header="@($"{(string.IsNullOrWhiteSpace(template.Name) ? "New template" : template.Name)} ({rows.Count})")" @key="template.Key">
+                    <FluentTab Header="@($"{(string.IsNullOrWhiteSpace(template.Name) ? "New template" : template.Name)} ({rows.Count})")" @key="template.Key" title="The Asset-ID pattern and the fields TopFeed writes to the assets of this template.">
                         @{ var patternError = PatternError(template.AssetIdPattern); }
                         <div class="tf-setting tf-mt-s">
                             <div class="tf-setting-label">
@@ -258,7 +277,7 @@
                         <div class="tf-grid-scroll tf-mt-s">
                             <table class="tf-table tf-mapping-table">
                                 <thead>
-                                    <tr><th style="width:26%">TopFeed value</th><th style="width:30%">TOPdesk field</th><th style="width:22%">When changed in TOPdesk</th><th>Value translation</th><th style="width:44px"></th></tr>
+                                    <tr><th style="width:26%" title="The merged value TopFeed writes: a built-in or a custom field.">TopFeed value</th><th style="width:30%" title="The field of this TOPdesk template that receives the value. A TOPdesk field takes only one value.">TOPdesk field</th><th style="width:22%" title="What TopFeed does when someone changed the field in TOPdesk.">When changed in TOPdesk</th><th title="For dropdown fields: which TOPdesk option a TopFeed value becomes when the names differ.">Value translation</th><th style="width:44px"></th></tr>
                                 </thead>
                                 <tbody>
                                     @foreach (var r in rows)
@@ -279,7 +298,7 @@
                                                         Also written here. TopFeed reads the value back from @FieldName(tdFields, first.TopdeskFieldId).
                                                         @if (IsAdmin)
                                                         {
-                                                            <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" OnClick="() => { rows.Remove(row); rows.Insert(rows.IndexOf(first), row); Changed(); }">Read from this field</FluentButton>
+                                                            <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" OnClick="() => { rows.Remove(row); rows.Insert(rows.IndexOf(first), row); Changed(); }" Title="Moves this row to the top, so TopFeed reads the value back (for matching and the serial number) from this TOPdesk field.">Read from this field</FluentButton>
                                                         }
                                                     </div>
                                                 }
@@ -299,10 +318,11 @@
                                             </td>
                                             <td>
                                                 <FluentSelect TOption="FieldOwnership" TValue="FieldOwnership" Items="Enum.GetValues<FieldOwnership>()" OptionText="o => Display.Ownership(o)"
-                                                              @bind-Value="row.Ownership" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="When changed in TOPdesk" />
+                                                              @bind-Value="row.Ownership" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="When changed in TOPdesk"
+                                                              title="@(row.Ownership == FieldOwnership.TopFeedOwns ? "TopFeed overwrites the field in every sync, also after a manual change in TOPdesk." : "A field someone changed in TOPdesk since TopFeed last wrote it is left alone.")" />
                                             </td>
                                             <td>
-                                                <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" OnClick="() => row.ShowOptions = !row.ShowOptions">
+                                                <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" OnClick="() => row.ShowOptions = !row.ShowOptions" Title="@(row.ShowOptions ? "Hide the value translations" : "Show the value translations to TOPdesk dropdown options")">
                                                     @(row.Options.Count == 0 ? "None" : $"{row.Options.Count} value{(row.Options.Count == 1 ? "" : "s")}") @(row.ShowOptions ? "▴" : "▾")
                                                 </FluentButton>
                                             </td>
@@ -338,13 +358,13 @@
                         @if (IsAdmin)
                         {
                             <div class="tf-row tf-mt-s">
-                                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => AddRow(template)">Add field</FluentButton>
+                                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => AddRow(template)" Title="Adds a row for the next TopFeed value this template does not map yet.">Add field</FluentButton>
                                 @if (_v.Templates.Count > 1)
                                 {
                                     <FluentSpacer />
                                     <FluentSelect TOption="Opt" TValue="string" Items="CopySources(template)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                                                   Value="@CopySource(template)" ValueChanged="v => _copyFrom[template.Key] = v" Width="220px" AriaLabel="Copy fields from" Placeholder="Copy fields from" />
-                                    <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" Disabled="@string.IsNullOrEmpty(CopySource(template))" OnClick="() => CopyFields(template)">Copy fields</FluentButton>
+                                    <FluentButton IconStart="@(new Icons.Regular.Size20.Copy())" Disabled="@string.IsNullOrEmpty(CopySource(template))" OnClick="() => CopyFields(template)" Title="Replaces the fields of this template with those of the chosen template. Takes effect when you save.">Copy fields</FluentButton>
                                 }
                             </div>
                         }
@@ -354,7 +374,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Special fields" IconStart="@(new Icons.Regular.Size20.Options())">
+    <FluentTab Header="Special fields" title="Fields TopFeed reads or writes on every hardware asset, the fields of the software template and the software statuses." IconStart="@(new Icons.Regular.Size20.Options())">
         <SectionCard Title="Hardware assets" Description="Fields TopFeed reads or writes on every hardware template.">
             @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", HardwareFields(), () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", HardwareFields(), () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
@@ -486,7 +506,6 @@
     {
         public string Key { get; set; } = "";
         public string Name { get; set; } = "";
-        public TemplateKind Kind { get; set; } = TemplateKind.Computer;
         public string Reference { get; set; } = "";
         public List<Row> Fields { get; set; } = [];
         public string AssetIdPattern { get; set; } = "";
@@ -502,6 +521,7 @@
     {
         public string Template { get; set; } = "";
         public List<CondRow> Conditions { get; set; } = [];
+        public bool Flag { get; set; } = true;
     }
     private sealed class Special
     {
@@ -522,11 +542,11 @@
     {
         public List<TemplateRow> Templates { get; set; } = [];
         public string SoftwareTemplate { get; set; } = "";
+        public string Fallback { get; set; } = "";
         public List<RuleRow> Rules { get; set; } = [];
         public Special Special { get; set; } = new();
     }
 
-    private static readonly TemplateKind[] _hardwareKinds = Enum.GetValues<TemplateKind>().Where(k => k != TemplateKind.Software).ToArray();
     private readonly List<string> _fieldKeys = Display.AllFieldKeysWithCustom.ToList();
     private static readonly ConditionOperator[] _operators = Enum.GetValues<ConditionOperator>();
     private readonly List<string> _ruleFields =
@@ -550,7 +570,12 @@
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
     private bool RulesValid => _v is not null && _v.Rules.All(r => r.Conditions.Count > 0 && _v.Templates.Any(t => t.Key == r.Template)
         && r.Conditions.All(c => TemplateRuleEngine.Validate(c.ToCondition()) is null));
-    private bool CanSave => _v is not null && RulesValid
+    private string? FallbackError => _v is null || _v.Templates.Count == 0 || _v.Templates.Any(t => t.Key == _v.Fallback) ? null : "Choose the fallback template.";
+    private string FallbackName => _v?.Templates.FirstOrDefault(t => t.Key == _v.Fallback) is { } f && !string.IsNullOrWhiteSpace(f.Name) ? f.Name : "(none chosen)";
+    private string RoutingHelp => "Which template a device belongs in. The rules are checked from top to bottom and the first rule whose conditions all hold decides; "
+        + $"when none holds, the device goes in the fallback template, {FallbackName} (on the Templates tab). Routing chooses the template for new assets. A rule that flags "
+        + "also raises a \"Wrong template\" alert for an asset that is in another template. TopFeed never moves an asset to another template.";
+    private bool CanSave => _v is not null && RulesValid && FallbackError is null
         && _v.Templates.All(t => TemplateNameError(t) is null && TemplateReferenceError(t) is null && PatternError(t.AssetIdPattern) is null)
         && PatternError(_v.Special.SoftwareAssetIdPattern, SoftwarePlaceholders) is null
         && _v.Templates.All(t => t.Fields.All(r => !string.IsNullOrWhiteSpace(r.FieldKey) && !string.IsNullOrWhiteSpace(r.TopdeskFieldId) && PairListEditor.IsValid(r.Options))
@@ -574,12 +599,14 @@
         {
             Templates = m.HardwareTemplates.Select(t => new TemplateRow
             {
-                Key = t.Key, Name = t.Name, Kind = t.Kind, Reference = t.Reference, Fields = ToRows(t.Fields), AssetIdPattern = t.AssetIdPattern,
+                Key = t.Key, Name = t.Name, Reference = t.Reference, Fields = ToRows(t.Fields), AssetIdPattern = t.AssetIdPattern,
             }).ToList(),
             SoftwareTemplate = m.SoftwareTemplate,
+            Fallback = m.Fallback()?.Key ?? "",
             Rules = m.TemplateRules.Select(r => new RuleRow
             {
                 Template = r.Template,
+                Flag = r.Flag,
                 Conditions = r.Conditions.Select(c => new CondRow { Field = c.Field, Operator = c.Operator, Value = c.Value }).ToList(),
             }).ToList(),
             Special = new Special
@@ -723,14 +750,11 @@
 
     private void AddTemplate()
     {
-        // A new template starts with the fields of the first computer template, which is what most templates need.
-        var source = _v!.Templates.FirstOrDefault(t => t.Kind == TemplateKind.Computer) ?? _v.Templates.FirstOrDefault();
-        _v.Templates.Add(new TemplateRow
-        {
-            Key = "t" + Guid.NewGuid().ToString("N")[..10],
-            Kind = TemplateKind.Computer,
-            Fields = source is null ? [] : CopyRows(source.Fields),
-        });
+        // A new template starts with the fields of the fallback template, which is what most templates need.
+        var source = _v!.Templates.FirstOrDefault(t => t.Key == _v.Fallback) ?? _v.Templates.FirstOrDefault();
+        var key = "t" + Guid.NewGuid().ToString("N")[..10];
+        _v.Templates.Add(new TemplateRow { Key = key, Fields = source is null ? [] : CopyRows(source.Fields) });
+        if (_v.Templates.Count == 1) _v.Fallback = key;
         Changed();
     }
 
@@ -738,10 +762,12 @@
     {
         var used = _v!.Rules.Count(r => r.Template == row.Key);
         var name = string.IsNullOrWhiteSpace(row.Name) ? "this template" : $"the template {row.Name}";
-        var text = $"Remove {name}? TopFeed stops reading its assets from TOPdesk after saving." + (used > 0 ? $" {used} assignment rule(s) point to it and are removed as well." : "");
+        var text = $"Remove {name}? TopFeed stops reading its assets from TOPdesk after saving." + (used > 0 ? $" {used} routing rule(s) point to it and are removed as well." : "")
+            + (row.Key == _v.Fallback ? " It is the fallback template: choose another one on the Templates tab." : "");
         if (!await ConfirmAsync("Remove template", text, "Remove", destructive: true)) return;
         _v.Templates.Remove(row);
         _v.Rules.RemoveAll(r => r.Template == row.Key);
+        if (row.Key == _v.Fallback) _v.Fallback = _v.Templates.FirstOrDefault()?.Key ?? "";
         RefreshTemplateFields();
         Changed();
     }
@@ -855,12 +881,13 @@
         {
             HardwareTemplates = v.Templates.Select(t => new AssetTemplate
             {
-                Key = t.Key, Name = t.Name.Trim(), Kind = t.Kind, Reference = t.Reference.Trim(), AssetIdPattern = t.AssetIdPattern.Trim(),
+                Key = t.Key, Name = t.Name.Trim(), Reference = t.Reference.Trim(), AssetIdPattern = t.AssetIdPattern.Trim(),
                 Fields = t.Fields.Select(r => new FieldMapping(r.FieldKey, r.TopdeskFieldId.Trim(), r.Ownership,
                     r.Options.Count == 0 ? null : r.Options.ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase))).ToList(),
             }).ToList(),
             SoftwareTemplate = v.SoftwareTemplate.Trim(),
-            TemplateRules = v.Rules.Select(r => new TemplateRule { Template = r.Template, Conditions = r.Conditions.Select(c => c.ToCondition()).ToList() }).ToList(),
+            FallbackTemplate = v.Fallback,
+            TemplateRules = v.Rules.Select(r => new TemplateRule { Template = r.Template, Flag = r.Flag, Conditions = r.Conditions.Select(c => c.ToCondition()).ToList() }).ToList(),
             Templates = null,
             Fields = null,
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
@@ -881,7 +908,7 @@
         }
         catch (Exception ex)
         {
-            await ToastError("Trying the rules failed: " + ex.Message);
+            await ToastError("Trying the routing failed: " + ex.Message);
         }
         finally
         {

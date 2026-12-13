@@ -4,10 +4,14 @@ using TopFeed.Core.Normalization;
 
 namespace TopFeed.Core.Classification;
 
-/// <summary>TOPdesk template kinds (spec 16.1). Actual template IDs are mapped in the admin UI.</summary>
-public enum TemplateKind { Computer, Server, Phone, Tablet, Software }
+/// <summary>
+/// What a device is, as TopFeed derives it from the data of its sources: it decides the inactivity threshold and how
+/// servers are handled, and template routing can test it ("Type (TopFeed) is server"). The TOPdesk template an asset
+/// is in does not change it.
+/// </summary>
+public enum DeviceType { Computer, Server, Phone, Tablet }
 
-public sealed record Classification(TemplateKind Template, ServerType ServerType, ServerRole ServerRole, string Reason);
+public sealed record Classification(DeviceType Type, ServerType ServerType, ServerRole ServerRole, string Reason);
 
 public static class DeviceClassifier
 {
@@ -41,9 +45,9 @@ public static class DeviceClassifier
     {
         var dt = deviceType?.ToLowerInvariant();
         var fam = OsNormalizer.Family(osName);
-        if (dt is "phone" or "smartphone" || fam == OsFamily.Android && dt is not "tablet") return new(TemplateKind.Phone, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
-        if (dt is "tablet" or "ipad" || osName?.Contains("iPadOS", StringComparison.OrdinalIgnoreCase) == true) return new(TemplateKind.Tablet, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
-        if (fam == OsFamily.Ios) return new(TemplateKind.Phone, ServerType.Unknown, ServerRole.Unknown, "iOS");
+        if (dt is "phone" or "smartphone" || fam == OsFamily.Android && dt is not "tablet") return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
+        if (dt is "tablet" or "ipad" || osName?.Contains("iPadOS", StringComparison.OrdinalIgnoreCase) == true) return new(DeviceType.Tablet, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
+        if (fam == OsFamily.Ios) return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "iOS");
 
         var virt = isVCenterVm
                    || string.Equals(isVirtual, "true", StringComparison.OrdinalIgnoreCase)
@@ -59,10 +63,10 @@ public static class DeviceClassifier
 
         if (isServer)
         {
-            return new(TemplateKind.Server, virt ? ServerType.Virtual : ServerType.BareMetal,
+            return new(DeviceType.Server, virt ? ServerType.Virtual : ServerType.BareMetal,
                 hypervisor ? ServerRole.Hypervisor : ServerRole.Os,
                 hypervisor ? "hypervisor" : isVCenterVm ? "vCenter VM" : "server OS / chassis");
         }
-        return new(TemplateKind.Computer, ServerType.Unknown, ServerRole.Unknown, "client OS");
+        return new(DeviceType.Computer, ServerType.Unknown, ServerRole.Unknown, "client OS");
     }
 }

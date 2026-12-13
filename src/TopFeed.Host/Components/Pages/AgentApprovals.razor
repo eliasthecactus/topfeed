@@ -6,7 +6,7 @@
 
 <PageHeader Title="Agent approvals" Description="Devices whose agent registered without an enrollment key wait here. Approve a device to accept its inventory; it then writes to the TOPdesk asset shown. Approved agents authenticate with their own secret, which you can revoke at any time.">
     <Actions>
-        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh">Refresh</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the requests. Decides nothing.">Refresh</FluentButton>
     </Actions>
 </PageHeader>
 <ReadOnlyNotice IsAdmin="IsAdmin" />
@@ -16,7 +16,7 @@
     @foreach (var (status, label) in _tabs)
     {
         var count = _rows.Count(r => r.Status == status);
-        <FluentTab Id="@status" Header="@(status == "pending" ? $"{label} ({count}{(_capped.Contains(status) ? "+" : "")})" : label)">
+        <FluentTab Id="@status" title="@(status switch { "pending" => "Agents that registered without an enrollment key. Their inventory is held until an admin decides.", "approved" => "Agents whose inventory is accepted: approved here or registered with an enrollment key.", "rejected" => "Devices whose inventory is not accepted.", _ => "Credentials that were withdrawn or replaced. These agents have to register again." })" Header="@(status == "pending" ? $"{label} ({count}{(_capped.Contains(status) ? "+" : "")})" : label)">
             <CommandBar>
                 <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number or address">
                     <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
@@ -44,15 +44,15 @@
                                 <TemplateColumn Title="Operating system" SortBy="_sOs">@(context.OsName ?? "-")</TemplateColumn>
                                 @if (status == "pending")
                                 {
-                                    <TemplateColumn Title="Would write to" Width="34%"><StatusBadge Status="@context.Preview?.Kind" Text="@KindText(context.Preview?.Kind)" Color="@KindColor(context.Preview?.Kind)" /><div class="tf-muted tf-small tf-wrap" style="white-space:normal">@(context.Preview?.Text ?? "No inventory received yet")</div></TemplateColumn>
-                                    <TemplateColumn Title="Requested" SortBy="_sRequested">@Fmt.Ago(context.RequestedAt)</TemplateColumn>
+                                    <TemplateColumn Title="Would write to" HeaderTooltip="Where the device's inventory goes if you approve it, worked out from the inventory it sent with the request." Width="34%"><StatusBadge Status="@context.Preview?.Kind" Text="@KindText(context.Preview?.Kind)" Color="@KindColor(context.Preview?.Kind)" Tip="@(context.Preview?.Kind switch { "existing" => "The inventory matches an existing TOPdesk asset and updates it after approval.", "new" => "No TOPdesk asset matches. After approval the device appears as an unknown device, unless you choose to create the asset.", "review" => "A match by hostname only, or a conflict. After approval it needs a decision under Matching.", _ => "The agent has not sent an inventory yet." })" /><div class="tf-muted tf-small tf-wrap" style="white-space:normal">@(context.Preview?.Text ?? "No inventory received yet")</div></TemplateColumn>
+                                    <TemplateColumn Title="Requested" HeaderTooltip="When the agent registered." SortBy="_sRequested"><span title="@Fmt.Time(context.RequestedAt)">@Fmt.Ago(context.RequestedAt)</span></TemplateColumn>
                                 }
                                 else
                                 {
-                                    <TemplateColumn Title="Decided" SortBy="_sDecided">@Fmt.Date(context.DecidedAt)<div class="tf-muted tf-small">@Via(context)</div></TemplateColumn>
-                                    <TemplateColumn Title="Last contact" SortBy="_sContact">@Fmt.Ago(context.LastContactAt)</TemplateColumn>
+                                    <TemplateColumn Title="Decided" HeaderTooltip="When the request was decided, and by whom or by which enrollment key." SortBy="_sDecided">@Fmt.Date(context.DecidedAt)<div class="tf-muted tf-small">@Via(context)</div></TemplateColumn>
+                                    <TemplateColumn Title="Last contact" HeaderTooltip="When the agent last reached TopFeed." SortBy="_sContact"><span title="@Fmt.Time(context.LastContactAt)">@Fmt.Ago(context.LastContactAt)</span></TemplateColumn>
                                 }
-                                <TemplateColumn Title="Address" SortBy="_sAddress"><span class="tf-mono tf-small">@(context.RemoteIp ?? "-")</span></TemplateColumn>
+                                <TemplateColumn Title="Address" HeaderTooltip="The IP address the agent registered from." SortBy="_sAddress"><span class="tf-mono tf-small">@(context.RemoteIp ?? "-")</span></TemplateColumn>
                             </ChildContent>
                             <EmptyContent>
                                 <EmptyState Title="@EmptyTitle(status)" Text="@EmptyText(status)" Icon="@(new Icons.Regular.Size32.ShieldCheckmark())" />
@@ -109,11 +109,11 @@
             <dl class="tf-props">
                 <div><dt>Hostname</dt><dd>@(s.Hostname ?? "-")</dd></div>
                 <div><dt>Serial number</dt><dd>@(s.Serial ?? "-")</dd></div>
-                <div><dt>SMBIOS UUID</dt><dd class="tf-mono">@(s.SmbiosUuid ?? "-")</dd></div>
+                <div><dt title="The hardware ID from the firmware. Together with the serial number it recognises the same machine after a reinstall.">SMBIOS UUID</dt><dd class="tf-mono">@(s.SmbiosUuid ?? "-")</dd></div>
                 <div><dt>Manufacturer and model</dt><dd>@Model(s)</dd></div>
                 <div><dt>Operating system</dt><dd>@(s.OsName ?? "-")</dd></div>
                 <div><dt>Agent</dt><dd><span class="tf-mono tf-small">@s.AgentId</span><div class="tf-muted tf-small">Version @(s.AgentVersion ?? "-")@(AgentVersions.IsOlder(s.AgentVersion, TopFeed.Host.Agent.AgentScripts.Version) ? $" ({TopFeed.Host.Agent.AgentScripts.Version} is available)" : "")</div></dd></div>
-                <div><dt>Address</dt><dd class="tf-mono">@(s.RemoteIp ?? "-")</dd></div>
+                <div><dt title="The IP address the agent registered from.">Address</dt><dd class="tf-mono">@(s.RemoteIp ?? "-")</dd></div>
                 <div><dt>Last contact</dt><dd>@Fmt.Ago(s.LastContactAt)</dd></div>
                 @if (s.DecidedAt is not null)
                 {
@@ -136,14 +136,14 @@
     <Footer>
         @if (IsAdmin && _selected is { Status: "pending" })
         {
-            <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="Reject">Reject</FluentButton>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="Reject" Title="Refuses the device's inventory. Other waiting requests of the same device are rejected too. Its agent can report again only after a reinstall.">Reject</FluentButton>
             <FluentSpacer />
             <FluentButton OnClick="() => _panelOpen = false">Close</FluentButton>
-            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Checkmark())" Disabled="Busy" Loading="Busy" OnClick="Approve">Approve</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Checkmark())" Disabled="Busy" Loading="Busy" OnClick="Approve" Title="Accepts the agent: its inventory is processed in the next sync run and written to TOPdesk as shown (dry run applies). Older credentials of the same device are revoked.">Approve</FluentButton>
         }
         else if (IsAdmin && _selected is { Status: "approved" })
         {
-            <FluentButton IconStart="@(new Icons.Regular.Size20.KeyReset())" Disabled="Busy" OnClick="Revoke">Revoke access</FluentButton>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.KeyReset())" Disabled="Busy" OnClick="Revoke" Title="Withdraws this agent's credential. The agent registers again on its next run and has to be approved again.">Revoke access</FluentButton>
             <FluentSpacer />
             <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>
         }

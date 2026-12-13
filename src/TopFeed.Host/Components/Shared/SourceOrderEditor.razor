@@ -9,13 +9,13 @@
             <span class="tf-chip-text">@Display.Source(s)</span>
             @if (!ReadOnly)
             {
-                <button type="button" class="tf-chip-btn" title="Move up" aria-label="@($"Move {Display.Source(s)} up")" disabled="@(index == 0)" @onclick="() => Move(index, -1)">
+                <button type="button" class="tf-chip-btn" title="@($"Move {Display.Source(s)} one place up: a higher priority")" aria-label="@($"Move {Display.Source(s)} up")" disabled="@(index == 0)" @onclick="() => Move(index, -1)">
                     <FluentIcon Value="@(new Icons.Regular.Size16.ChevronLeft())" />
                 </button>
-                <button type="button" class="tf-chip-btn" title="Move down" aria-label="@($"Move {Display.Source(s)} down")" disabled="@(index == Items.Count - 1)" @onclick="() => Move(index, 1)">
+                <button type="button" class="tf-chip-btn" title="@($"Move {Display.Source(s)} one place down: a lower priority")" aria-label="@($"Move {Display.Source(s)} down")" disabled="@(index == Items.Count - 1)" @onclick="() => Move(index, 1)">
                     <FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" />
                 </button>
-                <button type="button" class="tf-chip-btn" title="Remove" aria-label="@($"Remove {Display.Source(s)}")" disabled="@(Items.Count <= 1)" @onclick="() => Remove(index)">
+                <button type="button" class="tf-chip-btn" title="@(Items.Count <= 1 ? "The last source cannot be removed." : $"Remove {Display.Source(s)} from this list")" aria-label="@($"Remove {Display.Source(s)}")" disabled="@(Items.Count <= 1)" @onclick="() => Remove(index)">
                     <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
                 </button>
             }
@@ -23,7 +23,7 @@
     }
     @if (!ReadOnly && Missing.Count > 0)
     {
-        <FluentSelect TOption="string" TValue="string" Value="@_add" ValueChanged="Add" Placeholder="Add source" Width="150px" AriaLabel="Add source"
+        <FluentSelect TOption="string" TValue="string" Value="@_add" ValueChanged="Add" Placeholder="Add source" Width="150px" AriaLabel="Add source" title="Add a source at the end of the list, with the lowest priority"
                       Items="@Missing.Select(m => m.ToString())" OptionText="@(v => v is null ? "" : Display.Source(v))" />
     }
 </div>
