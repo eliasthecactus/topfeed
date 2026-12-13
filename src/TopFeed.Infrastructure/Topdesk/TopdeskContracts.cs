@@ -38,6 +38,8 @@ public interface ITopdeskClient
 
     /// <summary>The options of a dropdown field (ID and name); null when the field is no dropdown with options of its own.</summary>
     Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct);
+    /// <summary>The longest text a text field takes ("name" for the asset name), or null when TOPdesk does not say.</summary>
+    Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct);
     Task SetStatusAsync(string id, string status, CancellationToken ct);
 
     /// <summary>

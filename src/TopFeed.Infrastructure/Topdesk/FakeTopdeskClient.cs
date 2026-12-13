@@ -164,10 +164,21 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         return Task.CompletedTask;
     }
 
+    /// <summary>Longest asset name TOPdesk takes (null: any). A longer one is refused as TOPdesk does it.</summary>
+    public int? NameMaxLength { get; set; }
+    /// <summary>The field endpoint gives no maximum length (older TOPdesk, or no permission).</summary>
+    public bool NoFieldLengths { get; set; }
+
+    public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) =>
+        Task.FromResult(!NoFieldLengths && string.Equals(fieldId, "name", StringComparison.OrdinalIgnoreCase) ? NameMaxLength : null);
+
     public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
     {
         lock (_lock)
         {
+            if (NameMaxLength is { } maxName && name.Length > maxName)
+                throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets",
+                    "{\"errors\":[{\"fieldName\":\"name\",\"fieldTitle\":\"Asset-ID\",\"message\":\"Feldwert ist zu lang\"}]}");
             var tpl = Templates.FirstOrDefault(t => t.Id == templateId)
                 ?? throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets", $"Unknown template '{templateId}'.");
             ValidateFields(tpl.Id, fields);

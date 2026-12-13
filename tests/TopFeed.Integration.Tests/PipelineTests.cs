@@ -115,6 +115,30 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task Software_counts_devices_whose_status_says_nothing_about_use()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        // TOPdesk's own @status: OPERATIONAL on every asset. One device is inactive.
+        var devices = await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskAssetId != "" && !d.TopdeskArchived && db.DeviceSoftware.Any(s => s.DeviceId == d.Id))
+            .OrderBy(d => d.Id).Select(d => new { d.Id, d.TopdeskAssetId }).ToListAsync());
+        Assert.True(devices.Count > 1);
+        foreach (var d in devices) await p.Topdesk.SetStatusAsync(d.TopdeskAssetId, "OPERATIONAL", default);
+        await p.Topdesk.SetStatusAsync(devices[0].TopdeskAssetId, "inactive", default);
+        await TouchTopdeskAsync(p);
+        await p.RunAsync();
+
+        var counted = await p.QueryAsync(db => db.SoftwareVersions.Where(v => v.InstallCount > 0).Select(v => v.Id).ToListAsync());
+        Assert.NotEmpty(counted);
+        // Each counted version is on a device other than the inactive one, and the inactive one is never counted.
+        var onOthers = await p.QueryAsync(db => db.DeviceSoftware.Where(s => s.DeviceId != devices[0].Id).Select(s => s.VersionId).Distinct().ToListAsync());
+        Assert.All(counted, v => Assert.Contains(v, onOthers));
+        var onlyInactive = await p.QueryAsync(db => db.DeviceSoftware.Where(s => s.DeviceId == devices[0].Id).Select(s => s.VersionId)
+            .Where(v => !db.DeviceSoftware.Any(o => o.VersionId == v && o.DeviceId != devices[0].Id)).ToListAsync());
+        Assert.All(onlyInactive, v => Assert.DoesNotContain(v, counted));
+    }
+
+    [Fact]
     public async Task Manual_link_survives_rematching()
     {
         await using var p = await Pipeline.CreateAsync();

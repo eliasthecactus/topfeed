@@ -52,7 +52,8 @@ public sealed record PushSoftware([property: MaxLength(300)] string Name, [prope
 /// Reads text in an agent payload also when Windows PowerShell 5.1 wrote it as an object: a value taken out of the
 /// registry with <c>Select-Object -ExpandProperty</c> keeps the key's PSPath, PSChildName ... and <c>ConvertTo-Json</c> writes
 /// <c>{"value": "...", "PSPath": ...}</c> (agent 1.5.5 and older, intune_device_id). Numbers and true/false are read as
-/// their text. Writes plain strings.
+/// their text. Any other object or a list where a text is expected is read as no value: one field PowerShell wrote
+/// oddly must not cost the whole inventory. Writes plain strings.
 /// </summary>
 public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConverter<string>
 {
@@ -77,10 +78,13 @@ public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConv
                                 System.Text.Json.JsonValueKind.String => p.Value.GetString(),
                                 System.Text.Json.JsonValueKind.Null => null,
                                 System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => p.Value.GetRawText(),
-                                _ => throw new System.Text.Json.JsonException("expected text"),
+                                _ => null,
                             };
-                    throw new System.Text.Json.JsonException("expected text, got an object without \"value\"");
+                    return null;
                 }
+            case System.Text.Json.JsonTokenType.StartArray:
+                reader.Skip();
+                return null;
             default: throw new System.Text.Json.JsonException($"expected text, got {reader.TokenType}");
         }
     }

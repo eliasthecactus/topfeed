@@ -84,9 +84,9 @@ flowchart TD
 
 Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 
-- There is one software asset per product and version, named `<product> <version>`, with product, version and publisher fields.
+- There is one software asset per product and version, with product, version and publisher fields. Its Asset-ID (the asset's name) follows the template: with automatic numbering switched on in TOPdesk, TOPdesk gives it the next number, as for an asset created by hand. Without numbering it is named `<product> <version>`, cut to the length TOPdesk allows for the Asset-ID: the product is shortened at a word and marked with "…", the version stays whole ("Microsoft Visual Studio Tools for… 16.0.31110"). If TOPdesk does not say how long the Asset-ID may be, TopFeed shortens the name after a "too long" refusal and uses the length that worked for the rest of the run, shorter again if TOPdesk refuses a later name.
 - Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source and last seen. Without a grid field on the mapping page the list is not written.
-- Only devices that are not archived, not excluded from sync and in an in-use status are listed.
+- Only devices that are not archived and not excluded from sync are listed, and not those whose TOPdesk status is one of the inactive or retired statuses on the Rules page. A status in none of the lists counts as in use: TOPdesk's own `@status`, the default status field, only says OPERATIONAL or IMPACTED.
 - The list is written only when its content changed.
 - A title reported **only by push agents** gets an asset only when at least 2 devices have it (setting "push-only software minimum devices"). This keeps one-off tools out of the catalog.
 - When the "installed on" list of a software asset has been empty for 90 days, the asset is set to the "unused" status. It is not deleted. When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.

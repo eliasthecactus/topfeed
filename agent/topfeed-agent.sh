@@ -72,7 +72,7 @@ CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.6.0"
+AGENT_VERSION="1.6.1"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -780,11 +780,11 @@ forget_enrollment_key() {
 }
 
 enroll() {
-    local agent="$1" key="$2" secret="$3" req code
+    local agent="$1" key="$2" secret="$3" reason="$4" req code
     req="$(mktemp)"
-    printf '{"agent_id":%s,"secret":%s,"hostname":%s,"serial_number":%s,"smbios_uuid":%s,"manufacturer":%s,"model":%s,"os_name":%s,"agent_version":"%s"}' \
+    printf '{"agent_id":%s,"secret":%s,"hostname":%s,"serial_number":%s,"smbios_uuid":%s,"manufacturer":%s,"model":%s,"os_name":%s,"agent_version":"%s","reason":%s}' \
         "$(js "$agent")" "$(js "$secret")" "$(js "$HOSTNAME_V")" "$(js "$SERIAL")" "$(js "$UUID_V")" \
-        "$(js "$MANUFACTURER")" "$(js "$MODEL")" "$(js "$OS_NAME")" "$AGENT_VERSION" > "$req"
+        "$(js "$MANUFACTURER")" "$(js "$MODEL")" "$(js "$OS_NAME")" "$AGENT_VERSION" "$(js "$reason")" > "$req"
     if [ -n "$key" ]; then
         code="$(post_json "${SERVER%/}/api/v1/agent/enroll" "$req" -H "X-Enrollment-Key: $key")"
     else
@@ -805,7 +805,7 @@ enroll() {
 
 # Registers if needed and sends the inventory. Succeeds when the server took it (also while waiting for approval).
 send_payload() {
-    local payload_file="$1" agent="$2" key="$ENROLL_KEY" round secret code kb
+    local payload_file="$1" agent="$2" key="$ENROLL_KEY" round secret code kb why refused=""
     have curl || die "curl is required."
     RESPONSE_FILE="$(mktemp)"
     kb=$(( $(wc -c < "$payload_file") / 1024 ))
@@ -813,9 +813,14 @@ send_payload() {
         secret=""
         [ -r "$SECRET_FILE" ] && secret="$(trim "$(cat "$SECRET_FILE")")"
         if [ -z "$secret" ]; then
-            log INFO "No saved credential in $SECRET_FILE; registering with TopFeed as agent $agent."
+            # Said to TopFeed too: the admin sees on the Agent approvals page why the device asks again.
+            if [ -n "$refused" ]; then why="$refused"
+            elif [ -e "$SECRET_FILE" ]; then why="the saved credential in $SECRET_FILE is empty or cannot be read"
+            else why="no saved credential in $SECRET_FILE"
+            fi
+            log INFO "Registering with TopFeed as agent $agent: $why."
             secret="$(new_secret)"
-            enroll "$agent" "$key" "$secret" || { rm -f "$RESPONSE_FILE"; return 1; }
+            enroll "$agent" "$key" "$secret" "$why. Running as $(id -un 2>/dev/null || echo unknown), agent $AGENT_VERSION." || { rm -f "$RESPONSE_FILE"; return 1; }
         fi
         code="$(post_json "${SERVER%/}/api/v1/ingest/device" "$payload_file" -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret")"
         RESP_STATUS="$(response_status)"
@@ -830,6 +835,7 @@ send_payload() {
             401)
                 # Unknown or revoked credential: register again (a revoked device needs a new approval).
                 log WARN "Credential not accepted (${RESP_STATUS:-HTTP 401}); registering again."
+                refused="TopFeed did not accept the saved credential (${RESP_STATUS:-HTTP 401})"
                 rm -f "$SECRET_FILE"; key="" ;;
             403) log ERROR "This device was rejected by an administrator. No inventory is accepted."; rm -f "$RESPONSE_FILE"; return 1 ;;
             000) log ERROR "Server not reachable; the next scheduled run tries again."; rm -f "$RESPONSE_FILE"; return 1 ;;

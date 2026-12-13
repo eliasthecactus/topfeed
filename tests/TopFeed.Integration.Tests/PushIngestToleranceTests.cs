@@ -59,8 +59,14 @@ public sealed class PushIngestToleranceTests
         Assert.Equal("abc", payload.Identity.EntraDeviceId);
         Assert.Null(payload.Identity.FalconAid);
         Assert.Empty(PushIngest.Validate(payload));
-        Assert.Throws<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<PushPayload>(
-            """{"hostname":["a","b"]}""", options));
+        // Another object or a list where text belongs: no value, the rest of the inventory still counts.
+        var odd = System.Text.Json.JsonSerializer.Deserialize<PushPayload>(
+            """{"hostname":"PS51-02","model":{"Major":10,"Minor":0},"manufacturer":["a","b"],"os":{"name":{"value":{"x":1}},"build":"26100"}}""", options)!;
+        Assert.Equal("PS51-02", odd.Hostname);
+        Assert.Null(odd.Model);
+        Assert.Null(odd.Manufacturer);
+        Assert.Null(odd.Os!.Name);
+        Assert.Equal("26100", odd.Os.Build);
     }
 
     [Fact]

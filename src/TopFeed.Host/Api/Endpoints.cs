@@ -284,7 +284,8 @@ public static class Endpoints
     {
         PayloadTooLargeException => Results.Problem("body too large", statusCode: 413),
         BadHttpRequestException bad => Results.Problem(bad.StatusCode == 413 ? "body too large" : "the request body could not be read", statusCode: bad.StatusCode is >= 400 and < 500 ? bad.StatusCode : 400),
-        JsonException json => Results.Problem($"invalid JSON: {json.Message}", statusCode: 400),
+        JsonException json => Results.Problem(json.Path is { Length: > 0 } path && !json.Message.Contains(path, StringComparison.Ordinal)
+            ? $"invalid JSON at {path}: {json.Message}" : $"invalid JSON: {json.Message}", statusCode: 400),
         InvalidDataException => Results.Problem("the compressed body is damaged", statusCode: 400),
         _ => null,
     };

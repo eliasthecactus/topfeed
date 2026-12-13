@@ -183,10 +183,41 @@ public class TopdeskClientTests
         var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json("""{"id":"new-1"}""", HttpStatusCode.Created));
         var id = await client.CreateAssetAsync("tpl-sw", "Google Chrome 131", new Dictionary<string, string?> { ["product"] = "Google Chrome" }, CancellationToken.None);
         Assert.Equal("new-1", id);
-        var body = JsonNode.Parse(Assert.Single(handler.Requests).Body!)!;
+        var body = JsonNode.Parse(Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post).Body!)!;
         Assert.Equal("tpl-sw", (string?)body["type_id"]);
         Assert.Equal("Google Chrome 131", (string?)body["name"]);
         Assert.Equal("Google Chrome", (string?)body["product"]);
+    }
+
+    [Fact]
+    public async Task A_template_that_numbers_its_assets_gets_no_name_from_TopFeed()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Method == HttpMethod.Get && r.Uri.AbsolutePath.EndsWith("/assets/blank", StringComparison.Ordinal)
+            ? StubHandler.Json("""{"data":{},"metadata":{"autoNumbering":{"enabled":true,"prefix":"SW-","minLength":5}}}""")
+            : StubHandler.Json("""{"id":"new-2"}""", HttpStatusCode.Created));
+        await client.CreateAssetAsync("tpl-sw", "Microsoft Visual Studio Tools for Applications 2019 16.0.31110", new Dictionary<string, string?> { ["product"] = "VSTA" }, CancellationToken.None);
+        await client.CreateAssetAsync("tpl-sw", "Google Chrome 131", new Dictionary<string, string?>(), CancellationToken.None);
+
+        var posts = handler.Requests.Where(r => r.Method == HttpMethod.Post).Select(r => JsonNode.Parse(r.Body!)!.AsObject()).ToList();
+        Assert.Equal(2, posts.Count);
+        Assert.All(posts, b => Assert.False(b.ContainsKey("name")));
+        Assert.Equal("VSTA", (string?)posts[0]["product"]);
+        // Asked once per template.
+        Assert.Single(handler.Requests, r => r.Uri.AbsolutePath.EndsWith("/assets/blank", StringComparison.Ordinal));
+        Assert.Contains("templateId=tpl-sw", handler.Requests.First(r => r.Method == HttpMethod.Get).Uri.Query);
+    }
+
+    [Fact]
+    public async Task The_length_of_a_text_field_is_read_once()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("/fields/name", StringComparison.Ordinal)
+            ? StubHandler.Json("""{"id":"name","fieldType":"textField","properties":{"maxLength":50,"multilineSupport":false}}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        Assert.Equal(50, await client.GetTextFieldMaxLengthAsync("name", CancellationToken.None));
+        Assert.Equal(50, await client.GetTextFieldMaxLengthAsync("name", CancellationToken.None));
+        Assert.Null(await client.GetTextFieldMaxLengthAsync("nothing", CancellationToken.None));
+        Assert.Single(handler.Requests, r => r.Uri.AbsolutePath.EndsWith("/fields/name", StringComparison.Ordinal));
+        Assert.Contains("application/x.topdesk-am-fields-v2+json", handler.Requests.First().Accept);
     }
 
     // As TOPdesk answers (shortened from a real tenant): the grid lives in "@gridwidgetfield_{widget}", its rows are

@@ -119,7 +119,7 @@ Type-specific settings:
     | `maxConcurrency` | 4 | Parallel requests |
     | `pageSize` | 100 | Assets per page |
     | `assetFields` | | Extra asset fields to read |
-    | `statusFieldId` | `@status` | Field that holds the asset status |
+    | `statusFieldId` | `@status` | Field that holds the asset status. TOPdesk's `@status` is its impact status (OPERATIONAL or IMPACTED), not whether the asset is in use. If your templates keep that in a field of their own (in use, in stock, retired), enter its ID here, so the status lists on the Rules page and "Set assets to in use or inactive" work with it. |
     | `archiveReasonId` | | Archive reason to use |
 
 === "Active Directory"

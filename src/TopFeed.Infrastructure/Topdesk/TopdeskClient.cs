@@ -392,6 +392,31 @@ public sealed class TopdeskClient : ITopdeskClient
             .Where(o => o.Id is not null).Select(o => (o.Id!, o.Name ?? o.Id!)).ToList();
     }
 
+    /// <summary>
+    /// <c>GET /fields/{id}</c> in the v2 form (<c>application/x.topdesk-am-fields-v2+json</c>): <c>properties.maxLength</c>
+    /// of a text field. Asked once per field and client. Null when TOPdesk does not answer it (older version, no
+    /// permission, a field of another type). Unverified for the built-in "name" field.
+    /// </summary>
+    public async Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct)
+    {
+        if (_maxLengths.TryGetValue(fieldId, out var known)) return known;
+        int? max = null;
+        try
+        {
+            var node = await SendAsync(HttpMethod.Get, AssetApi + "fields/" + Uri.EscapeDataString(fieldId), null, ct, allowNotFound: true,
+                accept: "application/x.topdesk-am-fields-v2+json").ConfigureAwait(false) as JsonObject;
+            if ((node?["properties"] as JsonObject)?["maxLength"] is JsonValue v && v.TryGetValue<int>(out var m) && m > 0) max = m;
+        }
+        catch (TopdeskApiException ex) when (ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.MethodNotAllowed
+                                                 or HttpStatusCode.NotAcceptable or HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity)
+        {
+        }
+        _maxLengths[fieldId] = max;
+        return max;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int?> _maxLengths = new(StringComparer.OrdinalIgnoreCase);
+
     // ------------------------------------------------------------------ assets: write
 
     public async Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
@@ -445,23 +470,54 @@ public sealed class TopdeskClient : ITopdeskClient
         return body;
     }
 
+    /// <summary>
+    /// Creates an asset. When the template numbers its assets itself (automatic numbering), the name is left out and
+    /// TOPdesk gives the next number, as for an asset created by hand; <paramref name="name"/> is used only otherwise.
+    /// </summary>
     public async Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
     {
         var isBoolean = await BooleanFieldsAsync(fields.Values, templateId, ct).ConfigureAwait(false);
-        var node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, name, fields, isBoolean), ct).ConfigureAwait(false);
+        var numbered = await NumbersAssetsAsync(templateId, ct).ConfigureAwait(false);
+        var node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, numbered ? null : name, fields, isBoolean), ct).ConfigureAwait(false);
         var o = node as JsonObject;
         return Str(o, "id") ?? Str(o?["data"] as JsonObject, "id") ?? Str(o?["data"] as JsonObject, "unid")
             ?? throw new InvalidOperationException("TOPdesk did not return the ID of the created asset.");
     }
 
     /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets</c> with <c>type_id</c> = template ID.</summary>
-    internal static JsonObject BuildCreatePayload(string templateId, string name, IReadOnlyDictionary<string, string?> fields, Func<string, bool?>? isBoolean = null)
+    internal static JsonObject BuildCreatePayload(string templateId, string? name, IReadOnlyDictionary<string, string?> fields, Func<string, bool?>? isBoolean = null)
     {
         var body = BuildFieldPayload(fields, isBoolean);
         body["type_id"] = templateId;
-        body["name"] = name;
+        // TOPdesk: the name is a non-empty text or left out; left out, the template's automatic numbering names the asset.
+        // A value mapped to the name field itself stays.
+        if (!string.IsNullOrWhiteSpace(name)) body["name"] = name;
+        else if (body["name"] is null) body.Remove("name");
         return body;
     }
+
+    /// <summary>
+    /// Whether the template numbers its assets itself: <c>metadata.autoNumbering.enabled</c> of the blank asset card
+    /// (<c>GET /assets/blank?templateId=</c>). Asked once per template and client; when TOPdesk does not say, false
+    /// (the name is sent, as before).
+    /// </summary>
+    public async Task<bool> NumbersAssetsAsync(string templateId, CancellationToken ct)
+    {
+        if (_numbering.TryGetValue(templateId, out var known)) return known;
+        var numbered = false;
+        try
+        {
+            var node = await SendAsync(HttpMethod.Get, AssetApi + "assets/blank?templateId=" + Uri.EscapeDataString(templateId), null, ct, allowNotFound: true).ConfigureAwait(false);
+            numbered = ((node as JsonObject)?["metadata"] as JsonObject)?["autoNumbering"] is JsonObject auto && Bool(auto, "enabled") == true;
+        }
+        catch (TopdeskApiException ex) when (ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.MethodNotAllowed)
+        {
+        }
+        _numbering[templateId] = numbered;
+        return numbered;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _numbering = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Status change. "archived" archives the asset, any other status unarchives it if needed and writes the status field
@@ -746,7 +802,8 @@ public sealed class TopdeskClient : ITopdeskClient
 
     // ------------------------------------------------------------------ transport
 
-    private async Task<JsonNode?> SendAsync(HttpMethod method, string relative, JsonNode? body, CancellationToken ct, bool allowNotFound = false)
+    private async Task<JsonNode?> SendAsync(HttpMethod method, string relative, JsonNode? body, CancellationToken ct, bool allowNotFound = false,
+        string accept = "application/json")
     {
         var uri = new Uri(_baseUri, relative);
         var json = body?.ToJsonString();
@@ -754,7 +811,7 @@ public sealed class TopdeskClient : ITopdeskClient
         {
             using var request = new HttpRequestMessage(method, uri);
             request.Headers.Authorization = _auth;
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
             if (json is not null) request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             return await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, token).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);

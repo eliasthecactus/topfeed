@@ -144,6 +144,27 @@ public sealed class AgentCheckInTests
     }
 
     [Fact]
+    public async Task The_reason_an_agent_gives_for_registering_is_kept_for_the_admin()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        var agentId = Guid.NewGuid();
+        // As the agent sends it (snake_case, the endpoint's naming).
+        var request = System.Text.Json.JsonSerializer.Deserialize<EnrollRequest>($$"""
+            {"agent_id":"{{agentId}}","secret":"{{NewSecret()}}","hostname":"PC-WHY","agent_version":"1.6.1",
+             "reason":"TopFeed did not accept the saved credential (revoked). Running as NT AUTHORITY\\SYSTEM, agent 1.6.1."}
+            """, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower })!;
+        await svc.EnrollAsync(request, null, "10.0.0.6");
+        // An older agent sends none.
+        await svc.EnrollAsync(new EnrollRequest(Guid.NewGuid(), NewSecret(), "PC-OLD", null, null, null, null, null, "1.6.0"), null, "10.0.0.6");
+
+        var reasons = await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.Hostname == "PC-WHY" || e.Hostname == "PC-OLD")
+            .ToDictionaryAsync(e => e.Hostname!, e => e.RegisterReason));
+        Assert.Equal(@"TopFeed did not accept the saved credential (revoked). Running as NT AUTHORITY\SYSTEM, agent 1.6.1.", reasons["PC-WHY"]);
+        Assert.Null(reasons["PC-OLD"]);
+    }
+
+    [Fact]
     public async Task Rejected_agents_cannot_be_asked_for_data()
     {
         await using var p = await Pipeline.CreateAsync();

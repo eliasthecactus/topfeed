@@ -11,8 +11,10 @@ namespace TopFeed.Infrastructure.Sync;
 /// <param name="Kind">existing (TOPdesk asset found), new (not in TOPdesk), review (candidate or conflict).</param>
 public sealed record AgentPreview(string Kind, Guid? DeviceId, string? DeviceName, string? Method, string Text);
 
+/// <param name="Reason">Why the agent registers, in its own words (agent 1.6.1 and later): no saved credential, one it
+/// cannot read, or one TopFeed did not accept. Shown to the admin; it is only the agent's claim.</param>
 public sealed record EnrollRequest(Guid AgentId, string Secret, string? Hostname, string? SerialNumber, string? SmbiosUuid,
-    string? Manufacturer, string? Model, string? OsName, string? AgentVersion);
+    string? Manufacturer, string? Model, string? OsName, string? AgentVersion, string? Reason = null);
 
 public sealed record EnrollResult(string Status, string Message);
 
@@ -76,6 +78,7 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
             Id = Guid.CreateVersion7(), AgentId = agentId, SecretHash = hash, RequestedAt = now, LastContactAt = now, RemoteIp = remoteIp,
             Hostname = Clip(req.Hostname, 255), Serial = Clip(req.SerialNumber, 100), SmbiosUuid = Clip(req.SmbiosUuid, 64),
             Manufacturer = Clip(req.Manufacturer, 100), Model = Clip(req.Model, 200), OsName = Clip(req.OsName, 200), AgentVersion = Clip(req.AgentVersion, 40),
+            RegisterReason = Clip(req.Reason, 1000),
         };
         var active = await db.AgentEnrollments.Where(x => x.AgentId == agentId && x.Status == "approved").ToListAsync(ct);
         if (approvedVia is not null)

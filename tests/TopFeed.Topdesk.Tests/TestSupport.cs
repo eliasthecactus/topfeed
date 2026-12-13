@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace TopFeed.Topdesk.Tests;
 
-public sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? Body);
+public sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? Body, string? Accept = null);
 
 /// <summary>Fake HTTP handler: records requests and answers through a callback.</summary>
 public sealed class StubHandler(Func<RecordedRequest, HttpResponseMessage> respond) : HttpMessageHandler
@@ -17,7 +17,7 @@ public sealed class StubHandler(Func<RecordedRequest, HttpResponseMessage> respo
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
-        var rec = new RecordedRequest(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body);
+        var rec = new RecordedRequest(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body, request.Headers.Accept.ToString());
         Requests.Enqueue(rec);
         return respond(rec);
     }

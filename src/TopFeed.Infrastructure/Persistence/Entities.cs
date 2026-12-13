@@ -446,6 +446,8 @@ public sealed class AgentEnrollmentEntity
     public DateTimeOffset? LastReportAt { get; set; }
     /// <summary>Why the server refused the agent's last inventory (HTTP 400, 413 or 422); cleared when one is accepted.</summary>
     public string? LastRefusal { get; set; }
+    /// <summary>Why the agent registered, as it says itself (agent 1.6.1 and later).</summary>
+    public string? RegisterReason { get; set; }
     public DateTimeOffset? LastRefusedAt { get; set; }
     /// <summary>An admin asked for a report at the next check-in; cleared when the report arrives.</summary>
     public DateTimeOffset? ReportRequestedAt { get; set; }

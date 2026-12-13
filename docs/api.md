@@ -47,11 +47,12 @@ Registers an agent ID with a secret. Called by the agent on its first run.
   "manufacturer": "LENOVO",
   "model": "ThinkPad T14 Gen 4",
   "os_name": "Windows 11 Pro",
-  "agent_version": "1.0.0"
+  "agent_version": "1.6.1",
+  "reason": "no saved credential in C:\\ProgramData\\TopFeed\\agent-secret. Running as NT AUTHORITY\\SYSTEM, agent 1.6.1."
 }
 ```
 
-`agent_id` (a UUID) and `secret` (32 to 200 characters) are required.
+`agent_id` (a UUID) and `secret` (32 to 200 characters) are required. `reason` (optional, up to 1'000 characters, agent 1.6.1 and later) says why the agent registers: no saved credential, one it cannot read, or one TopFeed did not accept. The Agent approvals page shows it as "Why the agent registered"; it is only the agent's claim.
 
 **Responses**
 
@@ -80,7 +81,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.6.0",
+  "agent_version": "1.6.1",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",

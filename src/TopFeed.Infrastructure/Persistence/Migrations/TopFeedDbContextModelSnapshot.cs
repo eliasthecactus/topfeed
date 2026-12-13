@@ -126,6 +126,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("preview_json");
 
+                    b.Property<string>("RegisterReason")
+                        .HasColumnType("text")
+                        .HasColumnName("register_reason");
+
                     b.Property<string>("RemoteIp")
                         .HasColumnType("text")
                         .HasColumnName("remote_ip");

@@ -38,8 +38,16 @@ public static class SoftwarePublisher
             .ToDictionaryAsync(d => d.Id, ct);
         var hosts = devices.Values.ToDictionary(d => d.Id, d =>
             Json.TryRead<Dictionary<string, Core.Merging.MergedField>>(d.MergedJson)?.GetValueOrDefault(Core.Model.FieldKeys.Hostname)?.Value);
-        var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A device counts unless its status says it is out of use. A status in no list counts too: TOPdesk's own
+        // @status (the default status field) only says OPERATIONAL or IMPACTED, which tells nothing about use.
+        var outOfUse = rules.InactiveStatuses.Concat(rules.RetiredStatuses).Except(rules.InUseStatuses, StringComparer.OrdinalIgnoreCase)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         int created = 0, grids = 0, unused = 0;
+        // The longest asset name TOPdesk takes: asked once, when the first asset is created. Without an answer the name is
+        // only shortened after TOPdesk refused it as too long, and the length that worked is kept for the rest of the run.
+        int? nameMax = null;
+        var nameMaxAsked = false;
+        var nameMaxFromTopdesk = false;
 
         // Bound memory use without keeping a database reader open during TOPdesk writes. Only the versions of a round
         // are tracked, so the save after each created asset does not walk the whole catalog.
@@ -58,6 +66,41 @@ public static class SoftwarePublisher
         await db.SaveChangesAsync(ct);
         return new SoftwareStats(versionIds.Count, created, grids, unused);
 
+        // Creates the software asset with a name TOPdesk takes. A template that numbers its assets gets no name at all
+        // (the client leaves it out), so the name only matters for one without numbering.
+        async Task<string> CreateAsync(SoftwareProductEntity product, SoftwareVersionEntity v, Dictionary<string, string?> fields)
+        {
+            var display = Sanitize(product.DisplayName, 250) ?? "";
+            var version = Sanitize(v.Version, 100) ?? "";
+            if (!nameMaxAsked)
+            {
+                nameMaxAsked = true;
+                try { nameMax = await client.GetTextFieldMaxLengthAsync("name", ct); }
+                catch (TopdeskApiException) { nameMax = null; }
+                nameMaxFromTopdesk = nameMax is not null;
+            }
+            var name = FitName(display, version, Math.Min(nameMax ?? 250, 250));
+            try { return await client.CreateAssetAsync(softwareTemplate, name, fields, ct); }
+            // A length TopFeed only learned can still be too long for a longer name: then shorter ones are tried again.
+            catch (TopdeskApiException ex) when (NameTooLong(ex) && !nameMaxFromTopdesk)
+            {
+                var refused = name.Length;
+                foreach (var len in NameFallbackLengths.Where(l => l < refused))
+                {
+                    var shorter = FitName(display, version, len);
+                    if (shorter.Length >= refused) continue;
+                    try
+                    {
+                        var id = await client.CreateAssetAsync(softwareTemplate, shorter, fields, ct);
+                        nameMax = len;
+                        return id;
+                    }
+                    catch (TopdeskApiException again) when (NameTooLong(again)) { refused = shorter.Length; }
+                }
+                throw;
+            }
+        }
+
         async Task PublishVersionAsync(SoftwareVersionEntity v, IReadOnlyList<DeviceSoftwareEntity> installed, IEnumerable<string> unlinkedSources)
         {
             var product = products[v.ProductId];
@@ -71,7 +114,7 @@ public static class SoftwarePublisher
                 v.SourcesCsv = string.Join(',', reporting);
             var rows = installed
                 .Where(i => devices.TryGetValue(i.DeviceId, out var d) && !d.TopdeskArchived && !d.IgnoreDynamicSync
-                            && (d.TopdeskStatus is null || inUse.Contains(d.TopdeskStatus)))
+                            && (d.TopdeskStatus is null || !outOfUse.Contains(d.TopdeskStatus)))
                 .Select(i =>
                 {
                     var d = devices[i.DeviceId];
@@ -135,7 +178,7 @@ public static class SoftwarePublisher
                 string? newId = null;
                 if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetCreate, name, $"Create software asset {name}", null,
                         Json.Write(fields), $"{rows.Count} device(s)", CausingIntegrations: causing),
-                        async () => newId = await client.CreateAssetAsync(softwareTemplate, Sanitize(name, 250)!, fields, ct), PendingSlot.Software(v.Id, "create"), ct))
+                        async () => newId = await CreateAsync(product, v, fields), PendingSlot.Software(v.Id, "create"), ct))
                 {
                     v.TopdeskAssetId = newId;
                     created++;
@@ -175,6 +218,29 @@ public static class SoftwarePublisher
             }
         }
     }
+
+    /// <summary>Shorter names tried when TOPdesk refuses a name as too long and does not say how long it may be.</summary>
+    private static readonly int[] NameFallbackLengths = [100, 80, 64, 50, 40, 32, 24, 20, 16];
+
+    /// <summary>
+    /// "Product Version" in at most <paramref name="max"/> characters. The version stays whole, so the versions of a
+    /// product keep names of their own; the product is cut at a word and marked with "…". A version too long for that
+    /// is cut with the rest.
+    /// </summary>
+    public static string FitName(string product, string version, int max)
+    {
+        var full = $"{product} {version}".Trim();
+        if (full.Length <= max) return full;
+        var room = max - version.Length - 2;   // a space and "…"
+        if (room < 8) return full[..Math.Max(1, max - 1)].TrimEnd() + "…";
+        var cut = product[..Math.Min(room, product.Length)];
+        var space = cut.LastIndexOf(' ');
+        if (space >= room / 2) cut = cut[..space];
+        return $"{cut.TrimEnd()}… {version}";
+    }
+
+    private static bool NameTooLong(TopdeskApiException ex) =>
+        ex.StatusCode == System.Net.HttpStatusCode.BadRequest && ex.FieldErrors().Any(e => string.Equals(e.Field, "name", StringComparison.OrdinalIgnoreCase));
 
     private static string? Sanitize(string? s, int max)
     {

@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.6.0'
+$AgentVersion = '1.6.1'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -438,14 +438,21 @@ function Get-AgentId {
     }
     $id = [guid]::NewGuid().ToString()
     Set-Content -Path $path -Value $id -Encoding ASCII
+    $script:AgentIdCreated = $true
     return $id
+}
+
+# The account the agent runs as, for the reason it gives TopFeed when it registers.
+function Get-RunAccount {
+    try { return [Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { return [string]$env:USER }
 }
 
 function Read-AgentSecret {
     $path = Get-StateFile 'agent-secret'
-    if (-not (Test-Path $path)) { return $null }
+    if (-not (Test-Path $path)) { $script:SecretProblem = "no saved credential in $path"; return $null }
     try { return Unprotect-Secret ((Get-Content $path -Raw).Trim()) }
     catch {
+        $script:SecretProblem = "the saved credential in $path cannot be read ($($_.Exception.Message))"
         # Windows encrypts the credential for this machine: a folder copied from another one (or a cloned VM) cannot read it.
         Write-AgentLog "The saved credential in $path cannot be read on this device ($($_.Exception.Message)). The agent registers again; copied folders and cloned VMs cause this." 'WARN'
         return $null
@@ -1051,26 +1058,58 @@ function Invoke-AgentRequest([string]$Uri, [string]$Json, [hashtable]$Headers) {
     return @{ Code = 0; Status = $null; Message = 'server not reachable'; Bytes = $body.Length }
 }
 
-function Invoke-Enrollment([string]$BaseUrl, [string]$Key, [object]$Payload, [string]$Secret) {
+function Invoke-Enrollment([string]$BaseUrl, [string]$Key, [object]$Payload, [string]$Secret, [string]$Reason) {
     $request = [ordered]@{
         agent_id = $Payload.agent_id; secret = $Secret; hostname = $Payload.hostname; serial_number = $Payload.serial_number
         smbios_uuid = $Payload.smbios_uuid; manufacturer = $Payload.manufacturer; model = $Payload.model
-        os_name = if ($Payload.os) { $Payload.os.name } else { $null }; agent_version = $AgentVersion
+        os_name = if ($Payload.os) { $Payload.os.name } else { $null }; agent_version = $AgentVersion; reason = $Reason
     }
+    Repair-PlainValues $request
     $headers = @{}
     if ($Key) { $headers['X-Enrollment-Key'] = $Key }
     return Invoke-AgentRequest "$($BaseUrl.TrimEnd('/'))/api/v1/agent/enroll" ($request | ConvertTo-Json -Compress) $headers
 }
 
 # Enrols if needed and sends the inventory. Returns $true when the server accepted it (also while waiting for approval).
+# Windows PowerShell 5.1 writes a value that carries PowerShell's extra properties as an object: a text read from the
+# registry or a file ({"value": "...", "PSPath": ...}), or an object where a text was meant. The text keeps those
+# properties as long as it is the same string, even after [string]. So every text in the payload is replaced by a new
+# string and every other object by its text, in place; lists and dictionaries stay as they are.
+function Get-PlainScalar($Value) {
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [bool] -or $Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal] -or
+        $Value -is [single] -or $Value -is [int16] -or $Value -is [uint16] -or $Value -is [uint32] -or $Value -is [uint64] -or $Value -is [byte]) { return $Value }
+    return (-join ([string]$Value).ToCharArray())
+}
+
+function Repair-PlainValues($Node) {
+    if ($Node -is [System.Collections.IDictionary]) {
+        foreach ($k in @($Node.Keys)) {
+            $v = $Node[$k]
+            if ($v -is [System.Collections.IDictionary] -or $v -is [System.Collections.IList]) { Repair-PlainValues $v }
+            else { $Node[$k] = Get-PlainScalar $v }
+        }
+    } elseif ($Node -is [System.Collections.IList]) {
+        for ($i = 0; $i -lt $Node.Count; $i++) {
+            $v = $Node[$i]
+            if ($v -is [System.Collections.IDictionary] -or $v -is [System.Collections.IList]) { Repair-PlainValues $v }
+            else { $Node[$i] = Get-PlainScalar $v }
+        }
+    }
+}
+
 function Send-Inventory([string]$BaseUrl, [string]$Key, [object]$Payload) {
+    Repair-PlainValues $Payload
     $json = $Payload | ConvertTo-Json -Depth 8 -Compress
     for ($round = 1; $round -le 2; $round++) {
         $secret = Read-AgentSecret
         if (-not $secret) {
-            Write-AgentLog "No saved credential in $(Get-StateDir); registering with TopFeed as agent $($Payload.agent_id)."
+            # Said to TopFeed too: the admin sees on the Agent approvals page why the device asks again.
+            $why = if ($script:CredentialRefused) { $script:CredentialRefused } elseif ($script:SecretProblem) { $script:SecretProblem } else { 'no saved credential' }
+            if ($script:AgentIdCreated) { $why += '; the agent ID was created in this run (no earlier agent state on this device)' }
+            Write-AgentLog "Registering with TopFeed as agent $($Payload.agent_id): $why."
             $secret = Get-RandomSecret
-            $e = Invoke-Enrollment $BaseUrl $Key $Payload $secret
+            $e = Invoke-Enrollment $BaseUrl $Key $Payload $secret "$why. Running as $(Get-RunAccount), agent $AgentVersion."
             if ($e.Redirect) { Write-AgentLog "Registration failed: $($e.Message)" 'ERROR'; return $false }
             if ($e.Code -ne 200) { Write-AgentLog "Registration failed (HTTP $($e.Code)): $($e.Message)" 'ERROR'; return $false }
             Save-AgentSecret $secret
@@ -1090,6 +1129,7 @@ function Send-Inventory([string]$BaseUrl, [string]$Key, [object]$Payload) {
             401 {
                 # Unknown or revoked credential: register again (a revoked device needs a new approval).
                 Write-AgentLog "Credential not accepted ($($r.Status)); registering again." 'WARN'
+                $script:CredentialRefused = "TopFeed did not accept the saved credential ($($r.Status))"
                 Clear-AgentSecret
                 $Key = $null
                 continue
