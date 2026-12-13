@@ -127,6 +127,8 @@ public sealed class SyncOrchestrator(
                 throw;
             }
             await MarkIntegrationAsync(db, topdeskCfg.Id, null, tdStats.Assets, now, ct);
+            // Columns added to a grid in TOPdesk get filled: the grids are written again when their columns change.
+            await GridColumnWatch.CheckAsync(db, topdesk, mapping, now, log, ct);
             // One context serves the whole run. After each stage what it loaded is let go of (everything is saved by
             // then), so the context never tracks the whole fleet with all records and installations at once. What the
             // run keeps references to stays tracked: see TrackerExtensions.ReleaseSaved.

@@ -551,6 +551,29 @@ public sealed class TopdeskClient : ITopdeskClient
     /// <c>name-1</c>); values are cut to the column's maximum length.
     /// </summary>
     /// <param name="rowKey">Keys that tell the rows apart (a MAC address and source, say); null or empty: a changed row is replaced.</param>
+    /// <summary>
+    /// Whether a grid column (its ID or display name) stands for one of TopFeed's keys, ignoring case, spaces, dashes,
+    /// underscores and a plural "s": "DNS server", "dns-servers" and "DNS_Servers" all stand for <c>dns_servers</c>.
+    /// </summary>
+    public static bool SameColumn(string? column, string key) =>
+        column is not null && ColumnKey(column) is { Length: > 0 } c && c == ColumnKey(key);
+
+    private static string ColumnKey(string s)
+    {
+        var letters = new string(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        return letters.Length > 2 && letters.EndsWith('s') ? letters[..^1] : letters;
+    }
+
+    public async Task<IReadOnlyList<(string Id, string? Name)>?> GetGridColumnsAsync(string assetId, string gridFieldId, CancellationToken ct)
+    {
+        var host = await SendAsync(HttpMethod.Get, AssetApi + "assets/" + Uri.EscapeDataString(assetId), null, ct, allowNotFound: true).ConfigureAwait(false) as JsonObject;
+        if (host is null || FindGrid(host, gridFieldId) is not { } grid) return null;
+        var values = await SendAsync(HttpMethod.Get, AssetApi + "assets/getGridFieldValues?assetId=" + Uri.EscapeDataString(assetId)
+            + "&fieldId=" + Uri.EscapeDataString(grid.FieldId), null, ct).ConfigureAwait(false) as JsonObject;
+        if (values?["columns"] is not JsonArray cols) return null;
+        return cols.OfType<JsonObject>().Where(c => Str(c, "fieldName") is not null).Select(c => (Str(c, "fieldName")!, Str(c, "displayName"))).ToList();
+    }
+
     public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows,
         IReadOnlyList<string>? rowKey, CancellationToken ct)
     {
@@ -573,7 +596,9 @@ public sealed class TopdeskClient : ITopdeskClient
         (string? Id, string? Name, int? Max) Column(string key)
         {
             var col = columns.FirstOrDefault(c => string.Equals(c.Id, key, StringComparison.OrdinalIgnoreCase));
-            return col.Id is not null ? col : columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
+            if (col.Id is not null) return col;
+            col = columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
+            return col.Id is not null ? col : columns.FirstOrDefault(c => SameColumn(c.Id, key) || SameColumn(c.Name, key));
         }
 
         // Our keys → the grid's columns.

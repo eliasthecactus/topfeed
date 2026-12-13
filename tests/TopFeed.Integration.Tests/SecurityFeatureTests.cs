@@ -594,11 +594,27 @@ public sealed class AgentOneLinerTests
     }
 
     [Fact]
+    public void Windows_one_liner_skips_the_check_with_a_compiled_callback_not_a_script_block()
+    {
+        var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
+        var (windows, _) = scripts.OneLiners("https://topfeed.example.ch", null, insecure: true);
+        // A script block runs on .NET's thread without a runspace in Windows PowerShell 5.1 and closes the connection.
+        Assert.DoesNotContain("{ $true }", windows);
+        Assert.Contains("[Net.ServicePointManager]::ServerCertificateValidationCallback = [TopFeedTrustAll]::Callback", windows);
+        Assert.Contains("-bor 3072", windows);
+        // The same type as in the agent script, so the script finds it and does not define it a second time.
+        using var stream = typeof(TopFeed.Host.Agent.AgentScripts).Assembly.GetManifestResourceStream("TopFeed.Agent.topfeed-agent.ps1")!;
+        var agent = new StreamReader(stream).ReadToEnd();
+        Assert.Contains("public static class TopFeedTrustAll", agent);
+        Assert.Contains("if (-not ('TopFeedTrustAll' -as [type]))", agent);
+    }
+
+    [Fact]
     public void One_liners_name_the_chosen_address_so_a_reverse_proxy_works()
     {
         var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
         var (windows, unix) = scripts.OneLiners("https://proxy.example.ch", null);
-        Assert.Equal("$env:TOPFEED_SERVER='https://proxy.example.ch'; irm https://proxy.example.ch/agent/windows | iex", windows);
+        Assert.Equal("$env:TOPFEED_SERVER='https://proxy.example.ch'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://proxy.example.ch/agent/windows | iex", windows);
         Assert.EndsWith("--install --server https://proxy.example.ch", unix);
     }
 }

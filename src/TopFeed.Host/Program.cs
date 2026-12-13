@@ -31,6 +31,7 @@ var dataProtectionWarnings = DataProtectionSetup.Configure(builder.Services.AddD
 builder.Services.AddTopFeedInfrastructure(connectionString);
 builder.Services.AddSingleton<ApiKeyService>();
 builder.Services.AddSingleton<AgentScripts>();
+builder.Services.AddSingleton<TopFeed.Host.Components.Shared.OptionNames>();
 builder.Services.AddSingleton<AgentRateLimiter>();
 builder.Services.AddSingleton<LocalAdminService>();
 builder.Services.AddSingleton<ServerCertificateService>();

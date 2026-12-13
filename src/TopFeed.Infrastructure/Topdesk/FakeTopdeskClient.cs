@@ -86,6 +86,18 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     /// <summary>Grid writes answer 500, as a TOPdesk that does not take the grid in this form.</summary>
     public bool FailGridWrites { get; set; }
     public int GridWriteAttempts { get; private set; }
+    /// <summary>
+    /// Columns of a grid field (field ID → column IDs). A grid listed here keeps only the values of its columns, as
+    /// TOPdesk does; unlisted grids keep everything and report no columns.
+    /// </summary>
+    public Dictionary<string, List<string>> GridColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<IReadOnlyList<(string Id, string? Name)>?> GetGridColumnsAsync(string assetId, string gridFieldId, CancellationToken ct)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<(string Id, string? Name)>?>(GridColumns.TryGetValue(gridFieldId, out var cols)
+                ? cols.Select(c => (c, (string?)c)).ToList() : null);
+    }
 
     public void FailGetAsset(string id, bool fail = true) { lock (_lock) { if (fail) _failGet.Add(id); else _failGet.Remove(id); } }
 
@@ -222,7 +234,9 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             var field = Templates.First(t => t.Id == asset.TemplateId).Fields.FirstOrDefault(f => f.Id == gridFieldId);
             if (field is null || field.Type != "grid")
                 throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets/{id}", $"'{gridFieldId}' is not a grid field.");
-            _grids[(assetId, gridFieldId)] = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>(r)).ToList();
+            var columns = GridColumns.GetValueOrDefault(gridFieldId);
+            _grids[(assetId, gridFieldId)] = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>(
+                r.Where(kv => columns is null || columns.Any(c => TopdeskClient.SameColumn(c, kv.Key))))).ToList();
             asset.ModifiedAt = _time.GetUtcNow();
             Record("grid", $"{assetId}/{gridFieldId}", new Dictionary<string, string?>
             {

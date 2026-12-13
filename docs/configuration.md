@@ -369,6 +369,10 @@ The **Network** grid lists the network adapters of a device, as the Network tab 
 
 Gateway, DNS servers and DHCP come from the push agent (1.6 and later); CrowdStrike Falcon reports the gateway of its one adapter. The other sources leave these columns empty. A row is known by its MAC address and source, so a new IP address from DHCP updates that one row. Leave out the columns you do not want: a value in a column the grid does not have causes no write. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
 
+**Grid columns.** TopFeed finds a column by its ID, or else by its name. Case, spaces, dashes, underscores and a plural "s" do not matter, so a column named "DNS server", "DNS-Servers" or with the ID `dns_servers` all get the DNS servers. A column that matches none of the IDs above stays empty.
+
+**Columns added later.** After reading TOPdesk, each sync run looks at the columns of every grid you chose (on one asset that has it). When they differ from the last run, because you added or renamed a column, every asset gets its grid written again in that run. Rows that are already right are kept, and only the new values are filled in. These writes appear under pending changes with the reason "the columns of the TOPdesk grid ... changed". The first run after updating to TopFeed 0.12.3 writes every grid once, because there are no columns from an earlier run to compare with.
+
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
 
 ### Field mapping

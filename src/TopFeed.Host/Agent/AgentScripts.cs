@@ -127,10 +127,19 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
     /// </summary>
     /// <param name="insecure">
     /// The commands accept a server certificate the device does not trust, for the download and for the agent itself.
-    /// Windows PowerShell 5.1 and PowerShell 7 switch the check off in different ways, so the command has both.
+    /// Windows PowerShell 5.1 and PowerShell 7 switch the check off in different ways, so the command has both. In 5.1 the
+    /// check is a compiled callback (the same type the agent script uses): .NET may call it on a thread without a
+    /// PowerShell runspace, where a script block like <c>{ $true }</c> fails and the connection is closed
+    /// ("unexpected error on send").
     /// </param>
     /// <param name="allowUpdate">The device allows updates started by TopFeed (-AllowUpdate / --allow-update).</param>
     /// <param name="allowExtensions">The device runs extensions from TopFeed (-AllowExtensions / --allow-extensions).</param>
+    /// <summary>The certificate check that accepts every certificate, as the agent script defines it (topfeed-agent.ps1).</summary>
+    private const string TrustAllType =
+        "using System.Net.Security; using System.Security.Cryptography.X509Certificates; public static class TopFeedTrustAll { "
+        + "public static bool Accept(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors) { return true; } "
+        + "public static RemoteCertificateValidationCallback Callback { get { return new RemoteCertificateValidationCallback(Accept); } } }";
+
     public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null, bool insecure = false,
         bool allowUpdate = false, bool allowExtensions = false)
     {
@@ -142,8 +151,13 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
         // which matters when the download comes through a reverse proxy the server does not know about.
         var windows = $"$env:TOPFEED_SERVER='{serverUrl}'; " + (hasKey ? $"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; " : "")
             + (allowUpdate ? "$env:TOPFEED_ALLOW_UPDATE='1'; " : "") + (allowExtensions ? "$env:TOPFEED_ALLOW_EXTENSIONS='1'; " : "")
+            // Windows PowerShell 5.1 may still offer only TLS 1.0 for the download; the agent script turns on TLS 1.2 itself,
+            // but only once it runs. 3072 is Tls12 (the name is missing on old .NET).
+            + "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; "
             + (insecure
-                ? $"$env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) {{ irm -SkipCertificateCheck {url} | iex }} else {{ [Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }}; irm {url} | iex }}"
+                ? $"$env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) {{ irm -SkipCertificateCheck {url} | iex }} else {{ "
+                  + "if (-not ('TopFeedTrustAll' -as [type])) { Add-Type '" + TrustAllType + "' }; "
+                  + $"[Net.ServicePointManager]::ServerCertificateValidationCallback = [TopFeedTrustAll]::Callback; irm {url} | iex }}"
                 : $"irm {url} | iex");
         // The key goes into the script stream, not onto a command line: command lines are visible to every local user
         // (ps) for the whole run. echo is a shell builtin, so no process gets it as an argument.

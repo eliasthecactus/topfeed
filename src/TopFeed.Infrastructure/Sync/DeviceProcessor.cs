@@ -713,7 +713,7 @@ public sealed class DeviceProcessor
         var ok = await ctx.Actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskSourcesGrid, d.TopdeskAssetId,
                 rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
-                null, Json.Write(rows), "the list of sources changed", d.Id, causing),
+                null, Json.Write(rows), GridReason(d, fieldId, "the list of sources changed"), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
@@ -748,7 +748,7 @@ public sealed class DeviceProcessor
         var ok = await ctx.Actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskInstalledSoftwareGrid, d.TopdeskAssetId,
                 $"Installed software of {d.TopdeskName}: {rows.Count} title(s)",
-                null, Json.Write(rows), "the installed software changed", d.Id, causing),
+                null, Json.Write(rows), GridReason(d, fieldId, "the installed software changed"), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
@@ -775,7 +775,7 @@ public sealed class DeviceProcessor
         var ok = await ctx.Actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskNetworkGrid, d.TopdeskAssetId,
                 $"Network adapters of {d.TopdeskName}: {rows.Count}",
-                null, Json.Write(rows), "the network adapters changed", d.Id, causing),
+                null, Json.Write(rows), GridReason(d, fieldId, "the network adapters changed"), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
@@ -784,6 +784,10 @@ public sealed class DeviceProcessor
             PendingSlot.Device(d.Id, "network"), ct);
         if (ok) d.NetworkGridHash = hash; // only when really written
     }
+
+    /// <summary>Why a grid is written: its columns changed in TOPdesk (<see cref="GridColumnWatch"/>), or its rows did.</summary>
+    private static string GridReason(DeviceEntity d, string fieldId, string rowsChanged) =>
+        d.DirtyReason is { } r && r.StartsWith("the columns of the TOPdesk grid", StringComparison.Ordinal) && r.Contains($"'{fieldId.Trim()}'", StringComparison.Ordinal) ? r : rowsChanged;
 
     /// <summary>Hypervisor (parent) → VM (child) link from vCenter placement, debounced (spec 16.3).</summary>
     private static async Task ReconcileRelationAsync(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs,

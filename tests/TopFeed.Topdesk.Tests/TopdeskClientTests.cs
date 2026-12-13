@@ -284,6 +284,44 @@ public class TopdeskClientTests
         Assert.Equal("""["row-keep","row-new"]""", (string?)host[GridKey]);
     }
 
+    [Theory]
+    [InlineData("DNS server", "dns_servers", true)]
+    [InlineData("DNS-Servers", "dns_servers", true)]
+    [InlineData("Gateways", "gateway", true)]
+    [InlineData("IP addresses", "ip_addresses", true)]
+    [InlineData("dhcp", "dhcp", true)]
+    [InlineData("DNS", "dns_servers", false)]
+    [InlineData("Type", "mac", false)]
+    [InlineData(null, "mac", false)]
+    public void Grid_columns_are_recognised_by_name_whatever_the_spelling(string? column, string key, bool same) =>
+        Assert.Equal(same, TopdeskClient.SameColumn(column, key));
+
+    [Fact]
+    public async Task Columns_named_in_their_own_way_get_the_values()
+    {
+        const string rows = """
+            {"columns":[{"fieldName":"source","displayName":"Quelle"},{"fieldName":"dns-1","displayName":"DNS server"},
+                        {"fieldName":"gw-2","displayName":"Gateways"}],"dataSet":[]}
+            """;
+        var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("getGridFieldValues", StringComparison.Ordinal) ? StubHandler.Json(rows) : GridTenant(r));
+        await client.SetGridAsync("host-1", GridKey,
+            [new Dictionary<string, string?> { ["source"] = "Push agent", ["dns_servers"] = "10.0.0.1, 10.0.0.2", ["gateway"] = "10.0.0.254" }], ["source"], CancellationToken.None);
+
+        var create = JsonNode.Parse(handler.Requests.Single(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets").Body!)!;
+        Assert.Equal("10.0.0.1, 10.0.0.2", (string?)create["dns-1"]);
+        Assert.Equal("10.0.0.254", (string?)create["gw-2"]);
+        Assert.Equal("Push agent", (string?)create["source"]);
+    }
+
+    [Fact]
+    public async Task The_columns_of_a_grid_are_read_from_the_asset()
+    {
+        var (client, _, _) = TestConfig.Client(GridTenant);
+        var columns = await client.GetGridColumnsAsync("host-1", "Sources", CancellationToken.None);
+        Assert.Equal([("source", "source"), ("name-1", "name")], columns!);
+        Assert.Null(await client.GetGridColumnsAsync("host-1", "No such grid", CancellationToken.None));
+    }
+
     [Fact]
     public async Task A_grid_that_is_already_right_is_only_read()
     {

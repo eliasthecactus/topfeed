@@ -219,7 +219,7 @@ The connection stays encrypted, but the device can no longer tell the real serve
 === "Windows, one command"
 
     ```powershell
-    $env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) { irm -SkipCertificateCheck https://topfeed.example.com/agent/windows | iex } else { [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }; irm https://topfeed.example.com/agent/windows | iex }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $env:TOPFEED_INSECURE='1'; if ($PSVersionTable.PSVersion.Major -ge 6) { irm -SkipCertificateCheck https://topfeed.example.com/agent/windows | iex } else { if (-not ('TopFeedTrustAll' -as [type])) { Add-Type 'using System.Net.Security; using System.Security.Cryptography.X509Certificates; public static class TopFeedTrustAll { public static bool Accept(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors) { return true; } public static RemoteCertificateValidationCallback Callback { get { return new RemoteCertificateValidationCallback(Accept); } } }' }; [Net.ServicePointManager]::ServerCertificateValidationCallback = [TopFeedTrustAll]::Callback; irm https://topfeed.example.com/agent/windows | iex }
     ```
 
 === "Linux and macOS, one command"

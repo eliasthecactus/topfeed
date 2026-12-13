@@ -64,6 +64,34 @@ public sealed class AssetWritesTests
     }
 
     [Fact]
+    public async Task Columns_added_to_the_grid_in_TOPdesk_are_filled_in_the_next_run()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        p.Topdesk.GridColumns[FakeTopdeskClient.NetworkGridField] = ["mac", "type", "description", "ip_addresses", "source"];
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, await settings.MappingAsync() with { NetworkGridFieldId = FakeTopdeskClient.NetworkGridField }, "test");
+        await p.RunAsync();
+        await p.RunAsync();
+        var devices = await p.QueryAsync(db => db.Devices.Where(d => d.NetworkGridHash != null).Select(d => d.TopdeskAssetId).ToListAsync());
+        Assert.NotEmpty(devices);
+        Assert.All(devices, id => Assert.All(p.Topdesk.GetGrid(id, FakeTopdeskClient.NetworkGridField), row => Assert.False(row.ContainsKey("gateway"))));
+        var before = await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskNetworkGrid"));
+
+        // The admin adds columns for the gateway, the DNS servers and DHCP to the grid in TOPdesk.
+        p.Topdesk.GridColumns[FakeTopdeskClient.NetworkGridField] = ["mac", "type", "description", "ip_addresses", "source", "gateway", "dns_servers", "dhcp"];
+        await p.RunAsync();
+        var after = await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskNetworkGrid"));
+        Assert.Equal(devices.Count, after - before);
+        Assert.Contains(await p.QueryAsync(db => db.PlannedActions.Where(a => a.Kind == "TopdeskNetworkGrid").Select(a => a.Reason).ToListAsync()),
+            r => r == $"the columns of the TOPdesk grid '{FakeTopdeskClient.NetworkGridField}' changed");
+        Assert.Contains(devices, id => p.Topdesk.GetGrid(id, FakeTopdeskClient.NetworkGridField).Any(row => row.ContainsKey("dhcp")));
+
+        // Unchanged columns: nothing is written again.
+        await p.RunAsync();
+        Assert.Equal(after, await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskNetworkGrid")));
+    }
+
+    [Fact]
     public async Task The_activity_goes_into_a_mapped_dropdown_and_follows_the_sources()
     {
         await using var p = await Pipeline.CreateAsync(live: true);

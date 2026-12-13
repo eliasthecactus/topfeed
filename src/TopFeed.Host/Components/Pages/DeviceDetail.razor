@@ -6,6 +6,7 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
 @inject AgentSigning Signing
+@inject OptionNames OptionNames
 @using TopFeed.Host.Agent
 <PageTitle>@(_d?.TopdeskName ?? "Device") · TopFeed</PageTitle>
 
@@ -84,17 +85,22 @@
     <SectionCard Title="Push agent" Description="The agent on this device checks in regularly and sends its full inventory when TopFeed asks for it.">
         <dl class="tf-props">
             @Prop("Version", ag.AgentVersion is null ? "Unknown" : older ? $"{ag.AgentVersion} ({AgentScripts.Version} is available)" : ag.AgentVersion)
-            @Prop("Registration", ag.Status == "approved" ? "Approved" : "Waiting for approval")
-            @Prop("Last check-in", checksIn ? (ag.LastCheckInAt is null ? "Not yet" : $"{Fmt.Ago(ag.LastCheckInAt)} ({Fmt.Time(ag.LastCheckInAt)})") : "Does not check in (agents before 1.3)")
-            @Prop("Last full report", ag.LastReportAt is null ? (ag.LastContactAt is null ? "-" : $"Before this TopFeed version, last contact {Fmt.Ago(ag.LastContactAt)}") : $"{Fmt.Ago(ag.LastReportAt)} ({Fmt.Time(ag.LastReportAt)})")
+            @Prop("Registration", AgentCard.Registration(ag))
+            @if (ag.Status != "approved" && !string.IsNullOrWhiteSpace(ag.RegisterReason)) { @Prop("Why it registered", ag.RegisterReason) }
+            @Prop("Last check-in", AgentCard.LastCheckIn(ag))
+            @Prop("Last full report", AgentCard.LastReport(ag))
             @Prop("Next full report", !checksIn ? $"On the agent's own timer" : next <= now ? $"At the next check-in{(ag.ReportRequestedAt is not null ? $" (requested by {ag.ReportRequestedBy})" : "")}" : $"Around {Fmt.Time(next)}")
             @if (ag.FastUntil > now) { @Prop("Faster reports", $"On every check-in until {Fmt.Time(ag.FastUntil)}") }
-            @if (ag.UpdateRequestedAt is not null && older) { @Prop("Update", ag.AllowsUpdate == false ? $"Requested {Fmt.Ago(ag.UpdateRequestedAt)}, but the device does not allow updates from TopFeed" : $"Requested {Fmt.Ago(ag.UpdateRequestedAt)}, runs at the next check-in") }
+            @if (ag.UpdateRequestedAt is not null && older) { @Prop("Update", AgentCard.Update(ag)) }
             @Prop("Replaces itself", AgentTrust.Describe(path, ag.SigningKeyId))
-            @Prop("Updates from TopFeed", ag.AllowsUpdate switch { true => "Allowed", false => "Not allowed by the device (install option -AllowUpdate / --allow-update)", null => "Allowed (agent before 1.5, no setting)" })
-            @Prop("Extensions", ag.AllowsExtensions switch { true => "Runs the extensions from the Extensions page", false => "Not allowed by the device (install option -AllowExtensions / --allow-extensions)", null => "Not supported (agent before 1.5)" })
+            @Prop("Updates from TopFeed", AgentCard.Updates(ag))
+            @Prop("Extensions", AgentCard.Extensions(ag))
             @Prop("Reaches TopFeed at", ag.LastServerUrl ?? "-")
         </dl>
+        @if (ag.Status != "approved")
+        {
+            <p class="tf-help">This registration waits for approval on the <a href="agent-approvals">Agent approvals</a> page. Until then its inventory is held and nothing it reports reaches TOPdesk.</p>
+        }
         @if (!checksIn)
         {
             <p class="tf-help">This agent is older than 1.3 and reports on its own timer, so TopFeed cannot ask it for data. To update it, run the install command from the <a href="agent">Agent deployment</a> page on the device again; the registration stays.</p>
@@ -153,8 +159,8 @@
                                         {
                                             <div>
                                                 @if (f.Topdesk.Count > 1) { <span class="tf-muted tf-small">@c.FieldName: </span> }
-                                                @if (c.Differs) { <span class="tf-warning-text" title="Differs from the merged value: the sync writes @c.Wanted, unless the field was changed by hand in TOPdesk and keeps that change">@(c.Value ?? "(empty)")</span> }
-                                                else { <span>@c.Value</span> }
+                                                @if (c.Differs) { <span class="tf-warning-text" title="Differs from the merged value: the sync writes @(_optionNames.Text(c.FieldName, c.Wanted)), unless the field was changed by hand in TOPdesk and keeps that change">@(_optionNames.Text(c.FieldName, c.Value) ?? "(empty)")</span> }
+                                                else { <span title="@(_optionNames.IsOption(c.FieldName, c.Value) ? $"Option ID {c.Value}" : null)">@_optionNames.Text(c.FieldName, c.Value)</span> }
                                                 @if (c.Note is not null) { <div class="tf-muted tf-small">@c.Note</div> }
                                             </div>
                                         }
@@ -172,7 +178,7 @@
             <FluentAccordion>
                 <FluentAccordionItem Header="@($"Other TOPdesk fields ({_topdeskOnly.Count})")">
                     <table class="tf-table tf-table-compact">
-                        <tbody>@foreach (var kv in _topdeskOnly) { <tr><td style="width:260px">@kv.Key</td><td class="tf-wrap">@kv.Value</td></tr> }</tbody>
+                        <tbody>@foreach (var kv in _topdeskOnly) { <tr><td style="width:260px">@kv.Key</td><td class="tf-wrap">@_optionNames.Text(kv.Key, kv.Value)</td></tr> }</tbody>
                     </table>
                 </FluentAccordionItem>
             </FluentAccordion>
@@ -548,6 +554,7 @@
     private DeviceEntity? _d;
     private List<FieldRow> _fields = [];
     private Dictionary<string, string?> _topdeskOnly = [];
+    private OptionNames.Lookup _optionNames = OptionNames.Lookup.Empty;
     private List<RecordRow> _records = [];
     private List<IdRow> _idHistory = [];
     private List<AdapterRow> _adapters = [];
@@ -620,6 +627,7 @@
         // Compared the way the sync compares (TopdeskDiff): the value it would send (the option of a dropdown field),
         // ignoring case and spaces at the ends; a TOPdesk field belongs to the first value mapped to it.
         var options = await TopdeskReader.OptionsAsync(db, default);
+        _optionNames = await OptionNames.GetAsync();
         var owner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in template?.Fields ?? []) owner.TryAdd(m.TopdeskFieldId.Trim(), m.FieldKey);
         _fields = merged.OrderBy(kv => Display.Field(kv.Key)).Select(kv =>
@@ -629,7 +637,7 @@
             foreach (var m in fieldMap.GetValueOrDefault(kv.Key) ?? [])
             {
                 var current = td.GetValueOrDefault(m.TopdeskFieldId);
-                if (lastPushed is null && pushed.GetValueOrDefault(m.TopdeskFieldId) is { } p) lastPushed = $"{p.Value} ({Fmt.Date(p.PushedAt)})";
+                if (lastPushed is null && pushed.GetValueOrDefault(m.TopdeskFieldId) is { } p) lastPushed = $"{_optionNames.Text(m.TopdeskFieldId, p.Value)} ({Fmt.Date(p.PushedAt)})";
                 string? wanted = null, note = null;
                 if (owner.GetValueOrDefault(m.TopdeskFieldId.Trim()) is { } first && first != kv.Key)
                     note = $"This TOPdesk field gets the value of {Display.Field(first)}.";

@@ -1,4 +1,6 @@
-@* Before/after view for a change: key-level table for JSON objects, otherwise both values side by side. *@
+@* Before/after view for a change: key-level table for JSON objects, otherwise both values side by side. A dropdown value
+   (the ID of a TOPdesk option) is shown by its name. *@
+@inject OptionNames OptionNames
 @{ var diff = JsonView.Diff(Before, After); }
 @if (diff is not null)
 {
@@ -9,8 +11,8 @@
             {
                 <tr>
                     <td class="tf-nowrap">@(KeyText?.Invoke(row.Key) ?? row.Key)</td>
-                    <td>@if (row.Changed) { <span class="tf-before">@(row.Before ?? "(empty)")</span> } else { <span>@row.Before</span> }</td>
-                    <td>@if (row.Changed) { <span class="tf-after">@(row.After ?? "(empty)")</span> } else { <span>@row.After</span> }</td>
+                    <td>@if (row.Changed) { <span class="tf-before" title="@Id(row.Key, row.Before)">@(_names.Text(row.Key, row.Before) ?? "(empty)")</span> } else { <span title="@Id(row.Key, row.Before)">@_names.Text(row.Key, row.Before)</span> }</td>
+                    <td>@if (row.Changed) { <span class="tf-after" title="@Id(row.Key, row.After)">@(_names.Text(row.Key, row.After) ?? "(empty)")</span> } else { <span title="@Id(row.Key, row.After)">@_names.Text(row.Key, row.After)</span> }</td>
                 </tr>
             }
         </tbody>
@@ -34,4 +36,11 @@ else
     [Parameter] public bool OnlyChanges { get; set; }
     [Parameter] public string KeyHeader { get; set; } = "Field";
     [Parameter] public Func<string, string>? KeyText { get; set; }
+
+    private OptionNames.Lookup _names = OptionNames.Lookup.Empty;
+
+    protected override async Task OnParametersSetAsync() => _names = await OptionNames.GetAsync();
+
+    /// <summary>The option ID as a tooltip, for a value shown by its name.</summary>
+    private string? Id(string key, string? value) => _names.IsOption(key, value) ? $"Option ID {value}" : null;
 }

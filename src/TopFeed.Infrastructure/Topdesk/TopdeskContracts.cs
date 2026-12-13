@@ -48,6 +48,12 @@ public interface ITopdeskClient
     /// </summary>
     Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct);
 
+    /// <summary>
+    /// The columns (field ID and display name) of a data grid field, as the grid on this asset has them; null when TOPdesk
+    /// does not say.
+    /// </summary>
+    Task<IReadOnlyList<(string Id, string? Name)>?> GetGridColumnsAsync(string assetId, string gridFieldId, CancellationToken ct);
+
     /// <summary>Parent/child asset link (hypervisor → VM).</summary>
     Task LinkAsync(string parentId, string childId, CancellationToken ct);
     Task UnlinkAsync(string parentId, string childId, CancellationToken ct);
