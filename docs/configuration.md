@@ -79,6 +79,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Safety__SerialPercent` | `10` | Pause automatic writes when replacements of nonempty serial numbers exceed this percentage of unarchived devices in scope. |
 | `Safety__RemovalPercent` | `50` | Pause when drops in installation counts across software versions reach this percentage of the previous total. Additions to other versions do not offset removals. |
 | `Safety__Creates` | `100` | Pause at this many proposed live software and approved agent asset creations in one run. |
+| `Safety__SoftwareRemovals` | `10` | Pause at this many software assets to be archived or deleted in one run. |
 | `Safety__AbsentPercent` | `20` | Fail the TOPdesk read when a full read misses more than this percentage (and at least 10) of the known assets of the mapped templates. Guards against a read that returns only part of the inventory. Raise it for one run after deleting many assets on purpose; `100` switches the check off. |
 | `Safety__HistoryDays` | `0` | Keep all history by default. A value from 1 to 36500 deletes older finished runs, action logs and field history on scheduled live runs. The settings audit and pending changes are retained. |
 | `Ingest__PerAgentPerHour` | `10` | Inventory reports per agent and hour. The limits per agent count only requests with a valid agent ID and secret. |
@@ -267,7 +268,12 @@ On the Software catalog page, tab **Names and settings**.
 | Label in the UI | Default |
 | --- | --- |
 | Minimum devices for agent-only software | 2 |
-| Software unused after | 90 days |
+| Software unused after | 0 days (at once) |
+| Remove from TOPdesk | Never (or Archive, Delete) |
+| Remove after | 30 days |
+| Only software marked for removal | on |
+
+See [Software no device has any more](software.md#software-no-device-has-any-more).
 
 ## TOPdesk mapping
 
@@ -372,6 +378,7 @@ Routing is used in two places:
 | Software: version | `version` |
 | Software: publisher | `publisher` |
 | Software: installed on (data grid) | `installed_on` |
+| Software: remove when unused (checkbox, optional) | empty: no checkbox |
 | Software: status for unused software | `unused` |
 | Software: status for software in use again | empty (the status is left as it is) |
 | Software: Asset-ID of new software assets | empty (see [Asset-ID of new assets](#asset-id-of-new-assets)) |

@@ -14,6 +14,7 @@ Every outgoing action has a kind:
 | Create hardware assets (manual) | Creates an asset that an admin requested, from an unknown device or an agent approval. TopFeed never creates hardware assets on its own. |
 | Create software assets | Creates a software asset for a product and version. |
 | Change software asset status | Sets a software asset to the unused status, or back. |
+| Remove unused software assets | Archives or deletes a software asset no device has any more, takes an archived one out of the archive when a device has it again, and ticks the "Remove when unused" checkbox on software assets TopFeed created before. Only when switched on in the Software catalog. |
 | Update software device lists | Writes the "installed on" list of a software asset. |
 | Link virtual machines to hosts | Creates or removes the asset link between a VM and its host. |
 | Update the list of sources on assets | Writes the "sources" grid of a hardware asset, if a grid field is configured. |

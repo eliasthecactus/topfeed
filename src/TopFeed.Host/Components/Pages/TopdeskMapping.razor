@@ -387,6 +387,7 @@
             @SpecialField("Version", null, _softwareFields, () => _v.Special.SoftwareVersionFieldId, v => _v.Special.SoftwareVersionFieldId = v)
             @SpecialField("Publisher", null, _softwareFields, () => _v.Special.SoftwarePublisherFieldId, v => _v.Special.SoftwarePublisherFieldId = v)
             @SpecialField("Installed on", "The list of devices that have this version installed.", _softwareFields, () => _v.Special.SoftwareGridFieldId, v => _v.Special.SoftwareGridFieldId = v)
+            @SpecialField("Remove when unused", "Optional. A checkbox, for example \"Delete if not in use\". TopFeed ticks it on the software assets it creates (and once on those it created before); untick it in TOPdesk to keep an asset. Whether software is removed is set in the Software catalog.", _softwareFields, () => _v.Special.SoftwareRemovalFieldId, v => _v.Special.SoftwareRemovalFieldId = v, optional: true)
             @{ var swPatternError = PatternError(_v.Special.SoftwareAssetIdPattern, SoftwarePlaceholders); }
             <div class="tf-setting">
                 <div class="tf-setting-label">
@@ -410,7 +411,7 @@
             <div class="tf-setting">
                 <div class="tf-setting-label">
                     <span class="tf-label">Status for unused software</span>
-                    <div class="tf-help">The TOPdesk status given to software that no device has reported for a while (see Rules).</div>
+                    <div class="tf-help">The TOPdesk status given to software that no device has any more (how soon: Software catalog, Names and settings).</div>
                 </div>
                 <div class="tf-setting-control">
                     <FluentTextInput @bind-Value="_v.Special.SoftwareUnusedStatus" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Status for unused software" />
@@ -535,6 +536,7 @@
         public string SoftwarePublisherFieldId { get; set; } = "";
         public string SoftwareGridFieldId { get; set; } = "";
         public string SoftwareUnusedStatus { get; set; } = "";
+        public string SoftwareRemovalFieldId { get; set; } = "";
         public string SoftwareActiveStatus { get; set; } = "";
         public string SoftwareAssetIdPattern { get; set; } = "";
     }
@@ -613,7 +615,7 @@
             {
                 IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
-                SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus,
+                SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus, SoftwareRemovalFieldId = m.SoftwareRemovalFieldId,
                 SoftwareAssetIdPattern = m.SoftwareAssetIdPattern,
             },
         };
@@ -892,7 +894,7 @@
             Fields = null,
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
             SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), NetworkGridFieldId = v.Special.NetworkGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
-            SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(),
+            SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(), SoftwareRemovalFieldId = v.Special.SoftwareRemovalFieldId.Trim(),
             SoftwareAssetIdPattern = v.Special.SoftwareAssetIdPattern.Trim(),
         };
     }

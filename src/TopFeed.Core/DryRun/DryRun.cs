@@ -7,6 +7,8 @@ public enum WriteKind
     TopdeskAssetCreate,
     TopdeskSoftwareAssetCreate,
     TopdeskSoftwareAssetStatus,
+    /// <summary>Archiving or deleting a software asset no device has any more, and the mark that allows it.</summary>
+    TopdeskSoftwareAssetRemove,
     TopdeskSoftwareGrid,
     TopdeskRelation,
     /// <summary>The grid on a hardware asset that lists the sources the device is in.</summary>

@@ -256,7 +256,7 @@ public sealed class SyncOrchestrator(
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
             await db.SaveChangesAsync(ct);
             var prior = await settings.GetAsync<WriteReview>(WriteReview.Setting, ct);
-            if (!dry.Global && await PreviewNeededAsync(db, safety, prior, empty, tdStats, ct))
+            if (!dry.Global && await PreviewNeededAsync(db, safety, prior, empty, tdStats, rules, now, ct))
             {
                 // Run the same planners on an isolated transaction. Never publish from this context.
                 await using var simulation = await dbFactory.CreateDbContextAsync(ct);
@@ -298,7 +298,8 @@ public sealed class SyncOrchestrator(
             if (unlinked > 0) summary.Add($"Software of devices not in TOPdesk: {unlinked} device(s)");
             actions.Cover(PendingSlot.SoftwareScope);
             var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct);
-            summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written");
+            summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written" +
+                (sw.Removed > 0 ? $", {sw.Removed} {(rules.SoftwareRemoval == SoftwareRemoval.Archive ? "archived" : "deleted")}" : ""));
             await actions.SavePendingAsync(ct);
             // Products that nothing reports any more, for example spellings the name rules now merge into one product.
             var removedProducts = await ProductCatalog.RemoveUnusedAsync(db, ct);
@@ -407,7 +408,7 @@ public sealed class SyncOrchestrator(
     /// counts all the same.
     /// </summary>
     private static async Task<bool> PreviewNeededAsync(TopFeedDbContext db, WriteSafety safety, WriteReview prior, List<string> empty,
-        TopdeskReadStats read, CancellationToken ct)
+        TopdeskReadStats read, RulesConfig rules, DateTimeOffset now, CancellationToken ct)
     {
         if (prior.Key != null || empty.Count > 0 || read.Absent > 0) return true;
         if (await db.Devices.AnyAsync(d => d.Dirty && d.TopdeskReadAt != null, ct)) return true;
@@ -416,7 +417,13 @@ public sealed class SyncOrchestrator(
         if (await db.DeviceSoftware.LongCountAsync(ct) < published) return true;
         var creates = await db.SoftwareVersions.CountAsync(v => v.TopdeskAssetId == null, ct)
             + await db.AgentEnrollments.CountAsync(e => e.Status == "approved" && e.CreateAssetOnApproval && !e.AssetCreated, ct);
-        return creates > 0 && creates >= safety.Creates;
+        if (creates > 0 && creates >= safety.Creates) return true;
+        // Software assets that would be archived or deleted now (whether they are ticked is only known from TOPdesk).
+        if (rules.SoftwareRemoval == SoftwareRemoval.Never) return false;
+        var since = now - TimeSpan.FromDays(rules.SoftwareRemoveAfterDays);
+        var due = await db.SoftwareVersions.CountAsync(v => v.TopdeskAssetId != null && v.Status != "archived"
+            && v.EmptySince != null && v.EmptySince <= since, ct);
+        return due > 0 && due >= safety.SoftwareRemovals;
     }
 
     /// <summary>What accepting the empty result of a source removes: its stored records and the devices they are linked to.</summary>

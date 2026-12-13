@@ -1164,6 +1164,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("product_id");
 
+                    b.Property<string>("RemovalMarkField")
+                        .HasColumnType("text")
+                        .HasColumnName("removal_mark_field");
+
                     b.Property<string>("SourcesCsv")
                         .IsRequired()
                         .HasColumnType("text")

@@ -576,7 +576,17 @@ public sealed class TopdeskClient : ITopdeskClient
         }
         var current = await GetAssetAsync(id, ct).ConfigureAwait(false) ?? throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "assets/{id}", null);
         if (current.Archived) await SendAsync(HttpMethod.Post, path + "/unarchive", new JsonObject(), ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(status)) return;
         await SendAsync(HttpMethod.Post, path, BuildFieldPayload(new Dictionary<string, string?> { [_statusFieldId] = status }), ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteAssetAsync(string id, CancellationToken ct)
+    {
+        // TOPdesk deletes several assets in one call and answers which it kept; asking for the asset afterwards is the
+        // one answer that does not depend on how that list is written.
+        await SendAsync(HttpMethod.Post, AssetApi + "assets/delete", new JsonObject { ["assetIds"] = new JsonArray(id) }, ct).ConfigureAwait(false);
+        if (await GetAssetAsync(id, ct).ConfigureAwait(false) is not null)
+            throw new InvalidOperationException("TOPdesk did not delete the asset. An asset that other assets, incidents or changes refer to cannot be deleted; archive it instead.");
     }
 
     /// <summary>

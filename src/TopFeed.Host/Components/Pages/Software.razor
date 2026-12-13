@@ -82,8 +82,45 @@
             <SectionCard Title="When software is written to TOPdesk">
                 <NumberSetting Label="Minimum devices for agent-only software" Help="Software reported only by push agents is created in TOPdesk once it is installed on at least this many devices."
                                Unit="devices" Min="1" Max="10000" ReadOnly="!IsAdmin" @bind-Value="_v.PushOnlyMinDevices" @bind-Value:after="Changed" Default="_defaults.PushOnlySoftwareMinDevices" />
-                <NumberSetting Label="Software unused after" Help="Software that no device has reported for this long is marked as unused in TOPdesk."
-                               Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.UnusedAfterDays" @bind-Value:after="Changed" Default="_defaults.SoftwareUnusedAfterDays" />
+                <NumberSetting Label="Software unused after" Help="Software that no device has had for this long gets the status for unused software (TOPdesk mapping, Special fields). 0: as soon as no device has it."
+                               Unit="days" Min="0" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.UnusedAfterDays" @bind-Value:after="Changed" Default="_defaults.SoftwareUnusedAfterDays" />
+            </SectionCard>
+            <SectionCard Title="Software no device has any more" Description="By default a software asset stays in TOPdesk when no device has the software any more; it only gets the status for unused software. TopFeed can also archive or delete it.">
+                <div class="tf-setting">
+                    <div class="tf-setting-label">
+                        <span class="tf-label">Remove from TOPdesk</span>
+                        <div class="tf-help">"Archive" keeps the asset and its history, and takes it out of the archive when a device has the software again. "Delete" removes it for good; a device that has the software again brings a new asset. TOPdesk does not delete an asset that incidents, changes or other assets refer to.</div>
+                    </div>
+                    <div class="tf-setting-control">
+                        <FluentSelect TOption="SoftwareRemoval" TValue="SoftwareRemoval" Items="Enum.GetValues<SoftwareRemoval>()" OptionText="RemovalText"
+                                      @bind-Value="_v.Removal" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" AriaLabel="Remove software from TOPdesk" />
+                    </div>
+                </div>
+                @if (_v.Removal != SoftwareRemoval.Never)
+                {
+                    <NumberSetting Label="Remove after" Help="How long no device may have had the software before its asset is removed. 0: as soon as no device has it."
+                                   Unit="days" Min="0" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.RemoveAfterDays" @bind-Value:after="Changed" Default="_defaults.SoftwareRemoveAfterDays" />
+                    <div class="tf-setting">
+                        <div class="tf-setting-label">
+                            <span class="tf-label">Only software marked for removal</span>
+                            <div class="tf-help">
+                                Only assets whose checkbox "Remove when unused" is ticked (TOPdesk mapping, Special fields). TopFeed ticks it on the software assets it creates, and once on those it created before.
+                                Untick it in TOPdesk to keep an asset. Off: every software asset TopFeed created can be removed.
+                            </div>
+                        </div>
+                        <div class="tf-setting-control">
+                            <FluentSwitch @bind-Value="_v.OnlyMarked" @bind-Value:after="Changed" Disabled="!IsAdmin" AriaLabel="Only software marked for removal"
+                                          title="On: only assets with the checkbox ticked are removed. Off: every software asset TopFeed created." />
+                        </div>
+                    </div>
+                    @if (_v.OnlyMarked && string.IsNullOrWhiteSpace(_markField))
+                    {
+                        <FluentMessageBar Intent="MessageBarIntent.Warning" Title="No checkbox chosen" Class="tf-block">
+                            Nothing is removed until a checkbox of the software template is chosen as "Remove when unused" under <a href="topdesk-mapping">TOPdesk mapping</a>, Special fields.
+                        </FluentMessageBar>
+                    }
+                    <p class="tf-help tf-mt-s">More than 10 removals in one run wait for a review on the Dry run page. To see first what would be removed, put "Remove unused software assets" in dry run there.</p>
+                }
             </SectionCard>
             <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
         }
@@ -97,6 +134,9 @@
         public List<PairListEditor.Pair> Aliases { get; set; } = [];
         public int PushOnlyMinDevices { get; set; }
         public int UnusedAfterDays { get; set; }
+        public SoftwareRemoval Removal { get; set; }
+        public int RemoveAfterDays { get; set; }
+        public bool OnlyMarked { get; set; }
         public List<PairListEditor.Pair> Publishers { get; set; } = [];
         public List<string> Exclusions { get; set; } = [];
         public List<string> PublisherExclusions { get; set; } = [];
@@ -106,6 +146,14 @@
     private List<ProductRow> _products = [];
     private RulesConfig _rules = new();
     private static readonly RulesConfig _defaults = new();
+    private string _markField = "";
+
+    private static string RemovalText(SoftwareRemoval r) => r switch
+    {
+        SoftwareRemoval.Archive => "Archive",
+        SoftwareRemoval.Delete => "Delete",
+        _ => "Never",
+    };
     private string? _filter, _show = "";
     private readonly PaginationState _page = new() { ItemsPerPage = 25 };
     private readonly GridSort<ProductRow> _byName = GridSort<ProductRow>.ByAscending(p => p.Entity.DisplayName);
@@ -151,7 +199,11 @@
             PublisherExclusions = _rules.SoftwarePublisherExclusions.ToList(),
             PushOnlyMinDevices = _rules.PushOnlySoftwareMinDevices,
             UnusedAfterDays = _rules.SoftwareUnusedAfterDays,
+            Removal = _rules.SoftwareRemoval,
+            RemoveAfterDays = _rules.SoftwareRemoveAfterDays,
+            OnlyMarked = _rules.SoftwareRemoveOnlyMarked,
         };
+        _markField = (await Settings.MappingAsync()).SoftwareRemovalFieldId;
         _snapshot = Json.Write(_v);
     }
 
@@ -201,6 +253,9 @@
             SoftwarePublisherExclusions = v.PublisherExclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
             PushOnlySoftwareMinDevices = v.PushOnlyMinDevices,
             SoftwareUnusedAfterDays = v.UnusedAfterDays,
+            SoftwareRemoval = v.Removal,
+            SoftwareRemoveAfterDays = v.RemoveAfterDays,
+            SoftwareRemoveOnlyMarked = v.OnlyMarked,
         }, UserName);
         await LoadRulesAsync();
     }, "Software rules saved. They apply from the next sync run.");

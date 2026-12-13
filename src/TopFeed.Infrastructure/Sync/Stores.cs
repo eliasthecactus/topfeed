@@ -284,6 +284,14 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         Removed += Math.Max(0, before - after);
     }
 
+    /// <summary>Software assets archived or deleted, unless the preview's own settings hold the removal back.</summary>
+    public int Removals { get; private set; }
+
+    internal void RecordRemoval(PlannedAction plan)
+    {
+        if (previewFor?.IsDry(plan.Kind, plan.CausingIntegrations) != true) Removals++;
+    }
+
     internal void RecordAgentCreate(PlannedAction plan)
     {
         if (previewFor?.IsDry(plan.Kind, plan.CausingIntegrations) != true) Creates++;

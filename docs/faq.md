@@ -132,7 +132,7 @@ Not hardware assets. A device that is not in TOPdesk becomes an unknown device, 
 
 ### Does TopFeed delete or archive anything in TOPdesk?
 
-It does not delete assets. Hardware assets are not archived by TopFeed. A software asset without devices for 90 days is set to the configured "unused" status.
+Hardware assets: never. Software assets: only if you switch it on. By default a software asset that no device has any more only gets the "unused" status, at once. Under Software catalog, Names and settings, "Remove from TOPdesk" can archive or delete it after a number of days, by default only assets whose checkbox "Remove when unused" is ticked. See [Software no device has any more](software.md#software-no-device-has-any-more).
 
 ### Someone set a device to inactive, but it is still running. What happens?
 

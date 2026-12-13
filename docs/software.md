@@ -91,9 +91,23 @@ Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 - Only devices that are not archived and not excluded from sync are listed, and not those whose TOPdesk status is one of the inactive or retired statuses on the Rules page. A status in none of the lists counts as in use: TOPdesk's own `@status`, the default status field, only says OPERATIONAL or IMPACTED.
 - The list is written only when its content changed.
 - A title reported **only by push agents** gets an asset only when at least 2 devices have it (setting "push-only software minimum devices"). This keeps one-off tools out of the catalog.
-- When the "installed on" list of a software asset has been empty for 90 days, the asset is set to the "unused" status. It is not deleted. When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.
+- When no device has a software version any more, its asset gets the "unused" status, at once by default ("Software unused after", Software catalog). When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.
 
 On the **Software catalog** page you choose which products are tracked in TOPdesk ("Track in TOPdesk").
+
+## Software no device has any more
+
+By default a software asset stays in TOPdesk. Under Software catalog, **Names and settings**, "Remove from TOPdesk" can do more:
+
+| Setting | What happens |
+| --- | --- |
+| Never (default) | The asset stays, with the status for unused software. |
+| Archive | The asset is archived in TOPdesk after "Remove after" days (default 30) without devices. When a device has the version again, it comes out of the archive, with the status for software in use again if one is set. |
+| Delete | The asset is deleted after "Remove after" days. When a device has the version again, a new asset is created. TOPdesk does not delete an asset that incidents, changes or other assets refer to: the deletion then fails and shows on the Dry run page; archive such software instead. |
+
+**Only software marked for removal** (on by default) limits this to assets whose checkbox is ticked. Create a checkbox in the software template in TOPdesk, for example "Delete if not in use", and choose it under TOPdesk mapping, Special fields, "Remove when unused". TopFeed ticks it on every software asset it creates, and once on those it created before the checkbox was chosen. Untick it in TOPdesk to keep an asset: TopFeed does not tick it again. Without a chosen checkbox nothing is removed while the switch is on. Switched off, every software asset TopFeed created can be removed; assets someone created by hand are never touched, nor ones someone archived by hand.
+
+TopFeed sees the checkbox when it lists the software assets at the start of each run. If that list cannot be read, nothing is removed in that run. More than 10 removals in one run (`Safety__SoftwareRemovals`) wait for a [write review](dry-run.md). To see first what would be removed, put "Remove unused software assets" in dry run on the Dry run page.
 
 The other direction, the software of one device on its hardware asset, is the optional **Installed software** grid (see [Special fields](configuration.md#special-fields)). It lists every title of the device, tracked or not.
 

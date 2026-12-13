@@ -353,6 +353,7 @@ public static class Display
         Core.DryRun.WriteKind.TopdeskAssetCreate => "Create hardware assets (manual)",
         Core.DryRun.WriteKind.TopdeskSoftwareAssetCreate => "Create software assets",
         Core.DryRun.WriteKind.TopdeskSoftwareAssetStatus => "Change software asset status",
+        Core.DryRun.WriteKind.TopdeskSoftwareAssetRemove => "Remove unused software assets",
         Core.DryRun.WriteKind.TopdeskSoftwareGrid => "Update software device lists",
         Core.DryRun.WriteKind.TopdeskRelation => "Link virtual machines to hosts",
         Core.DryRun.WriteKind.TopdeskSourcesGrid => "Update the list of sources on assets",

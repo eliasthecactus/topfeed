@@ -103,7 +103,7 @@ Path `/software`. Two tabs.
 
 **Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
 
-**Names and settings.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns, added to the built-in lists. Below them, when software goes to TOPdesk: the minimum number of devices for software only push agents report, and after how long software no device reports counts as unused. See [Software inventory](software.md).
+**Names and settings.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns, added to the built-in lists. Below them, when software goes to TOPdesk: the minimum number of devices for software only push agents report, after how long software no device reports counts as unused, and whether such software is archived or deleted in TOPdesk ([Software no device has any more](software.md#software-no-device-has-any-more)). See [Software inventory](software.md).
 
 ## Explore
 

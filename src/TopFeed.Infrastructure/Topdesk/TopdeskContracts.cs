@@ -46,7 +46,15 @@ public interface ITopdeskClient
     Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct);
     /// <summary>The Asset-IDs of all assets, of every template and archived ones too, that contain <paramref name="fragment"/>.</summary>
     Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct);
+    /// <summary>
+    /// Sets the status of an asset. "archived" archives it; any other status takes it out of the archive first. An empty
+    /// status only takes it out of the archive.
+    /// </summary>
     Task SetStatusAsync(string id, string status, CancellationToken ct);
+    /// <summary>
+    /// Deletes an asset for good. Throws when TOPdesk keeps it (an asset that others refer to may not be deleted).
+    /// </summary>
+    Task DeleteAssetAsync(string id, CancellationToken ct);
 
     /// <summary>
     /// Makes the rows of a data grid field on an asset the given rows. A row with the same <paramref name="rowKey"/> values

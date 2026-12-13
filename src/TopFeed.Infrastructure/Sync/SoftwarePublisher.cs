@@ -7,7 +7,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Infrastructure.Sync;
 
-public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, int MarkedUnused);
+public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, int MarkedUnused, int Removed = 0);
+
+/// <summary>A software asset as the list of the run shows it: archived, and whether its removal checkbox is ticked.</summary>
+internal sealed record SoftwareAssetState(bool Archived, bool Marked);
 
 /// <summary>
 /// One TOPdesk Software asset per product + version, with a data grid of the active devices that have it (spec 11.4).
@@ -31,7 +34,8 @@ public static class SoftwarePublisher
         // is needed here, and each round below saves and lets go of what it loaded.
         await db.SaveChangesAsync(ct);
         db.ReleaseSaved();
-        var recreate = await ForgetDeletedAssetsAsync(db, client, softwareTemplate, ct);
+        var (recreate, inTopdesk) = await ForgetDeletedAssetsAsync(db, client, softwareTemplate, mapping.SoftwareRemovalFieldId, ct);
+        var markField = mapping.SoftwareRemovalFieldId.Trim();
         var products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);
         var versionIds = await db.SoftwareVersions.OrderBy(v => v.Id).Select(v => v.Id).ToListAsync(ct);
         var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null)
@@ -43,7 +47,7 @@ public static class SoftwarePublisher
         // @status (the default status field) only says OPERATIONAL or IMPACTED, which tells nothing about use.
         var outOfUse = rules.InactiveStatuses.Concat(rules.RetiredStatuses).Except(rules.InUseStatuses, StringComparer.OrdinalIgnoreCase)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        int created = 0, grids = 0, unused = 0;
+        int created = 0, grids = 0, unused = 0, removed = 0;
         // The longest asset name TOPdesk takes: asked once, when the first asset is created. Without an answer the name is
         // only shortened after TOPdesk refused it as too long, and the length that worked is kept for the rest of the run.
         int? nameMax = null;
@@ -66,7 +70,50 @@ public static class SoftwarePublisher
             db.ReleaseSaved();
         }
         await db.SaveChangesAsync(ct);
-        return new SoftwareStats(versionIds.Count, created, grids, unused);
+        return new SoftwareStats(versionIds.Count, created, grids, unused, removed);
+
+        // Ticks the removal checkbox once on an asset TopFeed created before the checkbox was mapped. It is never ticked
+        // again: unticked in TOPdesk, it stays unticked.
+        async Task MarkAsync(SoftwareVersionEntity v, string name, List<string> causing)
+        {
+            var assetId = v.TopdeskAssetId!;
+            if (inTopdesk?.GetValueOrDefault(assetId) is { Marked: true }) { v.RemovalMarkField = markField; return; }
+            if (inTopdesk is null) return; // the list could not be read: whether it is ticked is not known
+            if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetRemove, assetId, $"Mark {name} as created by TopFeed",
+                    null, "true", "TopFeed created this asset; the checkbox allows its removal when no device has it", CausingIntegrations: causing),
+                    () => client.UpdateAssetAsync(assetId, new Dictionary<string, string?> { [markField] = "true" }, ct),
+                    PendingSlot.Software(v.Id, "mark"), ct))
+                v.RemovalMarkField = markField;
+        }
+
+        // Archives or deletes the asset of a version no device has had for the configured days. True when it is gone.
+        async Task<bool> RemoveIfDueAsync(SoftwareVersionEntity v, string name, List<string> causing)
+        {
+            if (rules.SoftwareRemoval == SoftwareRemoval.Never || v.TopdeskAssetId is not { } assetId || v.Status == "archived") return false;
+            if (inTopdesk?.GetValueOrDefault(assetId) is { Archived: true }) return false; // archived by hand: left alone
+            if (now - v.EmptySince < TimeSpan.FromDays(rules.SoftwareRemoveAfterDays)) return false;
+            // Only what the list of this run shows as ticked; without the list nothing is removed.
+            if (rules.SoftwareRemoveOnlyMarked && inTopdesk?.GetValueOrDefault(assetId) is not { Marked: true }) return false;
+            var archive = rules.SoftwareRemoval == SoftwareRemoval.Archive;
+            var why = rules.SoftwareRemoveAfterDays == 0 ? "no device has it" : $"no device has had it for {rules.SoftwareRemoveAfterDays} days";
+            var plan = new PlannedAction(WriteKind.TopdeskSoftwareAssetRemove, assetId, archive ? $"Archive {name}" : $"Delete {name}",
+                v.Status, archive ? "archived" : "deleted", why, CausingIntegrations: causing);
+            actions.RecordRemoval(plan);
+            if (!await actions.RunAsync(plan, archive ? () => client.SetStatusAsync(assetId, "archived", ct) : () => client.DeleteAssetAsync(assetId, ct),
+                    PendingSlot.Software(v.Id, "remove"), ct))
+                return false;
+            removed++;
+            if (archive) v.Status = "archived";
+            else
+            {
+                // Gone from TOPdesk: a device that has the version again brings a new asset.
+                v.TopdeskAssetId = null;
+                v.GridHash = null;
+                v.Status = "active";
+                v.RemovalMarkField = null;
+            }
+            return true;
+        }
 
         // Creates the software asset with a name TOPdesk takes. A template that numbers its assets gets no name at all
         // (the client leaves it out), so the name only matters for one without numbering.
@@ -147,9 +194,19 @@ public static class SoftwarePublisher
             var causing = v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Concat(rows.Select(r => r.Source)).Distinct()
                 .SelectMany(src => integrationsBySource.GetValueOrDefault(src) ?? []).Distinct().ToList();
 
+            // An asset TopFeed archived and someone took out of the archive by hand counts as unused again. One archived by
+            // hand stays as it is: TopFeed takes out of the archive only what it put there.
+            var listed = v.TopdeskAssetId is { } listedId ? inTopdesk?.GetValueOrDefault(listedId) : null;
+            if (listed is { Archived: false } && v.Status == "archived") v.Status = "unused";
+
+            if (v.TopdeskAssetId is not null && markField.Length > 0 && v.RemovalMarkField != markField && v.Status != "archived")
+                await MarkAsync(v, name, causing);
+
             if (rows.Count == 0)
             {
                 v.EmptySince ??= now;
+                if (await RemoveIfDueAsync(v, name, causing)) return;
+                if (v.Status == "archived") return;
                 if (v.TopdeskAssetId is not null && v.Status != "unused" && now - v.EmptySince >= TimeSpan.FromDays(rules.SoftwareUnusedAfterDays))
                 {
                     var assetId = v.TopdeskAssetId;
@@ -166,6 +223,17 @@ public static class SoftwarePublisher
             else
             {
                 v.EmptySince = null;
+                if (v.Status == "archived" && v.TopdeskAssetId is { } archivedId)
+                {
+                    // Installed again: out of the archive, with the status for software in use when one is set.
+                    var back = mapping.SoftwareActiveStatus.Trim();
+                    if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetRemove, archivedId, $"Take {name} out of the archive",
+                            "archived", back.Length > 0 ? back : "status unchanged", $"{rows.Count} active installation(s)", CausingIntegrations: causing),
+                            () => client.SetStatusAsync(archivedId, back, ct), PendingSlot.Software(v.Id, "remove"), ct))
+                        v.Status = "active";
+                    // Still in the archive (dry run, or TOPdesk refused): its device list waits.
+                    if (v.Status == "archived") return;
+                }
                 if (v.Status == "unused")
                 {
                     // Back to the configured status for software in use. Without one the TOPdesk status is left alone.
@@ -192,12 +260,15 @@ public static class SoftwarePublisher
                 if (!string.IsNullOrWhiteSpace(mapping.SoftwareProductFieldId)) fields[mapping.SoftwareProductFieldId] = Sanitize(product.DisplayName, 200);
                 if (!string.IsNullOrWhiteSpace(mapping.SoftwareVersionFieldId)) fields[mapping.SoftwareVersionFieldId] = Sanitize(v.Version, 100);
                 if (!string.IsNullOrWhiteSpace(mapping.SoftwarePublisherFieldId)) fields[mapping.SoftwarePublisherFieldId] = Sanitize(product.Publisher, 200);
+                // TopFeed created it, so TopFeed may remove it again: the checkbox says so, and can be unticked in TOPdesk.
+                if (markField.Length > 0) fields[markField] = "true";
                 string? newId = null;
                 if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetCreate, name, $"Create software asset {name}", null,
                         Json.Write(fields), recreate.Contains(v.Id) ? $"{rows.Count} device(s); the asset was deleted in TOPdesk" : $"{rows.Count} device(s)", CausingIntegrations: causing),
                         async () => newId = await CreateAsync(product, v, fields), PendingSlot.Software(v.Id, "create"), ct))
                 {
                     v.TopdeskAssetId = newId;
+                    v.RemovalMarkField = markField.Length > 0 ? markField : null;
                     created++;
                     // Kept at once: if a later step fails, the next run must not create the asset again.
                     await db.SaveChangesAsync(ct);
@@ -243,26 +314,31 @@ public static class SoftwarePublisher
     /// chosen), nothing is unlinked.
     /// </summary>
     /// <returns>The versions that were unlinked.</returns>
-    internal static async Task<HashSet<Guid>> ForgetDeletedAssetsAsync(TopFeedDbContext db, ITopdeskClient client, string softwareTemplate, CancellationToken ct)
+    internal static async Task<(HashSet<Guid> Gone, Dictionary<string, SoftwareAssetState>? InTopdesk)> ForgetDeletedAssetsAsync(
+        TopFeedDbContext db, ITopdeskClient client, string softwareTemplate, string? markField, CancellationToken ct)
     {
         var linked = await db.SoftwareVersions.Where(v => v.TopdeskAssetId != null).Select(v => new { v.Id, v.TopdeskAssetId }).ToListAsync(ct);
-        if (linked.Count == 0) return [];
-        var inTopdesk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (linked.Count == 0) return ([], null);
+        var inTopdesk = new Dictionary<string, SoftwareAssetState>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            await foreach (var a in client.GetAssetsAsync([softwareTemplate], null, ct)) inTopdesk.Add(a.Id);
+            await foreach (var a in client.GetAssetsAsync([softwareTemplate], null, ct))
+                inTopdesk[a.Id] = new SoftwareAssetState(a.Archived, !string.IsNullOrWhiteSpace(markField) && IsTicked(a.Fields.GetValueOrDefault(markField.Trim())));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return [];
+            return ([], null);
         }
-        var gone = linked.Where(v => !inTopdesk.Contains(v.TopdeskAssetId!)).Select(v => v.Id).ToHashSet();
-        if (gone.Count == 0 || (gone.Count > 10 && gone.Count * 2 > linked.Count)) return [];
+        var gone = linked.Where(v => !inTopdesk.ContainsKey(v.TopdeskAssetId!)).Select(v => v.Id).ToHashSet();
+        if (gone.Count == 0 || (gone.Count > 10 && gone.Count * 2 > linked.Count)) return ([], inTopdesk);
         await db.SoftwareVersions.Where(v => gone.Contains(v.Id)).ExecuteUpdateAsync(s => s
             .SetProperty(v => v.TopdeskAssetId, (string?)null).SetProperty(v => v.GridHash, (string?)null)
-            .SetProperty(v => v.Status, "active"), ct);
-        return gone;
+            .SetProperty(v => v.Status, "active").SetProperty(v => v.RemovalMarkField, (string?)null), ct);
+        return (gone, inTopdesk);
     }
+
+    private static bool IsTicked(string? value) =>
+        value is not null && (value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1" || value.Equals("yes", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Shorter names tried when TOPdesk refuses a name as too long and does not say how long it may be.</summary>
     private static readonly int[] NameFallbackLengths = [100, 80, 64, 50, 40, 32, 24, 20, 16];

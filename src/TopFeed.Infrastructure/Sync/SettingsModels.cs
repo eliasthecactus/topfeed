@@ -159,7 +159,16 @@ public sealed record RulesConfig
     public Dictionary<string, string> PublisherAliases { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Titles reported only by push agents are created in TOPdesk once seen on this many devices.</summary>
     public int PushOnlySoftwareMinDevices { get; init; } = 2;
-    public int SoftwareUnusedAfterDays { get; init; } = 90;
+    /// <summary>Days without installations before a software asset gets the status for unused software; 0: at once.</summary>
+    public int SoftwareUnusedAfterDays { get; init; } = 0;
+    /// <summary>What happens in TOPdesk to a software asset that no device has had for <see cref="SoftwareRemoveAfterDays"/>.</summary>
+    public SoftwareRemoval SoftwareRemoval { get; init; } = SoftwareRemoval.Never;
+    public int SoftwareRemoveAfterDays { get; init; } = 30;
+    /// <summary>
+    /// Only assets whose checkbox <see cref="TopdeskMappingConfig.SoftwareRemovalFieldId"/> is ticked are removed. TopFeed
+    /// ticks it on the assets it creates; untick it in TOPdesk to keep an asset.
+    /// </summary>
+    public bool SoftwareRemoveOnlyMarked { get; init; } = true;
 
     public int UnknownDeviceGraceDays { get; init; } = 3;
 
@@ -285,6 +294,11 @@ public sealed record TopdeskMappingConfig
     /// <summary>Grid field on hardware assets that lists the network adapters of the device. Empty: not written.</summary>
     public string NetworkGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
+    /// <summary>
+    /// A checkbox of the software template, for example "Delete if not in use". TopFeed ticks it on the software assets it
+    /// creates; with <see cref="RulesConfig.SoftwareRemoveOnlyMarked"/> only ticked assets are removed. Empty: none.
+    /// </summary>
+    public string SoftwareRemovalFieldId { get; init; } = "";
     /// <summary>
     /// Asset-ID of a new software asset, for example <c>SW-{product} {version}</c> ({product}, {version}, {publisher}).
     /// Empty: TOPdesk's automatic numbering when the template has it, else "product version".
@@ -513,4 +527,15 @@ public sealed record ReverseProxyConfig
     /// network reaches TopFeed from there.
     /// </summary>
     public bool TrustContainerNetworks { get; init; }
+}
+
+/// <summary>What TopFeed does with a software asset that no device has any more.</summary>
+public enum SoftwareRemoval
+{
+    /// <summary>The asset stays; it only gets the status for unused software.</summary>
+    Never,
+    /// <summary>Archived in TOPdesk, and taken out of the archive when a device has the software again.</summary>
+    Archive,
+    /// <summary>Deleted from TOPdesk; created again when a device has the software again.</summary>
+    Delete,
 }

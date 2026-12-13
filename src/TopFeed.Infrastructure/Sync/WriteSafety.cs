@@ -10,7 +10,7 @@ namespace TopFeed.Infrastructure.Sync;
 /// under the same key whose plan is not larger than these figures.
 /// </summary>
 public sealed record WriteReview(string? Key, string? Summary, DateTimeOffset? ApprovedUntil = null,
-    int Serials = 0, int Creates = 0, long Removed = 0, string? Empty = null)
+    int Serials = 0, int Creates = 0, long Removed = 0, string? Empty = null, int SoftwareRemovals = 0)
 {
     /// <summary>The sources whose empty result this review covers.</summary>
     public IReadOnlyList<string> EmptySources() => (Empty ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -21,22 +21,23 @@ public sealed record WriteReview(string? Key, string? Summary, DateTimeOffset? A
         System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
 }
 
-internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Creates, int HistoryDays, int AbsentPercent)
+internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Creates, int HistoryDays, int AbsentPercent, int SoftwareRemovals = 10)
 {
     internal static WriteSafety From(IConfiguration? config)
     {
         int Limit(string key, int fallback, int max = int.MaxValue) =>
             int.TryParse(config?["Safety:" + key], out var value) && value >= 0 && value <= max ? value : fallback;
         return new(Limit("SerialPercent", 10, 100), Limit("RemovalPercent", 50, 100),
-            Limit("Creates", 100), Limit("HistoryDays", 0, 36500), Limit("AbsentPercent", 20, 100));
+            Limit("Creates", 100), Limit("HistoryDays", 0, 36500), Limit("AbsentPercent", 20, 100), Limit("SoftwareRemovals", 10));
     }
 
     internal bool LargeRemoval(ActionDispatcher actions) =>
         actions.Removed > 0 && actions.Removed * 100L >= RemovalPercent * actions.Previous;
 
     /// <summary>True while every figure of the plan is below its threshold.</summary>
-    internal bool Harmless(int serials, int creates, long removed, long previous, int fleet) =>
+    internal bool Harmless(int serials, int creates, long removed, long previous, int fleet, int softwareRemovals = 0) =>
         serials * 100L <= SerialPercent * (long)fleet && (creates == 0 || creates < Creates) &&
+        (softwareRemovals == 0 || softwareRemovals < SoftwareRemovals) &&
         !(removed > 0 && removed * 100L >= RemovalPercent * previous);
 
     // A held run updates local inventory counts. Keep the review open even if that makes
@@ -47,7 +48,7 @@ internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Cr
         DryRunSettings dry, IntegrationConfig target, string? softwareTemplateId, TopdeskMappingConfig mapping, DateTimeOffset now,
         IReadOnlyDictionary<string, (int Records, int Devices)>? emptyImpact = null)
     {
-        if (prior.Key == null && empty.Count == 0 && Harmless(preview.Serials, preview.Creates, preview.Removed, preview.Previous, fleet))
+        if (prior.Key == null && empty.Count == 0 && Harmless(preview.Serials, preview.Creates, preview.Removed, preview.Previous, fleet, preview.Removals))
             return prior;
 
         var sources = empty.Order(StringComparer.Ordinal).ToList();
@@ -59,11 +60,12 @@ internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Cr
             target.Id, target.UseFake, url = target.Setting("baseUrl"), softwareTemplateId, mapping,
         }));
         var within = prior.Key == key && preview.Serials <= prior.Serials && preview.Creates <= prior.Creates &&
-            preview.Removed <= prior.Removed;
+            preview.Removed <= prior.Removed && preview.Removals <= prior.SoftwareRemovals;
         if (within)
             return prior.ApprovedUntil > now ? new WriteReview() : prior with { ApprovedUntil = null };
         var summary = $"{preview.Serials} serial replacements, {preview.Creates} creates, " +
-            $"{preview.Removed} fewer installations out of {preview.Previous}.";
+            $"{preview.Removed} fewer installations out of {preview.Previous}." +
+            (preview.Removals > 0 ? $" {preview.Removals} software assets would be archived or deleted in TOPdesk." : "");
         // The figures above do not show what an empty source costs: its records are still there while its result is
         // refused, and after the approval they go two runs later (deletion guard), when no review is open any more.
         if (sources.Count > 0)
@@ -71,6 +73,6 @@ internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Cr
                 (emptyImpact is null ? "." : " and removes these records, with what the devices have from them.");
         string Named(string id) => emptyImpact is null || !emptyImpact.TryGetValue(id, out var hit) ? id
             : $"{id} ({hit.Records} records, {hit.Devices} linked devices)";
-        return new WriteReview(key, summary, null, preview.Serials, preview.Creates, preview.Removed, string.Join(',', sources));
+        return new WriteReview(key, summary, null, preview.Serials, preview.Creates, preview.Removed, string.Join(',', sources), preview.Removals);
     }
 }

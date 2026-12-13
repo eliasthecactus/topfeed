@@ -200,7 +200,10 @@ public sealed class SoftwareVersionEntity
     public string? GridHash { get; set; }
     public int InstallCount { get; set; }
     public DateTimeOffset? EmptySince { get; set; }
+    /// <summary>"active", "unused" (status for unused software set) or "archived" (archived in TOPdesk).</summary>
     public string Status { get; set; } = "active";
+    /// <summary>The checkbox field TopFeed ticked on the asset (see <see cref="Sync.TopdeskMappingConfig.SoftwareRemovalFieldId"/>), once.</summary>
+    public string? RemovalMarkField { get; set; }
     /// <summary>Sources that reported this version (push-only titles need 2 devices before creation).</summary>
     public string SourcesCsv { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }

@@ -25,6 +25,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     public const string PhoneTemplateId = "tpl-phone";
     public const string TabletTemplateId = "tpl-tablet";
     public const string SoftwareTemplateId = "tpl-software";
+    /// <summary>The checkbox of the software template that allows TopFeed to remove an unused asset.</summary>
+    public const string RemovalField = "delete_if_unused";
     public const string InstalledOnGridField = "installed_on";
 
     private static readonly Lazy<FakeTopdeskClient> SharedInstance = new(() => new FakeTopdeskClient(FakeFleet.Default));
@@ -235,9 +237,20 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             var asset = Get(id);
             var before = asset.Archived ? "archived" : asset.Status;
             asset.Archived = string.Equals(status, "archived", StringComparison.OrdinalIgnoreCase);
-            asset.Status = status;
+            if (!string.IsNullOrWhiteSpace(status)) asset.Status = status;
             asset.ModifiedAt = _time.GetUtcNow();
             Record("status", id, new Dictionary<string, string?> { ["before"] = before, ["status"] = status });
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAssetAsync(string id, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            Get(id);
+            _assets.Remove(id);
+            Record("delete", id, new Dictionary<string, string?>());
         }
         return Task.CompletedTask;
     }
@@ -442,7 +455,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             new(SoftwareTemplateId, "Software",
             [
                 T("product", "Product"), T("version", "Version"), T("publisher", "Publisher"),
-                T(InstalledOnGridField, "Installed on", "grid"),
+                T(InstalledOnGridField, "Installed on", "grid"), T(RemovalField, "Delete if not in use", "boolean"),
             ]),
         ];
     }
