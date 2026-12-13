@@ -1,3 +1,4 @@
+using TopFeed.Infrastructure.Topdesk;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,7 +25,7 @@ public sealed class SoftwareCatalogTests
                 new SoftwareProductEntity { Id = withAsset, ProductKey = "name:|in topdesk", DisplayName = "In TOPdesk", CreatedAt = now });
             db.SoftwareVersions.AddRange(
                 new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = unused, Version = "1.0", CreatedAt = now },
-                new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = withAsset, Version = "2.0", TopdeskAssetId = "SW-1", CreatedAt = now });
+                new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = withAsset, Version = "2.0", TopdeskAssetId = await p.Topdesk.CreateAssetAsync(FakeTopdeskClient.SoftwareTemplateId, "In TOPdesk 2.0", new Dictionary<string, string?>(), CancellationToken.None), CreatedAt = now });
             // Products that devices report, stored under a name the current rules would clean, and under a name earlier
             // rules left behind ("7-Zip 23.01 ( edition)"), which the current rules do not clean any further.
             var reported = await db.SoftwareProducts.Where(x => db.SoftwareVersions.Any(v => v.ProductId == x.Id && db.DeviceSoftware.Any(s => s.VersionId == v.Id)))

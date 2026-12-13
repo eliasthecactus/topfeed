@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.6.1'
+$AgentVersion = '1.6.2'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -181,7 +181,8 @@ function Protect-Secret([string]$Plain) {
 function Unprotect-Secret([string]$Protected) {
     if ($Protected.StartsWith('plain:')) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Protected.Substring(6))) }
     Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
-    $data = [Convert]::FromBase64String($Protected -replace '^dpapi:', '')
+    # One argument: inside a method call a comma separates arguments, so "-replace 'x', ''" would pass two.
+    $data = [Convert]::FromBase64String($(if ($Protected.StartsWith('dpapi:')) { $Protected.Substring(6) } else { $Protected }))
     return [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($data, $null, (Get-DpapiScope)))
 }
 

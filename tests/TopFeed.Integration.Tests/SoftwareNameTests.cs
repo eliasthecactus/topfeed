@@ -40,3 +40,29 @@ public sealed class SoftwareNameTests
         Assert.Equal(names.Count, names.Distinct().Count());
     }
 }
+
+[Collection("pipeline")]
+public sealed class SoftwareAssetDeletedTests
+{
+    [Fact]
+    public async Task A_software_asset_deleted_in_TOPdesk_is_created_again()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.Orchestrator.RunAsync("manual");
+        var version = await p.QueryAsync(db => db.SoftwareVersions.Where(v => v.TopdeskAssetId != null && v.InstallCount > 0).OrderBy(v => v.Id).FirstAsync());
+        Assert.True(p.Topdesk.RemoveAsset(version.TopdeskAssetId!));
+
+        await p.Orchestrator.RunAsync("manual");
+        var again = await p.QueryAsync(db => db.SoftwareVersions.FirstAsync(v => v.Id == version.Id));
+        Assert.NotNull(again.TopdeskAssetId);
+        Assert.NotEqual(version.TopdeskAssetId, again.TopdeskAssetId);
+        Assert.NotNull(await p.Topdesk.GetAssetAsync(again.TopdeskAssetId!, CancellationToken.None));
+        Assert.Contains(await p.QueryAsync(db => db.PlannedActions.Where(a => a.Kind == "TopdeskSoftwareAssetCreate").Select(a => a.Reason).ToListAsync()),
+            r => r != null && r.EndsWith("the asset was deleted in TOPdesk", StringComparison.Ordinal));
+
+        // The others keep their assets: nothing else is created.
+        var creates = await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskSoftwareAssetCreate"));
+        await p.Orchestrator.RunAsync("manual");
+        Assert.Equal(creates, await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskSoftwareAssetCreate")));
+    }
+}

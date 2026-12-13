@@ -208,6 +208,24 @@ public class TopdeskClientTests
     }
 
     [Fact]
+    public async Task When_TOPdesk_wants_an_Asset_ID_after_all_the_name_is_sent()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Method == HttpMethod.Get
+            ? StubHandler.Json("""{"data":{},"metadata":{"autoNumbering":{"enabled":true}}}""")
+            : r.Body!.Contains("\"name\"", StringComparison.Ordinal)
+                ? StubHandler.Json("""{"id":"new-3"}""", HttpStatusCode.Created)
+                : StubHandler.Json("""{"errors":[{"fieldName":"name","fieldTitle":"Asset-ID","message":"Feld kann nicht leer sein"}]}""", HttpStatusCode.BadRequest));
+        Assert.Equal("new-3", await client.CreateAssetAsync("tpl-sw", "7-Zip 24.08", new Dictionary<string, string?>(), CancellationToken.None));
+        Assert.Equal("new-3", await client.CreateAssetAsync("tpl-sw", "7-Zip 24.09", new Dictionary<string, string?>(), CancellationToken.None));
+
+        var posts = handler.Requests.Where(r => r.Method == HttpMethod.Post).Select(r => JsonNode.Parse(r.Body!)!.AsObject()).ToList();
+        Assert.Equal(3, posts.Count);   // without the name, again with it; the next one with it at once
+        Assert.False(posts[0].ContainsKey("name"));
+        Assert.Equal("7-Zip 24.08", (string?)posts[1]["name"]);
+        Assert.Equal("7-Zip 24.09", (string?)posts[2]["name"]);
+    }
+
+    [Fact]
     public async Task The_length_of_a_text_field_is_read_once()
     {
         var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("/fields/name", StringComparison.Ordinal)

@@ -31,6 +31,7 @@ public static class SoftwarePublisher
         // is needed here, and each round below saves and lets go of what it loaded.
         await db.SaveChangesAsync(ct);
         db.ReleaseSaved();
+        var recreate = await ForgetDeletedAssetsAsync(db, client, softwareTemplate, ct);
         var products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);
         var versionIds = await db.SoftwareVersions.OrderBy(v => v.Id).Select(v => v.Id).ToListAsync(ct);
         var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null)
@@ -177,7 +178,7 @@ public static class SoftwarePublisher
                 if (!string.IsNullOrWhiteSpace(mapping.SoftwarePublisherFieldId)) fields[mapping.SoftwarePublisherFieldId] = Sanitize(product.Publisher, 200);
                 string? newId = null;
                 if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetCreate, name, $"Create software asset {name}", null,
-                        Json.Write(fields), $"{rows.Count} device(s)", CausingIntegrations: causing),
+                        Json.Write(fields), recreate.Contains(v.Id) ? $"{rows.Count} device(s); the asset was deleted in TOPdesk" : $"{rows.Count} device(s)", CausingIntegrations: causing),
                         async () => newId = await CreateAsync(product, v, fields), PendingSlot.Software(v.Id, "create"), ct))
                 {
                     v.TopdeskAssetId = newId;
@@ -217,6 +218,34 @@ public static class SoftwarePublisher
                 grids++;
             }
         }
+    }
+
+    /// <summary>
+    /// Versions whose software asset is no longer in TOPdesk (deleted there; an archived asset still counts as there) lose
+    /// the link, so the run creates the asset again while devices have the version. All software assets are listed once per
+    /// run. When the list cannot be read, or it would unlink most versions at once (a list cut short, another template
+    /// chosen), nothing is unlinked.
+    /// </summary>
+    /// <returns>The versions that were unlinked.</returns>
+    internal static async Task<HashSet<Guid>> ForgetDeletedAssetsAsync(TopFeedDbContext db, ITopdeskClient client, string softwareTemplate, CancellationToken ct)
+    {
+        var linked = await db.SoftwareVersions.Where(v => v.TopdeskAssetId != null).Select(v => new { v.Id, v.TopdeskAssetId }).ToListAsync(ct);
+        if (linked.Count == 0) return [];
+        var inTopdesk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            await foreach (var a in client.GetAssetsAsync([softwareTemplate], null, ct)) inTopdesk.Add(a.Id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return [];
+        }
+        var gone = linked.Where(v => !inTopdesk.Contains(v.TopdeskAssetId!)).Select(v => v.Id).ToHashSet();
+        if (gone.Count == 0 || (gone.Count > 10 && gone.Count * 2 > linked.Count)) return [];
+        await db.SoftwareVersions.Where(v => gone.Contains(v.Id)).ExecuteUpdateAsync(s => s
+            .SetProperty(v => v.TopdeskAssetId, (string?)null).SetProperty(v => v.GridHash, (string?)null)
+            .SetProperty(v => v.Status, "active"), ct);
+        return gone;
     }
 
     /// <summary>Shorter names tried when TOPdesk refuses a name as too long and does not say how long it may be.</summary>

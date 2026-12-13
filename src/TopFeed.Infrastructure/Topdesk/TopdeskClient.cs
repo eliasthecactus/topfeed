@@ -478,7 +478,16 @@ public sealed class TopdeskClient : ITopdeskClient
     {
         var isBoolean = await BooleanFieldsAsync(fields.Values, templateId, ct).ConfigureAwait(false);
         var numbered = await NumbersAssetsAsync(templateId, ct).ConfigureAwait(false);
-        var node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, numbered ? null : name, fields, isBoolean), ct).ConfigureAwait(false);
+        JsonNode? node;
+        try { node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, numbered ? null : name, fields, isBoolean), ct).ConfigureAwait(false); }
+        catch (TopdeskApiException ex) when (numbered && ex.FieldErrors().Any(e => string.Equals(e.Field, "name", StringComparison.OrdinalIgnoreCase)))
+        {
+            // The template said it numbers its assets, but TOPdesk wants an Asset-ID after all ("field cannot be empty"):
+            // send the name, now and for the rest of this client's life.
+            _numbering[templateId] = false;
+            _logger.LogWarning("TOPdesk asks for an Asset-ID on template {Template} although the template reports automatic numbering; TopFeed sends the name.", templateId);
+            node = await SendAsync(HttpMethod.Post, AssetApi + "assets", BuildCreatePayload(templateId, name, fields, isBoolean), ct).ConfigureAwait(false);
+        }
         var o = node as JsonObject;
         return Str(o, "id") ?? Str(o?["data"] as JsonObject, "id") ?? Str(o?["data"] as JsonObject, "unid")
             ?? throw new InvalidOperationException("TOPdesk did not return the ID of the created asset.");
