@@ -62,6 +62,8 @@ Nothing is counted while the source that last reported the product is in an outa
 
 **Exception: upgrades.** If another version of the same product is present on the device, the old version is removed at once. An upgrade from 7-Zip 23.01 to 24.08 shows up as one change, not as two versions side by side for a week.
 
+**Exception: the source left the device.** When the record of the source that reported a product is no longer on the device (you unlinked it, matching moved it to another device, or the source no longer lists the machine), its products are removed in the next sync run. Nobody reports them any more, so there is nothing to wait for. Products another source on the device still lists stay. If the record went to another device, its software shows there.
+
 If none of the device's records carries any software data at all, for example because software collection was switched off, the list is kept as it is.
 
 ```mermaid

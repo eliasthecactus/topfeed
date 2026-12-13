@@ -92,6 +92,29 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task Software_of_an_unlinked_record_leaves_the_device_at_once()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        // A device with agent software and another source, as a PC in AD with the push agent.
+        var device = await p.QueryAsync(db => db.Devices
+            .Where(d => db.DeviceSoftware.Any(s => s.DeviceId == d.Id && s.Source == "PushAgent")
+                        && db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted && r.Source != "PushAgent"))
+            .OrderBy(d => d.Id).FirstAsync());
+        var otherSources = await p.QueryAsync(db => db.DeviceSoftware.Where(s => s.DeviceId == device.Id && s.Source != "PushAgent").CountAsync());
+        var agent = await p.QueryAsync(db => db.SourceRecords.SingleAsync(r => r.DeviceId == device.Id && r.Source == "PushAgent" && !r.IsDeleted));
+
+        Assert.True((await p.Resolution.UnbindAsync(agent.Id, "test")).Ok);
+        await p.RunAsync();
+
+        Assert.False(await p.QueryAsync(db => db.DeviceSoftware.AnyAsync(s => s.DeviceId == device.Id && s.Source == "PushAgent")));
+        Assert.Equal(otherSources, await p.QueryAsync(db => db.DeviceSoftware.CountAsync(s => s.DeviceId == device.Id)));
+        // Nothing in the catalog is left without a device that reports it.
+        Assert.False(await p.QueryAsync(db => db.SoftwareVersions.AnyAsync(v => v.TopdeskAssetId == null
+            && !db.DeviceSoftware.Any(s => s.VersionId == v.Id) && !db.ClusterSoftware.Any(s => s.VersionId == v.Id))));
+    }
+
+    [Fact]
     public async Task Manual_link_survives_rematching()
     {
         await using var p = await Pipeline.CreateAsync();

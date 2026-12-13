@@ -848,8 +848,17 @@ public sealed class DeviceProcessor
         Dictionary<Guid, SoftwareProductEntity> productById,
         MergePolicy policy, SoftwareRules rules, IReadOnlySet<string> integrationsInOutage, DateTimeOffset now)
     {
+        // Installations of a source that has no record on the device any more (unlinked, moved to another device, or
+        // removed because the source no longer lists the machine) go at once: nobody reports them now. The hysteresis
+        // below is for a source that still reports the device but left an installation out of its list.
+        var sourcesOnDevice = parsed.Select(p => p.Record.Source.ToString()).ToHashSet();
+        foreach (var orphan in current.Where(c => !sourcesOnDevice.Contains(c.Source)).ToList())
+        {
+            db.DeviceSoftware.Remove(orphan);
+            current.Remove(orphan);
+        }
         var withSw = parsed.Where(p => p.Record.Software is not null && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
-        if (withSw.Count == 0 && parsed.Count > 0) return; // no software data at all: keep what we have
+        if (withSw.Count == 0 && parsed.Count > 0) return; // the sources left send no software list: keep what they reported
         var freshest = withSw.Select(p => p.Record.LastSeen).Max();
         // As for the fields: an outage never makes a report stale. The source is not read, so its report cannot be
         // newer, and its installations must not go because of that.
