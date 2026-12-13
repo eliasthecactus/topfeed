@@ -105,7 +105,7 @@ else
                         OnRowClick="r => { if (r.Item is { } a) OpenPending(a); }" RowClass="@(_ => "tf-row-link")">
             <ChildContent>
                 <TemplateColumn Title="Change" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="190px">@Display.WriteKind(context.Kind)</TemplateColumn>
-                <TemplateColumn Title="Status" Width="160px">@{ var w = Why(context); }<StatusBadge Text="@w.Text" Color="@w.Color" /></TemplateColumn>
+                <TemplateColumn Title="Status" Width="160px">@{ var w = Why(context); }<StatusBadge Text="@w.Text" Color="@w.Color" title="@w.Long" /></TemplateColumn>
                 <TemplateColumn Title="Device or item" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="170px"><span class="tf-wrap">@TargetName(context)</span></TemplateColumn>
                 <TemplateColumn Title="What changes" SortBy="@(GridSorting.Server<PendingChangeEntity>())">
                     <span class="tf-wrap">@context.Summary</span>
@@ -271,7 +271,8 @@ else
         var dryIntegrations = causing.Where(_dry.Integrations.Contains).Select(i => _integrationNames.GetValueOrDefault(i, i)).ToList();
         if (dryIntegrations.Count > 0) return ("Source in dry run", $"Caused by data of {string.Join(", ", dryIntegrations)}, which is in dry run.", BadgeColor.Warning);
         if (Approved) return ("Approved", "Next matching run", BadgeColor.Success);
-        if (_review.Key != null) return ("Paused", "Awaiting review", BadgeColor.Warning);
+        if (_review.Key != null)
+            return ("Paused", $"A safety check paused all writes until an admin approves them with \"Approve once\" at the top of this page: {_review.Summary}", BadgeColor.Warning);
         return ("Next sync run", "Nothing holds it back any more: the next sync run writes it.", BadgeColor.Brand);
     }
 

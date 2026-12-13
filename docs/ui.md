@@ -24,7 +24,7 @@ Navigation:
 | Section | Pages |
 | --- | --- |
 | Overview | Dashboard |
-| Inventory | Devices, Software catalog |
+| Inventory | Devices, Software catalog, Explore |
 | Operations | Agent approvals, Alerts, Dry run, Sync runs |
 | Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Agent deployment, API keys, Certificates, Audit log |
 
@@ -100,6 +100,10 @@ Path `/software`. Two tabs.
 **Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
 
 **Names and exclusions.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns. Added to the built-in lists. See [Software inventory](software.md).
+
+## Explore
+
+Path `/explore`. Filter, group and chart the TOPdesk assets and their software, export to CSV or Excel, share a link or save a view. See [Explore](explore.md).
 
 ## Agent approvals
 

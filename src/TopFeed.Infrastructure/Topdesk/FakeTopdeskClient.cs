@@ -184,6 +184,21 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) =>
         Task.FromResult(!NoFieldLengths && string.Equals(fieldId, "name", StringComparison.OrdinalIgnoreCase) ? NameMaxLength : null);
 
+    /// <summary>Asset-IDs of assets in templates TopFeed does not read: they count for uniqueness and name searches.</summary>
+    public List<string> OtherAssetNames { get; } = [];
+    /// <summary>When set, a create with an Asset-ID another asset has is refused, as TOPdesk does.</summary>
+    public bool RefuseDuplicateNames { get; set; }
+    /// <summary>When set, the name search is refused (an older TOPdesk without nameFragment, say).</summary>
+    public bool NoNameSearch { get; set; }
+
+    public Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct)
+    {
+        if (NoNameSearch) throw new TopdeskApiException(HttpStatusCode.BadRequest, "GET", "/tas/api/assetmgmt/assets", "Unknown parameter nameFragment");
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<string>>(_assets.Values.Select(a => a.Name).Concat(OtherAssetNames)
+                .Where(n => n.Contains(fragment, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+    }
+
     /// <summary>Templates that number their assets: a create without a name of its own gets "A-0001" and so on.</summary>
     public HashSet<string> NumberedTemplates { get; } = new(StringComparer.Ordinal);
     private int _numbered;
@@ -196,6 +211,10 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             if (NameMaxLength is { } maxName && name.Length > maxName)
                 throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets",
                     "{\"errors\":[{\"fieldName\":\"name\",\"fieldTitle\":\"Asset-ID\",\"message\":\"Feldwert ist zu lang\"}]}");
+            if (RefuseDuplicateNames && (_assets.Values.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase))
+                                         || OtherAssetNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
+                throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets",
+                    "{\"errors\":[{\"fieldName\":\"name\",\"fieldTitle\":\"Asset-ID\",\"message\":\"Wert muss eindeutig sein\"}]}");
             var tpl = Templates.FirstOrDefault(t => t.Id == templateId)
                 ?? throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets", $"Unknown template '{templateId}'.");
             ValidateFields(tpl.Id, fields);

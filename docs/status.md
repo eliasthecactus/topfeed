@@ -38,6 +38,7 @@ This page says plainly what has been verified and what has not. Read it before y
 - how field values must be typed in update requests
 - creating assets (`POST /assetmgmt/assets` with `type_id`)
 - whether a template numbers its assets (`metadata.autoNumbering` of `GET /assetmgmt/assets/blank?templateId=`) and the maximum length of the Asset-ID (`GET /assetmgmt/fields/name`, v2 form); without an answer TopFeed sends the name, and shortens it after a "too long" refusal
+- searching Asset-IDs over all templates (`GET /assetmgmt/assets?nameFragment=...&fields=name`, without `templateId`), for `{counter}` in an Asset-ID pattern; if TOPdesk refuses it, the counter only knows the assets TopFeed reads and skips a refused Asset-ID
 - the archive and unarchive endpoints
 - writing data grid fields and their maximum size
 - creating, deleting and listing asset links

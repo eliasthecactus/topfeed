@@ -44,6 +44,8 @@ public interface ITopdeskClient
     Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct);
     /// <summary>The longest text a text field takes ("name" for the asset name), or null when TOPdesk does not say.</summary>
     Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct);
+    /// <summary>The Asset-IDs of all assets, of every template and archived ones too, that contain <paramref name="fragment"/>.</summary>
+    Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct);
     Task SetStatusAsync(string id, string status, CancellationToken ct);
 
     /// <summary>

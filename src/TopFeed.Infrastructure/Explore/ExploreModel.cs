@@ -1,0 +1,148 @@
+using System.Text.Json.Serialization;
+
+namespace TopFeed.Infrastructure.Explore;
+
+/// <summary>What one row of the result is.</summary>
+public enum ExploreView
+{
+    /// <summary>One row per TOPdesk asset.</summary>
+    Devices,
+    /// <summary>One row per software product and version, with the number of devices.</summary>
+    Software,
+    /// <summary>One row per device and installed software version.</summary>
+    Installations,
+}
+
+/// <summary>How a filter compares.</summary>
+public enum ExploreOp
+{
+    Is, IsNot, Contains, NotContains, StartsWith, Less, LessOrEqual, Greater, GreaterOrEqual, Empty, NotEmpty,
+    /// <summary>A date more than N days ago (or no date).</summary>
+    OlderThanDays,
+    /// <summary>A date within the last N days.</summary>
+    WithinDays,
+    /// <summary>For "Installed software": the device has one of the products.</summary>
+    Includes,
+    /// <summary>For "Installed software": the device has none of the products.</summary>
+    Excludes,
+}
+
+public enum ExploreKind { Text, Number, Date, Version, Bool, SoftwareList }
+
+/// <summary>A field is a property of the asset (one value per device) or of an installation (one per installed version).</summary>
+public enum ExploreScope { Device, Software }
+
+/// <summary>A field that can be filtered, shown, grouped and sorted.</summary>
+public sealed record ExploreField(string Key, string Name, ExploreScope Scope, ExploreKind Kind, string Group);
+
+/// <summary>One filter: all filters must hold; the values of one filter are alternatives.</summary>
+public sealed record ExploreFilter(string Field, ExploreOp Op, List<string> Values);
+
+/// <summary>A whole question to the data, as it is kept in the URL and in saved views.</summary>
+public sealed record ExploreQuery
+{
+    public ExploreView View { get; init; } = ExploreView.Devices;
+    public List<ExploreFilter> Filters { get; init; } = [];
+    /// <summary>Extra columns, by field key, after the default ones of the view.</summary>
+    public List<string> Columns { get; init; } = [];
+    /// <summary>Up to two fields to group by.</summary>
+    public List<string> GroupBy { get; init; } = [];
+    public string? Sort { get; init; }
+    public bool Descending { get; init; }
+    /// <summary>Text that any shown value must contain.</summary>
+    public string? Search { get; init; }
+    /// <summary>table, groups or chart.</summary>
+    public string Display { get; init; } = "table";
+
+    public static ExploreQuery Default => new()
+    {
+        Filters = [new ExploreFilter(ExploreFields.Archived, ExploreOp.Is, ["no"])],
+    };
+}
+
+/// <summary>A saved question, shown as a button on the page.</summary>
+public sealed record ExploreSavedView(string Name, ExploreQuery Query, string By, DateTimeOffset At);
+
+/// <summary>An installed software version on a device, as in the TOPdesk software lists.</summary>
+public sealed record ExploreInstall(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen);
+
+/// <summary>A TOPdesk asset as TopFeed last read it, with its installed software.</summary>
+public sealed class ExploreDevice
+{
+    public Guid Id { get; init; }
+    public string AssetId { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string? Template { get; init; }
+    public string? Status { get; init; }
+    public bool Archived { get; init; }
+    /// <summary>TOPdesk field values by field ID; dropdown options as their names.</summary>
+    public Dictionary<string, string?> Fields { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public DateTimeOffset? LastSeen { get; init; }
+    public string Activity { get; init; } = "";
+    public IReadOnlyList<string> Sources { get; init; } = [];
+    public IReadOnlyList<ExploreInstall> Installs { get; init; } = [];
+}
+
+/// <summary>The data a query runs on: TopFeed's copy of TOPdesk at one moment.</summary>
+public sealed class ExploreSnapshot
+{
+    public IReadOnlyList<ExploreDevice> Devices { get; init; } = [];
+    public IReadOnlyList<ExploreField> Fields { get; init; } = [];
+    /// <summary>When TopFeed last read TOPdesk.</summary>
+    public DateTimeOffset? TopdeskReadAt { get; init; }
+    public DateTimeOffset LoadedAt { get; init; }
+
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, ExploreField> FieldsByKey => _byKey ??= Fields.ToDictionary(f => f.Key, StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, ExploreField>? _byKey;
+}
+
+/// <summary>The keys of the fields that are not TOPdesk fields of a template.</summary>
+public static class ExploreFields
+{
+    public const string AssetId = "asset.name";
+    public const string Template = "asset.template";
+    public const string Status = "asset.status";
+    public const string Archived = "asset.archived";
+    public const string InstalledSoftware = "asset.software";
+    public const string SoftwareCount = "asset.softwareCount";
+    public const string Product = "sw.product";
+    public const string Version = "sw.version";
+    public const string Publisher = "sw.publisher";
+    public const string InstallSource = "sw.source";
+    public const string InstallSeen = "sw.lastSeen";
+    public const string LastSeen = "tf.lastSeen";
+    public const string Sources = "tf.sources";
+    public const string Activity = "tf.activity";
+    /// <summary>Prefix of a TOPdesk field of a template: "td." and the field ID.</summary>
+    public const string TopdeskPrefix = "td.";
+    /// <summary>The number of devices of a row of the Software view.</summary>
+    public const string Devices = "sw.devices";
+
+    public static IReadOnlyList<ExploreField> BuiltIn { get; } =
+    [
+        new(AssetId, "Asset-ID", ExploreScope.Device, ExploreKind.Text, "TOPdesk"),
+        new(Template, "Template", ExploreScope.Device, ExploreKind.Text, "TOPdesk"),
+        new(Status, "Status", ExploreScope.Device, ExploreKind.Text, "TOPdesk"),
+        new(Archived, "Archived", ExploreScope.Device, ExploreKind.Bool, "TOPdesk"),
+        new(InstalledSoftware, "Installed software", ExploreScope.Device, ExploreKind.SoftwareList, "Software"),
+        new(SoftwareCount, "Number of installed versions", ExploreScope.Device, ExploreKind.Number, "Software"),
+        new(Product, "Product", ExploreScope.Software, ExploreKind.Text, "Software"),
+        new(Version, "Version", ExploreScope.Software, ExploreKind.Version, "Software"),
+        new(Publisher, "Publisher", ExploreScope.Software, ExploreKind.Text, "Software"),
+        new(InstallSource, "Reported by", ExploreScope.Software, ExploreKind.Text, "Software"),
+        new(InstallSeen, "Installation last reported", ExploreScope.Software, ExploreKind.Date, "Software"),
+        new(LastSeen, "Last seen (TopFeed)", ExploreScope.Device, ExploreKind.Date, "TopFeed"),
+        new(Sources, "Sources (TopFeed)", ExploreScope.Device, ExploreKind.Text, "TopFeed"),
+        new(Activity, "Activity (TopFeed)", ExploreScope.Device, ExploreKind.Text, "TopFeed"),
+    ];
+
+    public static bool IsSoftware(string key) => key.StartsWith("sw.", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The saved views, stored as one setting.</summary>
+public sealed class ExploreSavedViews
+{
+    public const string Setting = "explore_views";
+    public List<ExploreSavedView> Views { get; set; } = [];
+}

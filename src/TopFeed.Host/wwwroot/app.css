@@ -733,3 +733,47 @@ fluent-field.tf-script { display: grid; width: 100%; }
 .tf-tab-link.tf-tab-active { font-weight: 600; color: var(--colorNeutralForeground1); }
 .tf-tab-link.tf-tab-active::after { background: var(--colorCompoundBrandStroke); }
 .tf-tab-link:focus-visible { outline: 2px solid var(--colorStrokeFocus2); outline-offset: -2px; }
+
+/* Explore page */
+.tf-explore-meta { align-items: center; margin-bottom: 8px; }
+.tf-explore-views, .tf-explore-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tf-explore-views { min-height: 32px; }
+.tf-explore-filters > .tf-label, .tf-row > .tf-label { font-weight: 600; min-width: 48px; align-self: center; }
+.tf-link-button { font: inherit; color: inherit; background: none; border: none; padding: 0 4px; cursor: pointer; text-align: left; }
+.tf-link-button:hover { text-decoration: underline; }
+.tf-link-button:focus-visible { outline: 2px solid var(--colorStrokeFocus2); border-radius: 2px; }
+.tf-explore-table th { white-space: nowrap; }
+.tf-explore-table td { max-width: 420px; overflow-wrap: anywhere; }
+.tf-explore-sort { font-weight: 600; padding: 0; }
+.tf-num { text-align: right; font-variant-numeric: tabular-nums; }
+.tf-explore-share { display: inline-block; width: 80px; height: 8px; border-radius: 4px; background: var(--colorNeutralBackground3); vertical-align: middle; overflow: hidden; }
+.tf-explore-share > span { display: block; height: 100%; background: var(--viz-1); border-radius: 4px; }
+.tf-explore-fieldlist, .tf-explore-suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
+.tf-explore-field, .tf-explore-suggestion {
+    font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--colorNeutralStroke1); background: var(--colorNeutralBackground1); color: var(--colorNeutralForeground1);
+}
+.tf-explore-field:hover, .tf-explore-suggestion:hover { background: var(--colorNeutralBackground1Hover); }
+.tf-explore-suggestion .tf-muted { margin-left: 4px; font-size: 12px; }
+.tf-explore-examples { padding: 0 16px 16px 16px; justify-content: center; }
+
+/* Charts: categorical slots in a fixed order (validated light and dark), "Other" in gray. */
+.tf-viz, .tf-explore-share {
+    --viz-1: #257de0; --viz-2: #f47230; --viz-3: #00b894; --viz-4: #f2a600; --viz-5: #ee7fac; --viz-6: #008a17; --viz-7: #6a4ce2;
+    --viz-other: #a3a3a3;
+}
+body[data-theme="dark"] .tf-viz, body[data-theme="dark"] .tf-explore-share {
+    --viz-1: #338ced; --viz-2: #e76624; --viz-3: #00a888; --viz-4: #d28e05; --viz-5: #e24d8b; --viz-6: #0aac23; --viz-7: #9887ef;
+    --viz-other: #6b6b6b;
+}
+.tf-viz-wrap { padding: 12px 16px; }
+.tf-viz-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 8px; font-size: 13px; color: var(--colorNeutralForeground2); }
+.tf-viz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.tf-viz-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.tf-viz svg { display: block; font-family: inherit; }
+.tf-viz-label { font-size: 13px; fill: var(--colorNeutralForeground1); }
+.tf-viz-value { font-size: 12px; fill: var(--colorNeutralForeground2); font-variant-numeric: tabular-nums; }
+.tf-viz-hit { fill: transparent; }
+.tf-viz-bar { cursor: pointer; }
+.tf-viz-bar:hover .tf-viz-hit { fill: var(--colorSubtleBackgroundHover); }
+.tf-viz-bar:focus-visible { outline: 2px solid var(--colorStrokeFocus2); }

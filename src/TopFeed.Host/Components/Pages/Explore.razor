@@ -1,0 +1,855 @@
+@page "/explore"
+@inherits AppPage
+@using System.Globalization
+@using TopFeed.Infrastructure.Explore
+@using TopFeed.Host.Explore
+@inject ExploreService Data
+@inject SyncOrchestrator Orchestrator
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+<PageTitle>Explore · TopFeed</PageTitle>
+
+<PageHeader Title="Explore" Description="Filter, group and count your TOPdesk assets and the software on them, then export the result. Works on TopFeed's copy of TOPdesk, so answers come at once." />
+
+@if (_data is null)
+{
+    <LoadingSkeleton Rows="8" />
+}
+else
+{
+    <div class="tf-row tf-explore-meta">
+        <span class="tf-muted">TOPdesk data as of @Fmt.Time(_data.TopdeskReadAt) · @Fmt.Number(_data.Devices.Count) assets</span>
+        <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.ArrowClockwise())" Disabled="Busy" OnClick="Reload" Title="Load the data again from TopFeed's database">Reload</FluentButton>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.ArrowSync())" Disabled="@(Busy || Orchestrator.IsRunning)" OnClick="SyncNow"
+                          Title="Run a sync now: it reads TOPdesk (and writes what is due, as every sync run)">Read TOPdesk now</FluentButton>
+        }
+        <FluentSpacer />
+        <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.Link())" OnClick="CopyLink" Title="Copy a link to exactly this view">Copy link</FluentButton>
+    </div>
+
+    @* Saved views *@
+    <div class="tf-explore-views">
+        @foreach (var v in _views)
+        {
+            var view = v;
+            <span class="tf-chip">
+                <button class="tf-link-button tf-chip-text" title="@($"Saved by {view.By}, {Fmt.Time(view.At)}")" @onclick="() => Apply(view.Query)">@view.Name</button>
+                @if (IsAdmin)
+                {
+                    <button class="tf-chip-btn" title="Delete this saved view" aria-label="@($"Delete {view.Name}")" @onclick="() => DeleteView(view)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button>
+                }
+            </span>
+        }
+        @if (IsAdmin)
+        {
+            @if (_saving)
+            {
+                <FluentTextInput @bind-Value="_saveName" Immediate="true" Placeholder="Name of the view" Width="220px" AriaLabel="Name of the view" />
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_saveName))" OnClick="SaveView">Save</FluentButton>
+                <FluentButton OnClick="() => _saving = false">Cancel</FluentButton>
+            }
+            else
+            {
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.Save())" OnClick="() => { _saving = true; _saveName = null; }">Save this view</FluentButton>
+            }
+        }
+        else if (_views.Count == 0)
+        {
+            <span class="tf-muted">No saved views yet.</span>
+        }
+    </div>
+
+    @* What one row is *@
+    <div class="tf-row tf-mt-s">
+        <span class="tf-label">Show</span>
+        @foreach (var (view, text, help) in Views)
+        {
+            var v = view;
+            <FluentButton Appearance="@(_q.View == v ? ButtonAppearance.Primary : ButtonAppearance.Outline)" Title="@help" OnClick="() => Change(_q with { View = v, Sort = null })">@text</FluentButton>
+        }
+    </div>
+
+    @* Filters *@
+    <div class="tf-explore-filters tf-mt-s">
+        <span class="tf-label">Where</span>
+        @if (_q.Filters.Count == 0) { <span class="tf-muted">all assets</span> }
+        @for (var i = 0; i < _q.Filters.Count; i++)
+        {
+            var at = i;
+            var f = _q.Filters[i];
+            <span class="tf-chip">
+                <button class="tf-link-button tf-chip-text" title="Change this filter" @onclick="() => EditFilter(at)">@FilterText(f)</button>
+                <button class="tf-chip-btn" title="Remove this filter" aria-label="Remove filter" @onclick="() => RemoveFilter(at)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button>
+            </span>
+        }
+        <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Add())" OnClick="() => EditFilter(null)">Add filter</FluentButton>
+        @if (_q.Filters.Count > 0)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => Change(_q with { Filters = [] })">Clear</FluentButton>
+        }
+    </div>
+
+    @* How the result is shown *@
+    <CommandBar>
+        <div class="tf-row">
+            @foreach (var (key, text) in Displays)
+            {
+                var k = key;
+                <FluentButton Appearance="@(_q.Display == k ? ButtonAppearance.Primary : ButtonAppearance.Outline)" OnClick="() => SetDisplay(k)">@text</FluentButton>
+            }
+        </div>
+        @if (_q.Display != "table")
+        {
+            <FluentSelect TOption="Opt" TValue="string" Label="Group by" Items="GroupOptions(false)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                          Value="@(_q.GroupBy.ElementAtOrDefault(0) ?? "")" ValueChanged="v => SetGroup(0, v)" Width="220px" />
+            <FluentSelect TOption="Opt" TValue="string" Label="Then by" Items="GroupOptions(true)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                          Value="@(_q.GroupBy.ElementAtOrDefault(1) ?? "")" ValueChanged="v => SetGroup(1, v)" Width="220px" Disabled="@(_q.GroupBy.Count == 0)" />
+        }
+        else
+        {
+            <FluentButton IconStart="@(new Icons.Regular.Size16.TableSimple())" OnClick="() => _columnsOpen = true">Columns (@_q.Columns.Count added)</FluentButton>
+        }
+        <FluentTextInput Label="Search the result" Value="@_q.Search" ValueChanged="v => Change(_q with { Search = string.IsNullOrWhiteSpace(v) ? null : v })" Immediate="true" ImmediateDelay="300" Width="220px" Placeholder="Any shown value">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+        <div class="tf-commandbar-spacer"></div>
+        <FluentButton IconStart="@(new Icons.Regular.Size16.ArrowDownload())" Disabled="@(_exporting || _result is null)" OnClick="() => Export(false)">CSV</FluentButton>
+        <FluentButton IconStart="@(new Icons.Regular.Size16.DocumentTable())" Disabled="@(_exporting || _result is null)" OnClick="() => Export(true)">Excel</FluentButton>
+    </CommandBar>
+
+    @if (_result is { } r)
+    {
+        @foreach (var p in r.Problems) { <p class="tf-warning-text">@p</p> }
+        <p class="tf-muted tf-mt-s">
+            @Fmt.Number(r.Rows.Count) @RowWord(r.Rows.Count)@(_q.View != ExploreView.Devices ? $" · {Fmt.Number(r.Devices)} devices" : "")
+            @if (_q.Display != "table" && r.GroupColumns.Count > 0) { <span> · @Fmt.Number(r.Groups.Count) @(r.Groups.Count == 1 ? "group" : "groups")</span> }
+        </p>
+
+        @if (_q.Display == "table")
+        {
+            <div class="tf-grid-card">
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-explore-table">
+                        <thead>
+                            <tr>
+                                @foreach (var c in r.Columns)
+                                {
+                                    var col = c;
+                                    var sorted = string.Equals(_q.Sort ?? r.Columns[0].Key, col.Key, StringComparison.OrdinalIgnoreCase);
+                                    <th aria-sort="@(sorted ? (_q.Descending ? "descending" : "ascending") : "none")">
+                                        <button class="tf-link-button tf-explore-sort" @onclick="() => SortBy(col.Key)">@col.Name @(sorted ? (_q.Descending ? "↓" : "↑") : "")</button>
+                                    </th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in r.Rows.Skip(_page * PageSize).Take(PageSize))
+                            {
+                                <tr>
+                                    @for (var i = 0; i < row.Cells.Count; i++)
+                                    {
+                                        var cell = row.Cells[i];
+                                        if (i == 0 && row.DeviceId is { } id)
+                                        {
+                                            <td><a href="@($"inventory/{id}")">@cell</a></td>
+                                        }
+                                        else
+                                        {
+                                            <td class="@(r.Columns[i].Kind is ExploreKind.Number ? "tf-num" : "")">@cell</td>
+                                        }
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (r.Rows.Count == 0) { <EmptyState Title="Nothing matches" Text="Remove or change a filter." /> }
+                <div class="tf-grid-footer">
+                    <span>Click a column title to sort. The first column opens the device.</span>
+                    @if (r.Rows.Count > PageSize)
+                    {
+                        <span class="tf-row">
+                            <FluentButton Appearance="ButtonAppearance.Transparent" Disabled="@(_page == 0)" OnClick="() => _page--">Previous</FluentButton>
+                            <span>@(_page * PageSize + 1)–@Math.Min((_page + 1) * PageSize, r.Rows.Count) of @Fmt.Number(r.Rows.Count)</span>
+                            <FluentButton Appearance="ButtonAppearance.Transparent" Disabled="@((_page + 1) * PageSize >= r.Rows.Count)" OnClick="() => _page++">Next</FluentButton>
+                        </span>
+                    }
+                </div>
+            </div>
+        }
+        else if (r.GroupColumns.Count == 0)
+        {
+            <EmptyState Title="Choose what to group by" Text="For example Version, to see how many devices have each version, or Template." />
+        }
+        else if (_q.Display == "groups")
+        {
+            <div class="tf-grid-card">
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-explore-table">
+                        <thead>
+                            <tr>
+                                @foreach (var c in r.GroupColumns) { <th>@c.Name</th> }
+                                <th class="tf-num">Devices</th>
+                                <th>Share</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var g in r.Groups.Take(500))
+                            {
+                                var group = g;
+                                var share = r.Devices == 0 ? 0 : group.Devices * 100.0 / r.Devices;
+                                <tr class="tf-row-link" @onclick="() => DrillDown(group.Keys)" title="Show these devices">
+                                    @foreach (var k in group.Keys) { <td>@k</td> }
+                                    <td class="tf-num">@Fmt.Number(group.Devices)</td>
+                                    <td><span class="tf-explore-share"><span style="width:@(share.ToString("0.#", CultureInfo.InvariantCulture))%"></span></span> @share.ToString("0.#", CultureInfo.InvariantCulture) %</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="tf-grid-footer">
+                    <span>Click a group to see its devices. A device with two versions counts in both, so the shares can add up to more than 100 %.</span>
+                    @if (r.Groups.Count > 500) { <span>The first 500 of @Fmt.Number(r.Groups.Count) groups; the export has all.</span> }
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="tf-grid-card tf-viz">
+                @Chart(r)
+                <div class="tf-grid-footer"><span>Click a bar to see its devices. Hover for the numbers.</span></div>
+            </div>
+        }
+    }
+    else
+    {
+        <div class="tf-grid-card tf-mt">
+            <EmptyState Title="Ask your inventory" Text="Start with a filter, or one of these:" />
+            <div class="tf-row tf-explore-examples">
+                @foreach (var (title, query) in Examples)
+                {
+                    var q = query;
+                    <FluentButton Appearance="ButtonAppearance.Outline" OnClick="() => StartExample(q)">@title</FluentButton>
+                }
+            </div>
+        </div>
+    }
+}
+
+@* Filter editor *@
+<SidePanel @bind-Open="_editOpen" Title="@(_editIndex is null ? "Add filter" : "Change filter")" Subtitle="@(_editField?.Name)" Width="560px">
+    <ChildContent>
+        @if (_editField is null)
+        {
+            <FluentTextInput @bind-Value="_fieldSearch" Immediate="true" ImmediateDelay="150" Placeholder="Search fields" Width="100%" AriaLabel="Search fields">
+                <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+            </FluentTextInput>
+            @foreach (var group in FieldsToPick().GroupBy(f => f.Group))
+            {
+                <h3 class="tf-h3 tf-mt">@group.Key</h3>
+                <div class="tf-explore-fieldlist">
+                    @foreach (var f in group)
+                    {
+                        var field = f;
+                        <button class="tf-explore-field" @onclick="() => PickField(field)">@field.Name</button>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            <div class="tf-form-stack">
+                <div class="tf-row">
+                    <strong>@_editField.Name</strong>
+                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => _editField = null">Other field</FluentButton>
+                </div>
+                <FluentSelect TOption="Opt" TValue="string" Label="Condition" Items="OpOptions(_editField)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                              @bind-Value="_editOp" Width="260px" />
+                @if (NeedsValues(_editOp))
+                {
+                    @if (_editOp is nameof(ExploreOp.OlderThanDays) or nameof(ExploreOp.WithinDays))
+                    {
+                        <FluentTextInput Label="Days" @bind-Value="_editText" Immediate="true" Width="120px" Placeholder="30" />
+                    }
+                    else
+                    {
+                        @if (_editValues.Count > 0)
+                        {
+                            <div class="tf-explore-filters">
+                                @foreach (var v in _editValues.ToList())
+                                {
+                                    <span class="tf-chip"><span class="tf-chip-text">@v</span><button class="tf-chip-btn" aria-label="Remove value" @onclick="() => _editValues.Remove(v)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button></span>
+                                }
+                            </div>
+                        }
+                        <FluentTextInput Label="@(SingleValue(_editOp) ? "Value" : "Values")" @bind-Value="_editText" Immediate="true" ImmediateDelay="150" Width="100%"
+                                         Placeholder="@(SingleValue(_editOp) ? "Type a value" : "Type values, separated by commas, or pick below")" />
+                        <p class="tf-help">
+                            @if (SingleValue(_editOp)) { <span>Numbers and versions compare as numbers: 24.10 is above 24.9.</span> }
+                            else { <span>Several values: any of them. <code>*</code> stands for any text, for example <code>Microsoft Visual C++*</code>.</span> }
+                        </p>
+                        @if (_suggestions.Count > 0)
+                        {
+                            <h3 class="tf-h3">Values in your data</h3>
+                            <div class="tf-explore-suggestions">
+                                @foreach (var (value, count) in VisibleSuggestions())
+                                {
+                                    var val = value;
+                                    <button class="tf-explore-suggestion" @onclick="() => PickValue(val)">@val <span class="tf-muted">@Fmt.Number(count)</span></button>
+                                }
+                            </div>
+                        }
+                    }
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(_editField is null)" OnClick="ApplyFilter">Apply</FluentButton>
+        <FluentButton OnClick="() => _editOpen = false">Cancel</FluentButton>
+    </Footer>
+</SidePanel>
+
+@* Columns *@
+<SidePanel @bind-Open="_columnsOpen" Title="Columns" Subtitle="Added after the columns the view always has" Width="480px">
+    <ChildContent>
+        <FluentTextInput @bind-Value="_columnSearch" Immediate="true" ImmediateDelay="150" Placeholder="Search fields" Width="100%" AriaLabel="Search fields" />
+        @if (_data is not null)
+        {
+            @foreach (var group in _data.Fields
+                          .Where(f => string.IsNullOrWhiteSpace(_columnSearch) || f.Name.Contains(_columnSearch, StringComparison.OrdinalIgnoreCase)).GroupBy(f => f.Group))
+            {
+                <h3 class="tf-h3 tf-mt">@group.Key</h3>
+                @foreach (var f in group)
+                {
+                    var field = f;
+                    <div><FluentCheckbox Label="@field.Name" Value="@_q.Columns.Contains(field.Key)" ValueChanged="on => ToggleColumn(field.Key, on)" /></div>
+                }
+            }
+        }
+    </ChildContent>
+    <Footer>
+        <FluentButton OnClick="() => Change(_q with { Columns = [] })">Remove all added</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _columnsOpen = false">Done</FluentButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+
+    private const int PageSize = 50;
+    private ExploreSnapshot? _data;
+    private ExploreQuery _q = ExploreQuery.Default;
+    private string? _encoded;
+    private ExploreResult? _result;
+    private int _page;
+    private List<ExploreSavedView> _views = [];
+    private bool _saving, _exporting, _columnsOpen, _editOpen;
+    private string? _saveName, _columnSearch, _fieldSearch;
+
+    // Filter editor
+    private int? _editIndex;
+    private ExploreField? _editField;
+    private string _editOp = nameof(ExploreOp.Is);
+    private string? _editText;
+    private List<string> _editValues = [];
+    private IReadOnlyList<(string Value, int Count)> _suggestions = [];
+
+    private static readonly (ExploreView, string, string)[] Views =
+    [
+        (ExploreView.Devices, "Devices", "One row per TOPdesk asset"),
+        (ExploreView.Software, "Software", "One row per product and version, with the number of devices"),
+        (ExploreView.Installations, "Installations", "One row per device and installed version"),
+    ];
+    private static readonly (string, string)[] Displays = [("table", "Table"), ("groups", "Groups"), ("chart", "Chart")];
+
+    private static readonly (string, ExploreQuery)[] Examples =
+    [
+        ("Which versions of a product are installed?", ExploreQuery.Default with { Display = "chart", GroupBy = [ExploreFields.Version] }),
+        ("Assets per template", ExploreQuery.Default with { Display = "chart", GroupBy = [ExploreFields.Template] }),
+        ("Assets not seen for 30 days", ExploreQuery.Default with { Filters = [.. ExploreQuery.Default.Filters, new(ExploreFields.LastSeen, ExploreOp.OlderThanDays, ["30"])], Columns = [ExploreFields.LastSeen, ExploreFields.Sources] }),
+        ("Most installed software", ExploreQuery.Default with { View = ExploreView.Software, Sort = ExploreFields.Devices, Descending = true }),
+    ];
+
+    protected override async Task LoadAsync()
+    {
+        _views = await Data.SavedViewsAsync();
+        _data = await Data.GetAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Q == _encoded && _result is not null) return;
+        var q = ExploreService.Decode(Q);
+        _q = q ?? ExploreQuery.Default;
+        _encoded = Q;
+        Run();
+    }
+
+    private void Run()
+    {
+        if (_data is null) return;
+        // Nothing asked yet: the examples instead of the whole inventory.
+        if (string.IsNullOrEmpty(_encoded)) { _result = null; return; }
+        _result = ExploreEngine.Run(_data, _q, DateTimeOffset.UtcNow);
+        if (_page * PageSize >= Math.Max(1, _result.Rows.Count)) _page = 0;
+    }
+
+    private void Change(ExploreQuery q)
+    {
+        _q = q;
+        _page = 0;
+        _encoded = ExploreService.Encode(q);
+        Run();
+        Nav.NavigateTo($"explore?q={_encoded}", replace: true);
+    }
+
+    private void Apply(ExploreQuery q) => Change(q);
+
+    private void StartExample(ExploreQuery q)
+    {
+        Change(q);
+        // The version example needs a product: open the filter on it.
+        if (q.GroupBy.FirstOrDefault() == ExploreFields.Version && _data?.FieldsByKey.TryGetValue(ExploreFields.Product, out var product) == true)
+        {
+            EditFilter(null);
+            PickField(product);
+        }
+    }
+
+    private void SetDisplay(string d)
+    {
+        var q = _q with { Display = d };
+        // Grouping needs a field: the template for devices, the product for software.
+        if (d != "table" && q.GroupBy.Count == 0)
+            q = q with { GroupBy = [_q.View == ExploreView.Devices && !_q.Filters.Any(f => ExploreFields.IsSoftware(f.Field)) ? ExploreFields.Template : ExploreFields.Version] };
+        Change(q);
+    }
+
+    private void SetGroup(int at, string? key)
+    {
+        var list = _q.GroupBy.ToList();
+        if (string.IsNullOrEmpty(key)) { if (at < list.Count) list.RemoveRange(at, list.Count - at); }
+        else if (at < list.Count) list[at] = key;
+        else list.Add(key);
+        Change(_q with { GroupBy = list.Distinct().ToList() });
+    }
+
+    private IEnumerable<Opt> GroupOptions(bool second)
+    {
+        if (second) yield return new Opt("", "(nothing)");
+        if (_data is null) yield break;
+        foreach (var f in _data.Fields.Where(f => f.Kind != ExploreKind.SoftwareList).OrderBy(f => f.Group == "TOPdesk fields").ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+            yield return new Opt(f.Key, $"{f.Name}");
+    }
+
+    private void SortBy(string key)
+    {
+        var current = _q.Sort ?? _result?.Columns.FirstOrDefault()?.Key;
+        Change(_q with { Sort = key, Descending = string.Equals(current, key, StringComparison.OrdinalIgnoreCase) && !_q.Descending });
+    }
+
+    private void ToggleColumn(string key, bool on)
+    {
+        var cols = _q.Columns.Where(c => c != key).ToList();
+        if (on) cols.Add(key);
+        Change(_q with { Columns = cols });
+    }
+
+    private void RemoveFilter(int at) => Change(_q with { Filters = _q.Filters.Where((_, i) => i != at).ToList() });
+
+    /// <summary>A click on a group or bar: its values become filters and the devices are listed.</summary>
+    private void DrillDown(IReadOnlyList<string> keys)
+    {
+        var filters = _q.Filters.ToList();
+        for (var i = 0; i < keys.Count && i < _q.GroupBy.Count; i++)
+        {
+            if (keys[i] == OtherLabel) continue;
+            // A filter "is" on the same field is narrowed to the value instead of a second filter beside it.
+            filters.RemoveAll(f => string.Equals(f.Field, _q.GroupBy[i], StringComparison.OrdinalIgnoreCase) && f.Op == ExploreOp.Is);
+            filters.Add(keys[i] == ExploreEngine.EmptyValue
+                ? new ExploreFilter(_q.GroupBy[i], ExploreOp.Empty, [])
+                : new ExploreFilter(_q.GroupBy[i], ExploreOp.Is, [keys[i]]));
+        }
+        Change(_q with { Filters = filters, Display = "table" });
+    }
+
+    // ---------- Filter editor ----------
+
+    private void EditFilter(int? at)
+    {
+        _editIndex = at;
+        _fieldSearch = null;
+        _editText = null;
+        _editValues = [];
+        _editField = null;
+        if (at is { } i && _data is not null && _data.FieldsByKey.TryGetValue(_q.Filters[i].Field, out var field))
+        {
+            _editField = field;
+            _editOp = _q.Filters[i].Op.ToString();
+            if (_editOp is nameof(ExploreOp.OlderThanDays) or nameof(ExploreOp.WithinDays) || SingleValue(_editOp)) _editText = _q.Filters[i].Values.FirstOrDefault();
+            else _editValues = _q.Filters[i].Values.ToList();
+            LoadSuggestions();
+        }
+        _editOpen = true;
+    }
+
+    private IEnumerable<ExploreField> FieldsToPick() =>
+        (_data?.Fields ?? []).Where(f => string.IsNullOrWhiteSpace(_fieldSearch) || f.Name.Contains(_fieldSearch, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.Group switch { "Software" => 0, "TOPdesk" => 1, "TopFeed" => 3, _ => 2 }).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
+
+    private void PickField(ExploreField f)
+    {
+        _editField = f;
+        _editOp = OpOptions(f).First().Value;
+        _editValues = [];
+        _editText = null;
+        LoadSuggestions();
+    }
+
+    private void LoadSuggestions()
+    {
+        _suggestions = _data is null || _editField is null || _editField.Kind is ExploreKind.Date ? []
+            : ExploreEngine.Suggestions(_data, _q, _editField.Key, _editIndex, DateTimeOffset.UtcNow);
+    }
+
+    private IEnumerable<(string Value, int Count)> VisibleSuggestions()
+    {
+        var typed = SingleValue(_editOp) ? _editText?.Trim() : _editText?.Split(',').LastOrDefault()?.Trim();
+        return _suggestions.Where(s => !_editValues.Contains(s.Value, StringComparer.OrdinalIgnoreCase))
+            .Where(s => string.IsNullOrEmpty(typed) || s.Value.Contains(typed, StringComparison.OrdinalIgnoreCase)).Take(40);
+    }
+
+    private void PickValue(string value)
+    {
+        if (SingleValue(_editOp)) { _editText = value; return; }
+        _editValues.Add(value);
+        // What was typed to find it goes; earlier typed values stay.
+        var parts = (_editText ?? "").Split(',').Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+        if (parts.Count > 0 && value.Contains(parts[^1], StringComparison.OrdinalIgnoreCase)) parts.RemoveAt(parts.Count - 1);
+        _editText = string.Join(", ", parts);
+    }
+
+    private void ApplyFilter()
+    {
+        if (_editField is null || !Enum.TryParse<ExploreOp>(_editOp, out var op)) return;
+        var values = new List<string>();
+        if (NeedsValues(_editOp))
+        {
+            if (SingleValue(_editOp) || op is ExploreOp.OlderThanDays or ExploreOp.WithinDays) { if (!string.IsNullOrWhiteSpace(_editText)) values.Add(_editText.Trim()); }
+            else values = _editValues.Concat((_editText ?? "").Split(',').Select(v => v.Trim()).Where(v => v.Length > 0)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        if (op is ExploreOp.OlderThanDays or ExploreOp.WithinDays && (values.Count == 0 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _)))
+        {
+            _ = ToastWarning("Enter a number of days.");
+            return;
+        }
+        var filter = new ExploreFilter(_editField.Key, op, values);
+        var filters = _q.Filters.ToList();
+        if (_editIndex is { } i && i < filters.Count) filters[i] = filter; else filters.Add(filter);
+        _editOpen = false;
+        Change(_q with { Filters = filters });
+    }
+
+    private static bool NeedsValues(string op) => op is not (nameof(ExploreOp.Empty) or nameof(ExploreOp.NotEmpty));
+    private static bool SingleValue(string op) => op is nameof(ExploreOp.Less) or nameof(ExploreOp.LessOrEqual) or nameof(ExploreOp.Greater) or nameof(ExploreOp.GreaterOrEqual);
+
+    private static IReadOnlyList<Opt> OpOptions(ExploreField f)
+    {
+        ExploreOp[] ops = f.Kind switch
+        {
+            ExploreKind.SoftwareList => [ExploreOp.Includes, ExploreOp.Excludes],
+            ExploreKind.Bool => [ExploreOp.Is],
+            ExploreKind.Date => [ExploreOp.OlderThanDays, ExploreOp.WithinDays, ExploreOp.Less, ExploreOp.Greater, ExploreOp.Empty, ExploreOp.NotEmpty],
+            ExploreKind.Number or ExploreKind.Version => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Less, ExploreOp.LessOrEqual, ExploreOp.Greater, ExploreOp.GreaterOrEqual, ExploreOp.Empty, ExploreOp.NotEmpty],
+            _ => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Contains, ExploreOp.NotContains, ExploreOp.StartsWith, ExploreOp.Empty, ExploreOp.NotEmpty],
+        };
+        return ops.Select(o => new Opt(o.ToString(), OpText(o, f.Kind))).ToList();
+    }
+
+    private static string OpText(ExploreOp op, ExploreKind kind) => op switch
+    {
+        ExploreOp.Is => "is", ExploreOp.IsNot => "is not", ExploreOp.Contains => "contains", ExploreOp.NotContains => "does not contain",
+        ExploreOp.StartsWith => "starts with",
+        ExploreOp.Less => kind == ExploreKind.Date ? "before" : "below", ExploreOp.LessOrEqual => "at most",
+        ExploreOp.Greater => kind == ExploreKind.Date ? "after" : "above", ExploreOp.GreaterOrEqual => "at least",
+        ExploreOp.Empty => "is empty", ExploreOp.NotEmpty => "is not empty",
+        ExploreOp.OlderThanDays => "more than … days ago (or never)", ExploreOp.WithinDays => "within the last … days",
+        ExploreOp.Includes => "includes", ExploreOp.Excludes => "does not include",
+        _ => op.ToString(),
+    };
+
+    private string FilterText(ExploreFilter f)
+    {
+        var field = _data?.FieldsByKey.GetValueOrDefault(f.Field);
+        var name = field?.Name ?? f.Field;
+        var kind = field?.Kind ?? ExploreKind.Text;
+        return f.Op switch
+        {
+            ExploreOp.Empty or ExploreOp.NotEmpty => $"{name} {OpText(f.Op, kind)}",
+            ExploreOp.OlderThanDays => $"{name} more than {f.Values.FirstOrDefault()} days ago",
+            ExploreOp.WithinDays => $"{name} within {f.Values.FirstOrDefault()} days",
+            _ => $"{name} {OpText(f.Op, kind)} {string.Join(" or ", f.Values)}",
+        };
+    }
+
+    private string RowWord(int n) => _q.View switch
+    {
+        ExploreView.Software => n == 1 ? "version" : "versions",
+        ExploreView.Installations => n == 1 ? "installation" : "installations",
+        _ => n == 1 ? "device" : "devices",
+    };
+
+    // ---------- Chart ----------
+
+    private const string OtherLabel = "Other";
+    private const int MaxBars = 20;
+    private const int MaxSegments = 7;
+
+    /// <summary>Horizontal bars: one per group of the first field, split by the second when there is one.</summary>
+    private RenderFragment Chart(ExploreResult r) => builder =>
+    {
+        var bars = r.Totals.Take(MaxBars).ToList();
+        var rest = r.Totals.Skip(MaxBars).ToList();
+        // Colors follow the value, not its rank in this result: the order is that of the whole inventory, so a filter
+        // that removes a value does not repaint the others.
+        var order = r.GroupColumns.Count > 1 ? SegmentOrder(r.GroupColumns[1].Key) : [];
+        var segmentKeys = r.GroupColumns.Count > 1
+            ? r.Groups.Select(g => g.Keys[1]).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(k => order.TryGetValue(k, out var at) ? at : int.MaxValue).ThenBy(k => k, Comparer<string>.Create(ExploreEngine.NaturalCompare)).ToList()
+            : [];
+        // The seven most frequent values of the inventory keep their slot; rarer values present here take the free ones.
+        var slots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var k in segmentKeys)
+            if (order.TryGetValue(k, out var rank) && rank < MaxSegments) slots[k] = rank + 1;
+        var free = new Queue<int>(Enumerable.Range(1, MaxSegments).Except(slots.Values));
+        foreach (var k in segmentKeys.Where(k => !slots.ContainsKey(k)))
+            if (free.Count > 0) slots[k] = free.Dequeue();
+        var shownSegments = segmentKeys.Where(slots.ContainsKey).ToList();
+        var max = Math.Max(1, bars.Select(b => b.Devices).DefaultIfEmpty(1).Max());
+        const int labelWidth = 240, barArea = 520, rowHeight = 30, barHeight = 18, valueWidth = 70;
+        var height = bars.Count * rowHeight + 10;
+        var width = labelWidth + barArea + valueWidth;
+        var seq = 0;
+        builder.OpenElement(seq++, "div");
+        builder.AddAttribute(seq++, "class", "tf-viz-wrap");
+        if (shownSegments.Count > 0)
+        {
+            // Legend: identity is never color alone.
+            builder.OpenElement(seq++, "div");
+            builder.AddAttribute(seq++, "class", "tf-viz-legend");
+            builder.AddContent(seq++, r.GroupColumns[1].Name + ":");
+            for (var i = 0; i < shownSegments.Count; i++)
+            {
+                builder.OpenElement(seq++, "span");
+                builder.OpenElement(seq++, "i");
+                builder.AddAttribute(seq++, "style", $"background:var(--viz-{slots[shownSegments[i]]})");
+                builder.CloseElement();
+                builder.AddContent(seq++, shownSegments[i]);
+                builder.CloseElement();
+            }
+            if (segmentKeys.Count > shownSegments.Count)
+            {
+                builder.OpenElement(seq++, "span");
+                builder.OpenElement(seq++, "i");
+                builder.AddAttribute(seq++, "style", "background:var(--viz-other)");
+                builder.CloseElement();
+                builder.AddContent(seq++, $"{OtherLabel} ({segmentKeys.Count - shownSegments.Count})");
+                builder.CloseElement();
+            }
+            builder.CloseElement();
+        }
+        builder.OpenElement(seq++, "svg");
+        builder.AddAttribute(seq++, "viewBox", $"0 0 {width} {height}");
+        builder.AddAttribute(seq++, "width", "100%");
+        builder.AddAttribute(seq++, "role", "img");
+        builder.AddAttribute(seq++, "aria-label", $"Devices per {r.GroupColumns[0].Name}");
+        builder.AddAttribute(seq++, "style", $"max-width:{width}px");
+        for (var b = 0; b < bars.Count; b++)
+        {
+            var bar = bars[b];
+            var y = b * rowHeight + 6;
+            var key = bar.Keys[0];
+            builder.OpenElement(seq++, "g");
+            builder.AddAttribute(seq++, "class", "tf-viz-bar");
+            builder.AddAttribute(seq++, "onclick", EventCallback.Factory.Create(this, () => DrillDown([key])));
+            // Hit target: the whole row, larger than the mark.
+            builder.OpenElement(seq++, "rect");
+            builder.AddAttribute(seq++, "x", "0"); builder.AddAttribute(seq++, "y", (y - 5).ToString(CultureInfo.InvariantCulture));
+            builder.AddAttribute(seq++, "width", width.ToString(CultureInfo.InvariantCulture)); builder.AddAttribute(seq++, "height", rowHeight.ToString(CultureInfo.InvariantCulture));
+            builder.AddAttribute(seq++, "class", "tf-viz-hit");
+            builder.CloseElement();
+            builder.OpenElement(seq++, "title");
+            builder.AddContent(seq++, $"{key}: {bar.Devices} devices" + (shownSegments.Count > 0
+                ? "\n" + string.Join("\n", r.Groups.Where(g => g.Keys[0] == key).Select(g => $"{g.Keys[1]}: {g.Devices}"))
+                : ""));
+            builder.CloseElement();
+            builder.OpenElement(seq++, "text");
+            builder.AddAttribute(seq++, "x", (labelWidth - 10).ToString(CultureInfo.InvariantCulture));
+            builder.AddAttribute(seq++, "y", (y + barHeight / 2 + 4).ToString(CultureInfo.InvariantCulture));
+            builder.AddAttribute(seq++, "text-anchor", "end");
+            builder.AddAttribute(seq++, "class", "tf-viz-label");
+            builder.AddContent(seq++, key.Length > 34 ? key[..33] + "…" : key);
+            builder.CloseElement();
+            var full = bar.Devices * (double)barArea / max;
+            if (shownSegments.Count == 0)
+            {
+                Rect(builder, ref seq, labelWidth, y, full, barHeight, "var(--viz-1)");
+            }
+            else
+            {
+                // Segments in legend order; their sum can exceed the bar's devices (a device in two groups), so they are scaled to it.
+                var parts = r.Groups.Where(g => g.Keys[0] == key).ToList();
+                var counts = shownSegments.Select(s => parts.Where(p => p.Keys[1] == s).Sum(p => p.Devices)).ToList();
+                counts.Add(parts.Where(p => !shownSegments.Contains(p.Keys[1])).Sum(p => p.Devices));
+                var sum = Math.Max(1, counts.Sum());
+                var x = (double)labelWidth;
+                for (var i = 0; i < counts.Count; i++)
+                {
+                    if (counts[i] == 0) continue;
+                    var w = full * counts[i] / sum;
+                    Rect(builder, ref seq, x, y, Math.Max(0, w - 2), barHeight, i < shownSegments.Count ? $"var(--viz-{slots[shownSegments[i]]})" : "var(--viz-other)");
+                    x += w;
+                }
+            }
+            builder.OpenElement(seq++, "text");
+            builder.AddAttribute(seq++, "x", (labelWidth + full + 8).ToString("0.#", CultureInfo.InvariantCulture));
+            builder.AddAttribute(seq++, "y", (y + barHeight / 2 + 4).ToString(CultureInfo.InvariantCulture));
+            builder.AddAttribute(seq++, "class", "tf-viz-value");
+            builder.AddContent(seq++, Fmt.Number(bar.Devices));
+            builder.CloseElement();
+            builder.CloseElement();
+        }
+        builder.CloseElement();
+        if (rest.Count > 0)
+        {
+            builder.OpenElement(seq++, "p");
+            builder.AddAttribute(seq++, "class", "tf-muted");
+            builder.AddContent(seq++, $"The {MaxBars} largest groups. {rest.Count} more with {Fmt.Number(rest.Sum(g => g.Devices))} devices are in the Groups view and the export.");
+            builder.CloseElement();
+        }
+        builder.CloseElement();
+    };
+
+    private readonly Dictionary<string, Dictionary<string, int>> _segmentOrder = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The values of a field over the whole inventory, most frequent first: the fixed color order of a split bar.</summary>
+    private Dictionary<string, int> SegmentOrder(string key)
+    {
+        if (_data is null) return [];
+        if (_segmentOrder.TryGetValue(key, out var known)) return known;
+        var all = ExploreEngine.Suggestions(_data, new ExploreQuery(), key, null, DateTimeOffset.UtcNow, int.MaxValue);
+        return _segmentOrder[key] = all.Select((v, i) => (v.Value, i)).ToDictionary(x => x.Value, x => x.i, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void Rect(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder, ref int seq, double x, double y, double w, double h, string fill)
+    {
+        builder.OpenElement(seq++, "rect");
+        builder.AddAttribute(seq++, "x", x.ToString("0.#", CultureInfo.InvariantCulture));
+        builder.AddAttribute(seq++, "y", y.ToString("0.#", CultureInfo.InvariantCulture));
+        builder.AddAttribute(seq++, "width", Math.Max(1, w).ToString("0.#", CultureInfo.InvariantCulture));
+        builder.AddAttribute(seq++, "height", h.ToString("0.#", CultureInfo.InvariantCulture));
+        builder.AddAttribute(seq++, "rx", "4");
+        builder.AddAttribute(seq++, "style", $"fill:{fill}");
+        builder.CloseElement();
+    }
+
+    // ---------- Data, views, export ----------
+
+    private Task Reload() => Guarded(async () =>
+    {
+        _data = await Data.GetAsync(reload: true);
+        _segmentOrder.Clear();
+        Run();
+    });
+
+    private Task SyncNow() => AdminAsync(async () =>
+    {
+        await ToastInfo("Sync started. This can take a minute.");
+        var r = await Orchestrator.RunAsync("manual (Explore)");
+        _data = await Data.GetAsync(reload: true);
+        _segmentOrder.Clear();
+        Run();
+        await ToastSuccess($"Sync {Display.RunStatus(r.Status).ToLowerInvariant()}. The data is as of now.");
+    });
+
+    private async Task Guarded(Func<Task> action)
+    {
+        if (Busy) return;
+        Busy = true;
+        try { await action(); }
+        catch (Exception ex) { await ToastError(ex.Message); }
+        finally { Busy = false; }
+    }
+
+    private async Task CopyLink()
+    {
+        var url = Nav.ToAbsoluteUri($"explore?q={ExploreService.Encode(_q)}").ToString();
+        try { await JS.InvokeVoidAsync("topFeed.copy", url); await ToastSuccess("Link copied."); }
+        catch { await ToastWarning("The browser did not allow copying. The link is in the address bar."); }
+    }
+
+    private Task SaveView() => AdminAsync(async () =>
+    {
+        await Data.SaveViewAsync(_saveName!, _q, UserName);
+        _views = await Data.SavedViewsAsync();
+        _saving = false;
+    }, "View saved.");
+
+    private async Task DeleteView(ExploreSavedView v)
+    {
+        if (!await ConfirmAsync("Delete saved view", $"Delete the view \"{v.Name}\" for everyone?", "Delete", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Data.DeleteViewAsync(v.Name, UserName);
+            _views = await Data.SavedViewsAsync();
+        }, "View deleted.");
+    }
+
+    private async Task Export(bool excel)
+    {
+        if (_result is not { } r || _exporting) return;
+        _exporting = true;
+        try
+        {
+            var grouped = _q.Display != "table" && r.GroupColumns.Count > 0;
+            var header = grouped ? r.GroupColumns.Select(c => c.Name).Append("Devices").ToList() : r.Columns.Select(c => c.Name).ToList();
+            var numeric = grouped ? header.Select((_, i) => i == header.Count - 1).ToList() : r.Columns.Select(c => c.Kind == ExploreKind.Number).ToList();
+            IEnumerable<IReadOnlyList<string>> rows = grouped
+                ? r.Groups.Select(g => (IReadOnlyList<string>)g.Keys.Append(g.Devices.ToString(CultureInfo.InvariantCulture)).ToList())
+                : r.Rows.Select(x => x.Cells);
+            var name = $"topfeed-explore-{DateTime.Now:yyyyMMdd-HHmm}";
+            var stream = excel ? ExploreExport.Excel(header, numeric, rows, Describe()) : await ExploreExport.CsvAsync(header, rows);
+            var file = new DotNetStreamReference(stream.Content);
+            try
+            {
+                await JS.InvokeVoidAsync("topFeed.downloadStream", name + (excel ? ".xlsx" : ".csv"), file,
+                    excel ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv;charset=utf-8");
+            }
+            catch { file.Dispose(); throw; }
+            if (stream.Capped) await ToastWarning($"The export is limited to {Fmt.Number(CsvExport.MaxRows)} rows. Narrow the filter to export the rest.");
+            else await ToastSuccess($"Exported {Fmt.Number(stream.Rows)} rows.");
+        }
+        catch (Exception ex) { await ToastError("Export failed: " + ex.Message); }
+        finally { _exporting = false; }
+    }
+
+    /// <summary>What the export shows, for its second sheet.</summary>
+    private List<(string, string)> Describe()
+    {
+        var lines = new List<(string, string)>
+        {
+            ("Show", Views.First(v => v.Item1 == _q.View).Item2),
+            ("TOPdesk data as of", Fmt.Time(_data?.TopdeskReadAt)),
+            ("Exported", Fmt.Time(DateTimeOffset.UtcNow)),
+        };
+        lines.AddRange(_q.Filters.Select(f => ("Where", FilterText(f))));
+        if (!string.IsNullOrWhiteSpace(_q.Search)) lines.Add(("Search", _q.Search));
+        if (_q.Display != "table")
+            lines.AddRange(_q.GroupBy.Select(g => ("Grouped by", _data?.FieldsByKey.GetValueOrDefault(g)?.Name ?? g)));
+        lines.Add(("Link", Nav.ToAbsoluteUri($"explore?q={ExploreService.Encode(_q)}").ToString()));
+        return lines;
+    }
+}

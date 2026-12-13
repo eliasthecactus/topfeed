@@ -48,6 +48,7 @@ public static class SoftwarePublisher
         // only shortened after TOPdesk refused it as too long, and the length that worked is kept for the rest of the run.
         int? nameMax = null;
         var nameMaxAsked = false;
+        var numbering = new AssetIdNumbering(db, client);
         var nameMaxFromTopdesk = false;
 
         // Bound memory use without keeping a database reader open during TOPdesk writes. Only the versions of a round
@@ -80,12 +81,21 @@ public static class SoftwarePublisher
                 catch (TopdeskApiException) { nameMax = null; }
                 nameMaxFromTopdesk = nameMax is not null;
             }
-            // The admin's own pattern: sent as it is (cut to the length TOPdesk takes), also when the template numbers its assets.
-            var own = AssetIdPattern.Expand(mapping.SoftwareAssetIdPattern, key => key switch
+            // The admin's own pattern: sent as it is (cut to the length TOPdesk takes), also when the template numbers its
+            // assets. With {counter} the number is taken once TOPdesk accepted the Asset-ID.
+            string? Value(string key) => key switch
             {
                 "product" => display, "version" => version, "publisher" => Sanitize(product.Publisher, 200), _ => null,
-            });
-            string NameOf(int max) => own is null ? FitName(display, version, max) : own.Length <= max ? own : own[..Math.Max(1, max - 1)].TrimEnd() + "…";
+            };
+            var pattern = mapping.SoftwareAssetIdPattern;
+            if (AssetIdPattern.HasCounter(pattern))
+            {
+                var made = await numbering.CreateAsync(pattern, Value, Math.Min(nameMax ?? 250, 250),
+                    n => client.CreateAssetAsync(softwareTemplate, n, fields, ct, keepName: true), ct);
+                if (made is not null) return made;
+            }
+            var own = AssetIdPattern.HasCounter(pattern) ? null : AssetIdPattern.Expand(pattern, Value);
+            string NameOf(int max) => own is null ? FitName(display, version, max) : AssetIdPattern.Expand(pattern, Value, null, max) ?? own;
             var name = NameOf(Math.Min(nameMax ?? 250, 250));
             try { return await client.CreateAssetAsync(softwareTemplate, name, fields, ct, keepName: own is not null); }
             // A length TopFeed only learned can still be too long for a longer name: then shorter ones are tried again.

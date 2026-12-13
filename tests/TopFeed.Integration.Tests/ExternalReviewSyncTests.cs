@@ -635,6 +635,7 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) =>
         NoDropdownEndpoint ? Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(null) : inner.GetDropdownOptionsAsync(fieldId, ct);
     public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) => inner.GetTextFieldMaxLengthAsync(fieldId, ct);
+    public Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct) => inner.GetAssetNamesAsync(fragment, ct);
     public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);
         public Task<IReadOnlyList<(string Id, string? Name)>?> GetGridColumnsAsync(string assetId, string gridFieldId, CancellationToken ct) => inner.GetGridColumnsAsync(assetId, gridFieldId, ct);
     public Task LinkAsync(string parentId, string childId, CancellationToken ct) => inner.LinkAsync(parentId, childId, ct);

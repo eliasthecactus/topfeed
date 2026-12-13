@@ -213,8 +213,15 @@ public sealed class MatchResolutionService(
         var mapping = await settings.MappingAsync(ct);
         var template = SuggestedTemplate(mapping, c.SuggestedTemplate);
         var (fields, value) = await ProposeAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
-        // The template's own Asset-ID pattern ("PC-{serial}"), else the hostname.
-        var name = AssetIdPattern.Expand(template?.AssetIdPattern, value) ?? (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
+        // The template's own Asset-ID pattern ("PC-{serial}", "PC-{counter:5}"), else the hostname. A counter shows the
+        // next free number; it is only taken when the asset is created.
+        string? own = null;
+        if (!string.IsNullOrWhiteSpace(template?.AssetIdPattern))
+        {
+            var tdCfg = (await integrations.GetConfigsAsync(ct)).Active(IntegrationType.Topdesk);
+            own = await new AssetIdNumbering(db, tdCfg is null ? null : topdeskFactory.Create(tdCfg)).PeekAsync(template.AssetIdPattern, value, null, ct);
+        }
+        var name = own ?? (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
         return (name, template, fields);
     }
 
@@ -316,6 +323,10 @@ public sealed class MatchResolutionService(
         var causing = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == clusterId).Select(r => r.IntegrationId).Distinct().ToListAsync(ct);
 
         var isLive = !dry.IsDry(WriteKind.TopdeskAssetCreate, causing);
+        // For an Asset-ID with {counter}: the values of the pattern, and the numbering that takes the number.
+        var pattern = template.AssetIdPattern;
+        var (_, patternValue) = await ProposeAsync(db, cluster, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
+        var numbering = new AssetIdNumbering(db, client);
         // A template with an Asset-ID pattern of its own gets the name; one without leaves it to TOPdesk's numbering, if any.
         var keepName = !string.IsNullOrWhiteSpace(template.AssetIdPattern);
         var now = DateTimeOffset.UtcNow;
@@ -356,16 +367,33 @@ public sealed class MatchResolutionService(
             async () =>
             {
                 reached = true;
-                try { createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live, keepName); }
-                catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).ToList() is { Count: > 0 } refused)
+                async Task<string> Create(string assetName)
                 {
-                    // A refused field value (an unknown dropdown option, say) must not stop the asset: create it without them.
-                    foreach (var (field, message) in refused.DistinctBy(e => e.Field))
+                    try { return await client.CreateAssetAsync(t.Id, assetName, payload, live, keepName); }
+                    catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).ToList() is { Count: > 0 } refused)
                     {
-                        notes.Add($"{FieldName(t, field)}: TOPdesk refused '{payload[field]}'{(message is null ? "" : $" ({message})")}");
-                        payload.Remove(field);
+                        // A refused field value (an unknown dropdown option, say) must not stop the asset: create it without them.
+                        foreach (var (field, message) in refused.DistinctBy(e => e.Field))
+                        {
+                            notes.Add($"{FieldName(t, field)}: TOPdesk refused '{payload[field]}'{(message is null ? "" : $" ({message})")}");
+                            payload.Remove(field);
+                        }
+                        return await client.CreateAssetAsync(t.Id, assetName, payload, live, keepName);
                     }
-                    createdId = await client.CreateAssetAsync(t.Id, name.Trim(), payload, live, keepName);
+                }
+                var asked = name.Trim();
+                try
+                {
+                    createdId = await Create(asked);
+                    await numbering.TakeIfOfFormAsync(pattern, patternValue, asked, live);
+                }
+                catch (TopdeskApiException ex) when (AssetIdNumbering.NameRefused(ex) && AssetIdNumbering.OfForm(pattern, patternValue, asked))
+                {
+                    // The number was taken in the meantime (another asset created since the proposal): the next free one.
+                    string? used = null;
+                    createdId = await numbering.CreateAsync(pattern, patternValue, null, n => { used = n; return Create(n); }, live)
+                        ?? throw new InvalidOperationException("The Asset-ID pattern gives no Asset-ID for this device any more.");
+                    notes.Add($"TOPdesk refused the Asset-ID {asked}; the asset got {used}, the next free number");
                 }
             }, ct: live);
         }

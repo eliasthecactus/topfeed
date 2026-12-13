@@ -332,6 +332,26 @@ public class TopdeskClientTests
     }
 
     [Fact]
+    public async Task Asset_IDs_are_searched_over_all_templates_and_archived_ones()
+    {
+        var (client, handler, _) = TestConfig.Client(r =>
+        {
+            var q = r.Uri.Query;
+            var first = q.Contains("pageStart=0");
+            if (q.Contains("archived=false")) return StubHandler.Json(first ? """{"dataSet":[{"id":"1","name":"PC-00041"},{"id":"2","name":"PC-00007"}]}""" : """{"dataSet":[]}""");
+            return StubHandler.Json(first ? """{"dataSet":[{"id":"3","name":"PC-00050"}]}""" : """{"dataSet":[]}""");
+        });
+        var names = await client.GetAssetNamesAsync("PC-", CancellationToken.None);
+        Assert.Equal(["PC-00007", "PC-00041", "PC-00050"], names.Order());
+        Assert.All(handler.Requests, r =>
+        {
+            Assert.Contains("nameFragment=PC-", r.Uri.Query);
+            Assert.Contains("fields=name", r.Uri.Query);
+            Assert.DoesNotContain("templateId", r.Uri.Query);
+        });
+    }
+
+    [Fact]
     public async Task The_columns_of_a_grid_are_read_from_the_asset()
     {
         var (client, _, _) = TestConfig.Client(GridTenant);

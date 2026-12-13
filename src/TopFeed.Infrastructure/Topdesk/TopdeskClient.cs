@@ -274,6 +274,37 @@ public sealed class TopdeskClient : ITopdeskClient
         }
     }
 
+    /// <summary>
+    /// Asset-IDs containing a text, over all templates (for a counter in an Asset-ID pattern). Assumed: the asset list
+    /// takes <c>nameFragment</c> without <c>templateId</c>; unverified against a live TOPdesk.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var archived in new[] { false, true })
+        {
+            for (int pageStart = 0, pages = 1; ; pages++)
+            {
+                var q = new List<string>
+                {
+                    "archived=" + (archived ? "true" : "false"),
+                    "fields=name",
+                    "pageStart=" + pageStart.ToString(CultureInfo.InvariantCulture),
+                    "pageSize=" + _pageSize.ToString(CultureInfo.InvariantCulture),
+                };
+                if (fragment.Length > 0) q.Insert(0, "nameFragment=" + Uri.EscapeDataString(fragment));
+                var items = DataSet(await SendAsync(HttpMethod.Get, AssetApi + "assets?" + string.Join('&', q), null, ct).ConfigureAwait(false));
+                if (items.Count == 0) break;
+                var added = 0;
+                foreach (var item in items.OfType<JsonObject>())
+                    if ((item["name"] as JsonValue)?.TryGetValue<string>(out var name) == true && names.Add(name)) added++;
+                if (added == 0 || pages >= MaxAssetPages) break;   // a page with nothing new: pageStart not honoured
+                pageStart += items.Count;
+            }
+        }
+        return names.ToList();
+    }
+
     /// <summary>The fields of <paramref name="fields"/> that TOPdesk accepts in the asset list, each tried on its own.</summary>
     private async Task<IReadOnlyList<string>> AcceptedListFieldsAsync(string templateId, IReadOnlyList<string> fields, CancellationToken ct)
     {

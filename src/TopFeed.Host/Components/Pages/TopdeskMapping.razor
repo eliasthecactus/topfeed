@@ -239,8 +239,8 @@
                             <div class="tf-setting-label">
                                 <span class="tf-label">Asset-ID of new assets</span>
                                 <div class="tf-help">
-                                    A pattern of your own, for example <code>PC-{serial}</code> or <code>{hostname}</code>: TopFeed values in braces
-                                    (hostname, serial, manufacturer, model and the other TopFeed values of the field list). TOPdesk needs every Asset-ID to be unique.
+                                    A pattern of your own, for example <code>PC-{counter:5}</code>, <code>{hostname|upper}</code> or <code>{manufacturer[2]|upper}-{serial[-6]}</code>.
+                                    Values in braces: hostname, serial, manufacturer, model and the other TopFeed values of the field list, and {counter}.
                                     Leave it empty to use TOPdesk's automatic numbering when the template has it, else the hostname.
                                     A device that lacks a value of the pattern gets its hostname. Assets that exist keep their Asset-ID.
                                 </div>
@@ -248,8 +248,13 @@
                             <div class="tf-setting-control">
                                 <FluentTextInput @bind-Value="template.AssetIdPattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Asset-ID of new assets"
                                                  Placeholder="TOPdesk numbering or hostname" Message="@patternError" MessageState="@(patternError is null ? null : MessageState.Error)" />
+                                @if (patternError is null && !string.IsNullOrWhiteSpace(template.AssetIdPattern))
+                                {
+                                    <div class="tf-help tf-mt-s" style="max-width:280px">@HardwareExample(template)</div>
+                                }
                             </div>
                         </div>
+                        @PatternSyntax
                         <div class="tf-grid-scroll tf-mt-s">
                             <table class="tf-table tf-mapping-table">
                                 <thead>
@@ -367,15 +372,21 @@
                 <div class="tf-setting-label">
                     <span class="tf-label">Asset-ID of new software assets</span>
                     <div class="tf-help">
-                        A pattern of your own, for example <code>SW-{product} {version}</code>, with {product}, {version} and {publisher}. Too long a name is cut to what TOPdesk takes.
-                        Leave it empty to use TOPdesk's automatic numbering when the template has it, else "product version". Assets that exist keep their Asset-ID.
+                        A pattern of your own, for example <code>SW-{product} {version}</code> or <code>SW-{counter:6}</code>, with {product}, {version}, {publisher} and {counter}.
+                        Too long a name is cut in its longest value. Leave it empty to use TOPdesk's automatic numbering when the template has it, else "product version".
+                        Assets that exist keep their Asset-ID.
                     </div>
                 </div>
                 <div class="tf-setting-control">
                     <FluentTextInput @bind-Value="_v.Special.SoftwareAssetIdPattern" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Asset-ID of new software assets"
                                      Placeholder="TOPdesk numbering or product version" Message="@swPatternError" MessageState="@(swPatternError is null ? null : MessageState.Error)" />
+                    @if (swPatternError is null && !string.IsNullOrWhiteSpace(_v.Special.SoftwareAssetIdPattern))
+                    {
+                        <div class="tf-help tf-mt-s" style="max-width:280px">@SoftwareExample()</div>
+                    }
                 </div>
             </div>
+            @PatternSyntax
             <div class="tf-setting">
                 <div class="tf-setting-label">
                     <span class="tf-label">Status for unused software</span>
@@ -411,18 +422,64 @@
     }
     private static readonly string[] SoftwarePlaceholders = ["product", "version", "publisher"];
 
-    /// <summary>An Asset-ID pattern that cannot work: braces that do not close, or a placeholder TopFeed has no value for.</summary>
-    private static string? PatternError(string? pattern, IReadOnlyCollection<string>? known = null)
+    /// <summary>An Asset-ID pattern that cannot work, or null.</summary>
+    private static string? PatternError(string? pattern, IReadOnlyCollection<string>? known = null) =>
+        AssetIdPattern.Validate(pattern, known, Display.AllFieldKeys);
+
+    private RenderFragment PatternSyntax => @<details class="tf-help tf-mt-s">
+        <summary>How to write a pattern</summary>
+        <table class="tf-table tf-mt-s">
+            <tbody>
+                <tr><td><code>{hostname}</code></td><td>The value. Names are not case-sensitive.</td></tr>
+                <tr><td><code>{model[3]}</code></td><td>The first 3 characters</td></tr>
+                <tr><td><code>{serial[-6]}</code></td><td>The last 6 characters</td></tr>
+                <tr><td><code>{hostname[2:5]}</code>, <code>{hostname[4:]}</code></td><td>The 2nd to the 5th character; from the 4th on</td></tr>
+                <tr><td><code>{model|upper}</code></td><td>Filters after <code>|</code>, applied one after another: upper, lower, nospace, alnum (letters and digits only), word (the first word)</td></tr>
+                <tr><td><code>{hostname|before:.}</code>, <code>{model|after:-}</code></td><td>The text before or after the first <code>.</code> or <code>-</code></td></tr>
+                <tr><td><code>{model|replace: :_}</code></td><td>Replaces every space with <code>_</code></td></tr>
+                <tr><td><code>{model|default:PC}</code></td><td>PC when the value is empty (otherwise a missing value gives the default Asset-ID)</td></tr>
+                <tr><td><code>{counter}</code>, <code>{counter:5}</code></td><td>The next free number, with at least 5 digits (00042). It counts per form: <code>{manufacturer[2]|upper}-{counter:4}</code> numbers HP-0001, HP-0002 and DE-0001 apart. TopFeed takes one above the highest Asset-ID of that form in TOPdesk (all templates, archived too) and never gives a number twice.</td></tr>
+            </tbody>
+        </table>
+    </details>;
+
+    /// <summary>Values of one real device per template, and of one software version, for the example under a pattern.</summary>
+    private Dictionary<string, (string Device, Dictionary<string, string?> Values)> _hardwareSamples = [];
+    private (string Product, string Version, string? Publisher)? _softwareSample;
+
+    private string HardwareExample(TemplateRow template)
     {
-        if (string.IsNullOrWhiteSpace(pattern)) return null;
-        if (pattern.Count(c => c == '{') != pattern.Count(c => c == '}')) return "A brace is not closed.";
-        var names = AssetIdPattern.Placeholders(pattern);
-        if (names.Count == 0) return "Use at least one value in braces, for example {hostname}: a fixed text would give every asset the same Asset-ID.";
-        var unknown = names.Where(n => known is null
-            ? !Display.AllFieldKeys.Contains(AssetIdPattern.Key(n), StringComparer.OrdinalIgnoreCase)
-            : !known.Contains(n.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
-        return unknown.Count == 0 ? null
-            : $"Unknown value {string.Join(", ", unknown.Select(n => "{" + n + "}"))}. Use {string.Join(", ", (known ?? ["hostname", "serial", "manufacturer", "model"]).Select(n => "{" + n + "}"))}" + (known is null ? " or another TopFeed value." : ".");
+        var sample = _hardwareSamples.GetValueOrDefault(template.Key);
+        if (sample.Values is null) sample = _hardwareSamples.Values.FirstOrDefault();
+        if (sample.Values is null) return "No device to show an example with yet.";
+        var name = AssetIdPattern.Expand(template.AssetIdPattern, k => sample.Values.GetValueOrDefault(k), counter: 1);
+        return name is null
+            ? $"For {sample.Device} this gives no Asset-ID (a value is missing), so it would get its hostname."
+            : $"For {sample.Device}: {name}" + (AssetIdPattern.HasCounter(template.AssetIdPattern) ? " (with the counter at 1; a new asset gets the next free number)" : "");
+    }
+
+    private string SoftwareExample()
+    {
+        if (_softwareSample is not { } sw) return "No software to show an example with yet.";
+        var pattern = _v!.Special.SoftwareAssetIdPattern;
+        var name = AssetIdPattern.Expand(pattern, k => k switch { "product" => sw.Product, "version" => sw.Version, "publisher" => sw.Publisher, _ => null }, counter: 1);
+        return name is null
+            ? $"For {sw.Product} {sw.Version} this gives no Asset-ID (a value is missing), so it would get TOPdesk's numbering or \"product version\"."
+            : $"For {sw.Product} {sw.Version}: {name}" + (AssetIdPattern.HasCounter(pattern) ? " (with the counter at 1; a new asset gets the next free number)" : "");
+    }
+
+    private static async Task<Dictionary<string, (string, Dictionary<string, string?>)>> HardwareSamplesAsync(TopFeedDbContext db)
+    {
+        var devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived)
+            .GroupBy(d => d.TemplateKey).Select(g => g.OrderBy(d => d.Id).First()).ToListAsync();
+        var samples = new Dictionary<string, (string, Dictionary<string, string?>)>();
+        foreach (var d in devices)
+        {
+            var merged = Json.TryRead<Dictionary<string, TopFeed.Core.Merging.MergedField>>(d.MergedJson) ?? [];
+            var values = merged.ToDictionary(kv => kv.Key, kv => (string?)kv.Value.Value, StringComparer.OrdinalIgnoreCase);
+            samples[d.TemplateKey ?? ""] = (d.TopdeskName ?? values.GetValueOrDefault(FieldKeys.Hostname) ?? "a device", values);
+        }
+        return samples;
     }
 
     private sealed class TemplateRow
@@ -504,7 +561,14 @@
     protected override async Task LoadAsync()
     {
         await using (var db = await DbFactory.CreateDbContextAsync())
+        {
             _seenOptions = await TopdeskReader.OptionsAsync(db, default);
+            _hardwareSamples = await HardwareSamplesAsync(db);
+            _softwareSample = await db.SoftwareVersions.AsNoTracking().Where(v => v.InstallCount > 0).OrderBy(v => v.Id)
+                .Join(db.SoftwareProducts, v => v.ProductId, p => p.Id, (v, p) => new { p.DisplayName, v.Version, p.Publisher })
+                .Select(x => new ValueTuple<string, string, string?>(x.DisplayName, x.Version, x.Publisher)).FirstOrDefaultAsync() is var (prod, ver, pub) && prod is not null
+                ? (prod, ver, pub) : null;
+        }
         var m = await Settings.MappingAsync();
         _v = new Vm
         {
