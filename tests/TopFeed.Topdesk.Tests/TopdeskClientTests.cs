@@ -202,13 +202,14 @@ public class TopdeskClientTests
         {"columns":[{"fieldName":"source","displayName":"source","properties":{"maxLength":80}},
                     {"fieldName":"name-1","displayName":"name","properties":{"maxLength":5}}],
          "dataSet":[{"unid":"row-keep","source":"Intune","name-1":"NB-1","archived":false},
-                    {"unid":"row-old","source":"vCenter","name-1":"NB-1","archived":false}]}
+                    {"unid":"row-old","@etag":"row-old-etag","source":"vCenter","name-1":"NB-1","archived":false}]}
         """;
 
     private static HttpResponseMessage GridTenant(RecordedRequest r) => (r.Method.Method, r.Uri.AbsolutePath) switch
     {
         ("GET", "/tas/api/assetmgmt/assets/host-1") => StubHandler.Json(HostJson),
         ("GET", "/tas/api/assetmgmt/assets/getGridFieldValues") => StubHandler.Json(RowsJson),
+        ("POST", "/tas/api/assetmgmt/assets/gridFieldAsset") => StubHandler.Json("{}"),
         ("POST", "/tas/api/assetmgmt/assets/deleteGridFieldAsset") => StubHandler.Json("""{"deleted":["row-old"],"etag":"etag-after-delete"}"""),
         ("POST", "/tas/api/assetmgmt/assets") => StubHandler.Json("""{"data":{"unid":"row-new"}}"""),
         ("POST", "/tas/api/assetmgmt/assets/host-1") => StubHandler.Json("{}"),
@@ -226,7 +227,7 @@ public class TopdeskClientTests
         [
             new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
             new Dictionary<string, string?> { ["source"] = "Push agent", ["name"] = "NB-1-long", ["unknown_column"] = "x" },
-        ], CancellationToken.None);
+        ], null, CancellationToken.None);
 
         var requests = handler.Requests.ToList();
         Assert.Equal(GridKey, System.Web.HttpUtility.ParseQueryString(requests[1].Uri.Query)["fieldId"]);
@@ -260,15 +261,90 @@ public class TopdeskClientTests
         [
             new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
             new Dictionary<string, string?> { ["source"] = "vCenter", ["name"] = "NB-1" },
-        ], CancellationToken.None);
+        ], ["source"], CancellationToken.None);
         Assert.All(handler.Requests, r => Assert.Equal(HttpMethod.Get, r.Method));
+    }
+
+    [Fact]
+    public async Task A_row_with_the_same_key_is_updated_in_place()
+    {
+        var (client, handler, _) = TestConfig.Client(GridTenant);
+        await client.SetGridAsync("host-1", GridKey,
+        [
+            new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
+            new Dictionary<string, string?> { ["source"] = "vCenter", ["name"] = "NB-2" },
+        ], ["source"], CancellationToken.None);
+
+        var post = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Equal("/tas/api/assetmgmt/assets/gridFieldAsset", post.Uri.AbsolutePath);
+        Assert.Contains("assetId=row-old", post.Uri.Query);
+        Assert.Contains("hostAssetId=host-1", post.Uri.Query);
+        var body = JsonNode.Parse(post.Body!)!.AsObject();
+        Assert.Equal("NB-2", (string?)body["name-1"]);
+        Assert.Equal("row-old-etag", (string?)body["@etag"]);
+        Assert.False(body.ContainsKey("source")); // only what changed
+    }
+
+    [Fact]
+    public async Task A_row_TOPdesk_does_not_let_update_is_replaced()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("/gridFieldAsset", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.BadRequest) : GridTenant(r));
+        await client.SetGridAsync("host-1", GridKey,
+        [
+            new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
+            new Dictionary<string, string?> { ["source"] = "vCenter", ["name"] = "NB-2" },
+        ], ["source"], CancellationToken.None);
+
+        var requests = handler.Requests.ToList();
+        Assert.Contains("assetId=row-old", requests.Single(r => r.Uri.AbsolutePath.EndsWith("deleteGridFieldAsset", StringComparison.Ordinal)).Uri.Query);
+        var create = JsonNode.Parse(requests.Single(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets").Body!)!;
+        Assert.Equal("NB-2", (string?)create["name-1"]);
+        Assert.Equal("""["row-keep","row-new"]""", (string?)JsonNode.Parse(requests.Last().Body!)![GridKey]);
+    }
+
+    [Fact]
+    public async Task After_an_update_the_host_etag_is_read_again_before_the_host_is_written()
+    {
+        var hostReads = 0;
+        var (client, handler, _) = TestConfig.Client(r =>
+        {
+            if (r.Method == HttpMethod.Get && r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets/host-1" && ++hostReads == 2)
+                return StubHandler.Json(HostJson.Replace("2026-12-12T21:50:19.053", "etag-after-update"));
+            return GridTenant(r);
+        });
+        await client.SetGridAsync("host-1", GridKey,
+        [
+            new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
+            new Dictionary<string, string?> { ["source"] = "vCenter", ["name"] = "NB-2" },
+            new Dictionary<string, string?> { ["source"] = "Push agent", ["name"] = "NB-1" },
+        ], ["source"], CancellationToken.None);
+
+        Assert.Equal(2, hostReads);
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath.EndsWith("deleteGridFieldAsset", StringComparison.Ordinal));
+        var host = JsonNode.Parse(handler.Requests.Last().Body!)!;
+        Assert.Equal("etag-after-update", (string?)host["@etag"]);
+        Assert.Equal("""["row-keep","row-old","row-new"]""", (string?)host[GridKey]);
+    }
+
+    [Fact]
+    public async Task Dropdown_options_are_read_with_their_names()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("/dropdowns/hersteller-notebook", StringComparison.Ordinal)
+            ? StubHandler.Json("""{"results":[{"id":"o-1","name":"Lenovo"},{"id":"o-2","name":"VMware, Inc."}]}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        var options = await client.GetDropdownOptionsAsync("hersteller-notebook", CancellationToken.None);
+        Assert.Equal([("o-1", "Lenovo"), ("o-2", "VMware, Inc.")], options!);
+        Assert.Contains("field=name", Assert.Single(handler.Requests).Uri.Query);
+        // A field that is no dropdown.
+        Assert.Null(await client.GetDropdownOptionsAsync("hostname", CancellationToken.None));
     }
 
     [Fact]
     public async Task A_grid_the_asset_does_not_have_is_refused_with_a_hint()
     {
         var (client, _, _) = TestConfig.Client(GridTenant);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetGridAsync("host-1", "Network", [], CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetGridAsync("host-1", "Network", [], null, CancellationToken.None));
         Assert.Contains("Reload fields from TOPdesk", ex.Message);
     }
 

@@ -194,7 +194,9 @@ if (builder.Configuration.GetValue<int?>("Tls:PublicPort") is { } publicHttpsPor
 // Agents may send gzip; the 10 MB limit applies to the decompressed body.
 builder.Services.AddRequestDecompression();
 
-// Behind a reverse proxy (TLS termination): trust X-Forwarded-For/Proto from the configured proxies.
+// Behind a reverse proxy (TLS termination): trust X-Forwarded-For/Proto/Host from the proxies the configuration and the
+// Certificates page name (ReverseProxyTrust). The configuration is checked here, so a wrong value stops the start.
+builder.Services.AddSingleton<ReverseProxyTrust>();
 var forwarded = builder.Configuration.GetSection("ForwardedHeaders");
 if (forwarded.GetValue("Enabled", false))
 {
@@ -205,18 +207,12 @@ if (forwarded.GetValue("Enabled", false))
     if (proxies.Count == 0 && networks.Count == 0)
         throw new InvalidOperationException("ForwardedHeaders:Enabled is true, but no proxy is trusted. Set ForwardedHeaders__KnownNetworks__0 "
                                             + "(CIDR of the proxy network) or ForwardedHeaders__KnownProxies__0 (proxy IP address).");
-    var proxyAddresses = proxies.Select(p => System.Net.IPAddress.TryParse(p.Trim(), out var ip) ? ip
-        : throw new InvalidOperationException($"ForwardedHeaders:KnownProxies: '{p}' is not an IP address.")).ToList();
-    var proxyNetworks = networks.Select(n => System.Net.IPNetwork.TryParse(n.Trim(), out var net) ? net
-        : throw new InvalidOperationException($"ForwardedHeaders:KnownNetworks: '{n}' is not a network in CIDR notation (e.g. 172.30.50.0/24).")).ToList();
-    builder.Services.Configure<ForwardedHeadersOptions>(o =>
-    {
-        o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-        o.KnownIPNetworks.Clear();
-        o.KnownProxies.Clear();
-        foreach (var ip in proxyAddresses) o.KnownProxies.Add(ip);
-        foreach (var net in proxyNetworks) o.KnownIPNetworks.Add(net);
-    });
+    foreach (var p in proxies)
+        if (!System.Net.IPAddress.TryParse(p.Trim(), out _))
+            throw new InvalidOperationException($"ForwardedHeaders:KnownProxies: '{p}' is not an IP address.");
+    foreach (var n in networks)
+        if (!System.Net.IPNetwork.TryParse(n.Trim(), out _))
+            throw new InvalidOperationException($"ForwardedHeaders:KnownNetworks: '{n}' is not a network in CIDR notation (e.g. 172.30.50.0/24).");
 }
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -230,6 +226,7 @@ app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.IntegrationStore>().
 await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
 await app.Services.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().WarmAsync();
 if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>().EnsureAsync();
+await app.Services.GetRequiredService<ReverseProxyTrust>().ReloadAsync();
 
 // Names of the custom fields for the pages; kept current when the Fields page is saved.
 {
@@ -276,7 +273,12 @@ if (firstStartSetup)
     });
 }
 
-if (forwarded.GetValue("Enabled", false)) app.UseForwardedHeaders();
+var proxyTrust = app.Services.GetRequiredService<ReverseProxyTrust>();
+app.Use((ctx, next) =>
+{
+    proxyTrust.Apply(ctx);
+    return next(ctx);
+});
 app.Use(async (ctx, next) =>
 {
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";

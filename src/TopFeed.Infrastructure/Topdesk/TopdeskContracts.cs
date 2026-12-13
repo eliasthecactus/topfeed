@@ -35,10 +35,16 @@ public interface ITopdeskClient
 
     Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct);
     Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct);
+
+    /// <summary>The options of a dropdown field (ID and name); null when the field is no dropdown with options of its own.</summary>
+    Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct);
     Task SetStatusAsync(string id, string status, CancellationToken ct);
 
-    /// <summary>Replaces all rows of a data grid field on an asset.</summary>
-    Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct);
+    /// <summary>
+    /// Makes the rows of a data grid field on an asset the given rows. A row with the same <paramref name="rowKey"/> values
+    /// as one already there is updated in place; null or empty replaces changed rows.
+    /// </summary>
+    Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct);
 
     /// <summary>Parent/child asset link (hypervisor → VM).</summary>
     Task LinkAsync(string parentId, string childId, CancellationToken ct);

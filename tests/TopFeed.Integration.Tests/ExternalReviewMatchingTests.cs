@@ -141,7 +141,8 @@ public sealed class ExternalReviewMatchingTests
         public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.UpdateAssetAsync(id, fields, ct);
         public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.CreateAssetAsync(templateId, name, fields, ct);
         public Task SetStatusAsync(string id, string status, CancellationToken ct) => inner.SetStatusAsync(id, status, ct);
-        public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, ct);
+        public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) => inner.GetDropdownOptionsAsync(fieldId, ct);
+        public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);
         public Task LinkAsync(string parentId, string childId, CancellationToken ct) => inner.LinkAsync(parentId, childId, ct);
         public Task UnlinkAsync(string parentId, string childId, CancellationToken ct) => inner.UnlinkAsync(parentId, childId, ct);
         public Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct) => inner.CreateIncidentAsync(request, ct);

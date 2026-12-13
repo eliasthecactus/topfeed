@@ -20,6 +20,8 @@ public static class Endpoints
         PropertyNameCaseInsensitive = true,
         MaxDepth = 16,
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
+        // Windows PowerShell 5.1 sometimes writes a text as {"value": ..., "PSPath": ...} (see AgentTextConverter).
+        Converters = { new AgentTextConverter() },
     };
 
     /// <summary>
@@ -120,7 +122,8 @@ public static class Endpoints
 
         // Push agent ingest (spec 8.2): authenticated with the agent's own credential (X-Agent-Id + X-Agent-Secret).
         // Approved: queued, processed in the sync cycle. Pending: kept on the request so the admin sees where it would go.
-        api.MapPost("/ingest/device", async (HttpRequest req, AgentEnrollmentService enrollments, IDbContextFactory<TopFeedDbContext> dbf, AgentRateLimiter limits, CancellationToken ct) =>
+        api.MapPost("/ingest/device", async (HttpRequest req, AgentEnrollmentService enrollments, IDbContextFactory<TopFeedDbContext> dbf, AgentRateLimiter limits,
+                ILoggerFactory loggers, CancellationToken ct) =>
             {
                 var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
                 switch (auth.Status)
@@ -133,20 +136,29 @@ public static class Endpoints
                         return Results.Json(new { status = "rejected", message = "This device was rejected by an administrator." }, statusCode: 403);
                 }
                 if (!limits.TryAcquire(AgentLimit.Ingest, auth.Enrollment!.Id.ToString())) return TooManyRequests();
+                // A refused inventory is easy to miss: the agent logs it on the device only. Keep the reason where the admin looks.
+                async Task<IResult> Refuse(IResult result, string reason)
+                {
+                    loggers.CreateLogger("TopFeed.Ingest").LogWarning("Inventory of agent {AgentId} ({Hostname}) refused: {Reason}",
+                        auth.Enrollment.AgentId, auth.Enrollment.Hostname, reason);
+                    await enrollments.RefusedAsync(auth.Enrollment.Id, reason, ct);
+                    return result;
+                }
                 PushPayload? payload;
                 try { payload = await ReadJsonAsync<PushPayload>(req.Body, MaxIngestBodyBytes, ct); }
-                catch (Exception ex) when (BodyProblem(ex) is { } problem) { return problem; }
-                if (payload is null || payload.AgentId == Guid.Empty) return Results.Problem("agent_id is required", statusCode: 400);
-                if (payload.AgentId.ToString() != auth.Enrollment.AgentId) return Results.Problem("agent_id does not match the credential", statusCode: 400);
+                catch (Exception ex) when (BodyProblem(ex) is { } problem) { return await Refuse(problem, ex.Message); }
+                if (payload is null || payload.AgentId == Guid.Empty) return await Refuse(Results.Problem("agent_id is required", statusCode: 400), "agent_id is required");
+                if (payload.AgentId.ToString() != auth.Enrollment.AgentId) return await Refuse(Results.Problem("agent_id does not match the credential", statusCode: 400), "agent_id does not match the credential");
                 // An explicit null is read as "no value" over the default (an empty list): take it as that. Null entries
                 // in lists that are processed later without a check are refused here.
                 if (payload.NetworkAdapters is null) payload = payload with { NetworkAdapters = [] };
-                if (payload.Hardware?.Disks?.Any(d => d is null) == true) return Results.Problem("hardware.disks must not contain null", statusCode: 400);
+                if (payload.Hardware?.Disks?.Any(d => d is null) == true) return await Refuse(Results.Problem("hardware.disks must not contain null", statusCode: 400), "hardware.disks must not contain null");
                 if (payload.NetworkAdapters.Count > 32 || payload.Software?.Count > 5000 || payload.Hardware?.Disks?.Count > 16 || payload.CustomValues?.Count > PushIngest.MaxCustomValues)
-                    return Results.Problem("too many adapters, disks, custom values or software entries", statusCode: 400);
-                if (PushIngest.Validate(payload) is { Count: > 0 } errors) return Results.ValidationProblem(errors);
+                    return await Refuse(Results.Problem("too many adapters, disks, custom values or software entries", statusCode: 400), "too many adapters, disks, custom values or software entries");
+                if (PushIngest.Validate(payload) is { Count: > 0 } errors)
+                    return await Refuse(Results.ValidationProblem(errors), string.Join("; ", errors.Select(kv => $"{kv.Key} {string.Join(", ", kv.Value)}")));
                 var now = DateTimeOffset.UtcNow;
-                if (PushIngest.ValidateTiming(payload, now) is { } timingError) return Results.Problem(timingError, statusCode: 400);
+                if (PushIngest.ValidateTiming(payload, now) is { } timingError) return await Refuse(Results.Problem(timingError, statusCode: 400), timingError);
 
                 // An approval covers one machine: a different serial number or UUID sends the agent back to approval.
                 if (auth.Status == AgentAuthStatus.Approved)
@@ -156,7 +168,8 @@ public static class Endpoints
                         case AgentIdentityCheck.Changed:
                             return Results.Json(new { status = "pending_approval", message = "The device reports a different serial number or UUID than the one approved. It waits for a new approval by an administrator." }, statusCode: 202);
                         case AgentIdentityCheck.Incomplete:
-                            return Results.Json(new { status = "identity_missing", message = "The inventory has no serial number or UUID, so it cannot be checked against the approved device and was not processed. Run the agent as root (Linux, macOS) or as administrator (Windows)." }, statusCode: 422);
+                            return await Refuse(Results.Json(new { status = "identity_missing", message = "The inventory has no serial number or UUID, so it cannot be checked against the approved device and was not processed. Run the agent as root (Linux, macOS) or as administrator (Windows)." }, statusCode: 422),
+                                "The inventory has no serial number or UUID (the agent does not run as administrator or root).");
                     }
                 }
 

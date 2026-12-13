@@ -372,6 +372,26 @@ public sealed class TopdeskClient : ITopdeskClient
         _ => value.ToJsonString(),
     };
 
+    /// <summary>
+    /// The options of a dropdown field: <c>GET /dropdowns/{fieldId}?field=name</c>. TOPdesk answers 404 or 400 for a
+    /// field that is no dropdown (or one whose options come from elsewhere, such as persons); that gives null.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct)
+    {
+        JsonNode? node;
+        try
+        {
+            node = await SendAsync(HttpMethod.Get, AssetApi + "dropdowns/" + Uri.EscapeDataString(fieldId) + "?field=name", null, ct, allowNotFound: true).ConfigureAwait(false);
+        }
+        catch (TopdeskApiException ex) when (ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.MethodNotAllowed or HttpStatusCode.UnprocessableEntity)
+        {
+            return null;
+        }
+        if ((node as JsonObject)?["results"] is not JsonArray results) return null;
+        return results.OfType<JsonObject>().Select(o => (Id: Str(o, "id"), Name: Str(o, "name") ?? Str(o, "text")))
+            .Where(o => o.Id is not null).Select(o => (o.Id!, o.Name ?? o.Id!)).ToList();
+    }
+
     // ------------------------------------------------------------------ assets: write
 
     public async Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct)
@@ -466,13 +486,17 @@ public sealed class TopdeskClient : ITopdeskClient
     /// <summary>
     /// Makes the rows of a data grid on an asset the given rows. In TOPdesk each row is an asset of its own (template:
     /// <c>properties.templateId</c> of the grid field), and the host asset lists the IDs of its rows in the field
-    /// <c>@gridwidgetfield_{widget}</c>. Rows that are already there are kept, rows no longer wanted are deleted
+    /// <c>@gridwidgetfield_{widget}</c>. Rows that are already there with the same values are kept. A row with the same
+    /// <paramref name="rowKey"/> values but other values elsewhere is updated in place (<c>POST /assets/gridFieldAsset</c>);
+    /// should TOPdesk refuse that, it is replaced instead. Rows no longer wanted are deleted
     /// (<c>POST /assets/deleteGridFieldAsset</c>), the new ones are created (<c>POST /assets</c> with <c>type_id</c>), and
     /// the host gets the new list of row IDs with its <c>@etag</c>, as the TOPdesk card does it.
     /// Row keys are matched to the grid's columns by field ID, else by display name (TOPdesk names a column "name"
     /// <c>name-1</c>); values are cut to the column's maximum length.
     /// </summary>
-    public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct)
+    /// <param name="rowKey">Keys that tell the rows apart (a MAC address and source, say); null or empty: a changed row is replaced.</param>
+    public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows,
+        IReadOnlyList<string>? rowKey, CancellationToken ct)
     {
         var hostPath = AssetApi + "assets/" + Uri.EscapeDataString(assetId);
         var host = await SendAsync(HttpMethod.Get, hostPath, null, ct).ConfigureAwait(false) as JsonObject
@@ -490,14 +514,19 @@ public sealed class TopdeskClient : ITopdeskClient
         var existing = (values?["dataSet"] as JsonArray ?? []).OfType<JsonObject>()
             .Where(r => Str(r, "unid") is not null && Bool(r, "archived") != true).ToList();
 
+        (string? Id, string? Name, int? Max) Column(string key)
+        {
+            var col = columns.FirstOrDefault(c => string.Equals(c.Id, key, StringComparison.OrdinalIgnoreCase));
+            return col.Id is not null ? col : columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
+        }
+
         // Our keys → the grid's columns.
         var wanted = rows.Select(r =>
         {
             var row = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var (key, value) in r)
             {
-                var col = columns.FirstOrDefault(c => string.Equals(c.Id, key, StringComparison.OrdinalIgnoreCase));
-                if (col.Id is null) col = columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
+                var col = Column(key);
                 if (col.Id is null) continue;
                 row[col.Id] = value is not null && col.Max is { } max && value.Length > max ? value[..max] : value;
             }
@@ -505,20 +534,58 @@ public sealed class TopdeskClient : ITopdeskClient
         }).ToList();
         if (columns.Count > 0 && rows.Count > 0 && wanted.All(w => w.Count == 0))
             throw new InvalidOperationException($"The grid '{grid.Name}' has none of the columns {string.Join(", ", rows[0].Keys)}. Give its columns these IDs or names.");
+        var keyColumns = (rowKey ?? []).Select(k => Column(k).Id).OfType<string>().Distinct().ToList();
 
         // A row that is there with the same values is kept; each existing row serves one wanted row at most.
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var final = new List<string?>();
-        var toCreate = new List<(int Index, Dictionary<string, string?> Row)>();
+        var unmatched = new List<int>();
         for (var i = 0; i < wanted.Count; i++)
         {
             var w = wanted[i];
             var same = existing.FirstOrDefault(e => !used.Contains(Str(e, "unid")!) && w.All(kv => Norm(Str(e, kv.Key)) == Norm(kv.Value)));
             if (same is not null) { used.Add(Str(same, "unid")!); final.Add(Str(same, "unid")); }
-            else { final.Add(null); toCreate.Add((i, w)); }
+            else { final.Add(null); unmatched.Add(i); }
         }
+
+        // A row with the same key (MAC address and source, say) is updated in place: one request instead of three.
+        var toCreate = new List<int>();
+        var updated = false;
+        foreach (var i in unmatched)
+        {
+            var w = wanted[i];
+            var match = keyColumns.Count == 0 || keyColumns.Any(k => Norm(w.GetValueOrDefault(k)).Length == 0) ? null
+                : existing.FirstOrDefault(e => !used.Contains(Str(e, "unid")!)
+                                               && keyColumns.All(k => string.Equals(Norm(Str(e, k)), Norm(w.GetValueOrDefault(k)), StringComparison.OrdinalIgnoreCase)));
+            if (match is null) { toCreate.Add(i); continue; }
+            var rowId = Str(match, "unid")!;
+            var body = BuildFieldPayload(w.Where(kv => Norm(Str(match, kv.Key)) != Norm(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value));
+            if (Str(match, "@etag") is { } rowEtag) body["@etag"] = rowEtag;
+            try
+            {
+                await SendAsync(HttpMethod.Post, AssetApi + "assets/gridFieldAsset?assetId=" + Uri.EscapeDataString(rowId)
+                    + "&hostAssetId=" + Uri.EscapeDataString(assetId), body, ct).ConfigureAwait(false);
+            }
+            catch (TopdeskApiException ex) when (ex.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests))
+            {
+                // Replace the row instead: the old one is deleted below, a new one created.
+                _logger.LogWarning("TOPdesk refused to update row {Row} of grid {Grid} ({Status}); the row is replaced instead.", rowId, grid.Name, (int)ex.StatusCode);
+                toCreate.Add(i);
+                continue;
+            }
+            used.Add(rowId);
+            final[i] = rowId;
+            updated = true;
+        }
+
         var current = ListIds(host, grid.FieldId);
-        var keep = current.Where(used.Contains).ToList();
+        var hostChanges = toCreate.Count > 0 || current.Any(id => !used.Contains(id)) || !final.SequenceEqual(current);
+        if (updated && hostChanges)
+        {
+            // An updated row may have changed the host's etag: read it again before the host is written.
+            var again = await SendAsync(HttpMethod.Get, hostPath, null, ct).ConfigureAwait(false) as JsonObject;
+            etag = Str(again?["data"] as JsonObject, "@etag") ?? etag;
+        }
 
         // Rows no longer wanted. Each delete updates the host and returns its new etag.
         var remaining = current.ToList();
@@ -531,9 +598,9 @@ public sealed class TopdeskClient : ITopdeskClient
             etag = Str(result, "etag") ?? etag;
         }
 
-        foreach (var (index, row) in toCreate)
+        foreach (var index in toCreate)
         {
-            var body = BuildFieldPayload(row);
+            var body = BuildFieldPayload(wanted[index]);
             body["type_id"] = grid.RowTemplateId;
             var created = await SendAsync(HttpMethod.Post, AssetApi + "assets", body, ct).ConfigureAwait(false) as JsonObject;
             final[index] = Str(created, "id") ?? Str(created?["data"] as JsonObject, "unid") ?? Str(created?["data"] as JsonObject, "id") ?? Str(created, "unid")

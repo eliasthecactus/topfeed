@@ -16,6 +16,9 @@ public static class InstalledSoftwareGrid
         rows.OrderBy(r => r.Product, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Product, StringComparer.Ordinal)
             .ThenBy(r => r.Version, StringComparer.Ordinal).ToList();
 
+    /// <summary>The columns that tell the rows apart: a new version updates the row of that title.</summary>
+    public static readonly IReadOnlyList<string> RowKey = ["product", "source"];
+
     public static IReadOnlyDictionary<string, string?> ToTopdesk(InstalledSoftwareRow r) => new Dictionary<string, string?>
     {
         ["product"] = r.Product, ["version"] = r.Version, ["publisher"] = r.Publisher, ["source"] = r.Source,

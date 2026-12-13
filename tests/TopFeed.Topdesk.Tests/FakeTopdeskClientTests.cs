@@ -89,7 +89,7 @@ public class FakeTopdeskClientTests
 
         var sw = await fake.CreateAssetAsync(FakeTopdeskClient.SoftwareTemplateId, "7-Zip 24.08",
             new Dictionary<string, string?> { ["product"] = "7-Zip", ["version"] = "24.08" }, ct);
-        await fake.SetGridAsync(sw, FakeTopdeskClient.InstalledOnGridField, [new Dictionary<string, string?> { ["device"] = "NB-1000" }], ct);
+        await fake.SetGridAsync(sw, FakeTopdeskClient.InstalledOnGridField, [new Dictionary<string, string?> { ["device"] = "NB-1000" }], null, ct);
         Assert.Single(fake.GetGrid(sw, FakeTopdeskClient.InstalledOnGridField));
 
         await fake.SetStatusAsync(id, "archived", ct);
@@ -119,7 +119,7 @@ public class FakeTopdeskClientTests
         await Assert.ThrowsAsync<TopdeskApiException>(() =>
             fake.UpdateAssetAsync(FakeTopdeskClient.AssetIdFor(0), new Dictionary<string, string?> { ["Model"] = "x" }, ct));
         await Assert.ThrowsAsync<TopdeskApiException>(() => fake.CreateAssetAsync("tpl-unknown", "x", new Dictionary<string, string?>(), ct));
-        await Assert.ThrowsAsync<TopdeskApiException>(() => fake.SetGridAsync(FakeTopdeskClient.AssetIdFor(0), "model", [], ct));
+        await Assert.ThrowsAsync<TopdeskApiException>(() => fake.SetGridAsync(FakeTopdeskClient.AssetIdFor(0), "model", [], null, ct));
         Assert.Empty(fake.Writes);
     }
 

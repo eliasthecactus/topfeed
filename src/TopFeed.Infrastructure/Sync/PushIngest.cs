@@ -43,9 +43,50 @@ public sealed record PushIdentity(
     [property: MaxLength(64)] string? EntraDeviceId, [property: MaxLength(64)] string? AdObjectGuid, [property: MaxLength(64)] string? IntuneDeviceId,
     [property: MaxLength(64)] string? FalconAid, [property: MaxLength(64)] string? SplashtopId, [property: MaxLength(255)] string? Domain, [property: MaxLength(255)] string? LastUserUpn);
 public sealed record PushAdapter([property: MaxLength(40)] string Mac, [property: MaxLength(20)] string? Type, [property: MaxLength(20)] string? Bus, bool? Physical,
-    [property: MaxLength(200)] string? Description, [property: MaxLength(16)] List<string>? Ips);
+    [property: MaxLength(200)] string? Description, [property: MaxLength(16)] List<string>? Ips,
+    [property: MaxLength(8)] List<string>? Gateways = null, [property: MaxLength(8)] List<string>? DnsServers = null, bool? Dhcp = null);
 public sealed record PushSoftware([property: MaxLength(300)] string Name, [property: MaxLength(100)] string? Version, [property: MaxLength(200)] string? Publisher,
     [property: MaxLength(10)] string? Scope, [property: MaxLength(64)] string? UpgradeCode, [property: MaxLength(200)] string? PackageFamilyName, [property: MaxLength(10)] string? Architecture);
+
+/// <summary>
+/// Reads text in an agent payload also when Windows PowerShell 5.1 wrote it as an object: a value taken out of the
+/// registry with <c>Select-Object -ExpandProperty</c> keeps the key's PSPath, PSChildName ... and <c>ConvertTo-Json</c> writes
+/// <c>{"value": "...", "PSPath": ...}</c> (agent 1.5.5 and older, intune_device_id). Numbers and true/false are read as
+/// their text. Writes plain strings.
+/// </summary>
+public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConverter<string>
+{
+    public override bool HandleNull => false;
+
+    public override string? Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        switch (reader.TokenType)
+        {
+            case System.Text.Json.JsonTokenType.String: return reader.GetString();
+            case System.Text.Json.JsonTokenType.Number:
+            case System.Text.Json.JsonTokenType.True:
+            case System.Text.Json.JsonTokenType.False:
+                using (var doc = System.Text.Json.JsonDocument.ParseValue(ref reader)) return doc.RootElement.GetRawText();
+            case System.Text.Json.JsonTokenType.StartObject:
+                using (var doc = System.Text.Json.JsonDocument.ParseValue(ref reader))
+                {
+                    foreach (var p in doc.RootElement.EnumerateObject())
+                        if (string.Equals(p.Name, "value", StringComparison.OrdinalIgnoreCase))
+                            return p.Value.ValueKind switch
+                            {
+                                System.Text.Json.JsonValueKind.String => p.Value.GetString(),
+                                System.Text.Json.JsonValueKind.Null => null,
+                                System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => p.Value.GetRawText(),
+                                _ => throw new System.Text.Json.JsonException("expected text"),
+                            };
+                    throw new System.Text.Json.JsonException("expected text, got an object without \"value\"");
+                }
+            default: throw new System.Text.Json.JsonException($"expected text, got {reader.TokenType}");
+        }
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, string value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value);
+}
 
 public static class PushIngest
 {
@@ -85,8 +126,9 @@ public static class PushIngest
             if (a is null) { Add($"NetworkAdapters[{i}]", "must not be null"); continue; }
             Check(a, $"NetworkAdapters[{i}].");
             if (string.IsNullOrWhiteSpace(a.Mac)) Add($"NetworkAdapters[{i}].Mac", "is required");
-            for (var j = 0; j < (a.Ips?.Count ?? 0); j++)
-                if (a.Ips![j] is not { Length: > 0 and <= 64 }) Add($"NetworkAdapters[{i}].Ips[{j}]", "must be 1 to 64 characters");
+            foreach (var (name, list) in new[] { ("Ips", a.Ips), ("Gateways", a.Gateways), ("DnsServers", a.DnsServers) })
+                for (var j = 0; j < (list?.Count ?? 0); j++)
+                    if (list![j] is not { Length: > 0 and <= 64 }) Add($"NetworkAdapters[{i}].{name}[{j}]", "must be 1 to 64 characters");
         }
         for (var i = 0; i < (p.Software?.Count ?? 0); i++)
         {
@@ -109,6 +151,9 @@ public static class PushIngest
         }
         return errors.ToDictionary(e => e.Key, e => e.Value.ToArray());
     }
+
+    private static List<string>? Clean(List<string>? values) =>
+        values?.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private static string? CustomText(System.Text.Json.JsonElement v) => v.ValueKind switch
     {
@@ -182,7 +227,7 @@ public static class PushIngest
                 a.Mac,
                 Enum.TryParse<AdapterType>(a.Type?.Replace("_", ""), true, out var t) ? t : AdapterType.Unknown,
                 Enum.TryParse<BusType>(a.Bus, true, out var b) ? b : BusType.Unknown,
-                a.Physical, a.Description, a.Ips?.Where(i => !string.IsNullOrWhiteSpace(i)).ToList())).ToList(),
+                a.Physical, a.Description, Clean(a.Ips), Clean(a.Gateways), Clean(a.DnsServers), a.Dhcp)).ToList(),
             Software = p.Software is null ? null : new SoftwareReport(
                 p.Software.Where(s => !string.IsNullOrWhiteSpace(s?.Name)).Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher,
                     string.Equals(s.Scope, "user", StringComparison.OrdinalIgnoreCase) ? SoftwareScope.User : SoftwareScope.Machine,

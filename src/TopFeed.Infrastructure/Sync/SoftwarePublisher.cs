@@ -18,6 +18,9 @@ public static class SoftwarePublisher
     /// <summary>Versions published per round. Tests lower it to prove that the result does not depend on it.</summary>
     internal static int BatchSize { get; set; } = 128;
 
+    /// <summary>Columns that tell the rows of the "installed on" grid apart: the last-seen date updates the row of that device.</summary>
+    private static readonly IReadOnlyList<string> SoftwareInstalledOnRowKey = ["device", "source"];
+
     public static async Task<SoftwareStats> PublishAsync(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
         TopdeskMappingConfig mapping, RulesConfig rules, string? softwareTemplate,
         IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct)
@@ -164,7 +167,7 @@ public static class SoftwarePublisher
                 return;
             }
             if (await actions.RunAsync(gridPlan,
-                    () => client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, ct),
+                    () => client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, SoftwareInstalledOnRowKey, ct),
                     gridSlot, ct))
             {
                 v.GridHash = hash; // only when really written (dry run never marks state as pushed)

@@ -47,7 +47,8 @@ public sealed class ValueRuleIntegrationTests
 
         // The next sync merges the new value and keeps the agent's own value (custom_risk_score) as a custom field.
         await p.RunAsync();
-        var device = await p.QueryAsync(db => db.Devices.AsNoTracking().FirstAsync(d => d.Id == windows[0].DeviceId));
+        // The record's device as it is now: a run can merge the device it had before into another one.
+        var device = await p.QueryAsync(db => db.Devices.AsNoTracking().FirstAsync(d => d.Id == db.SourceRecords.Where(r => r.Id == windows[0].Id).Select(r => r.DeviceId).First()));
         var merged = Merged(device);
         Assert.Equal("26100", merged[FieldKeys.OsBuild].Value);
         Assert.Equal(SourceKind.PushAgent, merged[FieldKeys.OsBuild].Source);
@@ -66,7 +67,7 @@ public sealed class ValueRuleIntegrationTests
             Assert.Null(Json.Read<SourceRecord>(r.NormalizedJson).Field(FieldKeys.OsBuild));
         });
         await p.RunAsync();
-        device = await p.QueryAsync(db => db.Devices.AsNoTracking().FirstAsync(d => d.Id == windows[0].DeviceId));
+        device = await p.QueryAsync(db => db.Devices.AsNoTracking().FirstAsync(d => d.Id == db.SourceRecords.Where(r => r.Id == windows[0].Id).Select(r => r.DeviceId).First()));
         Assert.False(Merged(device).ContainsKey(FieldKeys.OsBuild));
     }
 

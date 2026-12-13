@@ -645,4 +645,20 @@ public class NetworkGridTests
         Assert.Equal("Ethernet (virtual)", NetworkGrid.TypeText(eth with { IsPhysical = false }));
         Assert.NotEqual(NetworkGrid.Hash("g", rows), NetworkGrid.Hash("g", [rows[0] with { IpAddresses = "10.0.0.1" }, rows[1], rows[2]]));
     }
+
+    [Fact]
+    public void Gateway_dns_servers_and_dhcp_are_columns_and_a_row_is_known_by_mac_and_source()
+    {
+        var wifi = new NetworkAdapter("84:2F:57:02:A6:F7", AdapterType.Wifi, BusType.Pci, true, "Wi-Fi", ["192.168.1.226"],
+            ["192.168.1.1"], ["192.168.1.1", "8.8.8.8"], true);
+        var row = Assert.Single(NetworkGrid.Rows([(wifi, "Push agent")]));
+        var cells = NetworkGrid.ToTopdesk(row);
+        Assert.Equal("192.168.1.1", cells["gateway"]);
+        Assert.Equal("192.168.1.1, 8.8.8.8", cells["dns_servers"]);
+        Assert.Equal("Yes", cells["dhcp"]);
+        Assert.Equal("No", NetworkGrid.ToTopdesk(Assert.Single(NetworkGrid.Rows([(wifi with { Dhcp = false }, "Push agent")])))["dhcp"]);
+        Assert.Null(NetworkGrid.ToTopdesk(Assert.Single(NetworkGrid.Rows([(wifi with { Dhcp = null, Gateways = [] }, "Push agent")])))["gateway"]);
+        Assert.All(NetworkGrid.RowKey, k => Assert.True(cells.ContainsKey(k)));
+        Assert.NotEqual(NetworkGrid.Hash("g", [row]), NetworkGrid.Hash("g", [row with { Gateways = "10.0.0.1" }]));
+    }
 }

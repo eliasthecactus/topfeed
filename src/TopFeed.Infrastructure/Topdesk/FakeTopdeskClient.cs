@@ -195,7 +195,13 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         return Task.CompletedTask;
     }
 
-    public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct)
+    public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct)
+    {
+        var field = Templates.SelectMany(t => t.Fields).FirstOrDefault(f => f.Id == fieldId && f.Options.Count > 0);
+        return Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(field?.Options.ToList());
+    }
+
+    public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct)
     {
         lock (_lock)
         {

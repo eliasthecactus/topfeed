@@ -138,6 +138,19 @@ public static class TopdeskReader
         var options = new Dictionary<(string Field, string Id), string>();
         foreach (var f in templates.Where(t => hardware.ContainsKey(t.Id)).SelectMany(t => t.Fields))
             foreach (var (oid, oname) in f.Options) options.TryAdd((f.Id, oid), oname);
+        // And straight from TOPdesk for the mapped fields: a dropdown takes an option ID, and an option that no asset has
+        // yet is neither in the template nor in the values, so the value would go out as text and TOPdesk refuse it.
+        foreach (var fieldId in DropdownCandidates(mapping, templates.Where(t => hardware.ContainsKey(t.Id)).ToList()))
+        {
+            IReadOnlyList<(string Id, string Name)>? list;
+            try { list = await client.GetDropdownOptionsAsync(fieldId, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                log?.LogWarning("The options of the dropdown field {Field} could not be read from TOPdesk: {Error}", fieldId, ex.Message);
+                continue;
+            }
+            foreach (var (oid, oname) in list ?? []) options[(fieldId, oid)] = oname;
+        }
         int count = 0, created = 0, changed = 0;
         var absent = since == null ? existing.Values.Where(d => d.TopdeskReadAt != null).Select(d => d.TopdeskAssetId).ToHashSet() : [];
         // Assets whose template is still mapped are expected in a full read; the others left the scope with their template.
@@ -317,6 +330,30 @@ public static class TopdeskReader
         await tx.CommitAsync(ct);
         var total = since == null ? count : await db.Devices.CountAsync(d => d.TopdeskReadAt != null, ct);
         return (new TopdeskReadStats(total, created, changed, since == null ? null : count, absent.Count), softwareId);
+    }
+
+    /// <summary>
+    /// The mapped TOPdesk fields that may be dropdowns: every field a hardware template maps, unless the template
+    /// definitions say it is of another type (text, number, date, checkbox, grid).
+    /// </summary>
+    internal static IReadOnlyList<string> DropdownCandidates(TopdeskMappingConfig mapping, IReadOnlyList<TopdeskTemplate> templates)
+    {
+        var definitions = templates.SelectMany(t => t.Fields).GroupBy(f => f.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        return mapping.HardwareTemplates.SelectMany(t => t.Fields)
+            .SelectMany(m => m.TopdeskFieldId.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(id => !id.StartsWith('@'))
+            .Distinct(StringComparer.Ordinal)
+            .Where(id => !definitions.TryGetValue(id, out var defs) || defs.Any(MayBeDropdown))
+            .ToList();
+
+        static bool MayBeDropdown(TopdeskTemplateField f)
+        {
+            if (f.Options.Count > 0 || string.IsNullOrWhiteSpace(f.Type)) return true;
+            var t = f.Type.ToLowerInvariant();
+            if (t.Contains("drop") || t.Contains("select") || t.Contains("option") || t.Contains("choice")) return true;
+            string[] other = ["text", "memo", "number", "numeric", "integer", "decimal", "date", "time", "bool", "checkbox", "grid", "idlist", "assetidlist", "url", "email"];
+            return !other.Any(t.Contains);
+        }
     }
 
     /// <summary>Adds new options and renames changed ones; options no longer seen are kept (they may still be valid).</summary>
@@ -502,7 +539,7 @@ public sealed class DeviceProcessor
             // A template that is not (or no longer) on the mapping page has no fields to write, and waiting does not
             // change that: the device is finished without writes to its asset, like an ignored one.
             var writable = !(d.IgnoreDynamicSync || d.TopdeskArchived || ctx.Mapping.Template(d.TemplateKey) is null);
-            if (!writable || ctx.Mapping.Template(d.TemplateKey) is not { } template) d.ManualConflictsJson = null;
+            if (!writable || ctx.Mapping.Template(d.TemplateKey) is not { } template) { d.ManualConflictsJson = null; d.WriteNotesJson = null; }
             else
             {
                 var pushed = pushedByAsset.TryGetValue(d.TopdeskAssetId, out var pm) ? pm : pushedByAsset[d.TopdeskAssetId] = new();
@@ -551,6 +588,7 @@ public sealed class DeviceProcessor
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
         var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
         d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
+        d.WriteNotesJson = diff.Skipped.Count > 0 ? Json.Write(diff.Skipped) : null;
         if (diff.IsEmpty) return true;
 
         if (diff.Changes.Any(c => c.FieldKey == FieldKeys.Serial && !string.IsNullOrWhiteSpace(c.CurrentValue)))
@@ -598,9 +636,36 @@ public sealed class DeviceProcessor
             }
         }
 
-        var ok = await ctx.Actions.RunAsync(plan, () => ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct), slot, ct);
+        // A value TOPdesk refuses (an option the dropdown does not have, say) must not hold back the other fields of the
+        // asset: they are written without it, and the refused one is recorded as failed and shown on the device page.
+        var refused = new List<(string Field, string? Message)>();
+        var ok = await ctx.Actions.RunAsync(plan, async () =>
+        {
+            try { await ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct); }
+            catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).DistinctBy(e => e.Field).ToList() is { Count: > 0 } bad
+                                                 && bad.Count < payload.Count)
+            {
+                refused.AddRange(bad);
+                await ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload.Where(kv => bad.All(b => b.Field != kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value), ct);
+            }
+        }, slot, ct);
         if (!ok) return true;
-        foreach (var c in diff.Changes)
+        if (refused.Count > 0)
+        {
+            var texts = refused.Select(r =>
+            {
+                var change = diff.Changes.First(c => c.TopdeskFieldId == r.Field);
+                return $"{change.FieldKey}: TOPdesk refused '{change.NewValue}' in field {r.Field}{(r.Message is null ? "" : $" ({r.Message})")}";
+            }).ToList();
+            d.WriteNotesJson = Json.Write(diff.Skipped.Concat(texts).ToList());
+            var refusedPayload = payload.Where(kv => refused.Any(r => r.Field == kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            await ctx.Actions.RecordFailureAsync(plan with
+            {
+                Summary = $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Where(c => refusedPayload.ContainsKey(c.TopdeskFieldId)).Select(c => c.FieldKey))} (refused; the other fields were written)",
+                After = Json.Write(refusedPayload),
+            }, string.Join("; ", texts));
+        }
+        foreach (var c in diff.Changes.Where(c => refused.All(r => r.Field != c.TopdeskFieldId)))
         {
             if (pushed.TryGetValue(c.TopdeskFieldId, out var p)) { p.Value = c.NewValue; p.PushedAt = ctx.Now; }
             else
@@ -652,7 +717,7 @@ public sealed class DeviceProcessor
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), SourcesGridBuilder.RowKey, ct);
             },
             PendingSlot.Device(d.Id, "sources"), ct);
         if (ok) d.SourcesGridHash = hash; // only when really written
@@ -687,7 +752,7 @@ public sealed class DeviceProcessor
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(InstalledSoftwareGrid.ToTopdesk).ToList(), ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(InstalledSoftwareGrid.ToTopdesk).ToList(), InstalledSoftwareGrid.RowKey, ct);
             },
             PendingSlot.Device(d.Id, "software"), ct);
         if (ok) d.SoftwareGridHash = hash; // only when really written
@@ -714,7 +779,7 @@ public sealed class DeviceProcessor
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(NetworkGrid.ToTopdesk).ToList(), ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(NetworkGrid.ToTopdesk).ToList(), NetworkGrid.RowKey, ct);
             },
             PendingSlot.Device(d.Id, "network"), ct);
         if (ok) d.NetworkGridHash = hash; // only when really written

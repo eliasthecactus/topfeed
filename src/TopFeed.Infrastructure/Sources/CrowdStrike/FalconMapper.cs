@@ -22,7 +22,8 @@ public static class FalconMapper
 
         var adapters = d.Str("mac_address") is { } mac
             // Falcon reports one primary MAC without adapter classification.
-            ? new List<NetworkAdapter> { new(mac, Description: "primary (Falcon, unclassified)", IpAddresses: ip is null ? null : [ip]) }
+            ? new List<NetworkAdapter> { new(mac, Description: "primary (Falcon, unclassified)", IpAddresses: ip is null ? null : [ip],
+                Gateways: d.Str("default_gateway_ip") is { } gateway ? [gateway] : null) }
             : [];
 
         var fields = new FieldBag(lastSeen)

@@ -4,6 +4,9 @@
 @inject ServerCertificateService Server
 @inject TrustedCaStore Cas
 @inject IJSRuntime JS
+@inject ReverseProxyTrust ProxyTrust
+@inject TopFeed.Infrastructure.Sync.SettingsStore SettingsStore
+@using TopFeed.Host.Security
 <PageTitle>Certificates · TopFeed</PageTitle>
 
 <PageHeader Title="Certificates" Description="The HTTPS certificate TopFeed presents to browsers and agents, and the certificate authorities it trusts when it connects to other systems." />
@@ -109,6 +112,46 @@
     </SectionCard>
 }
 
+<SectionCard Title="Reverse proxy" Description="When agents or browsers reach TopFeed through a reverse proxy (nginx, Caddy, a load balancer), TopFeed sees the proxy's address and plain HTTP. Name the proxy here: TopFeed then takes the client's address and HTTPS from the X-Forwarded-For, -Proto and -Host headers it sends, but only from these addresses. Takes effect at once.">
+    <FluentSwitch Label="TopFeed runs behind a reverse proxy" @bind-Value="_proxyEnabled" Disabled="@(!IsAdmin || Busy)" />
+    @if (_proxyEnabled)
+    {
+        <div class="tf-row" style="align-items:flex-start; margin-top:12px">
+            <FluentTextArea Label="Proxies to trust: IP addresses or networks, one per line" @bind-Value="_proxyText" Rows="4" Placeholder="10.0.10.5&#10;172.30.50.0/24" ReadOnly="!IsAdmin" Style="width:420px" />
+        </div>
+        <FluentCheckbox Label="Also trust the networks of this container (a proxy on the Docker host or in the same Docker network)" @bind-Value="_proxyContainer" Disabled="!IsAdmin" />
+        <p class="tf-help">
+            @if (_containerNetworks.Count > 0)
+            {
+                @($"This container is in {string.Join(", ", _containerNetworks)}. A proxy on the Docker host that connects to a published port comes from the gateway of this network. ")
+            }
+            else
+            {
+                @("TopFeed does not run in a container here, so this adds nothing. ")
+            }
+            Trust no network that other machines or users can send from: anyone there could fake their address.
+        </p>
+    }
+    @if (_fromConfiguration.Count > 0)
+    {
+        <p class="tf-help">Trusted by the configuration (ForwardedHeaders, environment variables): @string.Join(", ", _fromConfiguration.Select(t => t.Address)). Change those where they are set.</p>
+    }
+    <p class="tf-help">
+        @if (ProxyTrust.Active)
+        {
+            @($"Trusted now: {string.Join(", ", ProxyTrust.Trusted.Select(t => $"{t.Address} ({t.Origin})"))}.")
+        }
+        else
+        {
+            @("No proxy is trusted now: forwarded headers are ignored.")
+        }
+    </p>
+    @if (IsAdmin)
+    {
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="SaveProxy">Save</FluentButton>
+    }
+</SectionCard>
+
 <SectionCard Title="Trusted certificate authorities" Description="TopFeed trusts the public authorities built into its system. Add your own authority here when TOPdesk, vCenter, a domain controller, the mail server or a TLS-inspecting proxy uses a certificate from a company PKI. This is the way to do it in a container, which does not see the certificate store of its host.">
     @if (IsAdmin)
     {
@@ -164,6 +207,10 @@
     private static readonly List<Opt> _keySizes = [new("2048", "RSA 2048 bit"), new("3072", "RSA 3072 bit"), new("4096", "RSA 4096 bit")];
 
     private ServerCertificateInfo? _info;
+    private bool _proxyEnabled, _proxyContainer;
+    private string? _proxyText;
+    private IReadOnlyList<string> _containerNetworks = [];
+    private IReadOnlyList<TrustedProxy> _fromConfiguration = [];
     private PendingCsr? _csr;
     private List<TrustedCa> _cas = [];
     private IBrowserFile? _certFile, _keyFile, _caFile;
@@ -190,6 +237,12 @@
     protected override async Task LoadAsync()
     {
         _cas = [.. await Cas.ListAsync()];
+        var proxy = await SettingsStore.GetAsync<TopFeed.Infrastructure.Sync.ReverseProxyConfig>(TopFeed.Infrastructure.Sync.SettingKeys.ReverseProxy);
+        _proxyEnabled = proxy.Enabled;
+        _proxyContainer = proxy.TrustContainerNetworks;
+        _proxyText = string.Join("\n", proxy.Trusted);
+        _containerNetworks = ReverseProxyTrust.ContainerNetworks();
+        _fromConfiguration = ProxyTrust.FromConfiguration();
         if (!Server.Enabled) return;
         _info = Server.Info;
         _csr = IsAdmin ? await Server.PendingCsrAsync() : null;
@@ -206,6 +259,17 @@
         await stream.CopyToAsync(buffer);
         return buffer.ToArray();
     }
+
+    private Task SaveProxy() => AdminAsync(async () =>
+    {
+        var entries = Names(_proxyText);
+        if (entries.Select(ReverseProxyTrust.Check).FirstOrDefault(e => e is not null) is { } problem) throw new InvalidOperationException(problem);
+        if (_proxyEnabled && entries.Count == 0 && !_proxyContainer)
+            throw new InvalidOperationException("Name at least one proxy, or trust the networks of this container.");
+        await SettingsStore.SetAsync(TopFeed.Infrastructure.Sync.SettingKeys.ReverseProxy,
+            new TopFeed.Infrastructure.Sync.ReverseProxyConfig { Enabled = _proxyEnabled, Trusted = entries, TrustContainerNetworks = _proxyContainer }, UserName);
+        await ProxyTrust.ReloadAsync();
+    }, "Saved. TopFeed applies it to new requests.");
 
     private Task CreateCsr() => AdminAsync(async () =>
     {

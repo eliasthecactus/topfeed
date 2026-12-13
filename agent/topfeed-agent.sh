@@ -72,7 +72,7 @@ CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.5.5"
+AGENT_VERSION="1.6.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -153,6 +153,17 @@ js() {
 
 # JSON number or null.
 jn() { case "${1:-}" in ''|*[!0-9]*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
+
+# JSON strings of the lines on stdin, comma separated: empty lines and repeats left out, at most $1 (default 8).
+js_lines() {
+    local out="" line
+    while IFS= read -r line; do
+        [ -n "$line" ] && out="${out:+$out,}$(js "$line")"
+    done <<EOF_LINES
+$(awk 'NF && !seen[$0]++' | head -n "${1:-8}")
+EOF_LINES
+    printf '%s' "$out"
+}
 
 # JSON bool from "true"/"false".
 jb() { case "${1:-}" in true) printf 'true' ;; false) printf 'false' ;; *) printf 'null' ;; esac; }
@@ -334,7 +345,8 @@ EOF
         name="$(basename "$dev")"
         [ "$name" = "lo" ] && continue
         mac="$(read_file "$dev/address" | tr 'a-f' 'A-F')"
-        case "$mac" in ""|00:00:00:00:00:00) continue ;; esac
+        # No address, or only zeros (tunnels such as gre0 or sit0 report 00:00:00:00).
+        case "$mac" in *[!0:]*) ;; *) continue ;; esac
         physical=false; bus=virtual
         if [ -e "$dev/device" ]; then
             physical=true
@@ -355,13 +367,23 @@ EOF
         fi
         desc="$name"
         [ -r "$dev/device/uevent" ] && d="$(sed -n 's/^DRIVER=//p' "$dev/device/uevent")" && [ -n "$d" ] && desc="$name ($d)"
-        ips=""
+        ips=""; gws=""; dns=""; dhcp=null
         if have ip; then
             for a in $(ip -o addr show dev "$name" 2>/dev/null | awk '{ print $4 }' | cut -d/ -f1 | grep -v '^fe80' | head -16); do
                 ips="${ips:+$ips,}$(js "$a")"
             done
+            gws="$( { ip route show default dev "$name" 2>/dev/null; ip -6 route show default dev "$name" 2>/dev/null; } | awk '$1 == "default" && $2 == "via" { print $3 }' | js_lines 8)"
+            # An address from DHCP has a lifetime ("dynamic"); a fixed one has none.
+            v4="$(ip -o -4 addr show dev "$name" 2>/dev/null)"
+            if [ -n "$v4" ]; then case "$v4" in *" dynamic"*) dhcp=true ;; *) dhcp=false ;; esac; fi
         fi
-        entry="{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips]}"
+        if have resolvectl; then
+            dns="$(resolvectl dns "$name" 2>/dev/null | sed 's/^[^:]*://' | tr ' ' '\n' | js_lines 8)"
+        fi
+        if [ -z "$dns" ] && [ -n "$gws" ] && [ -r /etc/resolv.conf ]; then
+            dns="$(awk '$1 == "nameserver" && $2 !~ /^127\./ && $2 != "::1" { print $2 }' /etc/resolv.conf | js_lines 8)"
+        fi
+        entry="{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips],\"gateways\":[$gws],\"dns_servers\":[$dns],\"dhcp\":$dhcp}"
         if [ "$physical" = true ]; then
             phys_adapters="${phys_adapters:+$phys_adapters,}$entry"
             phys_count=$(( phys_count + 1 ))
@@ -491,9 +513,17 @@ mac_collect() {
                 physical=true; [ "$bus" = virtual ] && physical=false
                 if laa "$mac" && [ "$type" != wifi ]; then physical=false; type=virtual; bus=virtual; fi
                 desc="$port ($devname)"; case "$port" in *"($devname)"*) desc="$port" ;; esac
-                ips=""
+                ips=""; dhcp=null
                 a="$(ipconfig getifaddr "$devname" 2>/dev/null)"; [ -n "$a" ] && ips="$(js "$a")"
-                ADAPTERS_JSON="${ADAPTERS_JSON:+$ADAPTERS_JSON,}{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips]}"
+                gws="$(netstat -rn -f inet 2>/dev/null | awk -v d="$devname" '$1 == "default" && $4 == d && $2 ~ /^[0-9.]+$/ { print $2 }' | js_lines 8)"
+                # The DNS servers scutil lists for this interface (scoped resolvers name it in "if_index : 6 (en0)").
+                dns="$(scutil --dns 2>/dev/null | awk -v d="$devname" '/^DNS configuration \(for scoped queries\)/ { s = 1 }
+                    s && /^resolver #/ { n = 0 } s && /nameserver\[[0-9]+\]/ { ns[n++] = $3 }
+                    s && /if_index/ && index($0, "(" d ")") { for (i = 0; i < n; i++) print ns[i] }' | js_lines 8)"
+                if [ -n "$a" ]; then
+                    if ipconfig getpacket "$devname" >/dev/null 2>&1; then dhcp=true; else dhcp=false; fi
+                fi
+                ADAPTERS_JSON="${ADAPTERS_JSON:+$ADAPTERS_JSON,}{\"mac\":$(js "$mac"),\"type\":$(js "$type"),\"bus\":$(js "$bus"),\"physical\":$physical,\"description\":$(js "$desc"),\"ips\":[$ips],\"gateways\":[$gws],\"dns_servers\":[$dns],\"dhcp\":$dhcp}"
                 adapter_count=$(( adapter_count + 1 ))
                 ;;
         esac
@@ -783,6 +813,7 @@ send_payload() {
         secret=""
         [ -r "$SECRET_FILE" ] && secret="$(trim "$(cat "$SECRET_FILE")")"
         if [ -z "$secret" ]; then
+            log INFO "No saved credential in $SECRET_FILE; registering with TopFeed as agent $agent."
             secret="$(new_secret)"
             enroll "$agent" "$key" "$secret" || { rm -f "$RESPONSE_FILE"; return 1; }
         fi

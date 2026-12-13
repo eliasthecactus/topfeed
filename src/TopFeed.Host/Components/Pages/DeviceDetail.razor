@@ -48,6 +48,16 @@
     </FluentMessageBar>
 }
 
+@if (Json.TryRead<List<string>>(_d.WriteNotesJson) is { Count: > 0 } notes)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not written to TOPdesk" Class="tf-block">
+        <ul style="margin: 4px 0 6px 18px; padding: 0;">
+            @foreach (var n in notes) { <li>@n</li> }
+        </ul>
+        For a dropdown field, add the option in TOPdesk (TopFeed reads the options at every sync) or translate the value under Dropdown values on the TOPdesk mapping page.
+    </FluentMessageBar>
+}
+
 <SectionCard Title="Essentials">
     <dl class="tf-props">
         @Prop("TOPdesk asset ID", _d.TopdeskAssetId)
@@ -245,7 +255,7 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table">
-                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th>IP addresses</th><th>Used for matching</th></tr></thead>
+                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th>IP addresses</th><th>Gateway</th><th>DNS servers</th><th>DHCP</th><th>Used for matching</th></tr></thead>
                         <tbody>
                             @foreach (var a in _adapters)
                             {
@@ -255,6 +265,9 @@
                                     <td>@NetworkGrid.TypeText(a.Adapter)</td>
                                     <td class="tf-wrap">@a.Adapter.Description</td>
                                     <td class="tf-wrap">@string.Join(", ", a.Adapter.IpAddresses ?? [])</td>
+                                    <td class="tf-wrap">@string.Join(", ", a.Adapter.Gateways ?? [])</td>
+                                    <td class="tf-wrap">@string.Join(", ", a.Adapter.DnsServers ?? [])</td>
+                                    <td>@(a.Adapter.Dhcp switch { true => "Yes", false => "No", null => "" })</td>
                                     <td>@a.Index</td>
                                 </tr>
                             }

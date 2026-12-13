@@ -80,7 +80,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.5.5",
+  "agent_version": "1.6.0",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",
@@ -200,7 +200,10 @@ No API key is needed or used.
       "bus": "pci",
       "physical": true,
       "description": "Intel(R) Ethernet Connection",
-      "ips": ["10.20.30.40"]
+      "ips": ["10.20.30.40"],
+      "gateways": ["10.20.30.1"],
+      "dns_servers": ["10.20.1.10", "10.20.1.11"],
+      "dhcp": true
     }
   ],
   "software_inventory_complete": true,
@@ -231,7 +234,7 @@ No API key is needed or used.
 | `collected_at` | At most 5 minutes in the future, at most 30 days old |
 | `hardware.disks` | At most 16 |
 | `security.*` | Each value at most 4'000 characters as JSON |
-| `network_adapters` | At most 32, each with at most 16 `ips` |
+| `network_adapters` | At most 32, each with at most 16 `ips`, 8 `gateways` and 8 `dns_servers`. `gateways`, `dns_servers` and `dhcp` are optional (agents before 1.6 do not send them). |
 | `software` | At most 5'000 |
 | `custom_values` | Optional. At most 50 entries; names of 1 to 40 lower-case letters, digits or underscores; values text, a number, true or false, at most 1'000 characters. Stored as custom fields (`custom_` plus the name), see [Custom fields](fields.md). |
 

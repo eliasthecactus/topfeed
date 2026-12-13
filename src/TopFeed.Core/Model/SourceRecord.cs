@@ -42,13 +42,19 @@ public enum AdapterType { Unknown, Ethernet, Wifi, Cellular, Virtual, Vpn, Bluet
 
 public enum BusType { Unknown, Pci, Usb, Thunderbolt, Virtual }
 
+/// <param name="Gateways">Default gateways of the adapter, when the source reports them.</param>
+/// <param name="DnsServers">DNS servers the adapter uses, when the source reports them.</param>
+/// <param name="Dhcp">The adapter takes its address from DHCP; null when the source does not say.</param>
 public sealed record NetworkAdapter(
     string Mac,
     AdapterType Type = AdapterType.Unknown,
     BusType Bus = BusType.Unknown,
     bool? IsPhysical = null,
     string? Description = null,
-    IReadOnlyList<string>? IpAddresses = null);
+    IReadOnlyList<string>? IpAddresses = null,
+    IReadOnlyList<string>? Gateways = null,
+    IReadOnlyList<string>? DnsServers = null,
+    bool? Dhcp = null);
 
 /// <summary>Cross-source identifiers and hardware keys of a record.</summary>
 public sealed record Identifiers

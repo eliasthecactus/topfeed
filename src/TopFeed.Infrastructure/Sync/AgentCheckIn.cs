@@ -146,8 +146,22 @@ public sealed partial class AgentEnrollmentService
             .SetProperty(e => e.LastContactAt, now)
             .SetProperty(e => e.ReportRequestedAt, (DateTimeOffset?)null)
             .SetProperty(e => e.ReportRequestedBy, (string?)null)
+            .SetProperty(e => e.LastRefusal, (string?)null)
+            .SetProperty(e => e.LastRefusedAt, (DateTimeOffset?)null)
             .SetProperty(e => e.AgentVersion, e => version ?? e.AgentVersion)
             .SetProperty(e => e.Hostname, e => host ?? e.Hostname), ct);
+    }
+
+    /// <summary>Keeps why an inventory of the agent was refused, for the Agent approvals page and the device page.</summary>
+    public async Task RefusedAsync(Guid enrollmentId, string reason, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var text = Clip(reason, 1000);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await db.AgentEnrollments.Where(e => e.Id == enrollmentId).ExecuteUpdateAsync(s => s
+            .SetProperty(e => e.LastRefusal, text)
+            .SetProperty(e => e.LastRefusedAt, now)
+            .SetProperty(e => e.LastContactAt, now), ct);
     }
 
     /// <summary>The agent sends its inventory at its next check-in.</summary>

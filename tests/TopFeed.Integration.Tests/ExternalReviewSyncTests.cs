@@ -607,6 +607,10 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public bool HideDelta { get; set; }
     /// <summary>Runs once, at the next read of the templates (the first thing a sync run asks TOPdesk).</summary>
     public Func<Task>? OnTemplates { get; set; }
+    /// <summary>The template definitions carry no dropdown options (as some TOPdesk versions answer).</summary>
+    public bool NoTemplateOptions { get; set; }
+    /// <summary>The dropdown endpoint knows no field.</summary>
+    public bool NoDropdownEndpoint { get; set; }
 
     public async Task<IReadOnlyList<TopdeskTemplate>> GetTemplatesAsync(CancellationToken ct)
     {
@@ -615,7 +619,8 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
             OnTemplates = null;
             await hook();
         }
-        return await inner.GetTemplatesAsync(ct);
+        var templates = await inner.GetTemplatesAsync(ct);
+        return NoTemplateOptions ? templates.Select(t => t with { Fields = t.Fields.Select(f => f with { Options = [] }).ToList() }).ToList() : templates;
     }
 
     public IAsyncEnumerable<TopdeskAsset> GetAssetsAsync(IReadOnlyCollection<string> templateIds, DateTimeOffset? modifiedSince, CancellationToken ct) =>
@@ -626,7 +631,9 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.UpdateAssetAsync(id, fields, ct);
     public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.CreateAssetAsync(templateId, name, fields, ct);
     public Task SetStatusAsync(string id, string status, CancellationToken ct) => inner.SetStatusAsync(id, status, ct);
-    public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, ct);
+    public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) =>
+        NoDropdownEndpoint ? Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(null) : inner.GetDropdownOptionsAsync(fieldId, ct);
+    public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);
     public Task LinkAsync(string parentId, string childId, CancellationToken ct) => inner.LinkAsync(parentId, childId, ct);
     public Task UnlinkAsync(string parentId, string childId, CancellationToken ct) => inner.UnlinkAsync(parentId, childId, ct);
     public Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct) => inner.CreateIncidentAsync(request, ct);

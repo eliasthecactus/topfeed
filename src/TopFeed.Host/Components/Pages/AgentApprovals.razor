@@ -73,7 +73,15 @@
         {
             @if (s.Warning is not null)
             {
-                <FluentMessageBar Intent="MessageBarIntent.Warning">@s.Warning</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Warning">
+                    @s.Warning
+                    If the same device keeps asking again, its agent loses its credential: the agent log on the device
+                    (Windows: C:\ProgramData\TopFeed\agent.log, Linux: /var/log/topfeed-agent.log, macOS: /Library/Logs/topfeed-agent.log) says why it registered again.
+                </FluentMessageBar>
+            }
+            @if (s.LastRefusal is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" Title="@($"Last inventory refused {Fmt.Ago(s.LastRefusedAt)}")">@s.LastRefusal</FluentMessageBar>
             }
             @if (s.Status == "pending")
             {
@@ -150,7 +158,7 @@
     private readonly GridSort<Row> _sAddress = GridSort<Row>.ByAscending(r => r.RemoteIp);
     private sealed record Row(Guid Id, string AgentId, string Status, string? Hostname, string? Serial, string? SmbiosUuid, string? Manufacturer, string? Model,
         string? OsName, string? AgentVersion, string? RemoteIp, DateTimeOffset RequestedAt, DateTimeOffset? LastContactAt, DateTimeOffset? DecidedAt,
-        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview);
+        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview, string? LastRefusal, DateTimeOffset? LastRefusedAt);
 
     private static readonly (string Status, string Label)[] _tabs = [("pending", "Waiting"), ("approved", "Approved"), ("rejected", "Rejected"), ("revoked", "Revoked")];
 
@@ -178,11 +186,12 @@
                 {
                     e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
                     e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning, e.PreviewJson,
+                    e.LastRefusal, e.LastRefusedAt,
                 }).ToListAsync();
             if (part.Count > MaxPerStatus) capped.Add(status);
             rows.AddRange(part.Take(MaxPerStatus).Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
                 e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
-                Json.TryRead<AgentPreview>(e.PreviewJson))));
+                Json.TryRead<AgentPreview>(e.PreviewJson), e.LastRefusal, e.LastRefusedAt)));
         }
         _rows = rows;
         _capped = capped;

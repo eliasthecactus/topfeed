@@ -90,6 +90,62 @@ public sealed class AssetWritesTests
         }
     }
 
+    private static async Task MapActivityAsync(Pipeline p)
+    {
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping with
+        {
+            HardwareTemplates = mapping.HardwareTemplates.Select(t => t with
+            {
+                Fields = [.. t.Fields, new Core.Reconciliation.FieldMapping(Core.Model.FieldKeys.Activity, "state", Core.Reconciliation.FieldOwnership.TopFeedOwns)],
+            }).ToList(),
+        }, "test");
+    }
+
+    [Fact]
+    public async Task Dropdown_options_no_asset_has_yet_are_read_from_TOPdesk()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        // The templates name no options and no asset has a value in the field yet: only the dropdown endpoint knows them.
+        p.TopdeskOverride = new HookedTopdesk(p.Topdesk) { NoTemplateOptions = true };
+        await MapActivityAsync(p);
+        await p.RunAsync();
+        await p.RunAsync();
+
+        var devices = await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskAssetId != "" && !d.TopdeskArchived && !d.IgnoreDynamicSync
+                                                                      && (d.ActivityState == "active" || d.ActivityState == "inactive")).ToListAsync());
+        Assert.NotEmpty(devices);
+        foreach (var d in devices)
+            Assert.Equal(d.ActivityState == "active" ? "state-active" : "state-inactive", (await p.Topdesk.GetAssetAsync(d.TopdeskAssetId, default))!.Fields.GetValueOrDefault("state"));
+        Assert.DoesNotContain(await p.QueryAsync(db => db.PlannedActions.Where(a => a.Status == "Failed").Select(a => a.Error).ToListAsync()),
+            e => e != null && e.Contains("state"));
+    }
+
+    [Fact]
+    public async Task A_value_TOPdesk_refuses_does_not_hold_back_the_other_fields_and_shows_on_the_device()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        // No way to learn the options: the activity goes out as text, and TOPdesk refuses it as it does a wrong option.
+        p.TopdeskOverride = new HookedTopdesk(p.Topdesk) { NoTemplateOptions = true, NoDropdownEndpoint = true };
+        await MapActivityAsync(p);
+        await p.Orchestrator.RunAsync("manual");
+
+        var refused = await p.QueryAsync(db => db.PlannedActions.Where(a => a.Kind == "TopdeskFieldUpdate" && a.Status == "Failed" && a.Summary.Contains("refused")).ToListAsync());
+        Assert.NotEmpty(refused);
+        foreach (var r in refused)
+        {
+            Assert.Contains("TOPdesk refused", r.Error);
+            Assert.Contains("Drop-down-Wert ist ungültig", r.Error);
+            // The same asset got its other fields in the same run.
+            Assert.True(await p.QueryAsync(db => db.PlannedActions.AnyAsync(a => a.Kind == "TopdeskFieldUpdate" && a.Status == "Executed" && a.Target == r.Target && a.RunId == r.RunId)));
+            var asset = await p.Topdesk.GetAssetAsync(r.Target, default);
+            Assert.Null(asset!.Fields.GetValueOrDefault("state"));
+            var device = await p.QueryAsync(db => db.Devices.SingleAsync(d => d.TopdeskAssetId == r.Target));
+            Assert.Contains("TOPdesk refused", device.WriteNotesJson);
+        }
+    }
+
     [Fact]
     public async Task A_grid_TOPdesk_refuses_is_tried_once_per_run_and_the_rest_waits_for_the_next_run()
     {

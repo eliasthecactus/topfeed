@@ -66,6 +66,9 @@ public static class SourcesGridBuilder
     public static IReadOnlyList<SourceGridRow> Order(IEnumerable<SourceGridRow> rows) =>
         rows.OrderBy(r => r.Source, StringComparer.Ordinal).ThenBy(r => r.Integration, StringComparer.Ordinal).ThenBy(r => r.RecordId, StringComparer.Ordinal).ToList();
 
+    /// <summary>The columns that tell the rows apart: one row per source record.</summary>
+    public static readonly IReadOnlyList<string> RowKey = ["source", "integration", "record_id"];
+
     public static IReadOnlyDictionary<string, string?> ToTopdesk(SourceGridRow r) => new Dictionary<string, string?>
     {
         ["source"] = r.Source, ["integration"] = r.Integration, ["record_id"] = r.RecordId, ["name"] = r.Name,

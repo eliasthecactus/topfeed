@@ -83,6 +83,11 @@ public sealed class DeviceEntity
     public string? DirtyReason { get; set; }
     /// <summary>Fields skipped in the last merge because a human changed them in TOPdesk (spec 7.2), JSON list; null when none.</summary>
     public string? ManualConflictsJson { get; set; }
+    /// <summary>
+    /// Values the last merge could not write to TOPdesk (no dropdown option for the value, a value TOPdesk refused),
+    /// JSON list of texts; null when none. Shown on the device page.
+    /// </summary>
+    public string? WriteNotesJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -439,6 +444,9 @@ public sealed class AgentEnrollmentEntity
     public DateTimeOffset? LastCheckInAt { get; set; }
     /// <summary>Last full inventory the server received from this agent.</summary>
     public DateTimeOffset? LastReportAt { get; set; }
+    /// <summary>Why the server refused the agent's last inventory (HTTP 400, 413 or 422); cleared when one is accepted.</summary>
+    public string? LastRefusal { get; set; }
+    public DateTimeOffset? LastRefusedAt { get; set; }
     /// <summary>An admin asked for a report at the next check-in; cleared when the report arrives.</summary>
     public DateTimeOffset? ReportRequestedAt { get; set; }
     public string? ReportRequestedBy { get; set; }

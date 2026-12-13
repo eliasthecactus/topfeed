@@ -22,7 +22,7 @@ There are two scripts:
 | Security | Disk encryption of the OS volume (BitLocker on Windows) with method and protectors, Secure Boot, TPM presence and version |
 | IDs in other systems | Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID, domain |
 | User | Last logged-on user |
-| Network | Adapters with MAC address, type, bus, physical flag, description and IP addresses |
+| Network | Adapters with MAC address, type, bus, physical flag, description, IP addresses, default gateways, DNS servers and whether the address comes from DHCP |
 | Software | Installed software with name, version, publisher, scope, MSI upgrade code or package family name, architecture |
 
 Software collection can be switched off with `-NoSoftware` or `--no-software`. Anything else can be added with your own scripts, see [Own values](#own-values).
@@ -429,7 +429,7 @@ Some devices reach TopFeed under another address, for example through a reverse 
 - Choose the address above the commands. The install commands and downloads then use it, and the agents on those devices are installed with it.
 - **Also as fallback** (on by default): every agent receives the address at its check-in and tries it when its own address does not answer. A notebook installed in the office then still reports from home through the proxy. The agent sends its secret to these addresses as well, so list only addresses that lead to this TopFeed.
 - The device page shows under "Reaches TopFeed at" which address the agent used last.
-- Behind a reverse proxy, set `ForwardedHeaders` in the [configuration](configuration.md), so TopFeed sees the address of each device and not only the proxy's. Rate limits and the address on the Agent approvals page depend on it.
+- Behind a reverse proxy, name the proxy on the Certificates page ("Reverse proxy") or in `ForwardedHeaders` in the [configuration](configuration.md), so TopFeed sees the address of each device and not only the proxy's. Rate limits and the address on the Agent approvals page depend on it. See [Deployment](deployment.md#nginx) for an nginx example that lets only agents through.
 
 ## Agent dry run and server dry run
 
@@ -452,7 +452,7 @@ These are two different things.
 | Script downloads per client address | 300 per minute by default (`Ingest:ScriptDownloadsPerAddressPerMinute`), installs and updates; an agent that is refused tries again at its next check-in |
 | Clock | `collected_at` at most 5 minutes in the future and at most 30 days old |
 | Software entries | 5'000 |
-| Network adapters | 32, each with at most 16 IP addresses |
+| Network adapters | 32, each with at most 16 IP addresses, 8 gateways and 8 DNS servers |
 | Disks | 16 |
 | Own values (`custom_values`) | 50, names of at most 40 lower-case letters, digits or underscores, values of at most 1'000 characters |
 
@@ -467,6 +467,9 @@ The full payload format is in the [API reference](api.md#post-apiv1ingestdevice)
 | "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
+| "Server rejected the inventory (HTTP 400): invalid JSON ... `$.identity.intune_device_id`" | Agents up to 1.5.5 on Windows PowerShell 5.1 sent the Intune ID of an enrolled device as an object. TopFeed before 0.12 refused that. | Update TopFeed: from 0.12 it reads that form, and agent 1.6 sends plain text. Nothing to do on the device. |
+| "Server rejected the inventory (HTTP 400)" with another reason | The inventory breaks a [limit](#limits-on-the-server-side). | The Agent approvals page and the server log show the reason as well ("Last inventory refused"). |
+| A device asks for approval again and again | The agent lost its credential and registered anew. Each registration needs a new approval (an enrollment key is only used for the first one). | The agent log says why: "No saved credential in ...", "The saved credential ... cannot be read" (folder copied from another machine, cloned VM), or a line from `-Install` about files it did not take over. |
 | "The server ... answered with a redirect to ..." | The address answers with a redirect (HTTP 301, 302, 307, 308), for example from `http` to `https`, to another host name or to a sign-in page of a proxy. The agent does not follow it. | Use the address named in the message as server address (install again with it). If it is a sign-in page, exclude `/api/v1/` and `/agent/` from the proxy's sign-in. |
 | "Not taken over into the new ..." (Windows) | The installation left out files that SYSTEM and Administrators do not control alone. | Check the named files in `TopFeed.old-<id>`. To keep one, copy it into `%ProgramData%\TopFeed` as administrator. |
 | "... is ignored: it does not belong to root" (Linux, macOS) | A file in `custom.d` is not root's. It is not run. | `chown root` and `chmod 700` the file, or remove it. |

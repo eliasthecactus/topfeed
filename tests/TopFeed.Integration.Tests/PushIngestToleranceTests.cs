@@ -17,6 +17,53 @@ public sealed class PushIngestToleranceTests
         $$"""{"schemaVersion":"1.0","agentId":"{{agent}}","collectedAt":"{{collectedAt:O}}","hostname":"{{hostname}}"{{rest}}}""";
 
     [Fact]
+    public void Gateway_dns_servers_and_dhcp_of_an_adapter_are_kept()
+    {
+        // As the agents send it (snake_case, see Endpoints.IngestJson).
+        var options = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive = true };
+        var at = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var payload = System.Text.Json.JsonSerializer.Deserialize<PushPayload>($$"""
+            {"schema_version":"1.0","agent_id":"{{Guid.NewGuid()}}","collected_at":"{{at:O}}","hostname":"NET-01",
+             "network_adapters":[{"mac":"84:2F:57:02:A6:F7","type":"wifi","ips":["192.168.1.226"],"gateways":["192.168.1.1"," "],
+                                  "dns_servers":["192.168.1.1","192.168.1.1","8.8.8.8"],"dhcp":true},
+                                 {"mac":"84:2F:57:02:A6:F8","type":"ethernet"}]}
+            """, options)!;
+        Assert.Empty(PushIngest.Validate(payload));
+        var adapters = PushIngest.ToRecord(payload, at).Adapters;
+        Assert.Equal(["192.168.1.1"], adapters[0].Gateways);
+        Assert.Equal(["192.168.1.1", "8.8.8.8"], adapters[0].DnsServers);
+        Assert.True(adapters[0].Dhcp);
+        Assert.Null(adapters[1].Gateways);
+        Assert.Null(adapters[1].Dhcp);
+
+        var tooLong = payload with { NetworkAdapters = [payload.NetworkAdapters![0] with { DnsServers = [new string('1', 65)] }] };
+        Assert.Contains("NetworkAdapters[0].DnsServers[0]", PushIngest.Validate(tooLong).Keys);
+    }
+
+    [Fact]
+    public void A_text_Windows_PowerShell_wrote_as_an_object_is_read_as_its_value()
+    {
+        // Agent 1.5.5 on Windows PowerShell 5.1: the Intune ID taken out of the registry with -ExpandProperty.
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive = true,
+            Converters = { new AgentTextConverter() },
+        };
+        var at = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var payload = System.Text.Json.JsonSerializer.Deserialize<PushPayload>($$$"""
+            {"schema_version":"1.0","agent_id":"{{{Guid.NewGuid()}}}","collected_at":"{{{at:O}}}","hostname":"PS51-01",
+             "identity":{"intune_device_id":{"value":"6f9e0c2a-1111-4c4c-8888-0123456789ab","PSPath":"Microsoft.PowerShell.Core\\Registry::HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Enrollments\\{X}","PSChildName":"{X}"},
+                         "entra_device_id":"abc","falcon_aid":null}}
+            """, options)!;
+        Assert.Equal("6f9e0c2a-1111-4c4c-8888-0123456789ab", payload.Identity!.IntuneDeviceId);
+        Assert.Equal("abc", payload.Identity.EntraDeviceId);
+        Assert.Null(payload.Identity.FalconAid);
+        Assert.Empty(PushIngest.Validate(payload));
+        Assert.Throws<System.Text.Json.JsonException>(() => System.Text.Json.JsonSerializer.Deserialize<PushPayload>(
+            """{"hostname":["a","b"]}""", options));
+    }
+
+    [Fact]
     public void Null_lists_count_as_empty_and_null_entries_are_skipped()
     {
         var agent = Guid.NewGuid();

@@ -68,7 +68,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `DataProtection__CertificatePassword` | empty | Password of that PFX file |
 | `DataProtection__CertificatePasswordFile` | empty | Path of a file with the password (container secret). Used when `DataProtection__CertificatePassword` is empty. A line break at the end is ignored. |
 | `DataProtection__CertificateThumbprint` | empty | Certificate from the certificate store of the application user that encrypts the key ring at rest. It must chain to a trusted CA. Not together with `DataProtection__CertificatePath`. |
-| `ForwardedHeaders__Enabled` | `false` | Trust `X-Forwarded-*` headers from a reverse proxy. Only needed with a proxy in front. |
+| `ForwardedHeaders__Enabled` | `false` | Trust `X-Forwarded-*` headers from a reverse proxy. Only needed with a proxy in front. The Certificates page ("Reverse proxy") does the same without a restart; TopFeed trusts what either names. |
 | `ForwardedHeaders__KnownNetworks__N` | none | Trusted proxy networks (CIDR) |
 | `ForwardedHeaders__KnownProxies__N` | none | Trusted proxy addresses |
 | `Agent__PublicUrl` | empty | Address written into the agent scripts. Without it the address of the request is used, but only when its host name is known: `localhost`, the machine name, a name from `Tls__Hostnames`, a name in the server certificate, or the host of an address on the Agent deployment page. Under any other name the downloaded script contains no address and needs `-Server` or `--server` (the commands on the Agent deployment page always pass it). |
@@ -326,7 +326,7 @@ The rules are used in two places:
 | Software: status for unused software | `unused` |
 | Software: status for software in use again | empty (the status is left as it is) |
 
-**How TopFeed writes a grid.** In TOPdesk each row of a data grid is a small asset of its own, and the asset lists the IDs of its rows. TopFeed reads the rows and columns of the grid, keeps the rows that are still right, deletes the others, creates the new ones and then saves the list of rows on the asset, as the asset card does. A grid that is already right is only read. The first write of a grid creates all its rows, so it takes one request per row; after that only changes are written. Columns are found by their ID, else by their name: TOPdesk gives a column named "name" the ID `name-1`, and that works. Columns TopFeed does not know stay empty, values longer than the column are cut. In the Special fields list, choose the grid itself (its ID starts with `@gridwidgetfield_`); its title works too.
+**How TopFeed writes a grid.** In TOPdesk each row of a data grid is a small asset of its own, and the asset lists the IDs of its rows. TopFeed reads the rows and columns of the grid, keeps the rows that are still right, updates a row whose key is the same but whose other values changed (a network adapter with a new IP address, say), deletes the rows no longer wanted, creates the new ones and then saves the list of rows on the asset, as the asset card does. A grid that is already right is only read. Should TOPdesk refuse to update a row, TopFeed replaces it instead. The first write of a grid creates all its rows, so it takes one request per row; after that only changes are written. Columns are found by their ID, else by their name: TOPdesk gives a column named "name" the ID `name-1`, and that works. Columns TopFeed does not know stay empty, values longer than the column are cut. In the Special fields list, choose the grid itself (its ID starts with `@gridwidgetfield_`); its title works too.
 
 The **Sources** grid lists the systems a device is in, one row per linked record. It is off until you choose a grid field. Create a data grid field on your hardware templates with these column IDs (or names):
 
@@ -352,7 +352,7 @@ The **Installed software** grid lists the software of a device on its asset, as 
 | `publisher` | Publisher |
 | `source` | Source of the version: Push agent, Intune, CrowdStrike Falcon or vCenter |
 
-As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher or source changes. A browser update therefore rewrites the grid of each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
+As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher or source changes. A row is known by its title and source, so a browser update changes that one row on each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
 
 The **Network** grid lists the network adapters of a device, as the Network tab of the device page shows them: one row per adapter and source, physical adapters first. An adapter that two sources report gives two rows. It is off until you choose a grid field. Columns:
 
@@ -363,8 +363,11 @@ The **Network** grid lists the network adapters of a device, as the Network tab 
 | `description` | Name of the adapter, for example "Intel(R) 82574L Gigabit Network Connection" |
 | `ip_addresses` | IP addresses of the adapter, separated by commas |
 | `source` | Source that reports the adapter |
+| `gateway` | Default gateways of the adapter, separated by commas |
+| `dns_servers` | DNS servers the adapter uses, separated by commas |
+| `dhcp` | `Yes` when the adapter takes its address from DHCP, `No` for a fixed address, empty when the source does not say |
 
-The sources report no gateway, DNS server or DHCP state, so the grid has none. It is written only when a row changes: a new IP address from DHCP rewrites the grid of that device. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
+Gateway, DNS servers and DHCP come from the push agent (1.6 and later); CrowdStrike Falcon reports the gateway of its one adapter. The other sources leave these columns empty. A row is known by its MAC address and source, so a new IP address from DHCP updates that one row. Leave out the columns you do not want: a value in a column the grid does not have causes no write. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
 
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
 
@@ -380,6 +383,10 @@ Per hardware template, a list of rows. A new template starts with the fields of 
 | Value translation | For dropdown fields: TopFeed value to TOPdesk option ID, for values that differ from the option name (equal names are translated by themselves) |
 
 A TopFeed value can go into several TOPdesk fields, for example the hostname into "Hostname" and into "Asset tag": add a row for each. TopFeed reads the value back (for matching and the serial number) from the first of these rows; "Read from this field" under another row moves that one to the top. A TOPdesk field can take only one value: the page refuses to save two rows with the same TOPdesk field.
+
+**Dropdown fields.** TOPdesk takes only the ID of one of the dropdown's options, never the text. At every sync TopFeed reads the options of the mapped fields from TOPdesk and turns the value into the option with the same name (case does not matter), or the one the value translation names. A value with no matching option is not written: the device page shows it under "Not written to TOPdesk". Add the option in TOPdesk (it is used from the next sync) or a translation, for example `VMware, Inc.` to the option "VMware".
+
+**A refused value holds back nothing else.** When TOPdesk refuses one field of an update (a wrong option, a value too long), TopFeed writes the other fields of the asset without it. The refused field shows as a failed change in the history and under "Not written to TOPdesk" on the device page, and is tried again in the next run. A failed write never stops the sync run: the run ends as "partial", the other devices are written as usual, and the change waits in the pending list. Only grids are different: after TOPdesk refused a grid write, the other writes of the same grid kind wait for the next run, see [How TopFeed writes a grid](#special-fields).
 
 The defaults are listed under [Write-back](merging.md#write-back-and-manual-changes-in-topdesk).
 

@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.5.5'
+$AgentVersion = '1.6.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -444,7 +444,12 @@ function Get-AgentId {
 function Read-AgentSecret {
     $path = Get-StateFile 'agent-secret'
     if (-not (Test-Path $path)) { return $null }
-    return Invoke-Safely { Unprotect-Secret ((Get-Content $path -Raw).Trim()) }
+    try { return Unprotect-Secret ((Get-Content $path -Raw).Trim()) }
+    catch {
+        # Windows encrypts the credential for this machine: a folder copied from another one (or a cloned VM) cannot read it.
+        Write-AgentLog "The saved credential in $path cannot be read on this device ($($_.Exception.Message)). The agent registers again; copied folders and cloned VMs cause this." 'WARN'
+        return $null
+    }
 }
 
 function Save-AgentSecret([string]$Secret) {
@@ -545,6 +550,9 @@ function Get-IdentityInfo([object]$Cs) {
             Where-Object { $_.ProviderID -eq 'MS DM Server' -and $_.EntDMID } |
             Select-Object -First 1 -ExpandProperty EntDMID
     }
+    # Windows PowerShell 5.1 hangs the registry key's PSPath, PSChildName ... on a value taken out with -ExpandProperty,
+    # and ConvertTo-Json then writes it as an object. TopFeed wants the text alone.
+    if ($null -ne $intune) { $intune = [string]$intune }
     $falcon = Invoke-Safely {
         $p = 'HKLM:\SYSTEM\CrowdStrike\{9b03c1d9-3138-44ed-9fae-d9f4c034b88d}\{16e0423f-7058-48c9-a204-725362b67639}\Default'
         ConvertTo-Hex ((Get-ItemProperty $p -Name AG -ErrorAction Stop).AG)
@@ -569,7 +577,7 @@ function Get-IdentityInfo([object]$Cs) {
         }
     }
     $user = if ($Cs -and $Cs.UserName) { [string]$Cs.UserName } else {
-        Invoke-Safely { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI' -Name LastLoggedOnUser).LastLoggedOnUser }
+        Invoke-Safely { [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI' -Name LastLoggedOnUser).LastLoggedOnUser }
     }
     return [ordered]@{
         entra_device_id  = $entra
@@ -586,6 +594,10 @@ function Get-NetworkInfo {
     $result = @()
     $adapters = Invoke-Safely { Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.MacAddress } }
     if ($adapters) {
+        # Read once for all adapters, then picked per interface.
+        $ipInterfaces = @(Invoke-Safely { Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop })
+        $routes = @(Invoke-Safely { Get-NetRoute -DestinationPrefix '0.0.0.0/0', '::/0' -ErrorAction Stop })
+        $dnsServers = @(Invoke-Safely { Get-DnsClientServerAddress -ErrorAction Stop })
         foreach ($a in $adapters) {
             $desc = [string]$a.InterfaceDescription
             $pnp = [string]$a.PnPDeviceID
@@ -598,6 +610,9 @@ function Get-NetworkInfo {
                     elseif ($bus -eq 'usb' -and $desc -match 'Dock|USB.*(Ethernet|LAN)|Realtek USB') { 'usb_dock' }
                     else { 'ethernet' }
             $ips = @(Invoke-Safely { Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction Stop | Where-Object { $_.IPAddress -notlike 'fe80*' -and $_.IPAddress -ne '127.0.0.1' } | ForEach-Object { $_.IPAddress } })
+            $ipInterface = $ipInterfaces | Where-Object { $_ -and $_.InterfaceIndex -eq $a.ifIndex } | Select-Object -First 1
+            $gateways = @($routes | Where-Object { $_ -and $_.InterfaceIndex -eq $a.ifIndex } | ForEach-Object { [string]$_.NextHop } | Where-Object { $_ -and $_ -ne '0.0.0.0' -and $_ -ne '::' })
+            $dns = @($dnsServers | Where-Object { $_ -and $_.InterfaceIndex -eq $a.ifIndex } | ForEach-Object { $_.ServerAddresses } | Where-Object { $_ -and $_ -notlike 'fec0:*' })
             $result += [ordered]@{
                 mac         = ([string]$a.MacAddress).Replace('-', ':').ToUpperInvariant()
                 type        = $type
@@ -605,13 +620,22 @@ function Get-NetworkInfo {
                 physical    = [bool]($a.HardwareInterface -and -not $a.Virtual)
                 description = $desc
                 ips         = @($ips | Where-Object { $_ } | Select-Object -First 16)
+                gateways    = @($gateways | Select-Object -Unique -First 8)
+                dns_servers = @($dns | Select-Object -Unique -First 8)
+                dhcp        = if ($ipInterface) { [string]$ipInterface.Dhcp -eq 'Enabled' } else { $null }
             }
         }
     } else {
+        $configs = @(Get-Cim Win32_NetworkAdapterConfiguration)
         foreach ($a in @(Get-Cim Win32_NetworkAdapter | Where-Object { $_.MACAddress })) {
+            $c = $configs | Where-Object { $_ -and $_.Index -eq $a.Index } | Select-Object -First 1
             $result += [ordered]@{
                 mac = ([string]$a.MACAddress).ToUpperInvariant(); type = $null; bus = $null
-                physical = [bool]$a.PhysicalAdapter; description = [string]$a.Name; ips = @()
+                physical = [bool]$a.PhysicalAdapter; description = [string]$a.Name
+                ips = @(@($c.IPAddress) | Where-Object { $_ -and $_ -notlike 'fe80*' } | Select-Object -First 16)
+                gateways = @(@($c.DefaultIPGateway) | Where-Object { $_ } | Select-Object -Unique -First 8)
+                dns_servers = @(@($c.DNSServerSearchOrder) | Where-Object { $_ } | Select-Object -Unique -First 8)
+                dhcp = if ($c -and $c.IPEnabled) { [bool]$c.DHCPEnabled } else { $null }
             }
         }
     }
@@ -1044,6 +1068,7 @@ function Send-Inventory([string]$BaseUrl, [string]$Key, [object]$Payload) {
     for ($round = 1; $round -le 2; $round++) {
         $secret = Read-AgentSecret
         if (-not $secret) {
+            Write-AgentLog "No saved credential in $(Get-StateDir); registering with TopFeed as agent $($Payload.agent_id)."
             $secret = Get-RandomSecret
             $e = Invoke-Enrollment $BaseUrl $Key $Payload $secret
             if ($e.Redirect) { Write-AgentLog "Registration failed: $($e.Message)" 'ERROR'; return $false }

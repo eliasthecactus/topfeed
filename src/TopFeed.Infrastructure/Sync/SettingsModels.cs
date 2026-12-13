@@ -41,6 +41,7 @@ public static class SettingKeys
     public const string Fields = "fields";
     public const string Agent = "agent";
     public const string AgentExtensions = "agent_extensions";
+    public const string ReverseProxy = "reverse_proxy";
 }
 
 /// <summary>Push agent schedule and server addresses (Agent deployment page).</summary>
@@ -446,4 +447,20 @@ public static class LocalTime
         }
         return TimeZoneInfo.Utc;
     }
+}
+
+/// <summary>
+/// Reverse proxies whose X-Forwarded-For/-Proto/-Host headers TopFeed trusts (Certificates page). Added to what the
+/// configuration (ForwardedHeaders:*) trusts; takes effect without a restart.
+/// </summary>
+public sealed record ReverseProxyConfig
+{
+    public bool Enabled { get; init; }
+    /// <summary>IP addresses (10.0.0.5) and networks (10.0.0.0/24) of the proxies.</summary>
+    public List<string> Trusted { get; init; } = [];
+    /// <summary>
+    /// Also trust the networks of the container's own interfaces: a proxy on the Docker host or in the same Docker
+    /// network reaches TopFeed from there.
+    /// </summary>
+    public bool TrustContainerNetworks { get; init; }
 }
