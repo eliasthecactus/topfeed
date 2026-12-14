@@ -570,8 +570,7 @@ public sealed class TopdeskClient : ITopdeskClient
         var path = AssetApi + "assets/" + Uri.EscapeDataString(id);
         if (string.Equals(status, "archived", StringComparison.OrdinalIgnoreCase))
         {
-            var body = _archiveReasonId is null ? new JsonObject() : new JsonObject { ["reasonId"] = _archiveReasonId };
-            await SendAsync(HttpMethod.Post, path + "/archive", body, ct).ConfigureAwait(false);
+            await ArchiveAssetAsync(id, null, ct).ConfigureAwait(false);
             return;
         }
         var current = await GetAssetAsync(id, ct).ConfigureAwait(false) ?? throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "assets/{id}", null);
@@ -580,11 +579,34 @@ public sealed class TopdeskClient : ITopdeskClient
         await SendAsync(HttpMethod.Post, path, BuildFieldPayload(new Dictionary<string, string?> { [_statusFieldId] = status }), ct).ConfigureAwait(false);
     }
 
+    public async Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct)
+    {
+        var reason = string.IsNullOrWhiteSpace(reasonId) ? _archiveReasonId : reasonId.Trim();
+        var body = string.IsNullOrWhiteSpace(reason) ? new JsonObject() : new JsonObject { ["reasonId"] = reason };
+        try
+        {
+            await SendAsync(HttpMethod.Post, AssetApi + "assets/" + Uri.EscapeDataString(id) + "/archive", body, ct).ConfigureAwait(false);
+        }
+        catch (TopdeskApiException ex) when (ex.StatusCode == HttpStatusCode.BadRequest && string.IsNullOrWhiteSpace(reason)
+                                             && ex.Message.Contains("reasonId", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("TOPdesk archives an asset only with an archiving reason. Choose one under Software catalog, Names and settings, \"Archiving reason\".", ex);
+        }
+    }
+
+    public async Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, "tas/api/archiving-reasons", null, ct).ConfigureAwait(false);
+        return DataSet(node).OfType<JsonObject>()
+            .Select(o => (Id: Str(o, "id") ?? "", Name: Str(o, "name") ?? Str(o, "id") ?? ""))
+            .Where(r => r.Id.Length > 0).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     public async Task DeleteAssetAsync(string id, CancellationToken ct)
     {
         // TOPdesk deletes several assets in one call and answers which it kept; asking for the asset afterwards is the
         // one answer that does not depend on how that list is written.
-        await SendAsync(HttpMethod.Post, AssetApi + "assets/delete", new JsonObject { ["assetIds"] = new JsonArray(id) }, ct).ConfigureAwait(false);
+        await SendAsync(HttpMethod.Post, AssetApi + "assets/delete", new JsonObject { ["unids"] = new JsonArray(id) }, ct).ConfigureAwait(false);
         if (await GetAssetAsync(id, ct).ConfigureAwait(false) is not null)
             throw new InvalidOperationException("TOPdesk did not delete the asset. An asset that other assets, incidents or changes refer to cannot be deleted; archive it instead.");
     }

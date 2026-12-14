@@ -35,7 +35,7 @@
                 <TemplateColumn Title="Duration" SortBy="@(GridSorting.Server<RunRow>())" Width="110px">@Fmt.Duration(context.Run.StartedAt, context.Run.FinishedAt)</TemplateColumn>
                 <TemplateColumn Title="Records" HeaderTooltip="Records the sources returned in this run, and how many of them were new or changed." SortBy="@(GridSorting.Server<RunRow>())" Width="160px">@Fmt.Number(context.Run.RecordsReturned) <span class="tf-muted tf-small">(@Fmt.Number(context.Run.RecordsChanged) changed)</span></TemplateColumn>
                 <TemplateColumn Title="TOPdesk changes" HeaderTooltip="Writes this run recorded (TOPdesk changes, incidents and e-mails): done, failed or planned in dry run. Select the number to see them." Width="150px">
-                    @if (context.Actions > 0) { <a href="@($"dry-run?run={context.Run.Id}")" @onclick:stopPropagation="true">@Fmt.Number(context.Actions)</a> } else { <span class="tf-muted">None</span> }
+                    @if (context.Actions > 0) { <a href="@($"changes?run={context.Run.Id}")" @onclick:stopPropagation="true">@Fmt.Number(context.Actions)</a> } else { <span class="tf-muted">None</span> }
                 </TemplateColumn>
             </ChildContent>
             <EmptyContent><EmptyState Title="No runs" Text="No sync has run yet, or nothing matches the filters." /></EmptyContent>
@@ -73,7 +73,7 @@
     <Footer>
         @if (_sel is { Actions: > 0 })
         {
-            <FluentAnchorButton Href="@($"dry-run?run={_sel.Run.Id}")" title="Opens this run's writes on the Dry run page.">Show changes</FluentAnchorButton>
+            <FluentAnchorButton Href="@($"changes?run={_sel.Run.Id}")" title="Opens this run's writes on the Changes page.">Show changes</FluentAnchorButton>
         }
         <FluentSpacer />
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _panelOpen = false">Close</FluentButton>

@@ -1,0 +1,439 @@
+@page "/changes"
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+@inject IntegrationStore Integrations
+@inject IJSRuntime JS
+<PageTitle>Changes · TopFeed</PageTitle>
+
+<PageHeader Title="Changes" Description="What TopFeed changes in TOPdesk: what is still waiting to be written and why, and what each sync run wrote, planned and sent. When a run would change unusually much, writes pause here until an admin approves them." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (!Loaded)
+{
+    <SectionCard><LoadingSkeleton Rows="4" /></SectionCard>
+}
+else
+{
+    <div class="tf-banner @(Held ? "" : "tf-banner-live")" role="status">
+        <FluentIcon Value="@(Held ? (Icon)new Icons.Regular.Size24.Beaker() : new Icons.Regular.Size24.ShieldCheckmark())" Color="Color.Custom" CustomColor="@(Held ? "#8a5a00" : "#0e700e")" />
+        <div class="tf-banner-text">
+            <strong>@(_global ? "Dry run is on for everything" : Approved ? "Next matching run approved" : Held ? "Automatic writes paused" : "Live: TopFeed writes to TOPdesk")</strong>
+            <div>@(_global ? "Nothing is written to TOPdesk and no notifications are sent." : Approved ? "The approval expires in one hour or when the plan grows." : Held ? "Check the review below and approve it, or fix the cause. E-mails and incidents are still sent." : "Changes and notifications are applied, except for the kinds and integrations kept in dry run.")</div>
+        </div>
+        <FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Outline" title="Dry run on or off, and which kinds of changes and which sources stay in dry run.">Dry run settings</FluentAnchorButton>
+    </div>
+
+}
+
+@if (_review.Key != null)
+{
+    <SectionCard Title="Writes paused for review" Description="TopFeed paused all automatic writes because the next run would change unusually much. Check the pending changes below (they show Paused). Approve to let the next matching run write them, or fix the cause and the review closes by itself.">
+        <p>@_review.Summary</p>
+        @if (Approved)
+        {
+            <p>Approved for one matching run until @Fmt.Time(_review.ApprovedUntil). A plan larger than the reviewed one requires another review.</p>
+        }
+        else if (IsAdmin && !_global && _review.Key != "dry")
+        {
+            <FluentButton Disabled="Busy" OnClick="Approve" Title="Lets the next matching sync run write the paused plan, after confirmation. Valid for one hour; a larger plan needs another review.">Approve once</FluentButton>
+        }
+    </SectionCard>
+}
+<FluentTabs Class="tf-tabs tf-mt-m" @bind-ActiveTabId="_tab">
+<FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")" title="What TopFeed would change in TOPdesk now, and why each change is still waiting.">
+<p class="tf-help">
+    What TopFeed would change in TOPdesk now: the difference between TopFeed's data and TOPdesk, as of the last sync run@(_lastRun is null ? "" : $" ({Fmt.Time(_lastRun)})").
+    A run starts every @SchedulerMinutes minutes and writes what it may; a change stays here while dry run holds it back or while its write fails. E-mails and incidents are events, not changes: see History.
+</p>
+<p>@_preview</p>
+@if (_pendingSummary is { Count: > 0 })
+{
+    <div class="tf-summary">
+        @foreach (var g in _pendingSummary)
+        {
+            <span class="tf-summary-item"><StatusBadge Status="Planned" Text="@Fmt.Number(g.Count)" Tip="Number of pending changes of this kind." /> @Display.WriteKind(g.Kind)</span>
+        }
+    </div>
+}
+<CommandBar>
+    <ChildContent>
+        <FluentSelect TOption="Opt" TValue="string" Label="Change" Items="_kindOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_pKind ?? "")" ValueChanged="v => FilterPending(() => _pKind = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
+        <FluentSelect TOption="Opt" TValue="string" Label="Status" Items="_pendingStateOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_pState ?? "")" ValueChanged="v => FilterPending(() => _pState = string.IsNullOrEmpty(v) ? null : v)" Width="200px" />
+        <FluentTextInput Label="Search" Value="@_pSearch" ValueChanged="v => FilterPending(() => _pSearch = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device, field or source">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+    </ChildContent>
+    <End>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportPendingCsv" Title="Downloads the pending changes that match the filters as a CSV file, with the values before and after.">Export CSV</FluentButton>
+    </End>
+</CommandBar>
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_pGrid" TGridItem="PendingChangeEntity" ItemsProvider="_pProvider" Pagination="_pPagination" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                        OnRowClick="r => { if (r.Item is { } a) OpenPending(a); }" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="Change" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="190px">@Display.WriteKind(context.Kind)</TemplateColumn>
+                <TemplateColumn Title="Status" Width="160px" HeaderTooltip="Why the change is still pending, or that the next sync run writes it.">@{ var w = Why(context); }<StatusBadge Text="@w.Text" Color="@w.Color" title="@w.Long" /></TemplateColumn>
+                <TemplateColumn Title="Device or item" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="170px"><span class="tf-wrap">@TargetName(context)</span></TemplateColumn>
+                <TemplateColumn Title="What changes" SortBy="@(GridSorting.Server<PendingChangeEntity>())">
+                    <span class="tf-wrap">@context.Summary</span>
+                    @if (context.Error is not null) { <div class="tf-danger tf-small">@context.Error</div> }
+                </TemplateColumn>
+                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="150px" HeaderTooltip="The sources whose data causes this change."><span class="tf-small tf-ellipsis" title="@Sources(context.CausingIntegrations)">@Sources(context.CausingIntegrations)</span></TemplateColumn>
+                <TemplateColumn Title="Since" SortBy="@(GridSorting.Server<PendingChangeEntity>())" Width="110px" HeaderTooltip="When TopFeed first found this change pending."><span class="tf-small tf-nowrap" title="@Fmt.Time(context.Since)">@Fmt.Ago(context.Since)</span></TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="Nothing pending" Text="TOPdesk matches TopFeed's data, or nothing matches the filters." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Select a change to see the values before and after.</span><FluentPaginator State="_pPagination" /></div>
+</div>
+</FluentTab>
+
+<FluentTab Id="history" Header="History" title="What each sync run wrote, planned in dry run or sent, kept as a record.">
+<p class="tf-help">What each sync run wrote, planned in dry run, or sent, kept as a record. For what is still to do, see Pending changes.</p>
+@if (_summary is { Count: > 0 })
+{
+    <div class="tf-summary">
+        @foreach (var g in _summary)
+        {
+            <span class="tf-summary-item"><StatusBadge Status="@g.Status" Text="@Fmt.Number(g.Count)" Tip="@(g.Status switch { "Planned" => "Planned in dry run, not written.", "Executed" => "Written to TOPdesk or sent.", "Failed" => "The write or send failed.", _ => null })" /> @Display.WriteKind(g.Kind) · @Display.ActionStatus(g.Status).ToLowerInvariant()</span>
+        }
+    </div>
+}
+<CommandBar>
+    <ChildContent>
+        <FluentSelect TOption="Opt" TValue="string" Label="Sync run" Items="_runOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_run?.ToString() ?? "")" ValueChanged="v => Filter(() => _run = Guid.TryParse(v, out var g) ? g : null)" Width="320px" />
+        <FluentSelect TOption="Opt" TValue="string" Label="Change" Items="_kindOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_kind ?? "")" ValueChanged="v => Filter(() => _kind = string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
+        <FluentSelect TOption="Opt" TValue="string" Label="Status" Items="_statusOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="180px" />
+        <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="220px" Placeholder="Device, field or source">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+    </ChildContent>
+    <End>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Loading="_exporting" Disabled="_exporting" OnClick="ExportCsv" Title="Downloads the history entries that match the filters as a CSV file, with the values before and after.">Export CSV</FluentButton>
+    </End>
+</CommandBar>
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid @ref="_grid" TGridItem="PlannedActionEntity" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
+                        OnRowClick="r => { if (r.Item is { } a) Open(a); }" RowClass="@(_ => "tf-row-link")">
+            <ChildContent>
+                <TemplateColumn Title="Change" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="210px">@Display.WriteKind(context.Kind)</TemplateColumn>
+                <TemplateColumn Title="Status" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="170px"><StatusBadge Status="@context.Status" Text="@Display.ActionStatus(context.Status)" Tip="@(context.Status switch { "Planned" => "Planned in dry run, not written. Still to do? See Pending changes.", "Executed" => "Written to TOPdesk or sent.", "Failed" => "The write or send failed. The error is shown below the change.", _ => null })" /></TemplateColumn>
+                <TemplateColumn Title="Device or item" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="200px"><span class="tf-wrap">@context.Target</span></TemplateColumn>
+                <TemplateColumn Title="What changes" SortBy="@(GridSorting.Server<PlannedActionEntity>())">
+                    <span class="tf-wrap">@context.Summary</span>
+                    @if (context.Error is not null) { <div class="tf-danger tf-small">@context.Error</div> }
+                </TemplateColumn>
+                <TemplateColumn Title="Because of" SortBy="@(GridSorting.Server<PlannedActionEntity>())" Width="160px" HeaderTooltip="The sources whose data caused the change."><span class="tf-small">@(context.CausingIntegrations ?? "-")</span></TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="No changes" Text="This run planned no changes, or nothing matches the filters." /></EmptyContent>
+            <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>Select a change to see the values before and after.</span><FluentPaginator State="_pagination" /></div>
+</div>
+</FluentTab>
+</FluentTabs>
+
+<SidePanel @bind-Open="_pPanelOpen" Title="@(_pSel is null ? "" : Display.WriteKind(_pSel.Kind))" Subtitle="@(_pSel is null ? null : $"{TargetName(_pSel)} · {Why(_pSel).Text}")" Width="760px">
+    @if (_pSel is { } pc)
+    {
+        <p>@pc.Summary</p>
+        @if (!string.IsNullOrEmpty(pc.Reason)) { <p class="tf-help">@pc.Reason</p> }
+        @if (pc.Error is not null) { <FluentMessageBar Intent="MessageBarIntent.Error" Title="The last write failed" Class="tf-block">@pc.Error</FluentMessageBar> }
+        <dl class="tf-props tf-block">
+            <div><dt>Status</dt><dd>@Why(pc).Long</dd></div>
+            <div><dt>Caused by</dt><dd>@Sources(pc.CausingIntegrations)</dd></div>
+            <div><dt>Pending since</dt><dd>@Fmt.Time(pc.Since)</dd></div>
+            <div><dt>Last checked</dt><dd>@Fmt.Time(pc.CheckedAt)</dd></div>
+            @if (pc.DeviceId is { } pd) { <div><dt>Device</dt><dd><a href="@($"inventory/{pd}")">Open device</a></dd></div> }
+        </dl>
+        <DiffTable Before="@pc.Before" After="@pc.After" KeyText="Display.Field" />
+    }
+</SidePanel>
+
+<SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : Display.WriteKind(_sel.Kind))" Subtitle="@(_sel is null ? null : $"{_sel.Target} · {Display.ActionStatus(_sel.Status)} · {Fmt.Time(_sel.CreatedAt)}")" Width="760px">
+    @if (_sel is { } a)
+    {
+        <p>@a.Summary</p>
+        @if (!string.IsNullOrEmpty(a.Reason)) { <p class="tf-help">@a.Reason</p> }
+        @if (a.Error is not null) { <FluentMessageBar Intent="MessageBarIntent.Error" Title="Failed" Class="tf-block">@a.Error</FluentMessageBar> }
+        <dl class="tf-props tf-block">
+            <div><dt>Caused by</dt><dd>@(a.CausingIntegrations ?? "-")</dd></div>
+            @if (a.DeviceId is { } d) { <div><dt>Device</dt><dd><a href="@($"inventory/{d}")">Open device</a></dd></div> }
+        </dl>
+        <DiffTable Before="@a.Before" After="@a.After" KeyText="Display.Field" />
+    }
+</SidePanel>
+
+@code {
+    [SupplyParameterFromQuery(Name = "run")] public Guid? RunParam { get; set; }
+
+    private sealed record KindCount(string Kind, string Status, int Count);
+
+    private static readonly List<Opt> _kindOptions = [new("", "All changes"), .. Enum.GetValues<WriteKind>().Select(k => new Opt(k.ToString(), Display.WriteKind(k)))];
+    private static readonly List<Opt> _statusOptions = [new("", "All"), .. new[] { "Planned", "Executed", "Failed" }.Select(s => new Opt(s, Display.ActionStatus(s)))];
+
+    private WriteReview _review = new();
+    private bool Held => _global || _review.Key != null;
+    private bool Approved => _review.ApprovedUntil > DateTimeOffset.UtcNow;
+    private Task Approve() => AdminAsync(async () =>
+    {
+        var preview = _review;
+        if (await ConfirmAsync("Approve next matching run", preview.Summary ?? "", "Approve once", destructive: true))
+        {
+            _review = await Settings.ApproveAsync(preview, UserName);
+            await ToastSuccess("Approval valid for one matching run within one hour.");
+        }
+    });
+    private bool _global;
+    private List<IntegrationEntity> _integrations = [];
+    private List<Opt> _runOptions = [new("", "All runs")];
+    private List<KindCount>? _summary;
+    private FluentDataGrid<PlannedActionEntity>? _grid;
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<PlannedActionEntity> _provider = default!;
+    private Guid? _run;
+    private string? _kind, _status, _search;
+    private bool _exporting, _runInitialized, _gridPrimed, _pGridPrimed;
+    private PlannedActionEntity? _sel;
+    private bool _panelOpen;
+
+    // Pending changes
+    private sealed record KindTotal(string Kind, int Count);
+    private static readonly List<Opt> _pendingStateOptions = [new("", "All"), new("Dry", "Held back by dry run"), new("Failed", "Write failed")];
+    private string _tab = "pending";
+    private DryRunSettings _dry = new();
+    private Dictionary<string, string> _integrationNames = [];
+    private DateTimeOffset? _lastRun;
+    private string? _preview;
+    private int _pendingTotal;
+    private List<KindTotal>? _pendingSummary;
+    private FluentDataGrid<PendingChangeEntity>? _pGrid;
+    private readonly PaginationState _pPagination = new() { ItemsPerPage = 50 };
+    private GridItemsProvider<PendingChangeEntity> _pProvider = default!;
+    private string? _pKind, _pState, _pSearch;
+    private PendingChangeEntity? _pSel;
+    private bool _pPanelOpen, _pLoaded;
+
+    protected override void OnInitialized()
+    {
+        _provider = LoadPage;
+        _pProvider = LoadPendingPage;
+    }
+
+    /// <summary>Why a change is still pending, from the current dry-run settings.</summary>
+    private (string Text, string Long, BadgeColor Color) Why(PendingChangeEntity p)
+    {
+        if (p.State == "Failed") return ("Failed, tried again", "The last write failed. The next sync run tries again.", BadgeColor.Danger);
+        var causing = p.CausingIntegrations?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var kind = Enum.TryParse<WriteKind>(p.Kind, out var k) ? k : (WriteKind?)null;
+        if (_dry.Global) return ("Dry run", "Dry run is on: written once you go live.", BadgeColor.Warning);
+        if (kind is { } kk && _dry.Kinds.Contains(kk)) return ("Kept in dry run", $"\"{Display.WriteKind(kk)}\" is kept in dry run.", BadgeColor.Warning);
+        var dryIntegrations = causing.Where(_dry.Integrations.Contains).Select(i => _integrationNames.GetValueOrDefault(i, i)).ToList();
+        if (dryIntegrations.Count > 0) return ("Source in dry run", $"Caused by data of {string.Join(", ", dryIntegrations)}, which is in dry run.", BadgeColor.Warning);
+        if (Approved) return ("Approved", "Next matching run", BadgeColor.Success);
+        if (_review.Key != null)
+            return ("Paused", $"A safety check paused all writes until an admin approves them with \"Approve once\" at the top of this page: {_review.Summary}", BadgeColor.Warning);
+        return ("Next sync run", "Nothing holds it back any more: the next sync run writes it.", BadgeColor.Brand);
+    }
+
+    private async Task LoadPendingSummary()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _pendingSummary = await db.PendingChanges.AsNoTracking().GroupBy(p => p.Kind).Select(g => new KindTotal(g.Key, g.Count())).ToListAsync();
+        _pendingSummary = _pendingSummary.OrderByDescending(s => s.Count).ToList();
+        _pendingTotal = _pendingSummary.Sum(s => s.Count);
+        var latest = await db.SyncRuns.Where(r => r.FinishedAt != null && r.Job != "manual: create asset")
+            .OrderByDescending(r => r.StartedAt).Select(r => r.Summary).FirstOrDefaultAsync();
+        _preview = string.Join(" · ", (latest ?? "").Split((char)10).Where(l => l.StartsWith("Preview") || l.StartsWith("Notifications")));
+        _lastRun = await db.SyncRuns.AsNoTracking().Where(r => r.FinishedAt != null && r.Status != "failed" && r.Job != "manual: create asset")
+            .OrderByDescending(r => r.StartedAt).Select(r => (DateTimeOffset?)r.FinishedAt).FirstOrDefaultAsync();
+    }
+
+    private IQueryable<PendingChangeEntity> PendingQuery(TopFeedDbContext db)
+    {
+        var q = db.PendingChanges.AsNoTracking();
+        if (_pKind is not null) q = q.Where(p => p.Kind == _pKind);
+        if (_pState is not null) q = q.Where(p => p.State == _pState);
+        if (!string.IsNullOrWhiteSpace(_pSearch)) { var like = $"%{_pSearch.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like) || EF.Functions.ILike(p.CausingIntegrations ?? "", like) || EF.Functions.ILike(p.After ?? "", like)); }
+        return q;
+    }
+
+    private async ValueTask<GridItemsProviderResult<PendingChangeEntity>> LoadPendingPage(GridItemsProviderRequest<PendingChangeEntity> req)
+    {
+        if (!_pLoaded) return GridItemsProviderResult.From<PendingChangeEntity>([], 0);
+        await using var db = await DbFactory.CreateDbContextAsync(req.CancellationToken);
+        var q = PendingQuery(db);
+        var total = await q.CountAsync(req.CancellationToken);
+        var items = await (q.ApplySort(req, ("Change", p => p.Kind), ("Device or item", p => p.Target), ("What changes", p => p.Summary),
+                ("Because of", p => p.CausingIntegrations), ("Since", p => p.Since)) ?? q.OrderBy(p => p.Target).ThenBy(p => p.Kind))
+            .Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(req.CancellationToken);
+        var ids = items.Where(i => i.DeviceId != null).Select(i => i.DeviceId!.Value).Distinct().ToList();
+        foreach (var d in await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync(req.CancellationToken))
+            _deviceNames[d.Id] = d.TopdeskName ?? d.Id.ToString();
+        return GridItemsProviderResult.From(items, total);
+    }
+
+    private readonly Dictionary<Guid, string> _deviceNames = [];
+
+    /// <summary>The device name for a device change (its target is the TOPdesk asset ID), otherwise the target.</summary>
+    private string TargetName(PendingChangeEntity p) => p.DeviceId is { } d && _deviceNames.TryGetValue(d, out var n) ? n : p.Target;
+
+    private string Sources(string? csv) => string.IsNullOrEmpty(csv) ? "-"
+        : string.Join(", ", csv.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(i => _integrationNames.GetValueOrDefault(i, i)));
+
+    private async Task FilterPending(Action set)
+    {
+        set();
+        await _pPagination.SetCurrentPageIndexAsync(0);
+        if (_pGrid is not null) await _pGrid.RefreshDataAsync(true);
+    }
+
+    private void OpenPending(PendingChangeEntity p)
+    {
+        _pSel = p;
+        _pPanelOpen = true;
+    }
+
+    private Task ExportPendingCsv() => ExportAsync("pending", "pending changes", async db =>
+    {
+        var rows = PendingQuery(db).OrderBy(p => p.Target).ThenBy(p => p.Kind).Take(CsvExport.MaxRows + 1).AsAsyncEnumerable();
+        return await CsvExport.WriteAsync(rows, "kind,status,target,summary,before,after,reason,causing_integrations,error,pending_since,last_checked",
+            p => [p.Kind, Why(p).Text, p.Target, p.Summary, p.Before, p.After, p.Reason, p.CausingIntegrations, p.Error, p.Since.ToString("u"), p.CheckedAt.ToString("u")]);
+    });
+
+    /// <summary>Writes the export to a temporary file and lets the browser fetch it in pieces (not as one message).</summary>
+    private async Task ExportAsync(string name, string what, Func<TopFeedDbContext, Task<CsvExport.Result>> write)
+    {
+        if (_exporting) return;
+        _exporting = true;
+        try
+        {
+            CsvExport.Result result;
+            await using (var db = await DbFactory.CreateDbContextAsync())
+                result = await write(db);
+            // The stream reference closes (and so deletes) the file once it has been sent.
+            var file = new DotNetStreamReference(result.Content);
+            try { await JS.InvokeVoidAsync("topFeed.downloadStream", $"topfeed-{name}-{DateTime.Now:yyyyMMdd-HHmm}.csv", file, "text/csv;charset=utf-8"); }
+            catch { file.Dispose(); throw; }
+            if (result.Capped) await ToastWarning($"The export is limited to {Fmt.Number(CsvExport.MaxRows)} rows. Narrow the filter to export the rest.");
+            else await ToastSuccess($"Exported {Fmt.Number(result.Rows)} {what}.");
+        }
+        catch (Exception ex)
+        {
+            await ToastError("Export failed: " + ex.Message);
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
+
+    protected override async Task LoadAsync()
+    {
+        var cfg = await Settings.DryRunAsync();
+        _review = await Settings.GetAsync<WriteReview>(WriteReview.Setting);
+        _global = cfg.Global;
+        _integrations = (await Integrations.ListAsync()).OrderBy(i => i.Name).ToList();
+        _dry = cfg.ToSettings(_integrations.Where(i => i.DryRun).Select(i => i.Id));
+        _integrationNames = _integrations.ToDictionary(i => i.Id, i => i.Name);
+        await LoadPendingSummary();
+        _pLoaded = true;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var runs = await db.SyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt).Take(50).ToListAsync();
+        if (RunParam is { } targetRun && runs.All(r => r.Id != targetRun))
+        {
+            var extra = await db.SyncRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == targetRun);
+            if (extra is not null) runs.Add(extra);
+        }
+        var ids = runs.Select(r => (Guid?)r.Id).ToList();
+        var counts = await db.PlannedActions.Where(p => ids.Contains(p.RunId)).GroupBy(p => p.RunId).Select(g => new { g.Key, N = g.Count() }).ToListAsync();
+        int C(Guid id) => counts.FirstOrDefault(c => c.Key == id)?.N ?? 0;
+        // Every run is listed, also one that planned nothing, so the newest run is always the first entry.
+        _runOptions = [new("", "All runs"), .. runs
+            .Select(r => new Opt(r.Id.ToString(), $"{Fmt.Time(r.StartedAt)} · {Display.Job(r.Job)} · {(C(r.Id) == 0 ? "no changes" : C(r.Id) == 1 ? "1 change" : $"{Fmt.Number(C(r.Id))} changes")}"))];
+        if (!_runInitialized)
+        {
+            _runInitialized = true;
+            _run = RunParam ?? runs.FirstOrDefault()?.Id;
+            if (RunParam is not null) _tab = "history";
+        }
+        await LoadSummary();
+    }
+
+    private async Task LoadSummary()
+    {
+        if (_run is null) { _summary = null; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _summary = await db.PlannedActions.AsNoTracking().Where(p => p.RunId == _run).GroupBy(p => new { p.Kind, p.Status })
+            .Select(g => new KindCount(g.Key.Kind, g.Key.Status, g.Count())).ToListAsync();
+        _summary = _summary.OrderByDescending(s => s.Count).ToList();
+    }
+
+    private async Task Filter(Action set)
+    {
+        set();
+        await LoadSummary();
+        await _pagination.SetCurrentPageIndexAsync(0);
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+    }
+
+    private void Open(PlannedActionEntity a)
+    {
+        _sel = a;
+        _panelOpen = true;
+    }
+
+    private IQueryable<PlannedActionEntity> Query(TopFeedDbContext db)
+    {
+        var q = db.PlannedActions.AsNoTracking();
+        if (_run is not null) q = q.Where(p => p.RunId == _run);
+        if (_kind is not null) q = q.Where(p => p.Kind == _kind);
+        if (_status is not null) q = q.Where(p => p.Status == _status);
+        if (!string.IsNullOrWhiteSpace(_search)) { var like = $"%{_search.Trim()}%"; q = q.Where(p => EF.Functions.ILike(p.Target, like) || EF.Functions.ILike(p.Summary, like) || EF.Functions.ILike(p.CausingIntegrations ?? "", like) || EF.Functions.ILike(p.After ?? "", like)); }
+        return q;
+    }
+
+    private async ValueTask<GridItemsProviderResult<PlannedActionEntity>> LoadPage(GridItemsProviderRequest<PlannedActionEntity> req)
+    {
+        // The run filter is set in LoadAsync; wait for it on the first call.
+        if (!_runInitialized) return GridItemsProviderResult.From<PlannedActionEntity>([], 0);
+        await using var db = await DbFactory.CreateDbContextAsync(req.CancellationToken);
+        var q = Query(db);
+        var total = await q.CountAsync(req.CancellationToken);
+        var items = await (q.ApplySort(req, ("Change", p => p.Kind), ("Status", p => p.Status), ("Device or item", p => p.Target),
+                ("What changes", p => p.Summary), ("Because of", p => p.CausingIntegrations)) ?? q.OrderBy(p => p.Id)).Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(req.CancellationToken);
+        return GridItemsProviderResult.From(items, total);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The first render happens while LoadAsync is still running; load the grid once the run filter is known.
+        if (_runInitialized && !_gridPrimed && _grid is not null)
+        {
+            _gridPrimed = true;
+            await _grid.RefreshDataAsync(true);
+        }
+        if (_pLoaded && !_pGridPrimed && _pGrid is not null)
+        {
+            _pGridPrimed = true;
+            await _pGrid.RefreshDataAsync(true);
+        }
+    }
+
+    private Task ExportCsv() => ExportAsync("changes", "changes", async db =>
+    {
+        var rows = Query(db).OrderBy(p => p.Id).Take(CsvExport.MaxRows + 1).AsAsyncEnumerable();
+        return await CsvExport.WriteAsync(rows, "created_at,run_id,kind,status,target,summary,before,after,reason,causing_integrations,error",
+            p => [p.CreatedAt.ToString("u"), p.RunId?.ToString(), p.Kind, p.Status, p.Target, p.Summary, p.Before, p.After, p.Reason, p.CausingIntegrations, p.Error]);
+    });
+}

@@ -633,6 +633,8 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false) => inner.CreateAssetAsync(templateId, name, fields, ct, keepName);
     public Task SetStatusAsync(string id, string status, CancellationToken ct) => inner.SetStatusAsync(id, status, ct);
     public Task DeleteAssetAsync(string id, CancellationToken ct) => inner.DeleteAssetAsync(id, ct);
+        public Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct) => inner.ArchiveAssetAsync(id, reasonId, ct);
+        public Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct) => inner.GetArchivingReasonsAsync(ct);
     public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) =>
         NoDropdownEndpoint ? Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(null) : inner.GetDropdownOptionsAsync(fieldId, ct);
     public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) => inner.GetTextFieldMaxLengthAsync(fieldId, ct);

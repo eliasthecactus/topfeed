@@ -99,7 +99,7 @@ public static class SoftwarePublisher
             var plan = new PlannedAction(WriteKind.TopdeskSoftwareAssetRemove, assetId, archive ? $"Archive {name}" : $"Delete {name}",
                 v.Status, archive ? "archived" : "deleted", why, CausingIntegrations: causing);
             actions.RecordRemoval(plan);
-            if (!await actions.RunAsync(plan, archive ? () => client.SetStatusAsync(assetId, "archived", ct) : () => client.DeleteAssetAsync(assetId, ct),
+            if (!await actions.RunAsync(plan, archive ? () => client.ArchiveAssetAsync(assetId, rules.SoftwareArchiveReasonId, ct) : () => client.DeleteAssetAsync(assetId, ct),
                     PendingSlot.Software(v.Id, "remove"), ct))
                 return false;
             removed++;

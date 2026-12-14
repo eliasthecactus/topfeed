@@ -102,12 +102,12 @@ By default a software asset stays in TOPdesk. Under Software catalog, **Names an
 | Setting | What happens |
 | --- | --- |
 | Never (default) | The asset stays, with the status for unused software. |
-| Archive | The asset is archived in TOPdesk after "Remove after" days (default 30) without devices. When a device has the version again, it comes out of the archive, with the status for software in use again if one is set. |
-| Delete | The asset is deleted after "Remove after" days. When a device has the version again, a new asset is created. TOPdesk does not delete an asset that incidents, changes or other assets refer to: the deletion then fails and shows on the Dry run page; archive such software instead. |
+| Archive | The asset is archived in TOPdesk after "Remove after" days (default 30) without devices, with the **archiving reason** chosen below the setting (TOPdesk archives an asset only with a reason; the list is read from TOPdesk, and if it cannot be read you enter the reason's ID). When a device has the version again, it comes out of the archive, with the status for software in use again if one is set. |
+| Delete | The asset is deleted after "Remove after" days. When a device has the version again, a new asset is created. TOPdesk does not delete an asset that incidents, changes or other assets refer to: the deletion then fails and shows on the Changes page; archive such software instead. |
 
 **Only software marked for removal** (on by default) limits this to assets whose checkbox is ticked. Create a checkbox in the software template in TOPdesk, for example "Delete if not in use", and choose it under TOPdesk mapping, Special fields, "Remove when unused". TopFeed ticks it on every software asset it creates, and once on those it created before the checkbox was chosen. Untick it in TOPdesk to keep an asset: TopFeed does not tick it again. Without a chosen checkbox nothing is removed while the switch is on. Switched off, every software asset TopFeed created can be removed; assets someone created by hand are never touched, nor ones someone archived by hand.
 
-TopFeed sees the checkbox when it lists the software assets at the start of each run. If that list cannot be read, nothing is removed in that run. More than 10 removals in one run (`Safety__SoftwareRemovals`) wait for a [write review](dry-run.md). To see first what would be removed, put "Remove unused software assets" in dry run on the Dry run page.
+TopFeed sees the checkbox when it lists the software assets at the start of each run. If that list cannot be read, nothing is removed in that run. More than 10 removals in one run (`Safety__SoftwareRemovals`) wait for a [write review](dry-run.md). To see first what would be removed, put "Remove unused software assets" in dry run (Dry run page under Settings).
 
 The other direction, the software of one device on its hardware asset, is the optional **Installed software** grid (see [Special fields](configuration.md#special-fields)). It lists every title of the device, tracked or not.
 

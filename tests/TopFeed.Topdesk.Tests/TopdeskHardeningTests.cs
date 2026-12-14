@@ -371,3 +371,54 @@ public class TopdeskHardeningTests
         Assert.Equal("topfeed@example.ch", mime.From.Mailboxes.Single().Address);
     }
 }
+
+/// <summary>Archiving and deleting assets: the bodies TOPdesk expects.</summary>
+public class TopdeskAssetRemovalTests
+{
+    private static TopdeskClient Client(StubHandler handler) =>
+        new(new HttpClient(handler), TestConfig.Topdesk(), new TopdeskRequestThrottle(1000, 4));
+
+    [Fact]
+    public async Task Delete_sends_the_ids_as_unids_and_checks_that_the_asset_is_gone()
+    {
+        var gone = false;
+        var handler = new StubHandler(r =>
+        {
+            if (r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets/delete") { gone = true; return StubHandler.Json("{}"); }
+            return gone ? StubHandler.Json("{}", HttpStatusCode.NotFound) : StubHandler.Json("""{"data":{"id":"a1"}}""");
+        });
+        await Client(handler).DeleteAssetAsync("a1", CancellationToken.None);
+        var post = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Equal("a1", JsonNode.Parse(post.Body!)!["unids"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Delete_that_TOPdesk_did_not_do_fails()
+    {
+        var handler = new StubHandler(r => r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets/delete"
+            ? StubHandler.Json("{}") : StubHandler.Json("""{"data":{"id":"a1"}}"""));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Client(handler).DeleteAssetAsync("a1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Archive_sends_the_reason_and_says_what_to_do_without_one()
+    {
+        var handler = new StubHandler(r => r.Body?.Contains("reasonId") == true
+            ? StubHandler.Json("{}")
+            : StubHandler.Json("""{"pageErrorTitle":"Fehlerhafte Anfrage","pageError":"reasonId is missing"}""", HttpStatusCode.BadRequest));
+        var client = Client(handler);
+        await client.ArchiveAssetAsync("a1", "reason-1", CancellationToken.None);
+        Assert.Equal("reason-1", JsonNode.Parse(handler.Requests.First().Body!)!["reasonId"]!.GetValue<string>());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.ArchiveAssetAsync("a1", null, CancellationToken.None));
+        Assert.Contains("Archiving reason", ex.Message);
+    }
+
+    [Fact]
+    public async Task Archiving_reasons_are_read_from_TOPdesk()
+    {
+        var handler = new StubHandler(r => r.Uri.AbsolutePath == "/tas/api/archiving-reasons"
+            ? StubHandler.Json("""[{"id":"r2","name":"Replaced"},{"id":"r1","name":"No longer in use"}]""") : StubHandler.Json("{}", HttpStatusCode.NotFound));
+        var reasons = await Client(handler).GetArchivingReasonsAsync(CancellationToken.None);
+        Assert.Equal(["r1", "r2"], reasons.Select(r => r.Id));
+    }
+}

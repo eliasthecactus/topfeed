@@ -55,6 +55,10 @@ public interface ITopdeskClient
     /// Deletes an asset for good. Throws when TOPdesk keeps it (an asset that others refer to may not be deleted).
     /// </summary>
     Task DeleteAssetAsync(string id, CancellationToken ct);
+    /// <summary>Archives an asset with the given archiving reason, else the one of the integration's settings.</summary>
+    Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct);
+    /// <summary>The archiving reasons of TOPdesk (ID and name).</summary>
+    Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct);
 
     /// <summary>
     /// Makes the rows of a data grid field on an asset the given rows. A row with the same <paramref name="rowKey"/> values

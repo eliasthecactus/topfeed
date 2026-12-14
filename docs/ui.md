@@ -25,9 +25,9 @@ Navigation:
 | --- | --- |
 | Overview | Dashboard |
 | Inventory | Devices, Software catalog, Explore |
-| Operations | Alerts, Dry run, Sync runs |
+| Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
-| Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications |
+| Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Dry run |
 | System | API keys, Certificates, Audit log |
 
 Hold the mouse over a button, badge, number or column header, or move to it with the keyboard, to see what it means or does.
@@ -37,6 +37,7 @@ Hold the mouse over a button, badge, number or column header, or move to it with
 Path `/`. The starting point.
 
 - Counters: Devices, Unknown devices, Open candidates, Open alerts, Pending changes. Each leads to its page; the unknown devices and candidates lead to the matching tab of the Devices page.
+- **Automatic writes are paused**: shown while a [write review](dry-run.md#reviewing-automatic-writes) is open, with its summary, **See the changes** and, for admins, **Approve once**.
 - **Integration health**: per integration the last successful read, the record count and the last error.
 - **Recent runs** with status.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
@@ -119,15 +120,22 @@ A waiting request shows what the agent states about its machine, any warning, an
 
 Path `/alerts`. Filter by text, type and status. Actions per alert: **Acknowledge**, **Resolve**, **Reopen**, **Mute** for a number of days. See [Alerts and notifications](alerts.md).
 
+## Changes
+
+Path `/changes`. What TopFeed changes in TOPdesk, in dry run and live.
+
+- A banner says whether TopFeed writes (live, dry run, writes paused, approved), with a link to the dry run settings.
+- **Writes paused for review**: the review summary and, for admins, **Approve once** (also on the Dashboard).
+- **Pending changes** tab: what TopFeed would change in TOPdesk now, one entry per change, with why it is still pending, filters, a before and after view and **Export CSV**.
+- **History** tab: the planned, executed and failed actions per sync run, with filters, a before and after view and **Export CSV**. It opens with the newest sync run; runs that planned nothing are listed as "no changes".
+
 ## Dry run
 
-Path `/dry-run`.
+Path `/dry-run`, under Settings.
 
 - The global switch. Turning it off asks for confirmation with a "Go live" button.
 - "Keep in dry run when live": one switch per kind of change.
-- The list of integrations that are in dry run.
-- **Pending changes** tab: what TopFeed would change in TOPdesk now, one entry per change, with why it is still pending, filters, a before and after view and **Export CSV**.
-- **History** tab: the planned, executed and failed actions per sync run, with filters, a before and after view and **Export CSV**. It opens with the newest sync run; runs that planned nothing are listed as "no changes".
+- The sources and whether each is in dry run.
 
 See [Dry run](dry-run.md).
 

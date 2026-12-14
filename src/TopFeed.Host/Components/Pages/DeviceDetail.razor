@@ -346,7 +346,7 @@
         @if (_pendingChanges.Count > 0)
         {
             <SectionCard Title="Pending in TOPdesk" Description="Changes TopFeed would make in TOPdesk for this device and has not made yet, as of the last sync run.">
-                <Actions><FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Transparent">All pending changes</FluentAnchorButton></Actions>
+                <Actions><FluentAnchorButton Href="changes" Appearance="ButtonAppearance.Transparent">All pending changes</FluentAnchorButton></Actions>
                 <ChildContent>
                     <ul class="tf-plain-list">
                         @foreach (var pc in _pendingChanges)

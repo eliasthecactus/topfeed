@@ -250,7 +250,7 @@ With **Set the status in TOPdesk** on, TopFeed keeps the status of hardware asse
 - A device TopFeed sets inactive raises no "Inactive device" alert. In dry run the change is only planned, and the alert stays.
 - An asset someone sets back to in use while the sources still show it as inactive is set to inactive again in the next run. To keep an asset out, use the "Exclude from sync" field.
 
-The writes have their own dry run switch, "Set assets to in use or inactive". To see first which assets would change, put that switch in dry run, then turn the setting on and look at the planned changes on the Dry run page.
+The writes have their own dry run switch, "Set assets to in use or inactive". To see first which assets would change, put that switch in dry run, then turn the setting on and look at the planned changes on the Changes page.
 
 To keep the asset status as it is and show the activity in a field of its own instead, map the TopFeed value **Activity** to that field on the TOPdesk mapping page. Its value is `Active` or `Inactive`, by the same rule as above; a device no source knows any more is `Inactive`. For a dropdown, name its options Active and Inactive, or add a translation. When a device becomes inactive or active, the field is written in the sync run after the one that noticed it. The two can also be used together.
 
@@ -271,6 +271,7 @@ On the Software catalog page, tab **Names and settings**.
 | Software unused after | 0 days (at once) |
 | Remove from TOPdesk | Never (or Archive, Delete) |
 | Remove after | 30 days |
+| Archiving reason (for Archive) | empty: the `archiveReasonId` of the TOPdesk integration |
 | Only software marked for removal | on |
 
 See [Software no device has any more](software.md#software-no-device-has-any-more).

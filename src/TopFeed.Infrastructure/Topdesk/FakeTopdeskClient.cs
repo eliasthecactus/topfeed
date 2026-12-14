@@ -244,6 +244,22 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         return Task.CompletedTask;
     }
 
+    public Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var asset = Get(id);
+            asset.Archived = true;
+            asset.Status = "archived";
+            asset.ModifiedAt = _time.GetUtcNow();
+            Record("archive", id, new Dictionary<string, string?> { ["reasonId"] = reasonId });
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<(string Id, string Name)>>([("reason-unused", "No longer in use"), ("reason-replaced", "Replaced")]);
+
     public Task DeleteAssetAsync(string id, CancellationToken ct)
     {
         lock (_lock)

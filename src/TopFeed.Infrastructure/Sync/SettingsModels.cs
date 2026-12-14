@@ -164,6 +164,8 @@ public sealed record RulesConfig
     /// <summary>What happens in TOPdesk to a software asset that no device has had for <see cref="SoftwareRemoveAfterDays"/>.</summary>
     public SoftwareRemoval SoftwareRemoval { get; init; } = SoftwareRemoval.Never;
     public int SoftwareRemoveAfterDays { get; init; } = 30;
+    /// <summary>The TOPdesk archiving reason for <see cref="SoftwareRemoval.Archive"/>. Empty: the one of the TOPdesk integration, if any.</summary>
+    public string SoftwareArchiveReasonId { get; init; } = "";
     /// <summary>
     /// Only assets whose checkbox <see cref="TopdeskMappingConfig.SoftwareRemovalFieldId"/> is ticked are removed. TopFeed
     /// ticks it on the assets it creates; untick it in TOPdesk to keep an asset.

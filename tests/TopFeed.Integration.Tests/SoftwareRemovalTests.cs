@@ -37,7 +37,7 @@ public sealed class SoftwareRemovalTests
         var settings = p.Services.GetRequiredService<SettingsStore>();
         await settings.SetAsync(SettingKeys.Rules, await settings.RulesAsync() with
         {
-            SoftwareRemoval = removal, SoftwareRemoveAfterDays = afterDays, SoftwareRemoveOnlyMarked = onlyMarked,
+            SoftwareRemoval = removal, SoftwareRemoveAfterDays = afterDays, SoftwareRemoveOnlyMarked = onlyMarked, SoftwareArchiveReasonId = "reason-unused",
         }, "test");
         await settings.SetAsync(SettingKeys.TopdeskMapping, await settings.MappingAsync() with { SoftwareRemovalFieldId = markField ?? "" }, "test");
     }
@@ -105,6 +105,7 @@ public sealed class SoftwareRemovalTests
         await p.RunAsync();
         Assert.True((await p.Topdesk.GetAssetAsync(asset, None))!.Archived);
         Assert.Equal("archived", (await VersionAsync(p, version))!.Status);
+        Assert.Equal("reason-unused", Assert.Single(p.Topdesk.Writes, w => w.Kind == "archive" && w.Target == asset).Payload["reasonId"]);
 
         // A device reports it again.
         await using (var db = await p.DbFactory.CreateDbContextAsync())

@@ -4,6 +4,8 @@
 @using TopFeed.Core.Software
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
+@inject IntegrationStore Integrations
+@inject TopFeed.Infrastructure.Topdesk.ITopdeskClientFactory TopdeskFactory
 <PageTitle>Software catalog · TopFeed</PageTitle>
 
 <PageHeader Title="Software catalog" Description="Software products found on devices and how they are written to TOPdesk. Merge different spellings of the same product, hide products you do not want to track and choose how detailed versions are." />
@@ -93,9 +95,37 @@
                     </div>
                     <div class="tf-setting-control">
                         <FluentSelect TOption="SoftwareRemoval" TValue="SoftwareRemoval" Items="Enum.GetValues<SoftwareRemoval>()" OptionText="RemovalText"
-                                      @bind-Value="_v.Removal" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" AriaLabel="Remove software from TOPdesk" />
+                                      @bind-Value="_v.Removal" @bind-Value:after="RemovalChanged" Disabled="!IsAdmin" Width="220px" AriaLabel="Remove software from TOPdesk" />
                     </div>
                 </div>
+                @if (_v.Removal == SoftwareRemoval.Archive)
+                {
+                    <div class="tf-setting">
+                        <div class="tf-setting-label">
+                            <span class="tf-label">Archiving reason</span>
+                            <div class="tf-help">The reason TOPdesk records for the archived asset. TOPdesk archives an asset only with a reason; the list comes from TOPdesk.</div>
+                        </div>
+                        <div class="tf-setting-control">
+                            @if (_reasons is { Count: > 0 })
+                            {
+                                <FluentSelect TOption="Opt" TValue="string" Items="ReasonOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                              @bind-Value="_v.ArchiveReasonId" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" AriaLabel="Archiving reason"
+                                              title="The archiving reason TOPdesk records when TopFeed archives a software asset." />
+                            }
+                            else
+                            {
+                                <FluentTextInput @bind-Value="_v.ArchiveReasonId" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="220px" AriaLabel="Archiving reason ID"
+                                                 Placeholder="ID of the archiving reason" Message="@(_reasonError ?? (_reasons is null ? "Loading the reasons from TOPdesk…" : "TOPdesk listed no archiving reasons."))" />
+                            }
+                        </div>
+                    </div>
+                    @if (string.IsNullOrWhiteSpace(_v.ArchiveReasonId))
+                    {
+                        <FluentMessageBar Intent="MessageBarIntent.Warning" Title="No archiving reason" Class="tf-block">
+                            Without a reason TOPdesk refuses to archive, unless the TOPdesk integration has an archiving reason ID of its own.
+                        </FluentMessageBar>
+                    }
+                }
                 @if (_v.Removal != SoftwareRemoval.Never)
                 {
                     <NumberSetting Label="Remove after" Help="How long no device may have had the software before its asset is removed. 0: as soon as no device has it."
@@ -119,7 +149,7 @@
                             Nothing is removed until a checkbox of the software template is chosen as "Remove when unused" under <a href="topdesk-mapping">TOPdesk mapping</a>, Special fields.
                         </FluentMessageBar>
                     }
-                    <p class="tf-help tf-mt-s">More than 10 removals in one run wait for a review on the Dry run page. To see first what would be removed, put "Remove unused software assets" in dry run there.</p>
+                    <p class="tf-help tf-mt-s">More than 10 removals in one run wait for a review (Changes page, Dashboard). To see first what would be removed, put "Remove unused software assets" in dry run there.</p>
                 }
             </SectionCard>
             <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
@@ -137,6 +167,7 @@
         public SoftwareRemoval Removal { get; set; }
         public int RemoveAfterDays { get; set; }
         public bool OnlyMarked { get; set; }
+        public string ArchiveReasonId { get; set; } = "";
         public List<PairListEditor.Pair> Publishers { get; set; } = [];
         public List<string> Exclusions { get; set; } = [];
         public List<string> PublisherExclusions { get; set; } = [];
@@ -147,6 +178,36 @@
     private RulesConfig _rules = new();
     private static readonly RulesConfig _defaults = new();
     private string _markField = "";
+    private IReadOnlyList<(string Id, string Name)>? _reasons;
+    private string? _reasonError;
+
+    private IReadOnlyList<Opt> ReasonOptions =>
+        [new("", "Choose a reason"), .. _reasons!.Select(r => new Opt(r.Id, r.Name)),
+         .. string.IsNullOrWhiteSpace(_v?.ArchiveReasonId) || _reasons!.Any(r => r.Id == _v!.ArchiveReasonId) ? [] : new[] { new Opt(_v!.ArchiveReasonId, _v.ArchiveReasonId + " (not in TOPdesk)") }];
+
+    private async Task RemovalChanged()
+    {
+        Changed();
+        if (_v?.Removal == SoftwareRemoval.Archive && _reasons is null) await LoadReasonsAsync();
+    }
+
+    private async Task LoadReasonsAsync()
+    {
+        try
+        {
+            var cfg = (await Integrations.GetConfigsAsync()).Active(IntegrationType.Topdesk);
+            if (cfg is null) { _reasonError = "There is no TOPdesk integration that is switched on."; _reasons = []; return; }
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            _reasons = await TopdeskFactory.Create(cfg).GetArchivingReasonsAsync(cts.Token);
+            _reasonError = null;
+        }
+        catch (Exception ex)
+        {
+            _reasons = [];
+            _reasonError = "The reasons could not be read from TOPdesk (" + ex.Message + "). Enter the ID of the reason.";
+        }
+        StateHasChanged();
+    }
 
     private static string RemovalText(SoftwareRemoval r) => r switch
     {
@@ -202,7 +263,9 @@
             Removal = _rules.SoftwareRemoval,
             RemoveAfterDays = _rules.SoftwareRemoveAfterDays,
             OnlyMarked = _rules.SoftwareRemoveOnlyMarked,
+            ArchiveReasonId = _rules.SoftwareArchiveReasonId,
         };
+        if (_v.Removal == SoftwareRemoval.Archive && _reasons is null) _ = InvokeAsync(LoadReasonsAsync);
         _markField = (await Settings.MappingAsync()).SoftwareRemovalFieldId;
         _snapshot = Json.Write(_v);
     }
@@ -256,6 +319,7 @@
             SoftwareRemoval = v.Removal,
             SoftwareRemoveAfterDays = v.RemoveAfterDays,
             SoftwareRemoveOnlyMarked = v.OnlyMarked,
+            SoftwareArchiveReasonId = v.ArchiveReasonId.Trim(),
         }, UserName);
         await LoadRulesAsync();
     }, "Software rules saved. They apply from the next sync run.");

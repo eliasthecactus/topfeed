@@ -208,7 +208,7 @@ public static class AlertService
         var review = Json.TryRead<WriteReview>(await db.Settings.AsNoTracking().Where(s => s.Key == WriteReview.Setting).Select(s => s.ValueJson).FirstOrDefaultAsync(ct));
         if (review is { Key: not (null or "dry") } && !(review.ApprovedUntil > now))
             candidates.Add(new AlertCandidate(AlertType.SyncFailure, "review:writes", "Automatic writes to TOPdesk are paused",
-                $"A sync run planned unusually large changes and holds them back for review: {review.Summary} Check and approve them on the Dry run page."));
+                $"A sync run planned unusually large changes and holds them back for review: {review.Summary} Check and approve them on the Changes page or the Dashboard."));
 
         // Agents waiting for approval: one alert per batch of new requests (a new request starts a new alert, so the
         // admins are told again; the previous one resolves). Approving the newest request keeps the current open alert

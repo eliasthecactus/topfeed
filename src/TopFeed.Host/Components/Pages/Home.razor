@@ -26,7 +26,7 @@
                 <strong>Dry run is on</strong>
                 <div>Nothing is written to TOPdesk and no notifications are sent. TopFeed only records what it would do@(_c is null ? "" : $": {Fmt.Number(_c.PlannedActions)} pending changes").</div>
             </div>
-            <FluentAnchorButton Href="dry-run" Appearance="ButtonAppearance.Primary">Review pending changes</FluentAnchorButton>
+            <FluentAnchorButton Href="changes" Appearance="ButtonAppearance.Primary">Review pending changes</FluentAnchorButton>
         </div>
     }
     else if (_dry.Kinds.Count > 0)
@@ -35,6 +35,20 @@
             These changes are only planned, not written: @string.Join(", ", _dry.Kinds.Select(k => Display.WriteKind(k))).
         </FluentMessageBar>
     }
+}
+
+@if (_review is { Key: not null and not "dry" } review && !(review.ApprovedUntil > DateTimeOffset.UtcNow) && _dry is { Global: false })
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Automatic writes are paused" Class="tf-block">
+        The next run would change unusually much: @review.Summary
+        <div class="tf-row tf-mt-s">
+            <FluentAnchorButton Href="changes" Appearance="ButtonAppearance.Outline" title="The paused changes, one by one, with their values before and after.">See the changes</FluentAnchorButton>
+            @if (IsAdmin)
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="Approve" Title="Lets the next matching sync run write the paused changes, after confirmation. Valid for one hour; a larger plan needs another review.">Approve once</FluentButton>
+            }
+        </div>
+    </FluentMessageBar>
 }
 
 @if (_pendingAgents > 0)
@@ -55,7 +69,7 @@
         <KpiCard Label="Unknown devices" Value="_c.UnknownDevices" Hint="Seen by a source, not in TOPdesk" Href="inventory/review?state=unknown" Tip="Devices that sources report but that have no asset in TOPdesk yet. Each group of records that belongs to one device counts once." Icon="@(new Icons.Regular.Size24.QuestionCircle())" Tone="@(_c.UnknownDevices > 0 ? "warning" : null)" />
         <KpiCard Label="Open candidates" Value="_c.OpenCandidates" Hint="Matches waiting for a decision" Href="inventory/review" Tip="Possible matches between a source record and a TOPdesk asset that wait for someone to confirm or reject them." Icon="@(new Icons.Regular.Size24.LinkMultiple())" Tone="@(_c.OpenCandidates > 0 ? "warning" : null)" />
         <KpiCard Label="Open alerts" Value="_c.OpenAlerts" Hint="Need attention" Href="alerts" Tip="Alerts with status open. Acknowledged, muted and resolved alerts are not counted." Icon="@(new Icons.Regular.Size24.AlertBadge())" Tone="@(_c.OpenAlerts > 0 ? "danger" : "success")" />
-        <KpiCard Label="Pending changes" Value="_c.PlannedActions" Hint="Not yet written to TOPdesk" Href="dry-run" Tip="Changes TopFeed would make in TOPdesk now, as of the last sync run: held back by dry run, or failed and retried." Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
+        <KpiCard Label="Pending changes" Value="_c.PlannedActions" Hint="Not yet written to TOPdesk" Href="changes" Tip="Changes TopFeed would make in TOPdesk now, as of the last sync run: held back by dry run, or failed and retried." Icon="@(new Icons.Regular.Size24.ShieldCheckmark())" />
     }
 </div>
 
@@ -118,7 +132,7 @@
                                     <td class="tf-nowrap"><StatusBadge Status="@r.Run.Status" Text="@Display.RunStatus(r.Run.Status)" Tip="@(r.Run.Status switch { "ok" => "Every source that was due was read completely, and every write succeeded or was planned in dry run.", "partial" => "The run finished, but a source failed or was incomplete, writes were paused, or a change failed. The log on the Sync runs page says which.", "failed" => "The run stopped with an error. Nothing after the failing step was done.", "running" => "The run is still in progress.", _ => null })" /></td>
                                     <td>@Fmt.Number(r.Run.RecordsReturned)</td>
                                     <td>
-                                        @if (r.Actions > 0) { <a href="@($"dry-run?run={r.Run.Id}")">@Fmt.Number(r.Actions) @(r.Run.DryRun ? "planned" : "")</a> }
+                                        @if (r.Actions > 0) { <a href="@($"changes?run={r.Run.Id}")">@Fmt.Number(r.Actions) @(r.Run.DryRun ? "planned" : "")</a> }
                                         else { <span class="tf-muted">None</span> }
                                     </td>
                                 </tr>
@@ -142,6 +156,17 @@
     private sealed record RunRow(SyncRunEntity Run, int Actions);
 
     private DryRunConfig? _dry;
+    private WriteReview? _review;
+
+    private Task Approve() => AdminAsync(async () =>
+    {
+        var review = _review!;
+        if (await ConfirmAsync("Approve next matching run", review.Summary ?? "", "Approve once", destructive: true))
+        {
+            _review = await Settings.ApproveAsync(review, UserName);
+            await ToastSuccess("Approval valid for one matching run within one hour.");
+        }
+    });
     private Counts? _c;
     private List<IntegrationEntity> _integrations = [];
     private List<RunRow> _runs = [];
@@ -149,6 +174,7 @@
     protected override async Task LoadAsync()
     {
         _dry = await Settings.DryRunAsync();
+        _review = await Settings.GetAsync<WriteReview>(WriteReview.Setting);
         await using var db = await DbFactory.CreateDbContextAsync();
         _pendingAgents = await db.AgentEnrollments.CountAsync(e => e.Status == "pending");
         var inventory = db.Devices.Where(d => d.TopdeskReadAt != null);

@@ -174,7 +174,7 @@ public sealed class SyncOrchestrator(
                         var accepted = acceptEmpty.Contains(cfg.Id) || dry.Global && emptyBefore.Contains(cfg.Id);
                         if (!accepted)
                             throw new InvalidOperationException("Empty snapshot after nonempty inventory. Retaining last good records. " +
-                                (dry.Global ? "The next empty result is accepted." : "Approve the write review on the Dry run page if the source is really empty."));
+                                (dry.Global ? "The next empty result is accepted." : "Approve the write review on the Changes page or the Dashboard if the source is really empty."));
                         summary.Add($"{cfg.Name}: empty result accepted");
                     }
                     if (result.Records.Count > 0) empty.Remove(cfg.Id);

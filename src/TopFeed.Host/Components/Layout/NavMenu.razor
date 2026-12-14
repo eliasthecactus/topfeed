@@ -9,7 +9,7 @@
 
     <FluentNavSectionHeader Title="Operations" />
     <FluentNavItem Href="alerts" Tooltip="Problems TopFeed found in the inventory: acknowledge, resolve or mute them." IconRest="@(new Icons.Regular.Size20.AlertBadge())" IconActive="@(new Icons.Filled.Size20.AlertBadge())">Alerts</FluentNavItem>
-    <FluentNavItem Href="dry-run" Tooltip="Switch dry run on or off, see what TopFeed would change in TOPdesk and what each run wrote." IconRest="@(new Icons.Regular.Size20.ShieldCheckmark())" IconActive="@(new Icons.Filled.Size20.ShieldCheckmark())">Dry run</FluentNavItem>
+    <FluentNavItem Href="changes" Tooltip="What TopFeed would change in TOPdesk now, what each run wrote, and the approval when writes are paused." IconRest="@(new Icons.Regular.Size20.ArrowSwap())" IconActive="@(new Icons.Filled.Size20.ArrowSwap())">Changes</FluentNavItem>
     <FluentNavItem Href="runs" Tooltip="Every scheduled and manual sync: how long it took, what the sources returned and what changed." IconRest="@(new Icons.Regular.Size20.ArrowSync())" IconActive="@(new Icons.Filled.Size20.ArrowSync())">Sync runs</FluentNavItem>
 
     <FluentNavSectionHeader Title="Push agent" />
@@ -23,6 +23,7 @@
     <FluentNavItem Href="rules" Tooltip="How TopFeed picks the best value for each field, matches records to devices and decides when a device is inactive." IconRest="@(new Icons.Regular.Size20.Options())" IconActive="@(new Icons.Filled.Size20.Options())">Rules</FluentNavItem>
     <FluentNavItem Href="fields" Tooltip="Your own fields, and rules that clean up or split source values before TopFeed merges them." IconRest="@(new Icons.Regular.Size20.TextBulletListSquare())" IconActive="@(new Icons.Filled.Size20.TextBulletListSquare())">Fields</FluentNavItem>
     <FluentNavItem Href="notifications" Tooltip="Who is told about which alert: by e-mail, as a TOPdesk incident or both." IconRest="@(new Icons.Regular.Size20.Mail())" IconActive="@(new Icons.Filled.Size20.Mail())">Notifications</FluentNavItem>
+    <FluentNavItem Href="dry-run" Tooltip="Dry run on or off, and which kinds of changes and which sources stay in dry run." IconRest="@(new Icons.Regular.Size20.ShieldCheckmark())" IconActive="@(new Icons.Filled.Size20.ShieldCheckmark())">Dry run</FluentNavItem>
 
     <FluentNavSectionHeader Title="System" />
     <FluentNavItem Href="api-keys" Tooltip="Keys that let push agents register without approval and monitoring tools read detailed health." IconRest="@(new Icons.Regular.Size20.Key())" IconActive="@(new Icons.Filled.Size20.Key())">API keys</FluentNavItem>

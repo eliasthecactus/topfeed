@@ -142,6 +142,8 @@ public sealed class ExternalReviewMatchingTests
         public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false) => inner.CreateAssetAsync(templateId, name, fields, ct, keepName);
         public Task SetStatusAsync(string id, string status, CancellationToken ct) => inner.SetStatusAsync(id, status, ct);
         public Task DeleteAssetAsync(string id, CancellationToken ct) => inner.DeleteAssetAsync(id, ct);
+        public Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct) => inner.ArchiveAssetAsync(id, reasonId, ct);
+        public Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct) => inner.GetArchivingReasonsAsync(ct);
         public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) => inner.GetDropdownOptionsAsync(fieldId, ct);
         public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);
         public Task<IReadOnlyList<(string Id, string? Name)>?> GetGridColumnsAsync(string assetId, string gridFieldId, CancellationToken ct) => inner.GetGridColumnsAsync(assetId, gridFieldId, ct);
