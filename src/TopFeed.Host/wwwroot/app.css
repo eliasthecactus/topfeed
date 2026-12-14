@@ -795,3 +795,8 @@ body[data-theme="dark"] .tf-viz, body[data-theme="dark"] .tf-explore-share {
 .tf-guide-body li { margin: 3px 0; }
 .tf-guide-body code { font-size: 12px; background: var(--colorNeutralBackground3); padding: 0 3px; border-radius: 3px; word-break: break-word; }
 .tf-guide-body a { text-decoration: underline; }
+
+/* Numbered steps in a card (Agent deployment) */
+.tf-steps { margin: 10px 0 6px 0; padding-left: 22px; font-size: 13px; line-height: 20px; }
+.tf-steps li { margin: 4px 0; }
+.tf-steps code, .tf-help code { font-size: 12px; background: var(--colorNeutralBackground3); padding: 0 3px; border-radius: 3px; word-break: break-word; }

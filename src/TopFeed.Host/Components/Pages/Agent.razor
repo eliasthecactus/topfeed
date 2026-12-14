@@ -190,7 +190,73 @@
         </FluentTabs>
     </SectionCard>
 
-    <SectionCard Title="6. Own values (optional)" Description="The agent can send values that it does not collect itself, for example a risk score from the registry or the output of a command. They become custom fields that you can map to TOPdesk.">
+    <SectionCard Title="6. Roll out to many devices" Description="Ready-made files for Intune, group policy and Ansible. They contain the agent script with what you chose above: the server address, the enrollment key, the certificate setting and what TopFeed may do. They install without parameters and leave an installed agent alone.">
+        @if (_key is null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" Title="No enrollment key chosen" Class="tf-block">
+                Every device then waits for approval under <a href="agent-approvals">Approvals</a>. For a rollout, create or choose a key under 1.
+            </FluentMessageBar>
+        }
+        <FluentTabs Size="TabsSize.Small">
+            <FluentTab Header="Intune (Windows)">
+                <p class="tf-help">Intune runs the script once on each device, as SYSTEM.</p>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => DownloadPackage(AgentPackage.WindowsInstall)" Title="The install script for Intune platform scripts and group policy.">@AgentPackages.FileName(AgentPackage.WindowsInstall)</FluentButton>
+                <ol class="tf-steps">
+                    <li>In the <a href="https://intune.microsoft.com" target="_blank" rel="noopener">Intune admin center</a>: <strong>Devices &gt; Scripts and remediations &gt; Platform scripts &gt; Add &gt; Windows 10 and later</strong>. Name: for example "TopFeed agent".</li>
+                    <li>Script location: the downloaded file. <strong>Run this script using the logged on credentials: No. Enforce script signature check: No. Run script in 64 bit PowerShell Host: Yes.</strong></li>
+                    <li>Assign it to a <strong>device group</strong>. Intune runs it at the next sync of each device; the result is under the script's <strong>Device status</strong>.</li>
+                    <li>The devices appear under <a href="agent-approvals">Approvals</a>, or are approved at once with an enrollment key.</li>
+                </ol>
+                <p class="tf-help">Intune runs a platform script only once. To install the agent again where it was removed or stopped, use Remediations as well, or instead.</p>
+            </FluentTab>
+            <FluentTab Header="Intune Remediations">
+                <p class="tf-help">Intune checks every day whether the agent is installed, scheduled and has reported within the last @AgentPackages.MaxDaysWithoutReport days, and installs it again if not, keeping its ID and approval. That also installs it on devices that never had it, so Remediations alone is enough. Remediations need the Windows license Microsoft requires for them (for example Windows Enterprise E3 or E5).</p>
+                <div class="tf-row">
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => DownloadPackage(AgentPackage.WindowsDetect)" Title="Detection script: exit code 1 when the agent is missing, stopped or silent.">@AgentPackages.FileName(AgentPackage.WindowsDetect)</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => DownloadPackage(AgentPackage.WindowsRepair)" Title="Remediation script: installs the agent again.">@AgentPackages.FileName(AgentPackage.WindowsRepair)</FluentButton>
+                </div>
+                <ol class="tf-steps">
+                    <li>In the <a href="https://intune.microsoft.com" target="_blank" rel="noopener">Intune admin center</a>: <strong>Devices &gt; Scripts and remediations &gt; Remediations &gt; Create</strong>. Name: for example "TopFeed agent".</li>
+                    <li>Detection script file: <code>@AgentPackages.FileName(AgentPackage.WindowsDetect)</code>. Remediation script file: <code>@AgentPackages.FileName(AgentPackage.WindowsRepair)</code>.</li>
+                    <li><strong>Run this script using the logged-on credentials: No. Enforce script signature check: No. Run script in 64-bit PowerShell: Yes.</strong></li>
+                    <li>Assign it to a <strong>device group</strong> with the schedule <strong>Daily</strong>. The <strong>Device status</strong> shows each device's result, for example "Healthy, last report 2026-12-14 08:10 UTC".</li>
+                </ol>
+            </FluentTab>
+            <FluentTab Header="Group policy">
+                <p class="tf-help">A computer startup script installs the agent at the next restart, as SYSTEM. On a device that has the agent it does nothing.</p>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => DownloadPackage(AgentPackage.WindowsInstall)" Title="The install script for Intune platform scripts and group policy.">@AgentPackages.FileName(AgentPackage.WindowsInstall)</FluentButton>
+                <ol class="tf-steps">
+                    <li>Copy the file to a share the computers can read, for example <code>\\corp.example.ch\NETLOGON\topfeed-agent-install.ps1</code>.</li>
+                    <li>In <strong>Group Policy Management</strong>, create a policy linked to the OU with the computers: <strong>Computer Configuration &gt; Policies &gt; Windows Settings &gt; Scripts (Startup/Shutdown) &gt; Startup</strong>.</li>
+                    <li>On the <strong>Scripts</strong> tab (not "PowerShell Scripts", which follows the execution policy) add: Script name <code>powershell.exe</code>, Script parameters <code>-NoProfile -ExecutionPolicy Bypass -File \\corp.example.ch\NETLOGON\topfeed-agent-install.ps1</code>.</li>
+                    <li>Test on one computer: <code>gpupdate /force</code>, restart, then look at <code>%ProgramData%\TopFeed\agent.log</code>.</li>
+                </ol>
+                @if (_key is not null)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="The enrollment key is readable on the share" Class="tf-block">
+                        Every user who can read the share can read the key in the file and register devices with it. Allow only <strong>Domain Computers</strong> to read the file, give the key an end date, and delete it after the rollout.
+                    </FluentMessageBar>
+                }
+            </FluentTab>
+            <FluentTab Header="Intune (macOS)">
+                <p class="tf-help">Intune runs the shell script as root. On a Mac that has the agent it does nothing, so a daily frequency also reinstalls a removed agent. The same file works with Jamf or any tool that runs a script as root, also on Linux.</p>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => DownloadPackage(AgentPackage.UnixInstall)" Title="Install script for macOS (and Linux), runs as root without parameters.">@AgentPackages.FileName(AgentPackage.UnixInstall)</FluentButton>
+                <ol class="tf-steps">
+                    <li>In the <a href="https://intune.microsoft.com" target="_blank" rel="noopener">Intune admin center</a>: <strong>Devices &gt; Scripts and remediations &gt; Platform scripts &gt; Add &gt; macOS</strong>. Name: for example "TopFeed agent".</li>
+                    <li>Upload the file. <strong>Run script as signed-in user: No. Hide script notifications on devices: Yes. Script frequency: Every 1 day. Max number of times to retry if script fails: 3.</strong></li>
+                    <li>Assign it to a <strong>device group</strong>. The result is under the script's <strong>Device status</strong>; the agent writes to <code>/Library/Logs/topfeed-agent.log</code>.</li>
+                </ol>
+            </FluentTab>
+            <FluentTab Header="Linux (Ansible)">
+                <p class="tf-help">A playbook that installs the agent on the hosts that do not have it. The agent script is inside.</p>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="() => DownloadPackage(AgentPackage.Ansible)" Title="Ansible playbook for Linux hosts.">@AgentPackages.FileName(AgentPackage.Ansible)</FluentButton>
+                <p class="tf-help tf-mt-s">Run it against your inventory; it needs <code>become</code> (sudo) on the hosts. Limit it to a group with <code>-l servers</code>. Hosts with <code>/etc/topfeed/agent.conf</code> are skipped. For macOS use the shell script instead.</p>
+                <CopyField Value="ansible-playbook -i inventory.ini topfeed-agent.yml" />
+            </FluentTab>
+        </FluentTabs>
+    </SectionCard>
+
+    <SectionCard Title="7. Own values (optional)" Description="The agent can send values that it does not collect itself, for example a risk score from the registry or the output of a command. They become custom fields that you can map to TOPdesk.">
         <ol class="tf-help">
             <li>Put a script into the custom.d folder of the installed agent: %ProgramData%\TopFeed\custom.d on Windows (*.ps1, *.cmd or *.bat), /etc/topfeed/custom.d on Linux and /Library/Application Support/TopFeed/custom.d on macOS (executable, owned by root and writable by root only).</li>
             <li>The script prints one line per value: name=value. Names are lower-case letters, digits and underscores. Each script may run 60 seconds.</li>
@@ -474,6 +540,31 @@
         // Not LoadAsync: it would discard unsaved changes to the schedule and the addresses.
         await LoadAgentsAsync();
     });
+
+    private async Task DownloadPackage(AgentPackage package)
+    {
+        try
+        {
+            var embeddedKey = IsAdmin ? _key : null;
+            var platform = AgentPackages.PlatformOf(package);
+            var script = platform is { } pf
+                ? Scripts.Render(pf, _serverUrl, (await Signing.CurrentAsync()).PublicKey, embeddedKey, _insecure, _allowUpdate, _allowExtensions)
+                : "";
+            var name = AgentPackages.FileName(package);
+            if (platform is not null && embeddedKey is not null)
+            {
+                // A package with an embedded key is a credential: record who downloaded it.
+                await Create<AdminActionsService>().AuditAsync("agent", name, null,
+                    $"downloaded with enrollment key \"{_keyName}\" (prefix {embeddedKey.Split('_')[1]})", UserName);
+            }
+            await JS.InvokeVoidAsync("topFeed.download", name, AgentPackages.Build(package, script, AgentScripts.Version), "text/plain;charset=utf-8");
+            await ToastSuccess($"{name} downloaded.");
+        }
+        catch (Exception ex)
+        {
+            await ToastError("Download failed: " + ex.Message);
+        }
+    }
 
     private async Task Download(AgentPlatform platform)
     {
