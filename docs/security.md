@@ -163,9 +163,9 @@ Give each integration account read access only, with one exception:
 | Integration | Access needed |
 | --- | --- |
 | Active Directory | Read computer objects below the base DN |
-| Intune | Graph application permission to read managed devices (and reports, if software is read) |
+| Intune | App registration with the Graph application permission `DeviceManagementManagedDevices.Read.All`. Only if software is read: `DeviceManagementConfiguration.ReadWrite.All`, which Microsoft lists as the narrowest permission for report exports (there is no read-only one); TopFeed only starts the "Discovered apps" export with it. |
 | CrowdStrike | API client with read access to hosts (and Discover, if software is read) |
-| Splashtop | API token with read access |
+| Splashtop | On-Prem gateway: an API client with the narrowest scope that reads computers and the inventory. Cloud: an API token with "Read only". |
 | vCenter | Read-only role |
 | TOPdesk | Operator with an application password. Read and write on asset management for the mapped templates. Create incidents only if you use that channel. |
 

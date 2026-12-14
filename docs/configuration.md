@@ -107,6 +107,8 @@ Edited on the **Integrations** page. Common properties of every integration:
 
 Secrets (passwords, tokens, client secrets) are write-only. They are stored encrypted, never shown again and replaced only when you type a new value.
 
+The side panel shows, for each type, **How to set it up with least privilege**: the account or app to create, the rights it needs and the addresses TopFeed must reach. It is open when you add an integration.
+
 Type-specific settings:
 
 === "TOPdesk"
@@ -160,11 +162,16 @@ Type-specific settings:
 
     | Setting | Default | Meaning |
     | --- | --- | --- |
-    | `baseUrl` | `https://webapi.splashtop.com` | API address |
-    | `teamId` | | Team ID |
-    | `pathTemplate` | `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}` | Request path |
-    | `pageSize` | 100 | |
-    | `apiToken` | | Secret |
+    | `deployment` | `cloud` | `onprem` for a Splashtop On-Prem gateway, `cloud` for the Splashtop cloud |
+    | `gatewayUrl` | | On-Prem: address of the gateway's web console, https only |
+    | `clientId` | | On-Prem: API client ID |
+    | `clientSecret` | | On-Prem: API client secret (secret) |
+    | `readInventory` | `true` | On-Prem: read serial number, manufacturer, model and OS from the inventory (gateway 3.38 or later) |
+    | `baseUrl` | `https://webapi.splashtop.com` | Cloud: API address |
+    | `teamId` | | Cloud: team ID |
+    | `pathTemplate` | `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}` | Cloud: request path |
+    | `pageSize` | 100 | Cloud |
+    | `apiToken` | | Cloud: secret |
     | `csvPath` | | Read a CSV export from this path instead of the API |
 
 === "vCenter"

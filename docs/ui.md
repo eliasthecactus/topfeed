@@ -147,7 +147,8 @@ Path `/runs`. Every run with start, duration, trigger, status and counters. Open
 
 Path `/integrations`. A table of all integrations with three switches each: **On**, **Dry run**, **Demo data**.
 
-- **Add** or edit an integration in the side panel. The fields depend on the type. Secrets are write-only.
+- **Add** or edit an integration in the side panel. The fields depend on the type (for Splashtop also on cloud or On-Prem gateway). Secrets are write-only.
+- **How to set it up with least privilege**, in the side panel: per type the account or app registration to create, the exact rights and the addresses TopFeed must reach. Open when you add an integration.
 - **Test connection** checks the credentials without storing data. Not available for the push agent.
 - **Sync now** starts a manual run that reads only this integration.
 - **Delete** removes the integration. Records it already delivered stay in the database.

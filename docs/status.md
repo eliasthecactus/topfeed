@@ -50,7 +50,7 @@ If any of these differ in your TOPdesk version, reads or writes will fail or beh
 
 | Source | Open points |
 | --- | --- |
-| Splashtop | The field names of the Open API response are not confirmed. The adapter accepts several aliases and the request path is configurable. A CSV export can be used instead. |
+| Splashtop | On-Prem gateway: paths, sign-in and field names follow Splashtop's On-Prem API reference (3.38) but are not tested against a real gateway; the serial number in the inventory appears only in Splashtop's example, not in its schema. Cloud: the field names of the Open API response are not confirmed; the adapter accepts several aliases and the request path is configurable. A CSV export can be used instead. |
 | Intune | Some optional properties are requested and dropped again if Graph rejects them. The software report export was only tested with sample data. |
 | CrowdStrike | The query for hidden hosts and the Discover applications API were only tested with sample data. |
 | vCenter | Host hardware through the SOAP API is optional and was only tested with sample data. |

@@ -1,0 +1,126 @@
+@* How to prepare the account or app an integration uses, with the least rights it needs, and what TopFeed must reach. *@
+@if (Type != IntegrationType.PushAgent)
+{
+    <details class="tf-guide" open="@Open">
+        <summary>How to set it up with least privilege</summary>
+        <div class="tf-guide-body">
+            @switch (Type)
+            {
+                case IntegrationType.Intune:
+                    <p>TopFeed signs in as an app of its own (no user), with read access to the Intune devices.</p>
+                    <ol>
+                        <li>Open the <a href="https://entra.microsoft.com" target="_blank" rel="noopener">Microsoft Entra admin center</a> as at least a <strong>Cloud Application Administrator</strong>.</li>
+                        <li><strong>Entra ID &gt; App registrations &gt; New registration</strong> (older menus: Identity &gt; Applications &gt; App registrations). Name: for example <code>TopFeed</code>. Supported account types: <strong>Accounts in this organizational directory only</strong>. Redirect URI: leave empty. <strong>Register</strong>.</li>
+                        <li>On the app's <strong>Overview</strong>, copy the <strong>Directory (tenant) ID</strong> into "Tenant ID" and the <strong>Application (client) ID</strong> into "App registration (client) ID" below.</li>
+                        <li><strong>API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions</strong> (not "Delegated"):
+                            <ul>
+                                <li><code>DeviceManagementManagedDevices.Read.All</code>: the devices. Always needed.</li>
+                                <li>Only if you import software ("Import discovered apps"): <code>DeviceManagementConfiguration.ReadWrite.All</code>. TopFeed only starts the "Discovered apps" report export (<code>AppInvRawData</code>) with it; Microsoft offers no read-only permission for report exports, and this is the narrowest it lists.</li>
+                            </ul>
+                            Remove the delegated <code>User.Read</code> that Entra adds by default: TopFeed does not use it.
+                        </li>
+                        <li><strong>Grant admin consent for &lt;your tenant&gt;</strong> (needs a Privileged Role Administrator or Global Administrator). The status must show a green tick for each permission.</li>
+                        <li><strong>Certificates &amp; secrets</strong>, one of:
+                            <ul>
+                                <li><strong>Client secrets &gt; New client secret</strong> (at most 24 months). Copy the <strong>Value</strong>, not the Secret ID, into "Client secret". It is shown only once. Note the expiry date: the integration stops when it expires.</li>
+                                <li>Or, preferred, a certificate: upload the public part under <strong>Certificates &gt; Upload certificate</strong>, mount the <code>.pfx</code> into the TopFeed container (for example <code>./certs/intune.pfx:/etc/topfeed/intune.pfx:ro</code>) and enter that path and its password below. To create one:
+                                    <CopyField Value="@CertCommand" />
+                                </li>
+                            </ul>
+                        </li>
+                        <li>No Entra or Intune role is needed: application permissions apply without one. The tenant needs an Intune license.</li>
+                    </ol>
+                    <h4>TopFeed must reach (HTTPS, port 443)</h4>
+                    <ul>
+                        <li><code>https://login.microsoftonline.com</code>: sign-in (token).</li>
+                        <li><code>https://graph.microsoft.com</code>: devices (<code>/v1.0/deviceManagement/managedDevices</code>) and the report export (<code>/v1.0/deviceManagement/reports/exportJobs</code>).</li>
+                        <li>Only with software: the report download, a link to Microsoft's storage that the export returns (<code>https://*.blob.core.windows.net</code>).</li>
+                    </ul>
+                    break;
+
+                case IntegrationType.ActiveDirectory:
+                    <p>TopFeed only binds and searches; it never writes to Active Directory. Any ordinary domain account can read computer objects.</p>
+                    <ol>
+                        <li>Create a dedicated user, for example <code>svc-topfeed</code>, member of <strong>Domain Users</strong> only. No admin group, no delegated rights.</li>
+                        <li>Give it a long random password and set "Password never expires", or note when you have to change it here.</li>
+                        <li>Optional: deny interactive and remote desktop logon for this account by group policy.</li>
+                        <li>"Bind DN or UPN": the user's UPN (<code>svc-topfeed@corp.example.ch</code>). "Search base": the domain or the OU with the computers.</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul>
+                        <li>The domain controller on port <code>636</code> (LDAPS) or <code>389</code> (StartTLS). Its certificate must name the server you enter. If it comes from your company CA, upload the root certificate under <a href="certificates">Certificates</a>.</li>
+                    </ul>
+                    break;
+
+                case IntegrationType.CrowdStrike:
+                    <ol>
+                        <li>In the Falcon console: <strong>Support and resources &gt; API clients and keys &gt; Create API client</strong>. Name: for example <code>TopFeed</code>.</li>
+                        <li>Scopes, <strong>Read</strong> only:
+                            <ul>
+                                <li><strong>Hosts</strong>: Read. Always needed.</li>
+                                <li>Only if you import software: <strong>Assets</strong> (Falcon Discover): Read.</li>
+                            </ul>
+                            Never tick Write, and never Real Time Response.
+                        </li>
+                        <li>Copy the client ID and the secret (shown only once) below. "API base URL": the one the console shows for your cloud, for example <code>https://api.crowdstrike.com</code> (US-1), <code>https://api.us-2.crowdstrike.com</code> (US-2), <code>https://api.eu-1.crowdstrike.com</code> (EU-1).</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul><li>That API base URL over HTTPS (port 443).</li></ul>
+                    break;
+
+                case IntegrationType.Splashtop:
+                    <p>Choose under "Splashtop" whether you use the cloud or your own On-Prem gateway.</p>
+                    <h4>On-Prem gateway</h4>
+                    <ol>
+                        <li>Gateway version <strong>3.26 or later</strong> (UUID and MAC addresses in the computer list); <strong>3.38 or later</strong> for serial numbers from the inventory.</li>
+                        <li>In the gateway's web console, open the <strong>API</strong> page and create an API client for TopFeed. Give it the narrowest scope that can read computers and, for serial numbers, the inventory; TopFeed sends no write requests.</li>
+                        <li>Copy the client ID and secret below. "Gateway URL": the address of the web console, for example <code>https://splashtop.corp.example.ch</code> (with <code>:port</code> if not 443).</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul>
+                        <li>The gateway over HTTPS: <code>/api/oauth/v1/token</code> (sign-in), <code>/api/open/v1/computers</code> (list) and <code>/api/open/v1/computers/inventory</code> (serial numbers).</li>
+                        <li>If the gateway's certificate is self-signed or from your company CA, upload its root certificate under <a href="certificates">Certificates</a>.</li>
+                    </ul>
+                    <h4>Cloud</h4>
+                    <ol>
+                        <li>In the Splashtop web console: <strong>Account settings &gt; Web API tokens</strong>, create a token with <strong>Read only</strong> switched on.</li>
+                        <li>Enter the token and your team ID below. The cloud API's field names are not verified: check the first computers after "Test connection".</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul><li><code>https://webapi.splashtop.com</code> (port 443).</li></ul>
+                    break;
+
+                case IntegrationType.VCenter:
+                    <ol>
+                        <li>Create a user, for example in <code>vsphere.local</code>: <strong>Administration &gt; Single Sign On &gt; Users and Groups &gt; Add</strong>. An Active Directory account works too.</li>
+                        <li><strong>Administration &gt; Access Control &gt; Global Permissions &gt; Add</strong>: that user, role <strong>Read-only</strong>, "Propagate to children" ticked. That also covers the ESXi serial numbers through SOAP.</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul>
+                        <li>vCenter over HTTPS (port 443): <code>/api</code> (REST) and, with "host hardware via SOAP", <code>/sdk</code>.</li>
+                        <li>Keep certificate validation on: download vCenter's root certificate from <code>https://&lt;vcenter&gt;/certs/download.zip</code> and upload it under <a href="certificates">Certificates</a>.</li>
+                    </ul>
+                    break;
+
+                case IntegrationType.Topdesk:
+                    <ol>
+                        <li>Create a dedicated operator, for example <code>TopFeed</code>, with <strong>no category or branch filters</strong>: filters hide assets from the API without an error.</li>
+                        <li>Its permission group needs the <strong>REST API</strong> right and, in Asset Management, read, edit and create on the asset templates you map; archive, and delete only if "Remove from TOPdesk" is set to Delete. Incident Management create only if TopFeed sends alerts as incidents.</li>
+                        <li>Sign in as that operator and create an <strong>application password</strong> under your user menu (<strong>My settings &gt; Application passwords</strong>). Copy it below with the operator's login name. It expires after one year by default.</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul><li>Your TOPdesk URL over HTTPS (<code>/tas/api/...</code>).</li></ul>
+                    break;
+            }
+        </div>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public IntegrationType Type { get; set; }
+    /// <summary>Open from the start (when adding an integration).</summary>
+    [Parameter] public bool Open { get; set; }
+
+    private const string CertCommand =
+        "openssl req -x509 -newkey rsa:3072 -sha256 -days 730 -nodes -subj \"/CN=TopFeed Intune\" -keyout intune.key -out intune.cer && openssl pkcs12 -export -inkey intune.key -in intune.cer -out intune.pfx";
+}

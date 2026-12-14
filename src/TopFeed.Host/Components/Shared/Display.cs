@@ -76,7 +76,7 @@ public static class Display
         IntegrationType.ActiveDirectory => "Reads computer accounts over LDAP.",
         IntegrationType.Intune => "Reads managed devices from Microsoft Graph.",
         IntegrationType.CrowdStrike => "Reads hosts from the CrowdStrike Falcon API.",
-        IntegrationType.Splashtop => "Reads computers from the Splashtop API (activity only).",
+        IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers.",
         IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
         IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
         _ => "",

@@ -99,6 +99,7 @@ Settings: `server`, `port`, `baseDn`, `filter`, `bindDn`, `password`, `searchTim
 | | |
 | --- | --- |
 | Connection | Microsoft Graph v1.0 with an app registration (certificate or client secret). |
+| Permissions | Graph application permission `DeviceManagementManagedDevices.Read.All`, with admin consent. For software also `DeviceManagementConfiguration.ReadWrite.All` (the narrowest permission Microsoft lists for report exports). TopFeed reaches `login.microsoftonline.com`, `graph.microsoft.com` and, for the software report, Microsoft's storage (`*.blob.core.windows.net`). The steps are on the Integrations page under "How to set it up with least privilege". |
 | What is read | `deviceManagement/managedDevices` with a fixed list of properties: device name, serial number, manufacturer, model, OS and version, primary user, compliance state, encryption state, ownership, Wi-Fi and Ethernet MAC, Entra device ID, last sync time, IMEI for mobile devices. A few optional properties are requested and dropped if Graph rejects them. |
 | Record ID | The Intune managed device ID. |
 | Identifiers for matching | Intune device ID, Entra device ID, serial number (IMEI as a fallback for mobile devices), hostname. The Wi-Fi MAC is stored but its adapter type is unknown, so it does not seed MAC matching. |
@@ -127,18 +128,19 @@ Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFil
 
 | | |
 | --- | --- |
-| Connection | Either the Splashtop Open API with a token, or a CSV export read from a file path. The CSV may be separated by commas, semicolons or tabs (taken from the header line). A file whose rows cannot be read (other separator, no ID column) makes the run fail instead of counting as an empty list. |
-| What is read | The list of computers with name, Splashtop ID, online state and last-online time. |
-| Record ID | The Splashtop computer ID. |
-| Identifiers for matching | Splashtop ID and hostname. |
-| Last seen | Now if the computer is online, otherwise the last-online time. |
+| Connection | One of three: a **Splashtop On-Prem gateway** (its Open API, signed in with an API client: `POST /api/oauth/v1/token` with the client ID and secret, then a bearer token valid for up to 24 hours), the **Splashtop cloud** Open API with a token, or a CSV export read from a file path. The CSV may be separated by commas, semicolons or tabs (taken from the header line). A file whose rows cannot be read (other separator, no ID column) makes the run fail instead of counting as an empty list. |
+| What is read | Gateway: all computers from `GET /api/open/v1/computers` (UUID, host name, status, platform, MAC and private IP addresses) and, unless switched off, serial number, manufacturer, model and OS from `POST /api/open/v1/computers/inventory` in batches of 1'000. Cloud and CSV: name, Splashtop ID, online state and last-online time. |
+| Record ID | Gateway: the computer's UUID. Cloud and CSV: the Splashtop computer ID. |
+| Identifiers for matching | Splashtop ID, hostname and, from the gateway's inventory, the serial number with the manufacturer. With a serial a Splashtop record links like any other source with a serial, not only by name. The MAC addresses carry no adapter type: they are looked up, but never seed MAC matching. |
+| Last seen | Now if the computer is online (gateway: `online` or `connected`), otherwise the last-online time (cloud and CSV only). |
+| Incomplete | The gateway lists at most 4'096 computers and has no paging. A list of exactly that size may be cut off, so the run is marked incomplete and no record is removed. If the inventory cannot be read, the computers are read without serial numbers and the run shows a warning. |
 | Disabled | Not available. |
 | Role | Splashtop supplies no field values and does not count for activity. It is used as evidence that a device is still reachable, mainly for the "inactive or retired device still seen" alert. |
 
-Settings: `baseUrl` (default `https://webapi.splashtop.com`), `teamId`, `pathTemplate` (default `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}`), `pageSize` (default 100), `apiToken`, `csvPath`.
+Settings: `deployment` (`cloud`, the default, or `onprem`). Gateway: `gatewayUrl`, `clientId`, `clientSecret`, `readInventory` (default on). Cloud: `baseUrl` (default `https://webapi.splashtop.com`), `teamId`, `pathTemplate` (default `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}`), `pageSize` (default 100), `apiToken`. Both: `csvPath`.
 
-!!! warning "Unverified field names"
-    The field names in the Splashtop response are assumptions. The adapter accepts several spellings per field. Use "Test connection" and check the first records on the Devices page (or the device pages) before you rely on this source.
+!!! warning "Not tested against a real gateway or cloud"
+    The gateway's paths and field names come from Splashtop's On-Prem API reference (version 3.38). The cloud's field names are assumptions; the adapter accepts several spellings per field. Use "Test connection" and check the first records on the Devices page before you rely on this source.
 
 ## vCenter
 

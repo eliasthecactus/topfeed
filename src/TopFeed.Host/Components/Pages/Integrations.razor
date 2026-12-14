@@ -127,6 +127,7 @@
                 }
             </div>
             <p class="tf-help tf-mt-s">@Display.IntegrationHelp(_type)</p>
+            <IntegrationSetupGuide Type="_type" Open="_isNew" />
             <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_form.Enabled" Disabled="!IsAdmin" title="Off: sync runs skip this integration. Required settings are only checked when it is on." /></div>
             @if (HasOwnDryRun(_type.ToString()))
             {
@@ -155,7 +156,7 @@
             else
             {
                 <div class="tf-stack">
-                    @foreach (var d in _descriptors)
+                    @foreach (var d in _descriptors.Where(Visible))
                     {
                         var desc = d;
                         @if (desc.IsSecret)
@@ -333,6 +334,12 @@
         StateHasChanged();
     }
 
+    /// <summary>A setting that belongs to another choice (for example the Splashtop cloud while the gateway is chosen) is hidden.</summary>
+    private bool Visible(SettingDescriptor d) => d.ShowWhen is not { } w || string.Equals(CurrentValue(w.Key), w.Value, StringComparison.OrdinalIgnoreCase);
+
+    private string CurrentValue(string key) => _settings.GetValueOrDefault(key) is { Length: > 0 } v ? v
+        : _descriptors.FirstOrDefault(x => x.Key == key)?.Options?.FirstOrDefault()?.Value ?? "";
+
     private string? Validate()
     {
         if (_form is null) return "Nothing to save.";
@@ -342,7 +349,7 @@
         if (IntegrationRules.HasOwnInterval(_type) && _form.IntervalMinutes < 5) return "The interval must be at least 5 minutes.";
         if (_form.Enabled && !_form.UseFake)
         {
-            var missing = _descriptors.Where(d => d.Required && (d.IsSecret
+            var missing = _descriptors.Where(d => Visible(d) && d.Required && (d.IsSecret
                 ? !_secretSet.Contains(d.Key) && string.IsNullOrEmpty(_newSecrets.GetValueOrDefault(d.Key))
                 : string.IsNullOrWhiteSpace(_settings.GetValueOrDefault(d.Key)))).Select(d => d.Label).ToList();
             if (missing.Count > 0) return "Required when the integration is on: " + string.Join(", ", missing);

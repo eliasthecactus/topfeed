@@ -785,3 +785,13 @@ body[data-theme="dark"] .tf-viz, body[data-theme="dark"] .tf-explore-share {
     font-size: 12px; line-height: 1.45; white-space: pre-line; pointer-events: none;
     box-shadow: var(--shadow8, 0 4px 8px rgba(0, 0, 0, .25));
 }
+
+/* Setup guide on the integration panel */
+.tf-guide { margin: 10px 0 4px 0; border: 1px solid var(--colorNeutralStroke2); border-radius: var(--borderRadiusMedium, 4px); background: var(--colorNeutralBackground2); }
+.tf-guide > summary { cursor: pointer; padding: 8px 12px; font-weight: 600; font-size: 13px; }
+.tf-guide-body { padding: 0 14px 10px 14px; font-size: 13px; line-height: 19px; }
+.tf-guide-body h4 { margin: 12px 0 4px 0; font-size: 13px; }
+.tf-guide-body ol, .tf-guide-body ul { margin: 4px 0; padding-left: 20px; }
+.tf-guide-body li { margin: 3px 0; }
+.tf-guide-body code { font-size: 12px; background: var(--colorNeutralBackground3); padding: 0 3px; border-radius: 3px; word-break: break-word; }
+.tf-guide-body a { text-decoration: underline; }

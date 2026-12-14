@@ -61,8 +61,9 @@ public static class IntegrationRules
 
 /// <summary>Describes a setting or secret an integration type needs, so the admin UI can render the form.</summary>
 /// <param name="Options">A fixed choice instead of free text; the first option is the default.</param>
+/// <param name="ShowWhen">Shown (and checked) only while the setting <c>Key</c> has the value <c>Value</c>; an empty setting counts as its first option.</param>
 public sealed record SettingDescriptor(string Key, string Label, bool IsSecret = false, bool Required = true, string? Placeholder = null, string? Help = null,
-    IReadOnlyList<SettingOption>? Options = null);
+    IReadOnlyList<SettingOption>? Options = null, (string Key, string Value)? ShowWhen = null);
 
 public sealed record SettingOption(string Value, string Text);
 
