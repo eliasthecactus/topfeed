@@ -86,7 +86,7 @@ public static class VCenterMapper
             .Set(FieldKeys.ServerType, "virtual")
             .Set(FieldKeys.Manufacturer, VmManufacturer)
             .Set(FieldKeys.IpAddress, ip)
-            .Set("vm_name", info.Str("name") ?? identity?.Str("name"));
+            .Set(FieldKeys.VmName, info.Str("name") ?? identity?.Str("name"));
 
         return new SourceRecord
         {

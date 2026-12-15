@@ -30,6 +30,8 @@ public sealed record DeviceAttributes
     public long? DiskTotalGb { get; init; }
     public string? Cpu { get; init; }
     public IReadOnlyList<(string Ip, DateTimeOffset SeenAt)> RecentIps { get; init; } = [];
+    /// <summary>Usable MAC addresses the sources of the device report, also unclassified ones that may not seed the MAC index.</summary>
+    public IReadOnlyList<string> Macs { get; init; } = [];
     public bool IsSharedDevice { get; init; }
 }
 
@@ -49,7 +51,7 @@ public sealed record DeviceSnapshot
     public DateTimeOffset? LastStrongSeen { get; init; }
 }
 
-/// <summary>Index entry for a MAC that was seeded by a classifying source (push agent onboard adapter, vCenter vNIC).</summary>
+/// <summary>Index entry for a MAC that was seeded by a classifying source (push agent onboard adapter, network interface of a vCenter or Azure VM).</summary>
 public sealed record MacIndexEntry(string Mac, IReadOnlySet<Guid> DeviceIds, DateTimeOffset FirstSeen, bool IsShared = false);
 
 /// <summary>Immutable lookup structure built once per matching run.</summary>

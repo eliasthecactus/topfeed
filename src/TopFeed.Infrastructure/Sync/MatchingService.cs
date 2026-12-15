@@ -246,12 +246,12 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 e.SupersededBy = changes[e.Id];
     }
 
-    /// <summary>MACs from classifying sources (push agent onboard adapters, vCenter vNICs) seed the MAC index.</summary>
+    /// <summary>MACs from classifying sources (push agent onboard adapters, network interfaces of vCenter and Azure VMs) seed the MAC index.</summary>
     private static async Task SeedMacsAsync(TopFeedDbContext db, IReadOnlySet<string> ouiBlocklist, DateTimeOffset now, CancellationToken ct)
     {
         await db.SaveChangesAsync(ct);
         var linked = await db.SourceRecords.AsNoTracking()
-            .Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && r.SupersededBy == null && !r.NeedsRevalidation && (r.Source == "PushAgent" || r.Source == "VCenter"))
+            .Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink && !r.IdentityUnstable && r.SupersededBy == null && !r.NeedsRevalidation && (r.Source == "PushAgent" || r.Source == "VCenter" || r.Source == "Azure"))
             .Select(r => new { r.DeviceId, r.NormalizedJson, r.LastSeenAt, r.LastReceivedAt }).ToListAsync(ct);
         var existing = await db.MacEntries.ToDictionaryAsync(m => (m.Mac, m.DeviceId), ct);
         foreach (var l in linked)
@@ -482,6 +482,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 if (n is not null) hostnames.Add(n);
             }
             var ips = new List<(string, DateTimeOffset)>();
+            var macAddresses = new List<string>();
             foreach (var l in byDevice.GetValueOrDefault(d.Id) ?? [])
             {
                 var rec = Json.Read<SourceRecord>(l.NormalizedJson);
@@ -490,6 +491,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 anchors.AddRange(facts.Anchors);
                 if (facts.Hostname is not null) hostnames.Add(facts.Hostname);
                 ips.AddRange(facts.Attributes.RecentIps);
+                macAddresses.AddRange(facts.CandidateMacs);
             }
 
             snapshots.Add(new DeviceSnapshot
@@ -516,6 +518,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                     DiskTotalGb = long.TryParse(M(FieldKeys.DiskTotalGb), out var disk) ? disk : null,
                     Cpu = M(FieldKeys.Cpu)?.ToUpperInvariant(),
                     RecentIps = ips,
+                    Macs = macAddresses.Distinct().ToList(),
                 },
             });
         }
@@ -551,7 +554,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             if (f.Serial is not null) keys.Add("s:" + f.Serial);
             keys.AddRange(f.Anchors.Select(a => $"a:{a.Type}:{a.Value}"));
             if (recs[i].Record.Ids.SmbiosUuid is { } u) keys.AddRange(UuidNormalizer.Variants(u).Select(v => "u:" + v));
-            if (recs[i].Record.Source is SourceKind.PushAgent or SourceKind.VCenter) keys.AddRange(f.CandidateMacs.Select(m => "m:" + m));
+            if (recs[i].Record.Source is SourceKind.PushAgent or SourceKind.VCenter or SourceKind.Azure) keys.AddRange(f.CandidateMacs.Select(m => "m:" + m));
             foreach (var k in keys)
             {
                 if (keyOwner.TryGetValue(k, out var j)) Union(i, j); else keyOwner[k] = i;
@@ -594,7 +597,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             if (!members.Any(m => SourceCapabilities.For(m.Record.Source).CanCreateCluster)) continue;
             var best = members.OrderBy(m => m.Record.Source switch
             {
-                SourceKind.PushAgent => 0, SourceKind.VCenter => 1, SourceKind.Intune => 2, SourceKind.CrowdStrike => 3, _ => 9,
+                SourceKind.PushAgent => 0, SourceKind.VCenter or SourceKind.Azure => 1, SourceKind.Intune => 2, SourceKind.CrowdStrike => 3, _ => 9,
             }).First();
             var key = members.Select(m => $"{m.Entity.IntegrationId}:{m.Entity.RecordId}").Order(StringComparer.Ordinal).First();
             var existing = members.Select(m => byId.GetValueOrDefault(m.Entity.ClusterId ?? Guid.Empty))

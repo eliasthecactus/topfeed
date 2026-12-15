@@ -18,6 +18,8 @@ public static class FieldKeys
     public const string DiskTotalGb = "disk_total_gb";
     public const string Domain = "domain";
     public const string OuPath = "ou_path";
+    /// <summary>What an administrator wrote about the device: the description in Active Directory or the notes in Intune.</summary>
+    public const string Description = "description";
     public const string PrimaryUser = "primary_user";
     public const string LastLoggedOnUser = "last_logged_on_user";
     public const string IpAddress = "ip_address";
@@ -34,6 +36,13 @@ public static class FieldKeys
     public const string Cluster = "cluster";
     public const string HypervisorHost = "hypervisor_host";
     public const string DeviceType = "device_type";
+    /// <summary>Name of the virtual machine in vCenter or Azure, which can differ from its hostname.</summary>
+    public const string VmName = "vm_name";
+    public const string AzureVmSize = "azure_vm_size";
+    public const string AzureRegion = "azure_region";
+    public const string AzureResourceGroup = "azure_resource_group";
+    public const string AzureSubscription = "azure_subscription";
+    public const string AzureResourceId = "azure_resource_id";
     /// <summary>Version of the push agent script that sent the inventory.</summary>
     public const string AgentVersion = "agent_version";
     /// <summary>

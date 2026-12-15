@@ -17,6 +17,7 @@ A custom field is filled in one of two ways:
 
 - by a **value rule** that writes to it, for example "Combine `{manufacturer} {model}` into Full model"
 - by the **push agent**: scripts in its `custom.d` folder print `name=value` lines, see [Own values from the push agent](agent.md#own-values)
+- by a **tag** of an Azure VM, see [Azure](sources.md#azure)
 
 Once a field exists you can:
 
@@ -25,7 +26,7 @@ Once a field exists you can:
 - set its source order on the **Rules** page
 - see it on the device page with the source it came from
 
-**Values agents send without a field** lists names that agents send but that have no custom field yet. Their values are stored and shown on the device page under the name, but you can map them and use them in rules only after **Add as field**.
+**Values without a field** lists names that agents send, and tags of [Azure](sources.md#azure) VMs (`azure_tag_...`), that have no custom field yet. Their values are stored and shown on the device page under the name, but you can map them and use them in rules only after **Add as field**.
 
 Removing a custom field leaves the values on the records. Mappings and rules that use the field can then no longer be chosen; check them on the TOPdesk mapping page.
 

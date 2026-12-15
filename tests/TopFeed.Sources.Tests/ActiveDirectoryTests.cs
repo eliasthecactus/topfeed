@@ -58,6 +58,17 @@ public class ActiveDirectoryTests
         Assert.Empty(r.Adapters);
     }
 
+    [Theory]
+    [InlineData("  Reception desk,\r\n  2nd floor ", "Reception desk, 2nd floor")]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void Description_is_requested_and_mapped_as_one_line(string? value, string? expected)
+    {
+        Assert.Contains("description", AdMapper.Attributes);
+        var c = new AdComputer("CN=X,DC=a", Guid.NewGuid().ToByteArray(), "X", "x.a", null, null, null, null, "4096", null, value);
+        Assert.Equal(expected, AdMapper.Map("ad", c)!.Field(FieldKeys.Description));
+    }
+
     [Fact]
     public void Enabled_account_has_no_disable_signal_and_no_secret_attributes_are_requested()
     {

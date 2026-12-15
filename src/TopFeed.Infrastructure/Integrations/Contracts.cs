@@ -2,7 +2,7 @@ using TopFeed.Core.Model;
 
 namespace TopFeed.Infrastructure.Integrations;
 
-public enum IntegrationType { PushAgent, ActiveDirectory, Intune, CrowdStrike, Splashtop, VCenter, Topdesk }
+public enum IntegrationType { PushAgent, ActiveDirectory, Intune, CrowdStrike, Splashtop, VCenter, Topdesk, Azure }
 
 /// <summary>
 /// One configured integration instance (several vCenters are several instances). Stored in the database and edited in
@@ -38,6 +38,7 @@ public sealed record IntegrationConfig
         IntegrationType.CrowdStrike => SourceKind.CrowdStrike,
         IntegrationType.Splashtop => SourceKind.Splashtop,
         IntegrationType.VCenter => SourceKind.VCenter,
+        IntegrationType.Azure => SourceKind.Azure,
         _ => SourceKind.Topdesk,
     };
 }
@@ -75,7 +76,7 @@ public sealed record SourceFetchResult(IReadOnlyList<SourceRecord> Records, bool
 
 public sealed record ConnectionTestResult(bool Ok, string Message);
 
-/// <summary>A pull source (AD, Intune, CrowdStrike, Splashtop, vCenter). Push agent data arrives via the ingest API.</summary>
+/// <summary>A pull source (AD, Intune, CrowdStrike, Splashtop, vCenter, Azure). Push agent data arrives via the ingest API.</summary>
 public interface ISourceAdapter
 {
     IntegrationType Type { get; }

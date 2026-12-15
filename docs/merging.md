@@ -27,6 +27,7 @@ A source can be linked and still be out of date, for example an Intune object of
 | Intune | 14 days |
 | CrowdStrike | 14 days |
 | vCenter | 14 days |
+| Azure | 14 days |
 | Active Directory | 45 days |
 | Splashtop | 30 days |
 
@@ -54,24 +55,35 @@ For a priority field, the sources are tried in a fixed order. The first source t
 
 The default order for any field without its own list is:
 
-**vCenter, Push agent, Intune, CrowdStrike, Active Directory, Splashtop**
+**vCenter, Azure, Push agent, Intune, CrowdStrike, Active Directory, Splashtop**
 
 Fields with their own order:
 
 | Field | Order |
 | --- | --- |
-| `hostname` | Active Directory, Intune, Push agent, vCenter, CrowdStrike |
-| `model` | Push agent, vCenter, Intune, CrowdStrike |
-| `manufacturer` | Push agent, vCenter, Intune, CrowdStrike |
+| `hostname` | Active Directory, Intune, Push agent, vCenter, Azure, CrowdStrike |
+| `model` | Push agent, vCenter, Azure, Intune, CrowdStrike |
+| `manufacturer` | Push agent, vCenter, Azure, Intune, CrowdStrike |
 | `primary_user` | Intune, Push agent |
 | `compliance_state` | Intune |
-| `server_type` | vCenter, Push agent, CrowdStrike |
+| `description` | Intune (only with "Import device notes as description"), Active Directory |
+| `server_type` | vCenter, Azure, Push agent, CrowdStrike |
 | `server_role` | vCenter, Push agent |
 | `cluster` | vCenter |
 | `hypervisor_host` | vCenter |
-| `power_state` | vCenter |
+| `power_state` | vCenter, Azure |
 
-A source that is not in a field's list still counts, ranked after all listed sources.
+A source that is not in a field's list still counts, ranked after all listed sources. If you saved the Rules page before Azure was added, Azure is such a source in your lists until you put it in.
+
+### Description
+
+`description` is the description of the computer object in Active Directory or, if switched on, the notes of the device in Intune. Notes win; a device without notes gets the Active Directory description. Line breaks become spaces, because TOPdesk may store them in another form, which would look like a change made by hand.
+
+Installations that saved their rules before this field existed use their default source order for it. Intune comes before Active Directory there unless you changed it; check **Rules > Source priority**.
+
+TOPdesk refuses a text that is longer than the field allows. The other fields are still written, and the device page shows the refused one. Map it to a field that is long enough, or shorten it with a [value rule](fields.md) (Extract, pattern `^.{0,100}`).
+
+Emptying the description in every source does not empty the TOPdesk field: TopFeed writes no empty values.
 
 ### Hostname with a domain
 

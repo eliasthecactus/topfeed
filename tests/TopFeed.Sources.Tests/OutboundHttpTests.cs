@@ -23,6 +23,7 @@ public class OutboundHttpTests
     [InlineData(SourceHttpClients.VCenter)]
     [InlineData(SourceHttpClients.VCenterInsecure)]
     [InlineData(SourceHttpClients.Graph)]
+    [InlineData(SourceHttpClients.Azure)]
     [InlineData(SourceHttpClients.CrowdStrike)]
     [InlineData(SourceHttpClients.Splashtop)]
     public async Task Source_clients_do_not_follow_redirects(string name)

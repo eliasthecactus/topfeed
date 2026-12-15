@@ -2,6 +2,7 @@ using System.Net;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Security;
 using TopFeed.Infrastructure.Sources.ActiveDirectory;
+using TopFeed.Infrastructure.Sources.AzureVms;
 using TopFeed.Infrastructure.Sources.Common;
 using TopFeed.Infrastructure.Sources.CrowdStrike;
 using TopFeed.Infrastructure.Sources.Intune;
@@ -41,6 +42,7 @@ public static class SourcesServiceCollectionExtensions
 
         // Graph: report ZIP downloads can be large, so attempts get more time than the default 10 s.
         services.AddHttpClient(SourceHttpClients.Graph, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+        services.AddHttpClient(SourceHttpClients.Azure, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
         services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
         services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureShortWithRetryAfter).SelectPipelineByAuthority();
 
@@ -48,6 +50,7 @@ public static class SourcesServiceCollectionExtensions
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, VCenterAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, IntuneAdapter>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, AzureAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, CrowdStrikeAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, ActiveDirectoryAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, SplashtopAdapter>());

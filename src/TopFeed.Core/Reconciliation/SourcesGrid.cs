@@ -23,7 +23,7 @@ public static class SourcesGridBuilder
     };
 
     public static SourceGridRow Row(SourceRecord r, string integrationName, string? baseUrl, bool weakLink, DateTimeOffset firstSeen) =>
-        new(DisplayName(r.Source), integrationName, r.RecordId, r.Ids.Hostname ?? r.Field(FieldKeys.Hostname) ?? r.Field("vm_name"),
+        new(DisplayName(r.Source), integrationName, r.RecordId, r.Ids.Hostname ?? r.Field(FieldKeys.Hostname) ?? r.Field(FieldKeys.VmName),
             weakLink ? "by name" : "by identifier", firstSeen.UtcDateTime.ToString("yyyy-MM-dd"), Details(r), Url(r, baseUrl));
 
     private static string? Details(SourceRecord r)
@@ -32,7 +32,8 @@ public static class SourcesGridBuilder
         var parts = r.Source switch
         {
             SourceKind.ActiveDirectory => new[] { Part("Domain", r.Field(FieldKeys.Domain)), Part("OU", r.Field(FieldKeys.OuPath)) },
-            SourceKind.VCenter => [Part("VM", r.Field("vm_name")), Part("Host", r.Field(FieldKeys.HypervisorHost)), Part("Cluster", r.Field(FieldKeys.Cluster))],
+            SourceKind.VCenter => [Part("VM", r.Field(FieldKeys.VmName)), Part("Host", r.Field(FieldKeys.HypervisorHost)), Part("Cluster", r.Field(FieldKeys.Cluster))],
+            SourceKind.Azure => [Part("VM", r.Field(FieldKeys.VmName)), Part("Subscription", r.Field(FieldKeys.AzureSubscription)), Part("Resource group", r.Field(FieldKeys.AzureResourceGroup)), Part("Region", r.Field(FieldKeys.AzureRegion))],
             SourceKind.Intune => [Part("Join type", r.Field("join_type")), Part("Management", r.Field("management_state"))],
             SourceKind.CrowdStrike => [Part("Type", r.Field("product_type"))],
             _ => [],
@@ -45,13 +46,14 @@ public static class SourcesGridBuilder
     /// <summary>
     /// Link to the record in its system, where one can be built from what TopFeed knows. Intune: the device page.
     /// CrowdStrike: the host page of the console that belongs to the API region. vCenter: the vSphere client (a link
-    /// to the VM itself would need the vCenter instance ID).
+    /// to the VM itself would need the vCenter instance ID). Azure: the VM in the portal.
     /// </summary>
     private static string? Url(SourceRecord r, string? baseUrl) => r.Source switch
     {
         SourceKind.Intune => "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/" + Uri.EscapeDataString(r.RecordId),
         SourceKind.CrowdStrike => FalconConsole(baseUrl) + "/hosts/hosts/host/" + Uri.EscapeDataString(r.RecordId),
         SourceKind.VCenter when Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) => $"https://{u.Authority}/ui/",
+        SourceKind.Azure when r.Field(FieldKeys.AzureResourceId) is { } id && id.StartsWith('/') => "https://portal.azure.com/#resource" + id,
         _ => null,
     };
 

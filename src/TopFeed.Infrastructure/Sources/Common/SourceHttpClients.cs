@@ -7,6 +7,7 @@ public static class SourceHttpClients
     /// <summary>vCenter with certificate validation disabled (only when the integration sets validateCertificate=false).</summary>
     public const string VCenterInsecure = "sources.vcenter.insecure";
     public const string Graph = "sources.graph";
+    public const string Azure = "sources.azure";
     public const string CrowdStrike = "sources.crowdstrike";
     public const string Splashtop = "sources.splashtop";
 }

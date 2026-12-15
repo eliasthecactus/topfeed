@@ -19,6 +19,17 @@ public static class IntuneMapper
     /// <summary>Properties whose availability on v1.0 is not verified; dropped automatically if Graph rejects the $select.</summary>
     public static readonly string[] SelectOptional = ["joinType", "deviceType", "managementState", "chassisType"];
 
+    /// <summary>
+    /// The record with the notes of its device as description. Notes that could not be read are marked as such, so the
+    /// stored ones stay.
+    /// </summary>
+    internal static SourceRecord WithNotes(SourceRecord r, IntuneNotes.Result notes)
+    {
+        if (notes.Unread.Contains(r.RecordId)) return r with { UnreadFields = [FieldKeys.Description] };
+        var text = new FieldBag(r.LastSeen).SetText(FieldKeys.Description, notes.Notes.GetValueOrDefault(r.RecordId)).Build();
+        return text.Count == 0 ? r : r with { Fields = r.Fields.Concat(text).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal) };
+    }
+
     private static readonly HashSet<string> DisableStates = new(StringComparer.OrdinalIgnoreCase)
     {
         "retirePending", "retireIssued", "wipePending", "wipeIssued", "wiped",

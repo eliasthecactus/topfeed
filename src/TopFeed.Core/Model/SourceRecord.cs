@@ -10,6 +10,7 @@ public enum SourceKind
     Splashtop,
     VCenter,
     Topdesk,
+    Azure,
 }
 
 public enum Ownership { Unknown, Corporate, Personal }
@@ -107,6 +108,13 @@ public sealed record SourceRecord
 
     public Identifiers Ids { get; init; } = new();
     public IReadOnlyDictionary<string, FieldValue> Fields { get; init; } = new Dictionary<string, FieldValue>();
+    /// <summary>
+    /// Fields the source could not read this time although it normally does. The stored value stays, so a failed request
+    /// does not look like an emptied value. A value in <see cref="Fields"/> then only counts when none is stored yet.
+    /// Not stored.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyCollection<string> UnreadFields { get; init; } = [];
     public IReadOnlyList<NetworkAdapter> Adapters { get; init; } = [];
     public SoftwareReport? Software { get; init; }
     public DisableSignal? Disabled { get; init; }

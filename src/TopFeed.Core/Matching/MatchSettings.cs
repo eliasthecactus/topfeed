@@ -29,6 +29,8 @@ public sealed record HostnameScoring
     public int OsBuild { get; init; } = 5;
     public int User { get; init; } = 10;
     public int SameIp { get; init; } = 10;
+    /// <summary>A VM whose network interface (as Azure or vCenter assigned it) another source reports for the device. Enough with the name.</summary>
+    public int SameVmMac { get; init; } = 40;
     public int TemporalContinuity { get; init; } = 15;
     public int ModelMismatchPenalty { get; init; } = -15;
     public int HardwareMismatchPenalty { get; init; } = -10;

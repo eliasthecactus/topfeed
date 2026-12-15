@@ -174,6 +174,6 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         string? S(string name) => attrs.TryGetAttribute(name, out var a) ? a.StringValue : null;
         byte[]? B(string name) => attrs.TryGetAttribute(name, out var a) ? a.ByteValue : null;
         return new AdComputer(e.Dn, B("objectGUID"), S("cn"), S("dNSHostName"), S("operatingSystem"), S("operatingSystemVersion"),
-            S("lastLogonTimestamp"), S("pwdLastSet"), S("userAccountControl"), S("whenChanged"));
+            S("lastLogonTimestamp"), S("pwdLastSet"), S("userAccountControl"), S("whenChanged"), S("description"));
     }
 }

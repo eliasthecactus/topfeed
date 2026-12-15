@@ -92,6 +92,7 @@ public sealed record RecordFacts
                 DiskTotalGb = ParseLong(r.Field(FieldKeys.DiskTotalGb)),
                 Cpu = r.Field(FieldKeys.Cpu)?.Trim().ToUpperInvariant(),
                 RecentIps = ips,
+                Macs = macs,
             },
         };
     }

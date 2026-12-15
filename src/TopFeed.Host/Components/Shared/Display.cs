@@ -27,6 +27,7 @@ public static class Display
         SourceKind.CrowdStrike => "CrowdStrike Falcon",
         SourceKind.Splashtop => "Splashtop",
         SourceKind.VCenter => "vCenter",
+        SourceKind.Azure => "Azure",
         SourceKind.Topdesk => "TOPdesk",
         _ => s.ToString(),
     };
@@ -47,13 +48,14 @@ public static class Display
         SourceKind.CrowdStrike => "Endpoint protection sensor. Good activity and OS data.",
         SourceKind.Splashtop => "Remote access agent. Only used to detect devices that are still active.",
         SourceKind.VCenter => "VMware vCenter. Authoritative for virtual machines and hypervisor hosts.",
+        SourceKind.Azure => "Virtual machines in Microsoft Azure: size, region, subscription and power state.",
         SourceKind.Topdesk => "The asset register itself.",
         _ => "",
     };
 
     /// <summary>Sources that deliver device data (TOPdesk is the target, not a source for mastering).</summary>
     public static IReadOnlyList<SourceKind> DataSources { get; } =
-        [SourceKind.PushAgent, SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop, SourceKind.VCenter];
+        [SourceKind.PushAgent, SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop, SourceKind.VCenter, SourceKind.Azure];
 
     public static string Integration(IntegrationType t) => t switch
     {
@@ -63,6 +65,7 @@ public static class Display
         IntegrationType.CrowdStrike => "CrowdStrike Falcon",
         IntegrationType.Splashtop => "Splashtop",
         IntegrationType.VCenter => "vCenter",
+        IntegrationType.Azure => "Azure",
         IntegrationType.Topdesk => "TOPdesk",
         _ => t.ToString(),
     };
@@ -78,6 +81,7 @@ public static class Display
         IntegrationType.CrowdStrike => "Reads hosts from the CrowdStrike Falcon API.",
         IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers.",
         IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
+        IntegrationType.Azure => "Reads virtual machines from Microsoft Azure. Add one per tenant.",
         IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
         _ => "",
     };
@@ -101,6 +105,7 @@ public static class Display
         [FieldKeys.DiskTotalGb] = "Disk size (GB)",
         [FieldKeys.Domain] = "Domain",
         [FieldKeys.OuPath] = "Directory OU",
+        [FieldKeys.Description] = "Description",
         [FieldKeys.PrimaryUser] = "Primary user",
         [FieldKeys.LastLoggedOnUser] = "Last logged-on user",
         [FieldKeys.IpAddress] = "IP address",
@@ -119,6 +124,12 @@ public static class Display
         [FieldKeys.Cluster] = "Cluster",
         [FieldKeys.HypervisorHost] = "Hypervisor host",
         [FieldKeys.DeviceType] = "Device type",
+        [FieldKeys.VmName] = "VM name",
+        [FieldKeys.AzureVmSize] = "Azure VM size",
+        [FieldKeys.AzureRegion] = "Azure region",
+        [FieldKeys.AzureResourceGroup] = "Azure resource group",
+        [FieldKeys.AzureSubscription] = "Azure subscription",
+        [FieldKeys.AzureResourceId] = "Azure resource ID",
     };
 
     /// <summary>All well-known field keys, sorted by display name.</summary>

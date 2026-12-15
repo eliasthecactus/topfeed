@@ -14,7 +14,7 @@
                         <li>On the app's <strong>Overview</strong>, copy the <strong>Directory (tenant) ID</strong> into "Tenant ID" and the <strong>Application (client) ID</strong> into "App registration (client) ID" below.</li>
                         <li><strong>API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions</strong> (not "Delegated"):
                             <ul>
-                                <li><code>DeviceManagementManagedDevices.Read.All</code>: the devices. Always needed.</li>
+                                <li><code>DeviceManagementManagedDevices.Read.All</code>: the devices and their notes. Always needed.</li>
                                 <li>Only if you import software ("Import discovered apps"): <code>DeviceManagementConfiguration.ReadWrite.All</code>. TopFeed only starts the "Discovered apps" report export (<code>AppInvRawData</code>) with it; Microsoft offers no read-only permission for report exports, and this is the narrowest it lists.</li>
                             </ul>
                             Remove the delegated <code>User.Read</code> that Entra adds by default: TopFeed does not use it.
@@ -99,6 +99,29 @@
                     <ul>
                         <li>vCenter over HTTPS (port 443): <code>/api</code> (REST) and, with "host hardware via SOAP", <code>/sdk</code>.</li>
                         <li>Keep certificate validation on: download vCenter's root certificate from <code>https://&lt;vcenter&gt;/certs/download.zip</code> and upload it under <a href="certificates">Certificates</a>.</li>
+                    </ul>
+                    break;
+
+                case IntegrationType.Azure:
+                    <p>TopFeed signs in as an app of its own (no user) and only reads. It needs no API permission: what it sees depends on the role it has in Azure.</p>
+                    <ol>
+                        <li>In the <a href="https://entra.microsoft.com" target="_blank" rel="noopener">Microsoft Entra admin center</a>: <strong>Entra ID &gt; App registrations &gt; New registration</strong>. Name: for example <code>TopFeed Azure</code>. <strong>Accounts in this organizational directory only</strong>, no redirect URI. You can also use the app you have for Intune; a separate one keeps the rights apart.</li>
+                        <li>On the app's <strong>Overview</strong>, copy the <strong>Directory (tenant) ID</strong> and the <strong>Application (client) ID</strong> into the form below. Under <strong>API permissions</strong>, remove the delegated <code>User.Read</code> that Entra adds by default.</li>
+                        <li><strong>Certificates &amp; secrets</strong>: create a client secret and copy its <strong>Value</strong> (shown only once, note the expiry date), or, preferred, upload a certificate and mount its <code>.pfx</code> into the TopFeed container.</li>
+                        <li>In the <a href="https://portal.azure.com" target="_blank" rel="noopener">Azure portal</a>, open the subscription, or the management group that holds all of them: <strong>Access control (IAM) &gt; Add role assignment</strong>, role <strong>Reader</strong>, member: the app (search for its name). This needs the role Owner or User Access Administrator there.</li>
+                        <li>
+                            Reader can read every resource in that scope. To allow less, create a custom role with only these actions and assign it instead:
+                            <ul>
+                                <li><code>Microsoft.Resources/subscriptions/read</code></li>
+                                <li><code>Microsoft.Compute/virtualMachines/read</code></li>
+                                <li><code>Microsoft.Network/networkInterfaces/read</code></li>
+                            </ul>
+                        </li>
+                    </ol>
+                    <h4>TopFeed must reach (HTTPS, port 443)</h4>
+                    <ul>
+                        <li><code>https://login.microsoftonline.com</code>: sign-in (token).</li>
+                        <li><code>https://management.azure.com</code>: the subscriptions (<code>/subscriptions</code>) and Azure Resource Graph (<code>/providers/Microsoft.ResourceGraph/resources</code>).</li>
                     </ul>
                     break;
 

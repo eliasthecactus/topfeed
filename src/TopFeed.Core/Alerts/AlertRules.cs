@@ -205,7 +205,7 @@ public static class AlertRules
                 + $" TOPdesk status: {d.TopdeskStatus ?? "(none)"}. Set the status to retired (or archive the asset), or set the ignore flag in TOPdesk.", d.DeviceId);
         }
 
-        // 10.2 case C: agent gap. A Windows computer or server that another source (Intune, AD, vCenter, Splashtop) saw
+        // 10.2 case C: agent gap. A Windows computer or server that another source (Intune, AD, vCenter, Azure, Splashtop) saw
         // in the last 7 days, but neither the CrowdStrike sensor nor the push agent for longer than the grace period.
         // Mobile and non-persistent VDI are excluded.
         if (inUse && disable.Signal is null && d.IsWindows && !d.IsMobile)

@@ -119,7 +119,7 @@ flowchart LR
     B["backup<br/>daily pg_dump"] --> DB
     B --- K
     B --> F["Backup folder on the host"]
-    APP -->|"HTTPS / LDAPS"| EXT["TOPdesk, Graph, Falcon,<br/>Splashtop, vCenter, AD, SMTP"]
+    APP -->|"HTTPS / LDAPS"| EXT["TOPdesk, Graph, Falcon,<br/>Splashtop, vCenter, Azure, AD, SMTP"]
 ```
 
 | Service | Image | Purpose | Data |

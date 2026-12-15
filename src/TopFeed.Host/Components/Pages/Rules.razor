@@ -104,6 +104,8 @@
                            @bind-Value="_v.Scoring.User" @bind-Value:after="Changed" Default="_ds.User" />
             <NumberSetting Label="Same IP address" Help="Both reported the same IP address at about the same time (see time window below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.SameIp" @bind-Value:after="Changed" Default="_ds.SameIp" />
+            <NumberSetting Label="Same VM network card" Help="Azure and vCenter only: another source of the device reports the MAC address of the VM's network interface." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+                           @bind-Value="_v.Scoring.SameVmMac" @bind-Value:after="Changed" Default="_ds.SameVmMac" />
             <NumberSetting Label="Both recently active" Help="The device and the record both reported within the hand-over window (see time windows below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.TemporalContinuity" @bind-Value:after="Changed" Default="_ds.TemporalContinuity" />
             <NumberSetting Label="Different model" Help="Penalty when the models clearly differ. Use a negative number." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
@@ -225,6 +227,7 @@
         public int OsBuild { get; set; }
         public int User { get; set; }
         public int SameIp { get; set; }
+        public int SameVmMac { get; set; }
         public int TemporalContinuity { get; set; }
         public int ModelMismatchPenalty { get; set; }
         public int HardwareMismatchPenalty { get; set; }
@@ -241,6 +244,7 @@
             OsBuild = h.OsBuild,
             User = h.User,
             SameIp = h.SameIp,
+            SameVmMac = h.SameVmMac,
             TemporalContinuity = h.TemporalContinuity,
             ModelMismatchPenalty = h.ModelMismatchPenalty,
             HardwareMismatchPenalty = h.HardwareMismatchPenalty,
@@ -258,6 +262,7 @@
             OsBuild = OsBuild,
             User = User,
             SameIp = SameIp,
+            SameVmMac = SameVmMac,
             TemporalContinuity = TemporalContinuity,
             ModelMismatchPenalty = ModelMismatchPenalty,
             HardwareMismatchPenalty = HardwareMismatchPenalty,

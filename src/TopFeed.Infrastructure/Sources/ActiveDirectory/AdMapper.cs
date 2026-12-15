@@ -14,7 +14,8 @@ public sealed record AdComputer(
     string? LastLogonTimestamp,
     string? PwdLastSet,
     string? UserAccountControl,
-    string? WhenChanged);
+    string? WhenChanged,
+    string? Description = null);
 
 public static class AdMapper
 {
@@ -22,7 +23,7 @@ public static class AdMapper
     public static readonly string[] Attributes =
     [
         "objectGUID", "cn", "dNSHostName", "operatingSystem", "operatingSystemVersion",
-        "lastLogonTimestamp", "pwdLastSet", "userAccountControl", "distinguishedName", "whenChanged",
+        "lastLogonTimestamp", "pwdLastSet", "userAccountControl", "distinguishedName", "whenChanged", "description",
     ];
 
     public static SourceRecord? Map(string integrationId, AdComputer c)
@@ -36,7 +37,8 @@ public static class AdMapper
             .Set(FieldKeys.OsName, c.OperatingSystem)
             .Set(FieldKeys.OsVersion, c.OperatingSystemVersion)
             .Set(FieldKeys.OuPath, AdConvert.OuPath(c.DistinguishedName))
-            .Set(FieldKeys.Domain, AdConvert.Domain(c.DistinguishedName));
+            .Set(FieldKeys.Domain, AdConvert.Domain(c.DistinguishedName))
+            .SetText(FieldKeys.Description, c.Description);
         return new SourceRecord
         {
             Source = SourceKind.ActiveDirectory,

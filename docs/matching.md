@@ -73,7 +73,7 @@ A record is **out of scope** and never linked when
 | Splashtop ID | Splashtop, push agent |
 | vCenter instance UUID | vCenter |
 | Agent ID | Push agent |
-| SMBIOS UUID (compared in both byte orders) | Push agent, vCenter |
+| SMBIOS UUID (compared in both byte orders) | Push agent, vCenter, Azure (the VM ID) |
 
 A record's own ID is also such an ID. When a record is linked, all its IDs are remembered for that device. A later record that carries one of them is linked at once.
 
@@ -105,12 +105,13 @@ TopFeed keeps an index of MAC addresses per device. The index is fed only from r
 
 - push agent: physical Ethernet and Wi-Fi adapters on a PCI bus (or unknown bus)
 - vCenter: the virtual adapters of a VM
+- Azure: the network interfaces of a VM
 
 Addresses that are never used:
 
 - invalid, all-zero, broadcast and multicast addresses
 - locally administered (randomised) addresses
-- adapters of type virtual, VPN, Bluetooth or USB dock, and anything on a USB bus
+- adapters of type virtual (except those of VMs from vCenter and Azure), VPN, Bluetooth or USB dock, and anything on a USB bus
 - addresses from hypervisor and container vendors, such as Hyper-V, VMware, VirtualBox, Parallels, Docker and KVM (VMware addresses are allowed for vCenter records)
 
 A MAC address leads to a link when all of the following hold:
@@ -154,6 +155,7 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 | Same OS build | 5 |
 | Same user, compared by account name (`DOMAIN\jdoe` = `jdoe@example.com`; not for shared devices) | 10 |
 | Same IP address within one hour (ignored IP ranges excluded) | 10 |
+| Record from Azure or vCenter: another source of the asset reports the MAC address of the VM's network interface | 40 |
 | Both seen within the last 7 days | 15 |
 | Model differs | minus 15 |
 | Hardware differs by more than 25 % | minus 10 |
@@ -193,7 +195,7 @@ Records that match no asset are grouped. Two records land in the same group when
 For an unknown device you can:
 
 - **link all its records** to an existing asset
-- **create an asset** in TOPdesk from the best record (push agent first, then vCenter, Intune, CrowdStrike). The template comes from [template routing](configuration.md#template-routing), otherwise it is the fallback template. Creation goes through the dry run gate.
+- **create an asset** in TOPdesk from the best record (push agent first, then vCenter or Azure, Intune, CrowdStrike). The template comes from [template routing](configuration.md#template-routing), otherwise it is the fallback template. Creation goes through the dry run gate.
 - **ignore the serial number**, if the group exists only because several machines report the same meaningless serial
 
 An unknown device that is still active after the grace period (3 days by default) raises an "Unknown device" alert. Once all records of a group are linked, the unknown device is closed.

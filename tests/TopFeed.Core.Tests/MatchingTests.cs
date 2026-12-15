@@ -202,6 +202,21 @@ public class MatchingTests
         Assert.Contains("serial", r.Reason);
     }
 
+    [Theory]
+    [InlineData(SourceKind.Azure, "srv-az01", "000D3AAABBCC", MatchOutcome.Linked)]
+    [InlineData(SourceKind.Azure, "srv-az01", "000D3A000000", MatchOutcome.Candidate)]
+    [InlineData(SourceKind.Azure, "srv-other", "000D3AAABBCC", MatchOutcome.Unmatched)] // the MAC alone is not enough
+    [InlineData(SourceKind.Intune, "srv-az01", "000D3AAABBCC", MatchOutcome.Candidate)] // only who assigns the MAC
+    public void Vm_with_the_name_and_the_mac_that_another_source_reports_is_the_same(SourceKind source, string name, string mac, MatchOutcome expected)
+    {
+        var index = new MatchIndex([Dev(A, d => d with { Hostnames = ["srv-az01"], Attributes = new DeviceAttributes { Macs = ["00:0D:3A:AA:BB:CC"] } })]);
+        var rec = Rec(source, "4c4c4544-0000-4000-8000-000000000001", b => b.Host(name)) with
+        {
+            Adapters = [new NetworkAdapter(mac, source == SourceKind.Azure ? AdapterType.Virtual : AdapterType.Unknown)],
+        };
+        Assert.Equal(expected, Matcher.Match(rec, index, Ctx()).Outcome);
+    }
+
     [Fact]
     public void Hostname_on_two_active_devices_is_conflict()
     {

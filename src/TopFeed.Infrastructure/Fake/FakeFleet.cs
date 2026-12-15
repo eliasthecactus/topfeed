@@ -43,6 +43,9 @@ public sealed record FakeDevice
     public bool InSplashtop { get; init; }
     public bool HasAgent { get; init; }
     public bool InVCenter { get; init; }
+    /// <summary>A virtual machine in Azure: its size, for example Standard_D2s_v5.</summary>
+    public string? AzureVmSize { get; init; }
+    public bool InAzure => AzureVmSize is not null;
     public bool PersonalPhone { get; init; }
     public int DaysSinceSeen { get; init; }
 
@@ -63,10 +66,10 @@ public sealed class FakeFleet
 
     private FakeFleet(IReadOnlyList<FakeDevice> devices, DateTimeOffset now) { Devices = devices; Now = now; }
 
-    private static readonly Lazy<FakeFleet> DefaultInstance = new(() => Create(seed: 42, clients: 120, now: DateTimeOffset.UtcNow));
+    private static readonly Lazy<FakeFleet> DefaultInstance = new(() => Create(seed: 42, clients: 120, now: DateTimeOffset.UtcNow, azureVms: 5));
     public static FakeFleet Default => DefaultInstance.Value;
 
-    public static FakeFleet Create(int seed, int clients, DateTimeOffset now)
+    public static FakeFleet Create(int seed, int clients, DateTimeOffset now, int azureVms = 0)
     {
         var rnd = new Random(seed);
         var list = new List<FakeDevice>();
@@ -176,6 +179,26 @@ public sealed class FakeFleet
             DirectoryId = Guid(), IntuneId = Guid(), FalconAid = Hex(32).ToLowerInvariant(), SplashtopId = $"st-{Hex(8)}", AgentId = Guid(),
             InAd = true, InFalcon = true, HasAgent = true, Scenario = "bare metal server",
         });
+
+        // Virtual machines in Azure. The last one is not in TOPdesk, the one before is switched off.
+        for (var a = 0; a < azureVms; a++)
+        {
+            var linux = a % 2 == 1;
+            var last = a == azureVms - 1;
+            list.Add(new FakeDevice
+            {
+                Index = list.Count, Kind = FakeKind.VirtualServer, Hostname = linux ? $"az-lx{a + 1:00}" : $"az-srv{a + 1:00}",
+                Manufacturer = "Microsoft Corporation", Model = "Virtual Machine",
+                Serial = string.Join('-', Enumerable.Range(0, 6).Select(_ => rnd.Next(1000, 9999))) + $"-{rnd.Next(10, 99)}",
+                SmbiosUuid = Guid(), Macs = [(Mac("000D3A"), "virtual")],
+                OsName = linux ? "Ubuntu Linux 24.04" : "Microsoft Windows Server 2022 Datacenter Azure Edition", OsVersion = linux ? "24.04" : "10.0.20348.2966",
+                RamMb = 8192, DiskGb = 128, Cpu = "Intel Xeon Platinum 8370C", Ip = $"10.60.0.{a + 4}", OuPath = "ou=servers,dc=corp,dc=example,dc=ch",
+                DirectoryId = Guid(), IntuneId = Guid(), FalconAid = Hex(32).ToLowerInvariant(), SplashtopId = $"st-{Hex(8)}", AgentId = Guid(),
+                AzureVmSize = linux ? "Standard_B2s" : "Standard_D2s_v5", InAd = !linux, InFalcon = !last, HasAgent = a == 0,
+                InTopdesk = !last, DaysSinceSeen = a == azureVms - 2 ? 4 : 0,
+                Scenario = last ? "unknown Azure VM: not in TOPdesk" : "Azure virtual machine",
+            });
+        }
 
         return new FakeFleet(list, now);
     }

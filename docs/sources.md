@@ -13,6 +13,7 @@ A source is an integration that delivers records. This page describes each sourc
 | Intune | Pull | Yes | Yes | Yes | Yes | No |
 | CrowdStrike Falcon | Pull | Yes | Yes | Yes | Yes | No |
 | vCenter | Pull | Yes | Yes | Yes | Yes | No |
+| Azure | Pull | Yes | Yes | Yes | Yes | No |
 | Active Directory | Pull | No | Yes | Yes | Yes | Yes |
 | Splashtop | Pull | No | Yes | No | No | Yes |
 
@@ -51,6 +52,7 @@ Each integration has an interval in minutes (minimum 5, maximum 10'080). The dem
 | `crowdstrike` | CrowdStrike | 60 |
 | `splashtop` | Splashtop | 240 |
 | `vcenter-1` | vCenter | 60 |
+| `azure` | Azure | 60 |
 
 You can add several integrations of the same type, for example a second vCenter with the ID `vcenter-2`.
 
@@ -85,7 +87,7 @@ Details: [Push agent](agent.md) and [Enrolment and approval](agent-enrolment.md)
 | | |
 | --- | --- |
 | Connection | Simple bind over LDAPS (port 636, default), StartTLS (port 389) or, if you choose it, unencrypted LDAP (port 389). Without encryption the bind password crosses the network in clear text, and domain controllers that require LDAP signing refuse the bind. Only bind and search are used: TopFeed never writes to Active Directory. |
-| What is read | Computer accounts below the base DN, in pages of 1'000 and without an upper limit, with the filter `(objectCategory=computer)` unless you set another one. The base DN can be the domain root: the references Active Directory then adds to other partitions (`CN=Configuration`, `DC=DomainDnsZones`, `DC=ForestDnsZones`) are skipped and never followed, so the bind password is only ever sent to the configured domain controller. A domain controller that does not hold the base DN and only points to another server is reported as an error. Attributes: `objectGUID`, `cn`, `dNSHostName`, `operatingSystem`, `operatingSystemVersion`, `lastLogonTimestamp`, `pwdLastSet`, `userAccountControl`, `distinguishedName`, `whenChanged`. |
+| What is read | Computer accounts below the base DN, in pages of 1'000 and without an upper limit, with the filter `(objectCategory=computer)` unless you set another one. The base DN can be the domain root: the references Active Directory then adds to other partitions (`CN=Configuration`, `DC=DomainDnsZones`, `DC=ForestDnsZones`) are skipped and never followed, so the bind password is only ever sent to the configured domain controller. A domain controller that does not hold the base DN and only points to another server is reported as an error. Attributes: `objectGUID`, `cn`, `dNSHostName`, `operatingSystem`, `operatingSystemVersion`, `lastLogonTimestamp`, `pwdLastSet`, `userAccountControl`, `distinguishedName`, `whenChanged`, `description`. |
 | Record ID | `objectGUID` |
 | Identifiers for matching | The object GUID (same ID space as the Entra device ID for hybrid joined devices) and the hostname. No serial, no MAC. |
 | Last seen | The later of `lastLogonTimestamp` and `pwdLastSet`. Both are coarse: Active Directory replicates `lastLogonTimestamp` with a delay of up to about two weeks. This is why the staleness timeout for Active Directory is 45 days. |
@@ -107,8 +109,9 @@ Settings: `server`, `port`, `baseDn`, `filter`, `bindDn`, `password`, `searchTim
 | Disabled | Management states `retirePending`, `retireIssued`, `wipePending`, `wipeIssued`, `wiped`. |
 | Ownership | `company` or `personal`. Personal devices are out of scope and never linked. |
 | Software | Optional (`includeSoftware`). Read through the Intune reports export `AppInvRawData`, with a timeout of 15 minutes by default. |
+| Notes | Optional (`includeNotes`, off by default). The notes from the device's properties become the field `description` and win over the description in Active Directory. Graph returns notes only for one device at a time, so TopFeed asks for them in batches of 20: about 50 more calls per 1'000 devices in every run, with no further permission. Personal devices are left out. When notes cannot be read, the run shows a warning and the last known notes stay. |
 
-Settings: `tenantId`, `clientId`, `certificatePath`, `certificateThumbprint`, `certificatePassword`, `clientSecret`, `includeSoftware`, `softwareReportTimeoutMinutes`.
+Settings: `tenantId`, `clientId`, `certificatePath`, `certificateThumbprint`, `certificatePassword`, `clientSecret`, `includeSoftware`, `softwareReportTimeoutMinutes`, `includeNotes`.
 
 ## CrowdStrike Falcon
 
@@ -157,6 +160,37 @@ Settings: `deployment` (`cloud`, the default, or `onprem`). Gateway: `gatewayUrl
 If reading a single VM fails, the result is marked incomplete and no record is deleted in that run.
 
 Settings: `baseUrl`, `username`, `password`, `validateCertificate`, `hostHardwareViaSoap`, `excludeVmNameRegex`, `parallelism`. Use an account with a read-only role.
+
+## Azure
+
+Reads virtual machines. Other Azure resources (App Services, databases, storage) are not read.
+
+| | |
+| --- | --- |
+| Connection | Azure Resource Manager (`management.azure.com`) with an app registration (certificate or client secret). TopFeed lists the subscriptions the app can read and asks Azure Resource Graph for their VMs and network interfaces, up to 1'000 rows per request: the number of requests hardly grows with the number of VMs. |
+| Permissions | The role **Reader** on the subscriptions or on a management group, or a custom role with three read actions. No Graph permission. The steps are on the Integrations page under "How to set it up with least privilege". |
+| What is read | VM name, size, region, resource group, subscription, tags, operating system, hostname, power state, private IP addresses and MAC addresses. Not CPU and memory: Azure only gives the size, for example `Standard_D2s_v5`. |
+| Record ID | The VM ID (`vmId`). It stays when the VM is moved to another resource group. |
+| Identifiers for matching | The VM ID, which is the SMBIOS UUID the VM sees itself, so the push agent's record of the same VM has it too; MAC addresses of the network interfaces; hostname. Azure gives no serial number. |
+| Last seen | Now if the VM is running. A VM that is off keeps the date it was last seen running. |
+| Disabled | Not available. |
+| Extra fields | `vm_name`, `azure_vm_size`, `azure_region`, `azure_resource_group`, `azure_subscription`, `azure_resource_id` and `power_state` (`powered_on`, `powered_off` as for vCenter). |
+| Tags | Each tag becomes a value of its own: the tag `CostCenter` arrives as `azure_tag_costcenter`. Add it as a field on the [Fields](fields.md) page ("Values without a field") to map it to TOPdesk. |
+
+**How a VM finds its asset.** With a push agent on the VM: by the VM ID. With CrowdStrike or Intune on it and the same hostname: by the name together with the MAC address. Otherwise by the name with [enough evidence](matching.md#step-3-hostname-with-evidence), or it waits as a "Possible match" for your decision, once per VM. Open ones are compared again once a day, so a VM whose CrowdStrike record arrives later links without your decision.
+
+**What is left out.** VMs of scale sets with flexible orchestration, unless you switch them on; they come and go with the load. Those with uniform orchestration, for example AKS nodes, are never read. VMs with the tag you enter under "Leave out VMs with this tag".
+
+**A VM that is off.** Azure reports the exact operating system and the hostname inside the VM only while it runs. What was read then stays. For a VM TopFeed never saw running, the image and the configured name are used.
+
+**Windows 10 and 11** in Azure (Azure Virtual Desktop) count as computers, everything else as virtual servers.
+
+**When a subscription disappears.** If the app can no longer read any subscription, the run fails and every record stays. If it loses one of several, its VMs look deleted, unless you list the subscriptions in the settings: then a listed one that cannot be read makes the run incomplete, and nothing is deleted.
+
+Settings: `tenantId`, `clientId`, `certificatePath`, `certificateThumbprint`, `certificatePassword`, `clientSecret`, `subscriptions`, `excludeTag`, `includeScaleSets`.
+
+!!! warning "Not tested against a real tenant"
+    Requests and field names follow Microsoft's documentation. Use "Test connection", which counts the VMs, and check the first records on the Devices page.
 
 ## TOPdesk
 

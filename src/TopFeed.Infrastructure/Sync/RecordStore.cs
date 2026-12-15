@@ -161,6 +161,7 @@ public static class RecordStore
 
         void Store(SourceRecord raw, Dictionary<string, SourceRecordEntity> existing)
         {
+            if (raw.UnreadFields.Count > 0 && existing.TryGetValue(raw.RecordId, out var stored)) raw = KeepUnread(raw, stored);
             var enriched = Enrich(raw with { IntegrationId = integrationId });
             var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
             var (normalizedJson, softwareJson) = SourceRecordJson.Write(r);
@@ -250,6 +251,17 @@ public static class RecordStore
                 if (e.DeviceId is { } d) dirtyDevices.Add(d);
             }
         }
+    }
+
+    /// <summary>The record with the stored values (as the source sent them, before value rules) of the fields it could not read.</summary>
+    private static SourceRecord KeepUnread(SourceRecord raw, SourceRecordEntity stored)
+    {
+        var before = Json.TryRead<Dictionary<string, FieldValue>>(stored.RawFieldsJson) ?? Json.TryRead<SourceRecord>(stored.NormalizedJson)?.Fields;
+        if (before is null) return raw;
+        var fields = new Dictionary<string, FieldValue>(raw.Fields, StringComparer.Ordinal);
+        foreach (var key in raw.UnreadFields)
+            if (before.TryGetValue(key, out var value)) fields[key] = value;
+        return raw with { Fields = fields };
     }
 
     internal static string Hashes(SourceRecord r) => $"{Hash(IdentityPart(r))}|{Hash(ContentPart(r))}";

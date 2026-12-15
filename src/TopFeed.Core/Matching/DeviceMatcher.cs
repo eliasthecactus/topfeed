@@ -283,6 +283,11 @@ public sealed class DeviceMatcher(MatchSettings settings)
             rb.Ip == ra.Ip && (rb.SeenAt - ra.SeenAt).Duration() <= h.IpWindow));
         if (ipMatch.Ip is not null) Add("ip", ipMatch.Ip, ipMatch.Ip, h.SameIp);
 
+        // Azure and vCenter assign a network interface to one VM. CrowdStrike and Intune report its MAC without a type, so
+        // it does not seed the MAC index, but together with the same name it is the same machine.
+        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter && a.Macs.FirstOrDefault(b.Macs.Contains) is { } mac)
+            Add("vm_mac", mac, mac, h.SameVmMac);
+
         if (d.LastStrongSeen is { } seen && ctx.Now - seen <= h.ContinuityWindow
             && f.Record.LastSeen is { } rs && ctx.Now - rs <= h.ContinuityWindow)
             Add("temporal_continuity", rs.ToString("O"), seen.ToString("O"), h.TemporalContinuity);

@@ -3,7 +3,7 @@
 This page says plainly what has been verified and what has not. Read it before you connect TopFeed to production systems.
 
 !!! danger "Nothing has been run against real systems"
-    TopFeed has only been exercised with its built-in demo data, with recorded sample responses in unit tests and with a local PostgreSQL database. No real TOPdesk, Active Directory, Intune, CrowdStrike, Splashtop or vCenter has been connected so far. Expect to find differences when you do. Keep dry run on until you have reviewed the planned changes.
+    TopFeed has only been exercised with its built-in demo data, with recorded sample responses in unit tests and with a local PostgreSQL database. No real TOPdesk, Active Directory, Intune, CrowdStrike, Splashtop, vCenter or Azure has been connected so far. Expect to find differences when you do. Keep dry run on until you have reviewed the planned changes.
 
 ## What was tested and how
 
@@ -54,6 +54,7 @@ If any of these differ in your TOPdesk version, reads or writes will fail or beh
 | Intune | Some optional properties are requested and dropped again if Graph rejects them. The software report export was only tested with sample data. |
 | CrowdStrike | The query for hidden hosts and the Discover applications API were only tested with sample data. |
 | vCenter | Host hardware through the SOAP API is optional and was only tested with sample data. |
+| Azure | Requests and field names follow Microsoft's documentation. Not confirmed there: that Resource Graph returns the exact operating system name and version and the hostname inside the VM (the image and the configured name are used without them), and that the custom role with three actions is enough. |
 | Active Directory | LDAPS bind and paging were only tested with a stubbed connection. |
 | Push agent on Windows | The registry locations for the Splashtop ID (`SUUID`) and the Falcon agent ID are not confirmed on real installations. |
 

@@ -5,12 +5,17 @@ using Azure.Core;
 
 namespace TopFeed.Infrastructure.Sources.Intune;
 
-/// <summary>Graph v1.0 GET/POST with bearer token from Azure.Identity and 429 Retry-After handling.</summary>
-internal sealed class GraphClient(HttpClient http, TokenCredential credential)
+/// <summary>
+/// Graph v1.0 GET/POST with bearer token from Azure.Identity and 429 Retry-After handling. With another
+/// <paramref name="scope"/> also for Azure Resource Manager; <paramref name="api"/> names it in error messages.
+/// </summary>
+internal sealed class GraphClient(HttpClient http, TokenCredential credential, string scope = GraphClient.GraphScope, string api = "Graph")
 {
     public static readonly Uri BaseUri = new("https://graph.microsoft.com/v1.0/");
-    private static readonly string[] Scopes = ["https://graph.microsoft.com/.default"];
-    private AccessToken _token;
+    private const string GraphScope = "https://graph.microsoft.com/.default";
+    /// <summary>In a reference, so that requests running at the same time never see a half-written token.</summary>
+    private volatile TokenBox? _token;
+    private sealed record TokenBox(AccessToken Value);
 
     public async Task<JsonElement> GetAsync(Uri uri, CancellationToken ct) => await SendJsonAsync(HttpMethod.Get, uri, null, ct).ConfigureAwait(false);
 
@@ -18,7 +23,7 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
 
     private async Task<JsonElement> SendJsonAsync(HttpMethod method, Uri uri, object? body, CancellationToken ct)
     {
-        var what = $"Graph {method} {uri.AbsolutePath}";
+        var what = $"{api} {method} {uri.AbsolutePath}";
         string? claims = null;
         for (var attempt = 0; ; attempt++)
         {
@@ -34,7 +39,7 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
             {
                 // The token was revoked or expired early (or Graph asks for fresh claims): get a new one and try once more.
                 claims = ClaimsChallenge(res);
-                _token = default;
+                _token = null;
                 continue;
             }
             HttpSend.EnsureSuccess(res, what);
@@ -96,12 +101,13 @@ internal sealed class GraphClient(HttpClient http, TokenCredential credential)
 
     private async Task<string> TokenAsync(string? claims, CancellationToken ct)
     {
-        if (claims is not null || _token.Token is null || _token.ExpiresOn < DateTimeOffset.UtcNow.AddMinutes(2))
+        var token = _token;
+        if (claims is not null || token is null || token.Value.ExpiresOn < DateTimeOffset.UtcNow.AddMinutes(2))
         {
             // With claims Azure.Identity skips its token cache, which is what makes the retry after a 401 use a new token.
-            _token = await credential.GetTokenAsync(new TokenRequestContext(Scopes, claims: claims), ct).ConfigureAwait(false);
+            _token = token = new TokenBox(await credential.GetTokenAsync(new TokenRequestContext([scope], claims: claims), ct).ConfigureAwait(false));
         }
-        return _token.Token;
+        return token.Value.Token;
     }
 
     private static StringContent JsonContent(object body) =>

@@ -58,6 +58,7 @@ public static class DatabaseInitializer
             ("crowdstrike", IntegrationType.CrowdStrike, "CrowdStrike Falcon (demo)", 60),
             ("splashtop", IntegrationType.Splashtop, "Splashtop (demo)", 240),
             ("vcenter-1", IntegrationType.VCenter, "vCenter (demo)", 60),
+            ("azure", IntegrationType.Azure, "Azure (demo)", 60),
         ];
         // Example recipients (example.ch is reserved, never delivered) so the dry run shows planned e-mails.
         await services.GetRequiredService<SettingsStore>().SetAsync(SettingKeys.Notifications, new NotificationConfig

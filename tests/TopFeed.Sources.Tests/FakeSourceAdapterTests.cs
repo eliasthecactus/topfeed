@@ -108,7 +108,7 @@ public class FakeSourceAdapterTests
         Assert.True((await fake.FetchAsync(new IntegrationConfig { Id = "x", Type = IntegrationType.Splashtop, Name = "x" }, CancellationToken.None)).IsComplete);
 
         Assert.IsType<SplashtopAdapter>(factory.Get(new IntegrationConfig { Id = "y", Type = IntegrationType.Splashtop, Name = "y" }));
-        foreach (var t in new[] { IntegrationType.ActiveDirectory, IntegrationType.Intune, IntegrationType.CrowdStrike, IntegrationType.Splashtop, IntegrationType.VCenter })
+        foreach (var t in new[] { IntegrationType.ActiveDirectory, IntegrationType.Intune, IntegrationType.CrowdStrike, IntegrationType.Splashtop, IntegrationType.VCenter, IntegrationType.Azure })
         {
             var settings = factory.SettingsFor(t);
             Assert.NotEmpty(settings);

@@ -101,7 +101,7 @@ public sealed class Pipeline : IAsyncDisposable
         [
             ("topdesk", IntegrationType.Topdesk), ("push-agent", IntegrationType.PushAgent), ("ad", IntegrationType.ActiveDirectory),
             ("intune", IntegrationType.Intune), ("crowdstrike", IntegrationType.CrowdStrike), ("splashtop", IntegrationType.Splashtop),
-            ("vcenter-1", IntegrationType.VCenter),
+            ("vcenter-1", IntegrationType.VCenter), ("azure", IntegrationType.Azure),
         ];
         foreach (var (id, type) in all)
             await store.SaveAsync(new IntegrationEntity { Id = id, Type = type.ToString(), Name = id, Enabled = true, DryRun = !live, UseFake = true, IntervalMinutes = 60 },

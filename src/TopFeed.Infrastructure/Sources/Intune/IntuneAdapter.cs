@@ -22,6 +22,9 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
         new("clientSecret", "Client secret", IsSecret: true, Required: false),
         new("includeSoftware", "Import discovered apps (reports export AppInvRawData)", Required: false, Placeholder: "false"),
         new("softwareReportTimeoutMinutes", "Report export timeout (minutes)", Required: false, Placeholder: "15"),
+        new("includeNotes", "Import device notes as description", Required: false,
+            Help: "Notes from the device's properties in Intune. They win over the description in Active Directory. Graph returns them one device at a time, so the sync takes longer (about 50 more calls per 1'000 devices).",
+            Options: [new("false", "Off"), new("true", "On")]),
     ];
 
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
@@ -51,6 +54,19 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
             {
                 warnings.Add("Software report failed: " + SafeError.Describe(ex));
                 logger.LogWarning("Intune {Integration}: software report failed: {Error}", config.Name, SafeError.Describe(ex));
+            }
+        }
+
+        if (config.Flag("includeNotes", false))
+        {
+            // Personal devices are never linked: their notes are not read.
+            var ids = records.Where(r => r.Ownership != Ownership.Personal).Select(r => r.RecordId).ToList();
+            var notes = await IntuneNotes.FetchAsync(graph, ids, ct).ConfigureAwait(false);
+            records = records.Select(r => IntuneMapper.WithNotes(r, notes)).ToList();
+            if (notes.Error is not null)
+            {
+                warnings.Add($"Notes of {notes.Unread.Count} devices could not be read ({notes.Error}); their last known notes are kept.");
+                logger.LogWarning("Intune {Integration}: notes of {Count} devices not read: {Error}", config.Name, notes.Unread.Count, notes.Error);
             }
         }
 

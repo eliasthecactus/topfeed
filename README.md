@@ -11,7 +11,7 @@ TopFeed is a middleware between your device sources and TOPdesk asset management
 ![TopFeed dashboard with demo data](docs/assets/dashboard.png)
 
 > [!WARNING]
-> **Not production-proven.** TopFeed has only been run with its built-in demo data so far. No real TOPdesk, Intune, CrowdStrike, Splashtop, vCenter or Active Directory has been connected, and the Windows agent has not run on a real Windows machine. Read [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) before you use it.
+> **Not production-proven.** TopFeed has only been run with its built-in demo data so far. No real TOPdesk, Intune, CrowdStrike, Splashtop, vCenter, Azure or Active Directory has been connected, and the Windows agent has not run on a real Windows machine. Read [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) before you use it.
 
 ## What it does
 
@@ -53,6 +53,7 @@ One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matche
 | Microsoft Intune | Pull | Managed devices, primary user, compliance, installed apps |
 | CrowdStrike Falcon | Pull | Sensor inventory, hardware identifiers, installed applications |
 | VMware vCenter | Pull | Virtual machines and hosts, and which VM runs on which host |
+| Microsoft Azure | Pull | Virtual machines with size, region, subscription, tags and power state |
 | Active Directory | Pull | Computer accounts, hostname, last logon, disabled state |
 | Splashtop | Pull | Online state and last-online time of remote support clients |
 | TOPdesk | Target | Hardware assets, software assets, optional incidents for alerts |

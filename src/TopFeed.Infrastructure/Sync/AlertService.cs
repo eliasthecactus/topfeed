@@ -90,7 +90,7 @@ public static class AlertService
                 LastSeenBySource = trusted.Where(r => r.LastSeenAt is not null)
                     .GroupBy(r => Enum.Parse<SourceKind>(r.Source))
                     .ToDictionary(g => g.Key, g => g.Max(r => r.LastSeenAt!.Value)),
-                // Only CrowdStrike, vCenter and the push agent report an OS family; AD and Intune report the OS name.
+                // Only CrowdStrike, vCenter, Azure and the push agent report an OS family; AD and Intune report the OS name.
                 IsWindows = merged.GetValueOrDefault(FieldKeys.OsFamily)?.Value?.Contains("windows", StringComparison.OrdinalIgnoreCase) == true
                             || Core.Normalization.OsNormalizer.Family(merged.GetValueOrDefault(FieldKeys.OsName)?.Value) == OsFamily.Windows,
                 KnownSince = d.CreatedAt,

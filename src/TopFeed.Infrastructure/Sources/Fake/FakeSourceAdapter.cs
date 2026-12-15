@@ -1,4 +1,5 @@
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Fake;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Sources.Common;
@@ -30,6 +31,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
         IntegrationType.CrowdStrike => fleet.Devices.Where(d => d.InFalcon).Select(d => Falcon(fleet, d, integrationId)).ToList(),
         IntegrationType.Splashtop => fleet.Devices.Where(d => d.InSplashtop).Select(d => Splashtop(fleet, d, integrationId)).ToList(),
         IntegrationType.VCenter => VCenter(fleet, integrationId),
+        IntegrationType.Azure => fleet.Devices.Where(d => d.InAzure).Select(d => Azure(fleet, d, integrationId)).ToList(),
         IntegrationType.PushAgent => PushRecords(fleet),
         _ => [],
     };
@@ -57,6 +59,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.OsVersion, d.OsVersion)
                 .Set(FieldKeys.Domain, d.Domain)
                 .Set(FieldKeys.OuPath, d.OuPath)
+                .Set(FieldKeys.Description, d.Index % 3 == 0 ? $"Workplace {d.Index}, managed by IT" : null)
                 .Build(),
             Disabled = d.AdDisabled ? new DisableSignal("computer account disabled in AD", f.Now.AddDays(-30)) : null,
         };
@@ -204,6 +207,41 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
             });
         }
         return result;
+    }
+
+    private static SourceRecord Azure(FakeFleet f, FakeDevice d, string integrationId)
+    {
+        var running = d.DaysSinceSeen == 0;
+        DateTimeOffset? seen = running ? f.Now : null;
+        return new SourceRecord
+        {
+            Source = SourceKind.Azure,
+            IntegrationId = integrationId,
+            RecordId = d.SmbiosUuid,
+            LastSeen = seen,
+            Ids = new Identifiers { SmbiosUuid = d.SmbiosUuid, Hostname = d.Hostname, Manufacturer = d.Manufacturer },
+            Fields = new FieldBag(seen)
+                .Set(FieldKeys.Hostname, d.Hostname)
+                .Set(FieldKeys.OsName, d.OsName)
+                .Set(FieldKeys.OsVersion, d.OsVersion)
+                .Set(FieldKeys.OsFamily, OsNormalizer.Family(d.OsName).ToString())
+                .Set(FieldKeys.Manufacturer, d.Manufacturer)
+                .Set(FieldKeys.Model, d.Model)
+                .Set(FieldKeys.IsVirtual, true)
+                .Set(FieldKeys.ServerType, "virtual")
+                .Set(FieldKeys.PowerState, running ? "powered_on" : "powered_off")
+                .Set(FieldKeys.IpAddress, d.Ip)
+                .Set(FieldKeys.VmName, "vm-" + d.Hostname)
+                .Set(FieldKeys.AzureVmSize, d.AzureVmSize)
+                .Set(FieldKeys.AzureRegion, "switzerlandnorth")
+                .Set(FieldKeys.AzureResourceGroup, "rg-servers")
+                .Set(FieldKeys.AzureSubscription, "Production")
+                .Set(FieldKeys.AzureResourceId, $"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-servers/providers/Microsoft.Compute/virtualMachines/vm-{d.Hostname}")
+                .Set("custom_azure_tag_costcenter", "4100")
+                .Build(),
+            Adapters = d.Macs.Select(m => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "Azure network interface",
+                IpAddresses: d.Ip is null ? null : [d.Ip])).ToList(),
+        };
     }
 
     /// <summary>Push agent payloads (as the ingest API would produce them) for every device with an agent.</summary>

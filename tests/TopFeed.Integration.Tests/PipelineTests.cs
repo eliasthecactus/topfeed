@@ -31,7 +31,7 @@ public sealed class PipelineTests
         await p.RunAsync();
         var second = await p.RunAsync();
 
-        Assert.Contains("TOPdesk: 145 assets (0 new, 0 changed)", second.Summary);
+        Assert.Contains("TOPdesk: 149 assets (0 new, 0 changed)", second.Summary);
         Assert.Contains("Devices merged: 0", second.Summary);
         Assert.Equal(0, await p.QueryAsync(db => db.Devices.CountAsync(d => d.Dirty)));
     }

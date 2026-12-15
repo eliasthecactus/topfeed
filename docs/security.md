@@ -123,7 +123,7 @@ Consequences:
 - If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Deployment](deployment.md#publish-only-what-agents-need).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.
 
-Outbound connections go to TOPdesk, Microsoft Graph, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.
+Outbound connections go to TOPdesk, Microsoft Graph, Azure Resource Manager, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.
 
 ## Server certificate
 
@@ -140,7 +140,7 @@ A container does not see the certificate store of its host. If an internal syste
 
 | | |
 | --- | --- |
-| Used for | TOPdesk, vCenter, Microsoft Graph and the Entra ID token requests for it, CrowdStrike, Splashtop, LDAPS to Active Directory, SMTP |
+| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, CrowdStrike, Splashtop, LDAPS to Active Directory, SMTP |
 | Not used for | The PostgreSQL connection and the certificate named in `DataProtection__CertificateThumbprint`. These use the system store (`SSL_CERT_DIR`). |
 | How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. That second check also requires the certificate to be meant for servers (extended key usage "server authentication", or none at all): a client or user certificate from the same PKI is refused. |
 | Still checked | The host name. An uploaded authority never makes a certificate for another name acceptable. There is no "trust everything" switch. |
@@ -167,6 +167,7 @@ Give each integration account read access only, with one exception:
 | CrowdStrike | API client with read access to hosts (and Discover, if software is read) |
 | Splashtop | On-Prem gateway: an API client with the narrowest scope that reads computers and the inventory. Cloud: an API token with "Read only". |
 | vCenter | Read-only role |
+| Azure | App registration with the role Reader on the subscriptions, or a custom role with `Microsoft.Resources/subscriptions/read`, `Microsoft.Compute/virtualMachines/read` and `Microsoft.Network/networkInterfaces/read`. No Graph permission. |
 | TOPdesk | Operator with an application password. Read and write on asset management for the mapped templates. Create incidents only if you use that channel. |
 
 ## Audit

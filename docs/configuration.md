@@ -99,7 +99,7 @@ Edited on the **Integrations** page. Common properties of every integration:
 | --- | --- |
 | ID | Lower-case letters, digits and dashes. Cannot be changed later. Examples: `topdesk`, `intune`, `vcenter-1`. The push agent always has the ID `push-agent`. |
 | Name | Display name |
-| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter. TOPdesk and the push agent exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
+| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure. TOPdesk and the push agent exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
 | On | Disabled integrations are not read. Their existing records stay. |
 | Dry run | Holds back every write caused by data from this integration, software included. Not for TOPdesk: use the global or per-kind switches on the Dry run page. See [Dry run](dry-run.md). |
 | Demo data | Uses the built-in demo fleet instead of the real system. Cannot be switched on in Production. |
@@ -147,6 +147,7 @@ Type-specific settings:
     | `clientSecret` | | Alternative to the certificate (secret) |
     | `includeSoftware` | off | Read discovered apps |
     | `softwareReportTimeoutMinutes` | 15 | Wait time for the report export |
+    | `includeNotes` | off | Read the notes of each device as `description` (one more request per device, in batches of 20) |
 
 === "CrowdStrike"
 
@@ -186,6 +187,18 @@ Type-specific settings:
     | `excludeVmNameRegex` | `^vCLS` | VMs to skip |
     | `parallelism` | 4 | Parallel VM requests, 1 to 16 |
 
+=== "Azure"
+
+    | Setting | Default | Meaning |
+    | --- | --- | --- |
+    | `tenantId` | | Entra tenant |
+    | `clientId` | | App registration with the role Reader on the subscriptions |
+    | `certificatePath`, `certificateThumbprint`, `certificatePassword` | | Certificate credential |
+    | `clientSecret` | | Alternative to the certificate (secret) |
+    | `subscriptions` | all the app can read | IDs or names, separated by commas |
+    | `excludeTag` | | Leave out VMs with this tag: a name, or `name=value` |
+    | `includeScaleSets` | off | Read the VMs of scale sets with flexible orchestration |
+
 The push agent integration has no connection settings. The mail server is configured on the Notifications page.
 
 ## Rules
@@ -196,7 +209,7 @@ Edited on the **Rules** page.
 
 | Setting | Default |
 | --- | --- |
-| Default source order | vCenter, Push agent, Intune, CrowdStrike, Active Directory, Splashtop |
+| Default source order | vCenter, Azure, Push agent, Intune, CrowdStrike, Active Directory, Splashtop |
 | Per field: mode | "By priority" or "Freshest wins" |
 | Per field: own order, or the default order | See [Merging](merging.md#two-kinds-of-fields) |
 | Staleness timeout per source | 14 days, Active Directory 45, Splashtop 30 |
@@ -216,6 +229,7 @@ Edited on the **Rules** page.
 | Same OS build | 5 | |
 | Same user | 10 | Compared by account name, so `DOMAIN\jdoe` and `jdoe@example.com` count as the same user |
 | Same IP address | 10 | |
+| Same VM network card | 40 | Azure and vCenter: another source of the asset reports the MAC address of the VM's network interface |
 | Both recently active | 15 | Asset and record both seen within the hand-over window |
 | Different model | -15 | |
 | Different hardware | -10 | |
@@ -397,14 +411,14 @@ The **Sources** grid lists the systems a device is in, one row per linked record
 
 | Column ID | Content |
 | --- | --- |
-| `source` | Push agent, Intune, CrowdStrike Falcon, vCenter, Active Directory or Splashtop |
+| `source` | Push agent, Intune, CrowdStrike Falcon, vCenter, Azure, Active Directory or Splashtop |
 | `integration` | Name of the integration in TopFeed |
 | `record_id` | ID of the record in that system |
 | `name` | Name of the device as that system reports it |
 | `link` | `by identifier` or `by name` (a link by name only) |
 | `since` | Date TopFeed first received the record |
-| `details` | Active Directory: domain and OU. vCenter: VM name, host and cluster. Intune: join type and management state. Also a disable reason, if any. |
-| `url` | Intune: the device page. CrowdStrike: the host page of the console for your API region. vCenter: the vSphere client. Empty for the others. |
+| `details` | Active Directory: domain and OU. vCenter: VM name, host and cluster. Azure: VM name, subscription, resource group and region. Intune: join type and management state. Also a disable reason, if any. |
+| `url` | Intune: the device page. CrowdStrike: the host page of the console for your API region. vCenter: the vSphere client. Azure: the VM in the Azure portal. Empty for the others. |
 
 The grid is written only when its rows change. The last-seen date is left out on purpose, because it would cause one write per device per day. The grid has its own dry run switch, "Update the list of sources on assets". For assets that are archived or excluded from sync, nothing is written.
 

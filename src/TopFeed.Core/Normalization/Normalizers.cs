@@ -213,8 +213,8 @@ public static class MacAddressNormalizer
         if ((first & 0x02) != 0) return MacRejectReason.LocallyAdministered;
         if (adapter.Type is AdapterType.Virtual or AdapterType.Vpn or AdapterType.Bluetooth or AdapterType.UsbDock)
         {
-            // vCenter vNICs are "virtual" but owned by exactly one VM.
-            if (!(source == SourceKind.VCenter && adapter.Type == AdapterType.Virtual)) return MacRejectReason.ExcludedAdapterType;
+            // The network interfaces vCenter and Azure report are "virtual" but owned by exactly one VM.
+            if (!(source is SourceKind.VCenter or SourceKind.Azure && adapter.Type == AdapterType.Virtual)) return MacRejectReason.ExcludedAdapterType;
         }
         if (adapter.Bus is BusType.Usb) return MacRejectReason.ExcludedAdapterType;
         var oui = hex[..6];
@@ -225,12 +225,12 @@ public static class MacAddressNormalizer
 
     /// <summary>
     /// Whether this source classifies adapters well enough to establish an index entry (push agent with physical PCI
-    /// adapter, or vCenter vNIC). Unclassified MACs (Falcon, Intune) can only be looked up, never seed the index.
+    /// adapter, or the network interface of a VM from vCenter or Azure). Unclassified MACs (Falcon, Intune) can only be looked up, never seed the index.
     /// </summary>
     public static bool CanSeedIndex(NetworkAdapter adapter, SourceKind source) => source switch
     {
         SourceKind.PushAgent => adapter.IsPhysical == true && adapter.Bus is BusType.Pci or BusType.Unknown && adapter.Type is AdapterType.Ethernet or AdapterType.Wifi,
-        SourceKind.VCenter => true,
+        SourceKind.VCenter or SourceKind.Azure => true,
         _ => false,
     };
 }

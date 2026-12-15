@@ -20,7 +20,7 @@ public sealed record FieldPolicy(IReadOnlyList<SourceKind> Priority, MasteringMo
 public sealed record MergePolicy
 {
     public static readonly IReadOnlyList<SourceKind> DefaultPriority =
-        [SourceKind.VCenter, SourceKind.PushAgent, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.ActiveDirectory, SourceKind.Splashtop];
+        [SourceKind.VCenter, SourceKind.Azure, SourceKind.PushAgent, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.ActiveDirectory, SourceKind.Splashtop];
 
     public IReadOnlyList<SourceKind> Default { get; init; } = DefaultPriority;
     public IReadOnlyDictionary<string, FieldPolicy> Fields { get; init; } = DefaultFields();
@@ -30,6 +30,7 @@ public sealed record MergePolicy
         [SourceKind.Intune] = TimeSpan.FromDays(14),
         [SourceKind.CrowdStrike] = TimeSpan.FromDays(14),
         [SourceKind.VCenter] = TimeSpan.FromDays(14),
+        [SourceKind.Azure] = TimeSpan.FromDays(14),
         [SourceKind.ActiveDirectory] = TimeSpan.FromDays(45),
         [SourceKind.Splashtop] = TimeSpan.FromDays(30),
     };
@@ -86,16 +87,17 @@ public sealed record MergePolicy
         var vol = MasteringMode.Freshest;
         return new()
         {
-            [FieldKeys.Hostname] = new([SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.PushAgent, SourceKind.VCenter, SourceKind.CrowdStrike]),
-            [FieldKeys.Model] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Intune, SourceKind.CrowdStrike]),
-            [FieldKeys.Manufacturer] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Intune, SourceKind.CrowdStrike]),
+            [FieldKeys.Hostname] = new([SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.CrowdStrike]),
+            [FieldKeys.Model] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike]),
+            [FieldKeys.Manufacturer] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike]),
             [FieldKeys.PrimaryUser] = new([SourceKind.Intune, SourceKind.PushAgent]),
             [FieldKeys.ComplianceState] = new([SourceKind.Intune]),
-            [FieldKeys.ServerType] = new([SourceKind.VCenter, SourceKind.PushAgent, SourceKind.CrowdStrike]),
+            [FieldKeys.Description] = new([SourceKind.Intune, SourceKind.ActiveDirectory]),
+            [FieldKeys.ServerType] = new([SourceKind.VCenter, SourceKind.Azure, SourceKind.PushAgent, SourceKind.CrowdStrike]),
             [FieldKeys.ServerRole] = new([SourceKind.VCenter, SourceKind.PushAgent]),
             [FieldKeys.Cluster] = new([SourceKind.VCenter]),
             [FieldKeys.HypervisorHost] = new([SourceKind.VCenter]),
-            [FieldKeys.PowerState] = new([SourceKind.VCenter]),
+            [FieldKeys.PowerState] = new([SourceKind.VCenter, SourceKind.Azure]),
             [FieldKeys.IpAddress] = new(DefaultPriority, vol),
             [FieldKeys.LastLoggedOnUser] = new([SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.Intune], vol),
             [FieldKeys.OsVersion] = new(DefaultPriority, vol),

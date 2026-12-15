@@ -15,7 +15,7 @@
 }
 
 <FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
-    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" title="Your own fields, filled by value rules or push agent scripts, and the values agents send without a field." IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
+    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" title="Your own fields, filled by value rules, push agent scripts or Azure tags, and the values that have no field yet." IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
         <SectionCard Description="A custom field holds a value per device, like the built-in fields. It is filled by a value rule (on the Value rules tab) or by a script of the push agent, and you can map it to a TOPdesk field on the TOPdesk mapping page, use it in assignment rules and in the source priority.">
             @if (_v.Fields.Count == 0)
             {
@@ -69,15 +69,15 @@
         </SectionCard>
 
         @{ var unknown = _uses.Where(u => _v.Fields.All(f => f.Key != u.Key)).ToList(); }
-        <SectionCard Title="@($"Values agents send without a field ({unknown.Count})")" Description="The push agent runs the scripts in its custom.d folder and sends the lines they print as name=value. These names have no custom field yet. Their values are stored and shown on the device page under the name, but you can map them to TOPdesk and use them in rules only once you add the field.">
+        <SectionCard Title="@($"Values without a field ({unknown.Count})")" Description="The push agent runs the scripts in its custom.d folder and sends the lines they print as name=value. Azure sends the tags of its virtual machines (azure_tag_...). These names have no custom field yet. Their values are stored and shown on the device page under the name, but you can map them to TOPdesk and use them in rules only once you add the field.">
             @if (unknown.Count == 0)
             {
-                <p class="tf-help">No agent sends a value without a field.</p>
+                <p class="tf-help">No source sends a value without a field.</p>
             }
             else
             {
                 <table class="tf-table tf-table-compact">
-                    <thead><tr><th title="The key the agent scripts send.">Name</th><th title="Number of stored records that carry a value for this key.">Records</th><th></th></tr></thead>
+                    <thead><tr><th title="The key the source sends.">Name</th><th title="Number of stored records that carry a value for this key.">Records</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var u in unknown)
                         {
@@ -448,7 +448,7 @@ if ($risk) { "risk_score=$risk" }</pre>
     {
         var f = _v!.Fields[index];
         if (f.Saved && !await ConfirmAsync("Remove field",
-                $"Remove {f.Name}? Values that agents send stay on the records. TOPdesk mappings and rules that use the field can no longer be chosen; check them on the TOPdesk mapping page.", "Remove", destructive: true))
+                $"Remove {f.Name}? Values that sources send stay on the records. TOPdesk mappings and rules that use the field can no longer be chosen; check them on the TOPdesk mapping page.", "Remove", destructive: true))
             return;
         _v.Fields.RemoveAt(index);
         Changed();
