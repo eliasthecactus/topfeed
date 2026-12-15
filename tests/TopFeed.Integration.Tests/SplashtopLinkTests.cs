@@ -48,6 +48,11 @@ public sealed class SplashtopLinkTests
         Assert.Equal(("Candidate", (Guid?)null), (r.MatchOutcome, r.DeviceId));
         Assert.True(await p.QueryAsync(db => db.MatchCandidates.AnyAsync(c => c.SourceRecordEntityId == r.Id && c.Status == "open")));
 
+        // The alerts are sentences for people, and name the asset.
+        var alerts = await p.QueryAsync(db => db.Alerts.AsNoTracking().ToListAsync());
+        Assert.DoesNotContain(alerts, a => a.Details.Contains('{') || a.Details.Contains("Details:"));
+        Assert.Contains("Only the name matches, please confirm. Possible asset: ", alerts.Single(a => a.DedupKey == $"hostname:{Source}:st-x1").Details);
+
         // A link by name from an earlier version is taken back.
         await p.QueryAsync(db => db.SourceRecords.Where(x => x.Id == r.Id).ExecuteUpdateAsync(s => s
             .SetProperty(x => x.DeviceId, d.Id).SetProperty(x => x.MatchOutcome, "Linked").SetProperty(x => x.MatchMethod, "HostnameScored")));

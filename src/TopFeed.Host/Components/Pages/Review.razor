@@ -101,7 +101,7 @@
                         <div class="tf-candidate-head">
                             <a href="@($"inventory/{score.DeviceId}")"><strong>@Name(score.DeviceId)</strong></a>
                             <span class="tf-muted" title="The sum of the evidence points below. The matching thresholds on the Rules page decide what a score leads to.">Score @score.Score</span>
-                            @if (score.Veto is not null) { <span class="tf-danger tf-small" title="Evidence that excludes this asset, whatever the score.">Ruled out: @score.Veto</span> }
+                            @if (score.Veto is not null) { <span class="tf-danger tf-small" title="Evidence that excludes this asset, whatever the score.">Ruled out: @TopFeed.Core.Matching.MatchText.RuledOut(score.Veto)</span> }
                             <FluentSpacer />
                             @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, score.DeviceId)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
                         </div>
@@ -110,7 +110,7 @@
                             <tbody>
                                 @foreach (var e in score.Evidence)
                                 {
-                                    <tr class="@(e.IsVeto ? "tf-danger" : null)"><td>@e.Attribute @(e.IsVeto ? "(rules out)" : "")</td><td class="tf-wrap">@e.RecordValue</td><td class="tf-wrap">@e.DeviceValue</td><td>@(e.Points > 0 ? "+" : "")@e.Points</td></tr>
+                                    <tr class="@(e.IsVeto ? "tf-danger" : null)"><td>@TopFeed.Core.Matching.MatchText.Evidence(e.Attribute) @(e.IsVeto ? "(rules out)" : "")</td><td class="tf-wrap">@TopFeed.Core.Matching.MatchText.Value(e.RecordValue)</td><td class="tf-wrap">@TopFeed.Core.Matching.MatchText.Value(e.DeviceValue)</td><td>@(e.Points > 0 ? "+" : "")@e.Points</td></tr>
                                 }
                             </tbody>
                         </table>

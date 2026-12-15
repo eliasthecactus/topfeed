@@ -1,3 +1,4 @@
+using TopFeed.Core.Matching;
 using TopFeed.Core.Alerts;
 using TopFeed.Core.Classification;
 using TopFeed.Core.Model;
@@ -163,7 +164,7 @@ public static class AlertService
         {
             candidates.Add(new AlertCandidate(AlertType.UnknownDevice, $"unknown:{c.ClusterKey}",
                 $"Unknown device {c.Hostname ?? c.Serial ?? c.ClusterKey}",
-                $"Not found in TOPdesk. Sources: {c.Sources}. Serial: {c.Serial ?? "-"}. Suggested template: {MatchResolutionService.SuggestedTemplate(mapping, c.SuggestedTemplate)?.Name ?? "-"}. Details: {c.DetailsJson}"));
+                $"Not found in TOPdesk. Sources: {c.Sources}. Serial: {c.Serial ?? "-"}. Suggested template: {MatchResolutionService.SuggestedTemplate(mapping, c.SuggestedTemplate)?.Name ?? "-"}. {DeviceText(c.DetailsJson)}"));
         }
 
         // Matching conflicts, hostname candidates, hardware changes
@@ -171,14 +172,19 @@ public static class AlertService
         var recIds = open.Select(o => o.SourceRecordEntityId).ToList();
         var recInfo = await db.SourceRecords.AsNoTracking().Where(r => !r.IsDeleted && recIds.Contains(r.Id))
             .Select(r => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Hostname, r.Serial, r.LastSeenAt, r.DeviceId }).ToDictionaryAsync(r => r.Id, ct);
+        var matches = open.ToDictionary(m => m.Id, m => Json.TryRead<MatchData>(m.CandidatesJson) ?? new MatchData(null, null, null));
+        var named = matches.Values.SelectMany(m => (m.ConflictingDevices ?? []).Concat((m.Candidates ?? []).Select(c => c.DeviceId))).Distinct().ToList();
+        var names = await db.Devices.AsNoTracking().Where(d => named.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToDictionaryAsync(d => d.Id, d => d.TopdeskName, ct);
+        string MatchDetails(MatchCandidateEntity m) => MatchText.Describe(m.Reason, matches[m.Id].Candidates ?? [], matches[m.Id].ConflictingDevices ?? [], matches[m.Id].Hints ?? [],
+            id => names.GetValueOrDefault(id) ?? "an asset that no longer exists");
         foreach (var m in open)
         {
             if (!recInfo.TryGetValue(m.SourceRecordEntityId, out var r)) continue;
             var label = r.Hostname ?? r.Serial ?? r.RecordId;
             if (m.Outcome == "Conflict")
-                candidates.Add(new AlertCandidate(AlertType.MatchConflict, $"conflict:{r.IntegrationId}:{r.RecordId}", $"Matching conflict: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
+                candidates.Add(new AlertCandidate(AlertType.MatchConflict, $"conflict:{r.IntegrationId}:{r.RecordId}", $"Matching conflict: {label} ({r.Source})", MatchDetails(m), r.DeviceId));
             else if (r.LastSeenAt is { } seen && now - seen <= TimeSpan.FromDays(14))
-                candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.IntegrationId}:{r.RecordId}", $"Hostname not corroborated: {label} ({r.Source})", $"{m.Reason}. {m.CandidatesJson}", r.DeviceId));
+                candidates.Add(new AlertCandidate(AlertType.HostnameUncorroborated, $"hostname:{r.IntegrationId}:{r.RecordId}", $"Only the name matches: {label} ({r.Source})", MatchDetails(m), r.DeviceId));
         }
         // Hardware change: open until the serial number in TOPdesk is the one the record reports (as the alert advises).
         var hw = await db.SourceRecords.AsNoTracking().Where(r => r.HardwareChanged && r.MatchOutcome != "Conflict" && r.DeviceId != null && !r.IsDeleted)
@@ -336,5 +342,16 @@ public static class AlertService
         }
         await db.SaveChangesAsync(ct);
         return new AlertStats(existing.Values.Count(a => a.Status == "open"), newByType.Values.Sum(l => l.Count), resolved, suppressed) { StatusChanges = statusChanges };
+    }
+
+    /// <summary>What matching stored for an open decision (<see cref="MatchCandidateEntity.CandidatesJson"/>).</summary>
+    private sealed record MatchData(List<Guid>? ConflictingDevices, List<CandidateScore>? Candidates, List<string>? Hints);
+    private sealed record DeviceData(string? Model, string? Manufacturer, string? Os, string? User);
+
+    private static string DeviceText(string? json)
+    {
+        if (Json.TryRead<DeviceData>(json) is not { } d) return "";
+        return string.Join(" ", new[] { ("Manufacturer", d.Manufacturer), ("Model", d.Model), ("Operating system", d.Os), ("User", d.User) }
+            .Where(x => !string.IsNullOrWhiteSpace(x.Item2)).Select(x => $"{x.Item1}: {x.Item2}."));
     }
 }

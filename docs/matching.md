@@ -146,6 +146,8 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 - the OS families differ
 - the hostname changed hands: the asset's existing sources were last seen more than 7 days before the new record first appeared
 
+The last point, and another Splashtop ID, do not apply to **Splashtop**: the same name with the same MAC address is the same machine, also after it was switched off for a while or Splashtop was installed again. A Splashtop computer that waits for a decision is checked again every hour.
+
 **Evidence score.** Each piece of supporting evidence adds points:
 
 | Evidence | Points (default) |

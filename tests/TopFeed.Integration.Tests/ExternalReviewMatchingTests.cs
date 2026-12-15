@@ -179,7 +179,7 @@ public sealed class ExternalReviewMatchingTests
 
         var reasons = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(r => r.MatchReason != null).Select(r => r.MatchReason!).Distinct().ToListAsync());
         Assert.DoesNotContain(reasons, r => r.Contains("manufacturer differs"));
-        Assert.DoesNotContain(reasons, r => r.Contains("hostname veto: manufacturer"));
+        Assert.DoesNotContain(reasons, r => r.Contains(MatchText.RuledOut("manufacturer")));
         Assert.Equal(expected.OrderBy(x => x.Key), (await OutcomesAsync(p)).OrderBy(x => x.Key));
 
         // The records of the device are linked to it by serial number.

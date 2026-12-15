@@ -269,6 +269,34 @@ public class MatchingTests
     }
 
     [Fact]
+    public void A_device_silent_for_weeks_or_a_new_splashtop_id_does_not_stop_the_link_by_name_and_mac()
+    {
+        var index = new MatchIndex([Dev(A, d => d with
+        {
+            Hostnames = ["nb-7"], LastStrongSeen = Now.AddDays(-30), Anchors = [(AnchorType.SplashtopId, "old-id")],
+            Attributes = new DeviceAttributes { Macs = ["00:11:22:33:44:55"] },
+        })]);
+        SourceRecord Computer(SourceKind source, string mac) => Rec(source, "st", b => b.Host("nb-7").Seen(Now)) with { Adapters = [new NetworkAdapter(mac)] };
+        var both = Matcher.Match(Computer(SourceKind.Splashtop, "00:11:22:33:44:55"), index, Ctx(firstSeen: Now));
+        Assert.Equal((MatchOutcome.Linked, MatchMethod.NameAndMac), (both.Outcome, both.Method));
+        var name = Matcher.Match(Computer(SourceKind.Splashtop, "00:11:22:33:44:66"), index, Ctx(firstSeen: Now));
+        Assert.Equal((MatchOutcome.Candidate, "only the name matches, please confirm"), (name.Outcome, name.Reason));
+        // The other sources keep the rule.
+        Assert.Contains("last seen long before", Matcher.Match(Computer(SourceKind.CrowdStrike, "00:11:22:33:44:66"), index, Ctx(firstSeen: Now)).Reason);
+    }
+
+    [Fact]
+    public void A_decision_is_described_in_sentences()
+    {
+        var scores = new[] { new CandidateScore(A, 15, [new Evidence("temporal_continuity", "x", "y", 15), new Evidence("user", "a", "a", 20), new Evidence("ip", "i", "i", -20)], null) };
+        Assert.Equal("Only the name matches, please confirm. Possible asset: NB-7 (score 15: both recently active +15, same user +20, same IP address -20). Decide on the Devices page, tab \"Needs a decision\".",
+            MatchText.Describe("only the name matches, please confirm", scores, [], [], _ => "NB-7"));
+        Assert.Equal("Serial belongs to more than one device. Points to: NB-7, NB-7. Decide on the Devices page, tab \"Needs a decision\".",
+            MatchText.Describe("serial belongs to more than one device", [], [A, A], [], _ => "NB-7"));
+        Assert.DoesNotContain("T", MatchText.Value("2026-12-07T06:01:49.7059320+00:00"));
+    }
+
+    [Fact]
     public void Ad_weak_link_for_moderate_score()
     {
         var index = new MatchIndex([Dev(A, d => d with

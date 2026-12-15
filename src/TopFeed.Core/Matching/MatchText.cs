@@ -1,0 +1,79 @@
+using System.Globalization;
+
+namespace TopFeed.Core.Matching;
+
+/// <summary>Plain words for what matching found, for alerts and pages.</summary>
+public static class MatchText
+{
+    /// <summary>What a kind of evidence is, for example "Same user" for <c>user</c>.</summary>
+    public static string Evidence(string attribute) => attribute switch
+    {
+        "serial" => "Serial number",
+        "manufacturer" => "Manufacturer",
+        "os_family" => "Operating system",
+        "handover" => "First and last seen",
+        "domain_ou" => "Same domain and OU",
+        "model" => "Same model",
+        "model_mismatch" => "Different model",
+        "hardware" => "Same hardware",
+        "hardware_mismatch" => "Different hardware",
+        "os_build" => "Same OS build",
+        "user" => "Same user",
+        "ip" => "Same IP address",
+        "vm_mac" => "Same MAC address",
+        "temporal_continuity" => "Both recently active",
+        _ when attribute.StartsWith("anchor:", StringComparison.Ordinal) => Id(attribute),
+        _ => attribute,
+    };
+
+    /// <summary>Why an asset with the same name is ruled out, as the end of "The name matches, but ...".</summary>
+    public static string RuledOut(string veto) => veto switch
+    {
+        "serial" => "the asset has another serial number",
+        "manufacturer" => "the manufacturer is different",
+        "os_family" => "the operating system is different",
+        "handover" => "the asset was last seen long before this record first appeared",
+        _ when veto.StartsWith("anchor:", StringComparison.Ordinal) => $"the asset has another {Id(veto)}",
+        _ => veto,
+    };
+
+    /// <summary>A compared value; times in the format of the pages.</summary>
+    public static string Value(string? value) =>
+        DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
+            ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : value ?? "-";
+
+    /// <summary>The result of matching in sentences, with the assets that came into question.</summary>
+    public static string Describe(string? reason, IReadOnlyList<CandidateScore> candidates, IReadOnlyList<Guid> conflicting, IReadOnlyList<string> hints, Func<Guid, string> name)
+    {
+        var parts = new List<string> { Sentence(string.IsNullOrWhiteSpace(reason) ? "Needs a decision" : reason) };
+        if (conflicting.Count > 0) parts.Add($"Points to: {string.Join(", ", conflicting.Select(name))}.");
+        foreach (var c in candidates.Take(3))
+        {
+            var points = c.Evidence.Where(e => e.Points != 0).Select(e => $"{Lower(Evidence(e.Attribute))} {e.Points.ToString("+0;-0", CultureInfo.InvariantCulture)}").ToList();
+            parts.Add($"Possible asset: {name(c.DeviceId)} ({(c.Veto is { } v ? RuledOut(v) : $"score {c.Score}")}{(points.Count > 0 ? ": " + string.Join(", ", points) : "")}).");
+        }
+        parts.AddRange(hints.Select(Sentence));
+        parts.Add("Decide on the Devices page, tab \"Needs a decision\".");
+        return string.Join(" ", parts);
+    }
+
+    private static string Lower(string s) => char.ToLowerInvariant(s[0]) + s[1..];
+
+    private static string Sentence(string s)
+    {
+        s = s.Trim();
+        return char.ToUpperInvariant(s[0]) + s[1..] + (s[^1] is '.' or '!' or '?' ? "" : ".");
+    }
+
+    private static string Id(string anchor) => anchor["anchor:".Length..] switch
+    {
+        nameof(AnchorType.DirectoryId) => "directory ID",
+        nameof(AnchorType.IntuneDeviceId) => "Intune ID",
+        nameof(AnchorType.FalconAid) => "CrowdStrike ID",
+        nameof(AnchorType.SplashtopId) => "Splashtop ID",
+        nameof(AnchorType.VCenterInstanceUuid) => "vCenter ID",
+        nameof(AnchorType.SmbiosUuid) => "hardware UUID",
+        nameof(AnchorType.AgentId) => "agent ID",
+        var other => other,
+    };
+}

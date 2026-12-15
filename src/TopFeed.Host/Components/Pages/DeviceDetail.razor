@@ -450,13 +450,13 @@
                 <h3>Match evidence</h3>
                 @foreach (var c in r.Evidence)
                 {
-                    <p><strong>@DeviceName(c.DeviceId)</strong>: score @c.Score @(c.Veto is null ? "" : $"· ruled out: {c.Veto}")</p>
+                    <p><strong>@DeviceName(c.DeviceId)</strong>: score @c.Score @(c.Veto is null ? "" : $"· ruled out: {TopFeed.Core.Matching.MatchText.RuledOut(c.Veto)}")</p>
                     <table class="tf-table tf-table-compact tf-block">
                         <thead><tr><th>Evidence</th><th title="The value of the record.">Record</th><th title="The value of the device it was compared with.">Device</th><th title="What this evidence adds to or takes from the score. A rule-out excludes the device whatever the score.">Points</th></tr></thead>
                         <tbody>
                             @foreach (var e in c.Evidence)
                             {
-                                <tr><td>@e.Attribute @(e.IsVeto ? "(rules out)" : "")</td><td class="tf-wrap">@e.RecordValue</td><td class="tf-wrap">@e.DeviceValue</td><td>@e.Points</td></tr>
+                                <tr><td>@TopFeed.Core.Matching.MatchText.Evidence(e.Attribute) @(e.IsVeto ? "(rules out)" : "")</td><td class="tf-wrap">@TopFeed.Core.Matching.MatchText.Value(e.RecordValue)</td><td class="tf-wrap">@TopFeed.Core.Matching.MatchText.Value(e.DeviceValue)</td><td>@e.Points</td></tr>
                             }
                         </tbody>
                     </table>

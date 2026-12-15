@@ -182,7 +182,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
         var scored = candidates.Select(c => Score(f, c, index, ctx)).OrderByDescending(c => c.Veto is null).ThenByDescending(c => c.Score).ToList();
         var best = scored[0];
         if (best.Veto is not null)
-            return new MatchResult { Outcome = MatchOutcome.Candidate, Reason = $"hostname veto: {best.Veto}", Candidates = scored };
+            return new MatchResult { Outcome = MatchOutcome.Candidate, Reason = $"the name matches, but {MatchText.RuledOut(best.Veto)}", Candidates = scored };
 
         if (caps.NameNeedsMac)
         {
@@ -219,7 +219,9 @@ public sealed class DeviceMatcher(MatchSettings settings)
         return new MatchResult
         {
             Outcome = MatchOutcome.Candidate, Candidates = scored,
-            Reason = $"hostname not corroborated (score {best.Score}, lead {(lead == int.MaxValue ? "n/a" : lead)})",
+            Reason = best.Score >= h.MatchThreshold
+                ? $"the name matches several assets, and none stands out (score {best.Score}, {lead} ahead of the next)"
+                : $"the name matches, but little else confirms it (score {best.Score}, {h.MatchThreshold} needed)",
         };
     }
 
@@ -230,6 +232,9 @@ public sealed class DeviceMatcher(MatchSettings settings)
         var a = f.Attributes;
         var b = d.Attributes;
         string? veto = null;
+        // Linked only by serial number or by name and MAC address: how long the name was silent, or a new ID after a
+        // reinstallation, does not speak against the same network card.
+        var nameNeedsMac = SourceCapabilities.For(f.Record.Source).NameNeedsMac;
 
         void Veto(string attr, string? rv, string? dv)
         {
@@ -240,7 +245,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
         // Vetoes
         if (f.Serial is not null && d.Serials.Count > 0 && d.Serials.All(s => s.Serial != f.Serial))
             Veto("serial", f.Serial, string.Join(",", d.Serials.Select(s => s.Serial)));
-        foreach (var type in f.Anchors.Select(x => x.Type).Distinct())
+        foreach (var type in f.Anchors.Select(x => x.Type).Distinct().Where(t => !(nameNeedsMac && t == AnchorType.SplashtopId)))
         {
             var mine = f.Anchors.Where(x => x.Type == type).Select(x => x.Value).ToHashSet();
             var theirs = d.Anchors.Where(x => x.Type == type).Select(x => x.Value.ToLowerInvariant()).ToHashSet();
@@ -250,7 +255,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
             Veto("manufacturer", a.Manufacturer, b.Manufacturer);
         if (a.OsFamily != OsFamily.Unknown && b.OsFamily != OsFamily.Unknown && a.OsFamily != b.OsFamily)
             Veto("os_family", a.OsFamily.ToString(), b.OsFamily.ToString());
-        if (d.LastStrongSeen is { } lss && ctx.RecordFirstSeen is { } rfs && rfs - lss > h.HandoverGap)
+        if (!nameNeedsMac && d.LastStrongSeen is { } lss && ctx.RecordFirstSeen is { } rfs && rfs - lss > h.HandoverGap)
             Veto("handover", rfs.ToString("O"), lss.ToString("O"));
 
         // Scoring

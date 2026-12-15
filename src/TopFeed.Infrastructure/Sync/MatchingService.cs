@@ -29,6 +29,11 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         await db.SourceRecords.Where(r => strict.Contains(r.Source) && !r.IsDeleted && r.DeviceId != null && r.ManualIdentityHash == null
                 && r.MatchOutcome != "Conflict" && byNameOrMac.Contains(r.MatchMethod))
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true).SetProperty(r => r.IsWeakLink, true), ct);
+        // One of these that waits for a decision links as soon as another source reports the MAC address of the device.
+        var hourAgo = now.AddHours(-1);
+        await db.SourceRecords.Where(r => strict.Contains(r.Source) && !r.IsDeleted && r.DeviceId == null && r.ManualIdentityHash == null
+                && r.MatchOutcome == nameof(MatchOutcome.Candidate) && r.LastValidatedAt <= hourAgo)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
         // Reconsider time-dependent matches daily, including maturing MACs.
         var cutoff = now.AddDays(-1);
         await db.SourceRecords.Where(r => !r.IsDeleted && r.ManualIdentityHash == null &&
