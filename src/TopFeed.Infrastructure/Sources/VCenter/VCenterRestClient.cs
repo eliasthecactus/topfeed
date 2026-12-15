@@ -29,6 +29,9 @@ internal sealed class VCenterRestClient : IAsyncDisposable
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "api/session"));
         req.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{password}")));
         using var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (res.StatusCode == HttpStatusCode.Unauthorized) throw new SourceApiException(Refused(user), res.StatusCode);
+        if (res.StatusCode == HttpStatusCode.NotFound)
+            throw new SourceApiException("vCenter login failed with HTTP 404: there is no /api/session at this address. TopFeed needs vCenter 7.0 Update 2 or later, and the URL of vCenter itself, not of an ESXi host.", res.StatusCode);
         HttpSend.EnsureSuccess(res, "vCenter login");
         // The body is the session ID as a JSON string.
         var body = await HttpSend.ReadStringAsync(res, "vCenter login", ct).ConfigureAwait(false);
@@ -36,6 +39,12 @@ internal sealed class VCenterRestClient : IAsyncDisposable
         if (string.IsNullOrEmpty(session)) throw new SourceApiException("vCenter login returned no session.");
         return session;
     }
+
+    /// <summary>vCenter does not say why it refuses a sign-in, so the usual causes are named, the likely one first.</summary>
+    private static string Refused(string user) =>
+        "vCenter login failed with HTTP 401: vCenter refused the user name or password. "
+        + (user.Contains('@') || user.Contains('\\') ? "" : "The user name has no domain: enter it as name@vsphere.local, or with your Active Directory domain. ")
+        + "Check that this user can sign in to the vSphere Client and is not locked. If vCenter signs users in through another provider (AD FS, Entra ID, Okta), use a local vsphere.local user.";
 
     /// <summary>GET returning the parsed JSON, or null for the given tolerated status codes.</summary>
     public async Task<JsonElement?> GetAsync(string path, CancellationToken ct, params HttpStatusCode[] tolerated)
@@ -53,8 +62,28 @@ internal sealed class VCenterRestClient : IAsyncDisposable
                 continue;
             }
             if (tolerated.Contains(res.StatusCode)) return null;
+            if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new SourceApiException($"vCenter accepted the user name and password, but refuses to show {PathOnly(path)} (HTTP {(int)res.StatusCode}). "
+                    + "The user probably has no role in vCenter: add it under Administration > Access Control > Global Permissions with the role Read-only and \"Propagate to children\"."
+                    + await ReasonAsync(res, ct).ConfigureAwait(false), res.StatusCode);
             HttpSend.EnsureSuccess(res, $"vCenter GET {PathOnly(path)}");
             return await HttpSend.ReadJsonAsync(res, $"vCenter GET {PathOnly(path)}", ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>vCenter's own words from its error body: <c>{ "error_type": "...", "messages": [ { "default_message": "..." } ] }</c>.</summary>
+    private static async Task<string> ReasonAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try
+        {
+            var body = await HttpSend.ReadJsonAsync(res, "vCenter error", ct).ConfigureAwait(false);
+            var text = body.Prop("messages") is { ValueKind: JsonValueKind.Array } m ? m.EnumerateArray().Select(x => x.Str("default_message")).FirstOrDefault(x => x is not null) : null;
+            text ??= body.Str("error_type");
+            return text is null ? "" : $" vCenter says: {(text.Length > 200 ? text[..200] : text).ReplaceLineEndings(" ")}";
+        }
+        catch (Exception ex) when (ex is JsonException or SourceApiException or HttpRequestException or IOException)
+        {
+            return "";
         }
     }
 

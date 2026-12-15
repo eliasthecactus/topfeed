@@ -13,7 +13,7 @@ public class VCenterAdapterTests
     {
         Id = "vc1", Type = IntegrationType.VCenter, Name = "vCenter 1",
         Settings = new Dictionary<string, string> { ["baseUrl"] = "https://vc.example.ch", ["username"] = "svc@vsphere.local" }
-            .Concat(extra.Select(e => KeyValuePair.Create(e.K, e.V))).ToDictionary(),
+            .Where(s => extra.All(e => e.K != s.Key)).Concat(extra.Select(e => KeyValuePair.Create(e.K, e.V))).ToDictionary(),
         Secrets = new Dictionary<string, string> { ["password"] = "s3cret!" },
     };
 
@@ -138,6 +138,32 @@ public class VCenterAdapterTests
         Assert.False(test.Ok);
         Assert.Contains("401", test.Message);
         Assert.DoesNotContain("s3cret", test.Message);
+    }
+
+    [Theory]
+    [InlineData("svc-topfeed", true)]
+    [InlineData("svc-topfeed@vsphere.local", false)]
+    [InlineData("CORP\\svc-topfeed", false)]
+    public async Task Refused_login_names_the_missing_domain(string user, bool hint)
+    {
+        var handler = new FakeHandler().Status("POST", "/api/session", HttpStatusCode.Unauthorized);
+        var test = await new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance).TestAsync(Config(("username", user)), CancellationToken.None);
+        Assert.Contains("refused the user name or password", test.Message);
+        Assert.Equal(hint, test.Message.Contains("has no domain"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, """{ "error_type": "UNAUTHENTICATED", "messages": [ { "args": [], "default_message": "Unable to authenticate user", "id": "x" } ] }""", "vCenter says: Unable to authenticate user")]
+    [InlineData(HttpStatusCode.Forbidden, """{ "error_type": "UNAUTHORIZED", "messages": [] }""", "vCenter says: UNAUTHORIZED")]
+    [InlineData(HttpStatusCode.Unauthorized, "", "Propagate to children\".")]
+    public async Task A_user_without_a_role_is_not_mistaken_for_a_wrong_password(HttpStatusCode status, string body, string ends)
+    {
+        var handler = Handler().Json("GET", "/api/vcenter/host", body, status);
+        var test = await new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance).TestAsync(Config(), CancellationToken.None);
+        Assert.False(test.Ok);
+        Assert.Contains("accepted the user name and password", test.Message);
+        Assert.Contains("Global Permissions", test.Message);
+        Assert.EndsWith(ends, test.Message);
     }
 
     [Fact]

@@ -83,7 +83,7 @@
         <SectionCard Title="Hostname matching" Description="When serial number and MAC address do not decide, TopFeed scores the evidence for a hostname match. A record is linked when the best device reaches the threshold and leads the runner-up clearly.">
             <NumberSetting Label="Link threshold" Help="Minimum score to link a record to a device automatically." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.MatchThreshold" @bind-Value:after="Changed" Default="_ds.MatchThreshold" />
-            <NumberSetting Label="Weak link threshold" Help="Only for sources that know a device by name alone (Active Directory without a hardware ID, Splashtop): if exactly one device has the hostname and the score reaches this value, the record gets a weak link. A weak link updates the last-seen time of that source and helps find ghost devices, but its values are not merged. For other sources such a score makes a candidate for review." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Weak link threshold" Help="Only for sources that know a device by name alone (Active Directory without a hardware ID): if exactly one device has the hostname and the score reaches this value, the record gets a weak link. A weak link updates the last-seen time of that source and helps find ghost devices, but its values are not merged. For other sources such a score makes a candidate for review." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.WeakLinkThreshold" @bind-Value:after="Changed" Default="_ds.WeakLinkThreshold" />
             <NumberSetting Label="Required lead" Help="How far the best device must be ahead of the second best. Otherwise the record becomes a candidate for manual review." Unit="points" Min="0" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.RequiredLead" @bind-Value:after="Changed" Default="_ds.RequiredLead" />
@@ -104,7 +104,7 @@
                            @bind-Value="_v.Scoring.User" @bind-Value:after="Changed" Default="_ds.User" />
             <NumberSetting Label="Same IP address" Help="Both reported the same IP address at about the same time (see time window below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.SameIp" @bind-Value:after="Changed" Default="_ds.SameIp" />
-            <NumberSetting Label="Same VM network card" Help="Azure and vCenter only: another source of the device reports the MAC address of the VM's network interface." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
+            <NumberSetting Label="Same network card" Help="Azure, vCenter and Splashtop only: another source of the device reports the same MAC address. For Splashtop, the same name and MAC address always link." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.SameVmMac" @bind-Value:after="Changed" Default="_ds.SameVmMac" />
             <NumberSetting Label="Both recently active" Help="The device and the record both reported within the hand-over window (see time windows below)." Unit="points" Min="-100" Max="100" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.TemporalContinuity" @bind-Value:after="Changed" Default="_ds.TemporalContinuity" />

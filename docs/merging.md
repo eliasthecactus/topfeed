@@ -11,7 +11,7 @@ For each device, TopFeed takes **one record per source**: the freshest record of
 - not superseded (see [superseded records](matching.md#superseded-records))
 - strongly linked (not "linked by name only")
 - not unstable
-- from a source that supplies field values (all sources except Splashtop)
+- from a source that supplies field values (all sources)
 
 Everything else is ignored for field values, with one exception: a record **linked by name only** (Active Directory) fills the fields that none of these records has, for example the OU path. The reason then reads "only source (linked by name)". The hostname is never taken from such a record, and these values are not used as matching evidence, since they would only confirm the name link they came from.
 
@@ -20,6 +20,8 @@ Everything else is ignored for field values, with one exception: a record **link
 A source can be linked and still be out of date, for example an Intune object of a device that no longer checks in. Such a source must not overrule fresher ones.
 
 **Rule:** a source is **stale** for a device when the freshest record of *any* source is newer than this source's record by more than this source's timeout.
+
+A value with an older date of its own counts by that date. Splashtop can see a computer online today while its inventory is from months ago: the hardware values from that inventory are then stale, and another source with a current value wins, whatever the order says. If no other source has the value, the old one is still used.
 
 | Source | Timeout (default) |
 | --- | --- |
@@ -136,7 +138,7 @@ TopFeed therefore treats a source as **in outage** when it is enabled and its la
 
 ## Last seen
 
-The device's last-seen date is the newest last-seen date among its records that are not superseded, strongly linked, stable and from a source that counts for activity (all but Splashtop). The inactivity alerts use this date.
+The device's last-seen date is the newest last-seen date among its records that are not superseded, strongly linked, stable and from a source that counts for activity (all of them). The inactivity alerts use this date.
 
 ## Write-back and manual changes in TOPdesk
 

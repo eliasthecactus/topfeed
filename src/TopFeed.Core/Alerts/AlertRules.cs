@@ -24,6 +24,8 @@ public enum AlertType
     CertificateExpiry,
     /// <summary>A routing rule says the device belongs in another TOPdesk template than the one it is in.</summary>
     WrongTemplate,
+    /// <summary>One source (Splashtop) lists several computers with the same serial number.</summary>
+    DuplicateSerial,
 }
 
 /// <summary>The three groups of TOPdesk statuses TopFeed checks. Other statuses (for example "in stock") are left alone.</summary>
@@ -57,7 +59,7 @@ public sealed record DeviceActivity
     public IReadOnlyList<(SourceKind Source, DisableSignal Signal)> DisableSignals { get; init; } = [];
     /// <summary>Whether the device is still expected to be AD-joined (Intune join type hybrid or agent reports domain).</summary>
     public bool ExpectedAdJoined { get; init; } = true;
-    /// <summary>Last activity per source (including weak links: Splashtop, Falcon), for ghost detection.</summary>
+    /// <summary>Last activity per source (including weak links), for ghost detection.</summary>
     public IReadOnlyDictionary<SourceKind, DateTimeOffset> LastSeenBySource { get; init; } = new Dictionary<SourceKind, DateTimeOffset>();
     /// <summary>Merged OS family is Windows (agent gap applies to Windows devices only).</summary>
     public bool IsWindows { get; init; }
@@ -147,7 +149,7 @@ public static class AlertRules
         if (d.LinkedSources.Count == 0 && d.LastSeenBySource.Count == 0 && d.LastStrongSeen is null) return SeenState.NoSource;
         if (HardDisable(d, now).Signal is not null) return SeenState.Inactive;
         // A device that sources know but that none of them has reported as active (a VM that was never powered on
-        // while TopFeed watched, or a device known only by Splashtop or by name) is measured from when it was linked.
+        // while TopFeed watched, or a device known only by name) is measured from when it was linked.
         var reference = d.LastStrongSeen ?? d.FirstLinkedAt;
         return reference is { } r && now - r > ThresholdFor(d, s) ? SeenState.Inactive : SeenState.Active;
     }
@@ -188,7 +190,7 @@ public static class AlertRules
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: no activity reported for {(int)silent!.Value.TotalDays} days",
                     $"Known to {listed} since {reference:yyyy-MM-dd}, but none of them has reported the device as active "
-                    + "(for example a powered-off VM, or a device known only to Splashtop or only by name). "
+                    + "(for example a powered-off VM, or a device known only by name). "
                     + $"Threshold {(int)threshold.TotalDays} days. {advice}", d.DeviceId);
             }
         }

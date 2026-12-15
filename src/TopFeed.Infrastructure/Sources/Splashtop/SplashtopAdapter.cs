@@ -22,6 +22,8 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
 
     /// <summary>The gateway returns at most this many computers in one list (no paging): a full list may be cut off.</summary>
     public const int OnPremListLimit = 4096;
+    /// <summary>Computers whose inventory the connection test reads.</summary>
+    private const int ProbeSize = 100;
     /// <summary>IDs per inventory request (gateway limit).</summary>
     public const int InventoryBatch = 1000;
     private const string OnPrem = "onprem", Cloud = "cloud";
@@ -36,9 +38,9 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
             Help: "The address of the gateway's web console, https only. A port other than 443 goes into the URL.", ShowWhen: IsOnPrem),
         new("clientId", "API client ID", Required: false, ShowWhen: IsOnPrem),
         new("clientSecret", "API client secret", IsSecret: true, Required: false, ShowWhen: IsOnPrem),
-        new("readInventory", "Serial numbers", Required: false, ShowWhen: IsOnPrem,
-            Options: [new("true", "Read from the inventory (gateway 3.38 or later)"), new("false", "Do not read")],
-            Help: "Serial number, manufacturer, model and OS from the gateway's inventory. They let TopFeed link a computer by serial, not only by name."),
+        new("readInventory", "Inventory", Required: false, ShowWhen: IsOnPrem,
+            Options: [new("true", "Read (gateway 3.38 or later)"), new("false", "Do not read")],
+            Help: "Serial number, hardware, operating system, domain and last user. Without a serial number, a computer is linked automatically only if its name and MAC address both match; otherwise you confirm it on the Devices page. Software is not read."),
         new("baseUrl", "API base URL", Required: false, Placeholder: DefaultBaseUrl, ShowWhen: IsCloud),
         new("teamId", "Team ID", Required: false, ShowWhen: IsCloud),
         new("pathTemplate", "Computer list path", Required: false, Placeholder: DefaultPathTemplate,
@@ -95,10 +97,10 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
             {
                 var warnings = new List<string>();
                 var inventory = config.Flag("readInventory", true);
-                var (list, _) = await ReadOnPremAsync(config, inventory, warnings, ct, inventoryProbe: true).ConfigureAwait(false);
-                var withSerial = list.Count(r => r.TryGetValue("serial_number", out var sn) && !string.IsNullOrWhiteSpace(sn));
+                var probe = new List<JsonElement>();
+                var (list, _) = await ReadOnPremAsync(config, inventory, warnings, ct, probe).ConfigureAwait(false);
                 return new ConnectionTestResult(true, $"Connected to the Splashtop gateway: {list.Count} computers."
-                    + (!inventory ? "" : warnings.Count > 0 ? " " + string.Join(" ", warnings) : list.Count == 0 ? "" : $" Inventory readable ({withSerial} of the first {Math.Min(list.Count, 10)} with a serial number)."));
+                    + (!inventory ? "" : warnings.Count > 0 ? " " + string.Join(" ", warnings) : list.Count == 0 ? "" : " " + SplashtopInventory.Describe(Math.Min(list.Count, ProbeSize), probe)));
             }
             var (rows, _) = await ReadApiAsync(config, 1, ct).ConfigureAwait(false);
             return new ConnectionTestResult(true, $"Connected to Splashtop, first page has {rows.Count} computers.");
@@ -176,9 +178,10 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
     /// <c>/api/open/v1/computers</c> (no paging) and, if wanted, serial, manufacturer, model and OS from
     /// <c>/api/open/v1/computers/inventory</c> in batches of 1'000 IDs. A failed inventory leaves the list as it is, with a warning.
     /// </summary>
+    /// <param name="probe">For the connection test: only the first <see cref="ProbeSize"/> computers, whose inventory is added here.</param>
     /// <returns>The rows, and whether the list reached the gateway's maximum and may be cut off.</returns>
     private async Task<(List<IReadOnlyDictionary<string, string?>> Rows, bool Truncated)> ReadOnPremAsync(
-        IntegrationConfig config, bool inventory, List<string> warnings, CancellationToken ct, bool inventoryProbe = false)
+        IntegrationConfig config, bool inventory, List<string> warnings, CancellationToken ct, List<JsonElement>? probe = null)
     {
         var http = httpFactory.CreateClient(SourceHttpClients.Splashtop);
         var baseUri = SettingsExtensions.BaseUri(config.RequiredSetting("gatewayUrl"));
@@ -193,7 +196,7 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
             var byId = rows.Where(r => r.TryGetValue("id", out var id) && int.TryParse(id, out _))
                 .GroupBy(r => int.Parse(r["id"]!, System.Globalization.CultureInfo.InvariantCulture)).ToDictionary(g => g.Key, g => g.First());
             var ids = byId.Keys.ToList();
-            if (inventoryProbe) ids = ids.Take(10).ToList();
+            if (probe is not null) ids = ids.Take(ProbeSize).ToList();
             try
             {
                 foreach (var batch in ids.Chunk(InventoryBatch))
@@ -202,28 +205,18 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
                     var inv = await OnPremSendAsync(http, HttpMethod.Post, new Uri(baseUri, "api/open/v1/computers/inventory"), token, body, "Splashtop inventory", ct).ConfigureAwait(false);
                     foreach (var item in Items(inv))
                     {
-                        if (item.Prop("id") is not { ValueKind: JsonValueKind.Number } idEl || !idEl.TryGetInt32(out var id) || !byId.TryGetValue(id, out var row)) continue;
-                        var hardware = item.Prop("hardware");
-                        var system = item.Prop("system");
-                        Put(row, "serial_number", hardware?.Str("serial_number"));
-                        Put(row, "manufacturer", hardware?.Str("manufacturer"));
-                        Put(row, "model", hardware?.Str("model"));
-                        Put(row, "os_name", system?.Str("operating_system") ?? item.Str("os_product") ?? item.Str("os"));
-                        Put(row, "os_build", item.Str("os_build"));
+                        if (item.Long("id") is not { } id || id is < int.MinValue or > int.MaxValue || !byId.TryGetValue((int)id, out var row)) continue;
+                        probe?.Add(item);
+                        SplashtopMapper.PutInventory(row, SplashtopInventory.Read(item));
                     }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                warnings.Add("The inventory could not be read (" + SafeError.Describe(ex) + "), so computers are read without serial numbers. Give the API client access to the inventory, or set \"Serial numbers\" to \"Do not read\".");
+                warnings.Add("The inventory could not be read (" + SafeError.Describe(ex) + "), so computers are read without serial numbers and hardware. Give the API client access to the inventory, or set \"Inventory\" to \"Do not read\".");
             }
         }
         return (rows.Cast<IReadOnlyDictionary<string, string?>>().ToList(), items.Count >= OnPremListLimit);
-    }
-
-    private static void Put(Dictionary<string, string?> row, string key, string? value)
-    {
-        if (!string.IsNullOrWhiteSpace(value)) row[key] = value.Trim();
     }
 
     private static async Task<string> OnPremTokenAsync(HttpClient http, Uri baseUri, string clientId, string clientSecret, CancellationToken ct)

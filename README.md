@@ -55,7 +55,7 @@ One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matche
 | VMware vCenter | Pull | Virtual machines and hosts, and which VM runs on which host |
 | Microsoft Azure | Pull | Virtual machines with size, region, subscription, tags and power state |
 | Active Directory | Pull | Computer accounts, hostname, last logon, disabled state |
-| Splashtop | Pull | Online state and last-online time of remote support clients |
+| Splashtop | Pull | Online state and hardware details of remote support clients |
 | TOPdesk | Target | Hardware assets, software assets, optional incidents for alerts |
 
 More connectors will follow. Details for each one are in [Sources](https://eliasthecactus.github.io/topfeed/sources/).

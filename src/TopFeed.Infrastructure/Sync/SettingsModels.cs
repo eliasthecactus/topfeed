@@ -449,6 +449,7 @@ public sealed record NotificationConfig
         [AlertType.AgentApprovalPending] = new() { RecipientGroup = "admins", Digest = false },
         [AlertType.CertificateExpiry] = new() { RecipientGroup = "admins", Digest = false },
         [AlertType.WrongTemplate] = new() { RecipientGroup = "asset_manager" },
+        [AlertType.DuplicateSerial] = new() { RecipientGroup = "asset_manager" },
     };
 
     public Dictionary<string, List<string>> RecipientGroups { get; init; } = new()

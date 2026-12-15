@@ -1,4 +1,6 @@
+using System.Globalization;
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Sources.Common;
 
 namespace TopFeed.Infrastructure.Sources.Splashtop;
@@ -6,15 +8,19 @@ namespace TopFeed.Infrastructure.Sources.Splashtop;
 /// <summary>
 /// Maps a Splashtop computer (Open API JSON object or CSV export row, both flattened to string maps). The On-Prem gateway's
 /// names come from its API reference (<c>uuid</c>, <c>host_name</c>, <c>status</c>, <c>platform</c>, <c>mac_addresses</c>,
-/// and from the inventory <c>serial_number</c>, <c>manufacturer</c>, <c>model</c>, <c>os_name</c>); the cloud's are not
-/// verified, so several aliases are accepted.
+/// plus what <see cref="SplashtopInventory"/> finds); the cloud's are not verified, so several aliases are accepted.
 /// </summary>
 public static class SplashtopMapper
 {
     private static readonly string[] IdKeys = ["client_id", "clientId", "uuid", "id", "computer_id", "Client ID", "UUID"];
     // host_name is the computer's own name; name is the one shown in Splashtop, which an admin may have changed.
     private static readonly string[] NameKeys = ["host_name", "hostname", "name", "computer_name", "computerName", "Computer Name", "Name"];
-    private static readonly string[] OsKeys = ["os_name", "os", "osName", "os_version", "OS", "Operating System", "platform"];
+    private static readonly string[] OsKeys = ["os_name", "os", "osName", "os_version", "OS", "Operating System"];
+    /// <summary>Only "Windows", "MacOS" and so on: the family, not the operating system's name.</summary>
+    private static readonly string[] PlatformKeys = ["platform"];
+    /// <summary>The user and the OS version change often. From an older inventory they would be wrong rather than missing.</summary>
+    internal static readonly TimeSpan ChangingValuesMaxAge = TimeSpan.FromDays(30);
+    private const string InventoryPrefix = "inventory:";
     private static readonly string[] SerialKeys = ["serial_number", "serial", "Serial Number"];
     private static readonly string[] OnlineKeys = ["online", "is_online", "isOnline", "status", "Status", "Online"];
     private static readonly string[] LastOnlineKeys = ["last_online", "last_online_time", "lastOnline", "last_seen", "last_connected", "Last Online", "Last Online Time"];
@@ -26,17 +32,20 @@ public static class SplashtopMapper
         var hostname = Get(row, NameKeys);
         var online = Online(Get(row, OnlineKeys));
         var lastOnline = Json.ParseDate(Get(row, LastOnlineKeys));
-        var lastSeen = online == true ? now : lastOnline;
+        // The gateway gives no date for a computer that is offline, but it was there when it sent its inventory.
+        var reported = Json.ParseDate(row.GetValueOrDefault(InventoryPrefix));
+        var lastSeen = online == true ? now : new[] { lastOnline, reported }.Max() is { } at ? at < now ? at : now : (DateTimeOffset?)null;
         var serial = Get(row, SerialKeys);
         var manufacturer = Get(row, ["manufacturer"]);
         var fields = new FieldBag(lastSeen)
             .Set(FieldKeys.Hostname, hostname)
             .Set(FieldKeys.OsName, Get(row, OsKeys))
-            .Set(FieldKeys.OsBuild, Get(row, ["os_build"]))
+            .Set(FieldKeys.OsFamily, Get(row, PlatformKeys) is { } p && OsNormalizer.Family(p) is not (OsFamily.Unknown or OsFamily.Other) and var family ? family.ToString() : null)
             .Set(FieldKeys.Serial, serial)
             .Set(FieldKeys.Manufacturer, manufacturer)
             .Set(FieldKeys.Model, Get(row, ["model"]))
-            .Set("online", online);
+            .Build().ToDictionary(StringComparer.Ordinal);
+        foreach (var (key, value) in Inventory(row, now)) fields[key] = value;
         var ips = Get(row, ["private_ip_addresses"])?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         // The gateway lists the MACs without their adapter type, so they are stored but do not count as a physical adapter.
         var adapters = (Get(row, ["mac_addresses"])?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [])
@@ -49,8 +58,42 @@ public static class SplashtopMapper
             LastSeen = lastSeen,
             Ids = new Identifiers { SplashtopId = id, Hostname = hostname, Serial = serial, Manufacturer = manufacturer },
             Adapters = adapters,
-            Fields = fields.Build(),
+            Fields = fields,
         };
+    }
+
+    /// <summary>Adds the inventory to the row of the computer, under names a cloud or CSV row cannot have.</summary>
+    internal static void PutInventory(Dictionary<string, string?> row, SplashtopHardware hw)
+    {
+        void Put(string key, object? value)
+        {
+            if (value is not null) row[InventoryPrefix + key] = Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+        if (hw.Serial is not null) row["serial_number"] = hw.Serial;
+        if (hw.Manufacturer is not null) row["manufacturer"] = hw.Manufacturer;
+        Put(FieldKeys.Serial, hw.Serial);
+        Put(FieldKeys.Manufacturer, hw.Manufacturer);
+        Put(FieldKeys.Model, hw.Model);
+        Put(FieldKeys.OsName, hw.OsName);
+        Put(FieldKeys.OsVersion, hw.OsVersion);
+        Put(FieldKeys.OsBuild, hw.OsBuild);
+        Put(FieldKeys.Domain, hw.Domain);
+        Put(FieldKeys.LastLoggedOnUser, hw.LastUser);
+        Put(FieldKeys.Cpu, hw.Cpu);
+        Put(FieldKeys.CpuCores, hw.CpuCores);
+        Put(FieldKeys.RamMb, hw.RamMb);
+        Put(FieldKeys.DiskTotalGb, hw.DiskGb);
+        Put("", hw.ReportedAt?.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>The values of the inventory with the date the computer reported them, not the date it was last online.</summary>
+    private static IEnumerable<KeyValuePair<string, FieldValue>> Inventory(IReadOnlyDictionary<string, string?> row, DateTimeOffset now)
+    {
+        var at = Json.ParseDate(row.GetValueOrDefault(InventoryPrefix));
+        var recent = at is { } t && now - t <= ChangingValuesMaxAge;
+        return row.Where(kv => kv.Key.Length > InventoryPrefix.Length && kv.Key.StartsWith(InventoryPrefix, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(kv.Value))
+            .Select(kv => KeyValuePair.Create(kv.Key[InventoryPrefix.Length..], FieldValue.Of(kv.Value!.Trim(), at)))
+            .Where(f => recent || f.Key is not (FieldKeys.LastLoggedOnUser or FieldKeys.OsVersion or FieldKeys.OsBuild));
     }
 
     private static string? Get(IReadOnlyDictionary<string, string?> row, string[] keys)

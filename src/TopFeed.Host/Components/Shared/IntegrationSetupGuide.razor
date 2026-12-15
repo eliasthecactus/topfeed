@@ -72,13 +72,13 @@
                     <p>Choose under "Splashtop" whether you use the cloud or your own On-Prem gateway.</p>
                     <h4>On-Prem gateway</h4>
                     <ol>
-                        <li>Gateway version <strong>3.26 or later</strong> (UUID and MAC addresses in the computer list); <strong>3.38 or later</strong> for serial numbers from the inventory.</li>
-                        <li>In the gateway's web console, open the <strong>API</strong> page and create an API client for TopFeed. Give it the narrowest scope that can read computers and, for serial numbers, the inventory; TopFeed sends no write requests.</li>
+                        <li>Gateway version <strong>3.26 or later</strong> (UUID and MAC addresses in the computer list); <strong>3.38 or later</strong> for serial numbers and hardware from the inventory.</li>
+                        <li>In the gateway's web console, open the <strong>API</strong> page and create an API client for TopFeed. Give it the narrowest scope that can read computers and, for serial numbers and hardware, the inventory; TopFeed sends no write requests.</li>
                         <li>Copy the client ID and secret below. "Gateway URL": the address of the web console, for example <code>https://splashtop.corp.example.ch</code> (with <code>:port</code> if not 443).</li>
                     </ol>
                     <h4>TopFeed must reach</h4>
                     <ul>
-                        <li>The gateway over HTTPS: <code>/api/oauth/v1/token</code> (sign-in), <code>/api/open/v1/computers</code> (list) and <code>/api/open/v1/computers/inventory</code> (serial numbers).</li>
+                        <li>The gateway over HTTPS: <code>/api/oauth/v1/token</code> (sign-in), <code>/api/open/v1/computers</code> (list) and <code>/api/open/v1/computers/inventory</code> (serial numbers and hardware).</li>
                         <li>If the gateway's certificate is self-signed or from your company CA, upload its root certificate under <a href="certificates">Certificates</a>.</li>
                     </ul>
                     <h4>Cloud</h4>
@@ -92,7 +92,7 @@
 
                 case IntegrationType.VCenter:
                     <ol>
-                        <li>Create a user, for example in <code>vsphere.local</code>: <strong>Administration &gt; Single Sign On &gt; Users and Groups &gt; Add</strong>. An Active Directory account works too.</li>
+                        <li>Create a user, for example in <code>vsphere.local</code>: <strong>Administration &gt; Single Sign On &gt; Users and Groups &gt; Add</strong>. An Active Directory account works too, unless vCenter signs users in through an external provider (AD FS, Entra ID, Okta). Enter the user name with its domain: <code>svc-topfeed@vsphere.local</code>.</li>
                         <li><strong>Administration &gt; Access Control &gt; Global Permissions &gt; Add</strong>: that user, role <strong>Read-only</strong>, "Propagate to children" ticked. That also covers the ESXi serial numbers through SOAP.</li>
                     </ol>
                     <h4>TopFeed must reach</h4>

@@ -22,6 +22,13 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
     {
         int processed = 0, linked = 0, weak = 0, conflicts = 0, candidates = 0, unmatched = 0, oos = 0;
         var taken = new HashSet<Guid>();
+        // Links that an earlier version made by name or MAC address for a source that now needs both (or the serial number)
+        // are decided again: they become such a link or a suggestion.
+        var strict = Enum.GetValues<SourceKind>().Where(k => SourceCapabilities.For(k).NameNeedsMac).Select(k => k.ToString()).ToArray();
+        string[] byNameOrMac = [nameof(MatchMethod.HostnameScored), nameof(MatchMethod.HostnameWeak), nameof(MatchMethod.Mac)];
+        await db.SourceRecords.Where(r => strict.Contains(r.Source) && !r.IsDeleted && r.DeviceId != null && r.ManualIdentityHash == null
+                && r.MatchOutcome != "Conflict" && byNameOrMac.Contains(r.MatchMethod))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true).SetProperty(r => r.IsWeakLink, true), ct);
         // Reconsider time-dependent matches daily, including maturing MACs.
         var cutoff = now.AddDays(-1);
         await db.SourceRecords.Where(r => !r.IsDeleted && r.ManualIdentityHash == null &&
@@ -221,18 +228,32 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         c.CandidatesJson = Json.Write(new { r.ConflictingDevices, r.Candidates, r.Hints });
     }
 
-    /// <summary>Newer records of the same integration linked to the same device supersede older ones (reimage, re-enrolment).</summary>
+    /// <summary>How much longer a second Splashtop computer of the same device must be seen before it takes over.</summary>
+    internal static readonly TimeSpan DuplicateTakeover = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// Newer records of the same integration linked to the same device supersede older ones (reimage, re-enrolment).
+    /// Splashtop computers go online and offline all day, so there the one in use stays until another one has been seen
+    /// for a week longer. Otherwise the values of the device would flip between the two.
+    /// </summary>
     private static async Task MarkSupersededAsync(TopFeedDbContext db, CancellationToken ct)
     {
         await db.SaveChangesAsync(ct);
         // Only what the decision needs is read: the records themselves (with their JSON) are loaded, and tracked, only
         // where the decision changes something.
         var linked = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.MatchOutcome != "Conflict" && !r.IsWeakLink)
-            .Select(r => new { r.Id, r.DeviceId, r.IntegrationId, r.LastSeenAt, r.FirstSeenAt, r.SupersededBy }).ToListAsync(ct);
+            .Select(r => new { r.Id, r.DeviceId, r.IntegrationId, r.Source, r.BoundAt, r.LastSeenAt, r.FirstSeenAt, r.SupersededBy }).ToListAsync(ct);
         var changes = new Dictionary<Guid, Guid?>();
         foreach (var g in linked.GroupBy(r => (r.DeviceId, r.IntegrationId)))
         {
             var ordered = g.OrderByDescending(r => r.LastSeenAt ?? DateTimeOffset.MinValue).ThenByDescending(r => r.FirstSeenAt).ToList();
+            if (ordered.Count > 1 && ordered[0].Source == nameof(SourceKind.Splashtop)
+                && ordered.Where(r => r.SupersededBy == null).MinBy(r => r.BoundAt ?? DateTimeOffset.MaxValue) is { } inUse
+                && (ordered[0].LastSeenAt ?? DateTimeOffset.MinValue) - (inUse.LastSeenAt ?? DateTimeOffset.MinValue) <= DuplicateTakeover)
+            {
+                ordered.Remove(inUse);
+                ordered.Insert(0, inUse);
+            }
             if (ordered[0].SupersededBy != null || ordered.Skip(1).Any(x => x.SupersededBy != ordered[0].Id))
             {
                 var d = await db.Devices.FindAsync([ordered[0].DeviceId!.Value], ct);
@@ -561,16 +582,16 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             }
         }
 
-        // Sources that know a device only by name (AD, Splashtop) join the group with the same hostname. Two records
+        // Records without a serial number from sources that know a device only by name (AD, Splashtop) join the group with the same hostname. Two records
         // with hardware identifiers are never joined by name alone, because names are reused.
         var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < recs.Count; i++)
-            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers && facts[i].Hostname is { } h
+            if ((SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Serial is not null) && facts[i].Hostname is { } h
                 && !HostnameNormalizer.IsBlocked(h, settings.HostnameBlocklist)) // a default name (DESKTOP-XXXXXXX) is nobody's name
                 byName.TryAdd(h, i);
         for (var i = 0; i < recs.Count; i++)
         {
-            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Hostname is not { } h) continue;
+            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Serial is not null || facts[i].Hostname is not { } h) continue;
             if (byName.TryGetValue(h, out var j)) Union(i, j); else byName[h] = i;
         }
 

@@ -152,7 +152,7 @@ Not by default. Fields are set to "Respect manual edits": if the value in TOPdes
 
 ### Why is a record only "linked by name only"?
 
-It comes from Active Directory or Splashtop, which know a device only by name (a Splashtop On-Prem gateway that also delivers serial numbers links by serial instead), and nothing harder has confirmed it yet. Such a record supplies no values. It becomes a full link when a push agent or Intune reports the matching directory ID. See [strong and weak links](sources.md#strong-and-weak-links).
+It comes from Active Directory, which knows a device only by name, and nothing harder has confirmed it yet. Such a record only fills fields that no other source has. It becomes a full link when a push agent or Intune reports the matching directory ID. See [strong and weak links](sources.md#strong-and-weak-links).
 
 ### Why was a record not linked although the hostname matches?
 

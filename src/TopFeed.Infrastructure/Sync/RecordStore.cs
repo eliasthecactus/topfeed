@@ -162,6 +162,9 @@ public static class RecordStore
         void Store(SourceRecord raw, Dictionary<string, SourceRecordEntity> existing)
         {
             if (raw.UnreadFields.Count > 0 && existing.TryGetValue(raw.RecordId, out var stored)) raw = KeepUnread(raw, stored);
+            // For an offline computer Splashtop only knows the date of its inventory. TopFeed may have seen it online since.
+            if (raw.Source == SourceKind.Splashtop && existing.TryGetValue(raw.RecordId, out var known) && known.LastSeenAt > raw.LastSeen)
+                raw = raw with { LastSeen = known.LastSeenAt };
             var enriched = Enrich(raw with { IntegrationId = integrationId });
             var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
             var (normalizedJson, softwareJson) = SourceRecordJson.Write(r);

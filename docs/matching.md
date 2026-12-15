@@ -32,7 +32,7 @@ flowchart TD
     HN -->|"several assets"| CF
     HN -->|"one, with veto"| CAND["Possible match"]
     HN -->|"one, enough evidence"| L3["Linked: Hostname with evidence"]
-    HN -->|"one, AD or Splashtop,<br/>no veto"| WK["Linked by name only"]
+    HN -->|"one, AD,<br/>no veto"| WK["Linked by name only"]
     HN -->|"one, too little evidence"| CAND
 ```
 
@@ -44,6 +44,7 @@ Each result has a confidence value that is shown on the device page:
 | Device ID | "Device ID" | 100 |
 | Serial number | "Serial number" | 100 |
 | MAC address | "MAC address" | 80 |
+| Hostname and MAC address (Splashtop) | "Hostname and MAC address" | 80 |
 | Hostname with evidence | "Hostname with evidence" | 60 |
 | Name only | "Linked by name only" | 40 |
 | Manual | "Linked manually" | 100 |
@@ -155,7 +156,7 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 | Same OS build | 5 |
 | Same user, compared by account name (`DOMAIN\jdoe` = `jdoe@example.com`; not for shared devices) | 10 |
 | Same IP address within one hour (ignored IP ranges excluded) | 10 |
-| Record from Azure or vCenter: another source of the asset reports the MAC address of the VM's network interface | 40 |
+| Record from Azure, vCenter or Splashtop: another source of the asset reports the same MAC address | 40 |
 | Both seen within the last 7 days | 15 |
 | Model differs | minus 15 |
 | Hardware differs by more than 25 % | minus 10 |
@@ -163,8 +164,10 @@ If exactly one active asset has the hostname, it becomes the candidate. Then two
 | Outcome | Condition | Result |
 | --- | --- | --- |
 | Linked | Score at least 40 and at least 20 points ahead of any other candidate | "Hostname with evidence", confidence 60 |
-| Linked by name only | The record comes from Active Directory or Splashtop, there is a single candidate, no veto, and the score reaches the weak-link threshold (default 0) | Weak link, confidence 40 |
+| Linked by name only | The record comes from Active Directory, there is a single candidate, no veto, and the score reaches the weak-link threshold (default 0) | Weak link, confidence 40 |
 | Possible match | Everything else | Candidate for an admin |
+
+For **Splashtop** the score does not decide: the same name links only if the MAC address matches too. Otherwise it is a possible match, whatever else fits.
 
 All points, thresholds and time windows can be changed under **Rules > Matching**.
 

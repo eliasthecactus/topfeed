@@ -95,7 +95,6 @@ public class MergeTests
     {
         var m = Merger.Merge([
             new(Rec(SourceKind.ActiveDirectory, "ad", b => b.F(FieldKeys.Model, "AD model").F(FieldKeys.OuPath, "Clients/Notebooks").F(FieldKeys.Hostname, "nb-1.corp")), IsWeakLink: true),
-            new(Rec(SourceKind.Splashtop, "st", b => b.F(FieldKeys.Domain, "corp")), IsWeakLink: true),
             new(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.Model, "Good"))),
         ], Now);
 
@@ -104,8 +103,25 @@ public class MergeTests
         Assert.Equal(("Clients/Notebooks", SourceKind.ActiveDirectory, true), (ou.Value, ou.Source, ou.ByName));
         Assert.False(m.Fields[FieldKeys.Model].ByName);
         Assert.Null(m.Get(FieldKeys.Hostname));
-        // Splashtop never supplies field values, not even by name.
-        Assert.Null(m.Get(FieldKeys.Domain));
+    }
+
+    [Fact]
+    public void Splashtop_follows_the_order_but_an_old_inventory_does_not_beat_a_current_value()
+    {
+        var policy = new MergePolicy { Fields = new Dictionary<string, FieldPolicy> { [FieldKeys.Model] = new([SourceKind.Splashtop, SourceKind.Intune]) } };
+        MergedDevice Merge(MergePolicy p, int inventoryAge) => new FieldMerger(p).Merge([
+            new(Rec(SourceKind.Splashtop, "st", b => b.Seen(Now)) with
+            {
+                Fields = new Dictionary<string, FieldValue> { [FieldKeys.Model] = new("Splashtop", Now.AddDays(-inventoryAge)), [FieldKeys.Cpu] = new("CPU", Now.AddDays(-inventoryAge)) },
+            }),
+            new(Rec(SourceKind.Intune, "i", b => b.Seen(Now.AddDays(-2)).F(FieldKeys.Model, "Intune"))),
+        ], Now);
+
+        Assert.Equal("Splashtop", Merge(policy, 5).Get(FieldKeys.Model));
+        Assert.Equal("Intune", Merge(policy, 270).Get(FieldKeys.Model));
+        Assert.Equal("Intune", Merge(new MergePolicy(), 5).Get(FieldKeys.Model)); // last in the default order
+        Assert.Equal("CPU", Merge(policy, 270).Get(FieldKeys.Cpu)); // nobody else has it
+        Assert.Equal(Now, Merge(policy, 270).LastSeen); // online in Splashtop counts
     }
 }
 
@@ -467,7 +483,7 @@ public class AlertTests
     [Theory]
     [InlineData(SourceKind.VCenter, 5, false)]    // never powered on, linked 5 days ago
     [InlineData(SourceKind.VCenter, 40, true)]    // never powered on, linked 40 days ago (VM threshold 30)
-    [InlineData(SourceKind.Splashtop, 70, true)]  // known only to Splashtop, which does not count as activity
+    [InlineData(SourceKind.Splashtop, 70, true)]  // seen by Splashtop, but never by a linked record
     public void Device_known_to_sources_without_activity_becomes_inactive(SourceKind source, int linkedDaysAgo, bool expected)
     {
         var a = AlertRules.Evaluate(new DeviceActivity

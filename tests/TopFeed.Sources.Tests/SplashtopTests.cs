@@ -111,7 +111,89 @@ public class SplashtopTests
         var nb = result.Records.Single(r => r.RecordId == "b1b2c3d4e5f60718");
         Assert.Null(nb.Ids.Serial);
         Assert.Null(nb.LastSeen);
-        Assert.Equal("MacOS", nb.Field(FieldKeys.OsName));
+        Assert.Null(nb.Field(FieldKeys.OsName)); // the platform is the family, not a name
+        Assert.Equal("MacOs", nb.Field(FieldKeys.OsFamily));
+    }
+
+    [Theory]
+    // As the web console shows a Windows computer: the board's serial next to the device's, no model but a product number.
+    [InlineData("""{ "manufacturer": "LENOVO", "model": "", "product": "21XX0000MZ", "motherboard": { "serial_number": "BOARD00001", "bios_serial_number": "PF000001" }, "drive": [ { "serial_number": "DISK00001" } ] }""", "PF000001", "21XX0000MZ")]
+    [InlineData("""{ "motherboard": [ { "Serial Number": "BOARD00001", "BIOS Serial Number": "PF000001" } ] }""", "PF000001", null)]
+    [InlineData("""{ "serial_number": "BOARD00001", "bios": { "serialNumber": "PF000001" } }""", "PF000001", null)]
+    [InlineData("""{ "model": "Mac", "serial_number": "C02000001" }""", "C02000001", "Mac")] // Splashtop's documented example
+    [InlineData("""{ "serial_number": "PF000001", "biosSerialNumber": "To be filled by O.E.M." }""", "PF000001", null)]
+    [InlineData("""{ "motherboard": { "serial_number": "BOARD00001" }, "memory": { "modules": [ { "serial_number": "RAM000001" } ] } }""", null, null)]
+    [InlineData("""{ "serial_number": "BOARD00001", "motherboard": { "serial_number": "BOARD00001" } }""", null, null)]
+    public async Task Gateway_serial_is_the_one_of_the_device_never_of_the_board_or_a_part(string hardware, string? serial, string? model)
+    {
+        var handler = new FakeHandler()
+            .Json("POST", "/api/oauth/v1/token", Token)
+            .Json("GET", "/api/open/v1/computers", List)
+            .Json("POST", "/api/open/v1/computers/inventory", $$"""{ "result": 40200, "data": [ { "id": 1002, "hardware": {{hardware}}, "software": [ { "name": "x", "serial_number": "SOFT000001" } ] } ] }""");
+        var pc = (await Adapter(handler).FetchAsync(Gateway(), CancellationToken.None)).Records.Single(r => r.RecordId == "a1b2c3d4e5f60718");
+        Assert.Equal(serial, pc.Ids.Serial);
+        Assert.Equal(model, pc.Field(FieldKeys.Model));
+
+        var test = await Adapter(handler).TestAsync(Gateway(), CancellationToken.None);
+        Assert.True(test.Ok);
+        Assert.Contains($"Inventory of 1 of the first 2 computers read. With serial number: {(serial is null ? 0 : 1)}, processor: 0, memory: 0, disk: 0.", test.Message);
+        Assert.Contains("Fields the gateway sent: hardware.", test.Message);
+        Assert.DoesNotContain("00001", test.Message); // names of fields only, no values
+    }
+
+    [Theory]
+    [InlineData("2026-12-01 08:00:00 +0100", true)]
+    [InlineData("2026-03-04 08:55:04 +0100", false)] // nine months old: hardware yes, but not who used it and which build it had
+    [InlineData("", false)]
+    public void Inventory_hardware_is_read_and_changing_values_only_when_recent(string updated, bool recent)
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+        var row = Read($$"""
+            { "id": 1, "updated_at": "{{updated}}", "os_build": "26200",
+              "system": { "operating_system": "Microsoft Windows 11 Enterprise 64-Bit (10.0.26200)", "domain": "corp.example.ch", "last_logon_user": "CORP\\user1" },
+              "hardware": { "manufacturer": "LENOVO", "model": "", "product": "21XX0000MZ",
+                "processor": [ { "type": "Intel Core Ultra 5", "number_of_cores": 12, "number_of_logical_processors": 14 } ],
+                "memory": { "modules": [ { "size": "8192 MB" }, { "size": "8192 MB" } ], "size": "16384 MB" },
+                "drive": [ { "name": "SSD", "capacity": "512 GB", "type": "SSD" }, { "name": "Stick", "capacity": "64 GB", "type": "USB" } ],
+                "partition": [ { "drive": "SSD", "capacity": "475 GB" } ] },
+              "software": [ { "name": "App", "version": "1" } ] }
+            """);
+        var r = SplashtopMapper.Map("st", row, now)!;
+
+        Assert.Equal(("21XX0000MZ", "Microsoft Windows 11 Enterprise", "corp.example.ch"), (r.Field(FieldKeys.Model), r.Field(FieldKeys.OsName), r.Field(FieldKeys.Domain)));
+        Assert.Equal(("Intel Core Ultra 5", "12", "16384", "512"), (r.Field(FieldKeys.Cpu), r.Field(FieldKeys.CpuCores), r.Field(FieldKeys.RamMb), r.Field(FieldKeys.DiskTotalGb)));
+        Assert.Equal(recent ? ("CORP\\user1", "10.0.26200", "26200") : (null, null, null), (r.Field(FieldKeys.LastLoggedOnUser), r.Field(FieldKeys.OsVersion), r.Field(FieldKeys.OsBuild)));
+        Assert.Null(r.Software);
+        Assert.Equal(updated.Length == 0 ? null : DateTimeOffset.Parse(updated, System.Globalization.CultureInfo.InvariantCulture), r.LastSeen); // offline: when it last reported
+        row["status"] = "connected";
+        Assert.Equal(now, SplashtopMapper.Map("st", row, now)!.LastSeen);
+        Assert.Equal(updated.Length == 0 ? null : DateTimeOffset.Parse(updated, System.Globalization.CultureInfo.InvariantCulture), r.Fields[FieldKeys.Cpu].SourceUpdatedAt);
+    }
+
+    [Theory]
+    [InlineData("""{ "system": { "domain": "/Platform SSO" } }""")]
+    [InlineData("""{ "system": { "domain": "WORKGROUP" } }""")]
+    [InlineData("""{ "hardware": { "memory": { "size": "n/a" }, "drive": [ { "capacity": "lots" } ], "processor": null } }""")]
+    public void Unusable_inventory_values_are_left_out(string json)
+    {
+        var r = SplashtopMapper.Map("st", Read(json), DateTimeOffset.UnixEpoch)!;
+        Assert.Equal(["hostname"], r.Fields.Keys);
+    }
+
+    private static Dictionary<string, string?> Read(string json)
+    {
+        var row = new Dictionary<string, string?> { ["uuid"] = "u1", ["host_name"] = "NB-1" };
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        SplashtopMapper.PutInventory(row, SplashtopInventory.Read(doc.RootElement));
+        return row;
+    }
+
+    [Fact]
+    public async Task Gateway_test_says_when_no_inventory_was_collected()
+    {
+        var handler = new FakeHandler().Json("POST", "/api/oauth/v1/token", Token).Json("GET", "/api/open/v1/computers", List)
+            .Json("POST", "/api/open/v1/computers/inventory", """{ "result": 40200, "data": [] }""");
+        Assert.Contains("holds none of the first 2 computers", (await Adapter(handler).TestAsync(Gateway(), CancellationToken.None)).Message);
     }
 
     [Fact]

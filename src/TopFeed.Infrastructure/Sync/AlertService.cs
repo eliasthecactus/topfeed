@@ -199,6 +199,22 @@ public static class AlertService
         if (settled.Count > 0)
             await db.SourceRecords.Where(r => settled.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.HardwareChanged, false), ct);
 
+        // Several Splashtop computers with one serial number: a leftover of a reinstallation, or a copied machine.
+        var splashtop = await db.SourceRecords.AsNoTracking().Where(r => r.Source == nameof(SourceKind.Splashtop) && !r.IsDeleted && r.Serial != null)
+            .Select(r => new { r.IntegrationId, r.RecordId, r.Serial, r.Hostname, r.LastSeenAt, r.DeviceId, r.SupersededBy }).ToListAsync(ct);
+        var muted = devices.Where(d => d.IgnoreDynamicSync || d.SuppressAlertsUntil is { } until && LocalTime.Today(now) <= until).Select(d => d.Id).ToHashSet();
+        foreach (var g in splashtop.GroupBy(r => (r.IntegrationId, r.Serial)).Where(g => g.Count() > 1))
+        {
+            var inUse = g.Where(r => r.DeviceId != null && r.SupersededBy == null).ToList();
+            if (inUse.Any(r => muted.Contains(r.DeviceId!.Value))) continue;
+            candidates.Add(new AlertCandidate(AlertType.DuplicateSerial, $"duplicate:{g.Key.IntegrationId}:{g.Key.Serial}",
+                $"{g.Count()} Splashtop computers with serial number {g.Key.Serial}",
+                string.Join("; ", g.OrderBy(r => r.RecordId, StringComparer.Ordinal).Select(r => $"{r.Hostname ?? "no name"} (ID {r.RecordId}, "
+                    + (r.LastSeenAt is { } at ? $"last seen {at.UtcDateTime:yyyy-MM-dd}" : "never seen") + (inUse.Contains(r) ? ", used by TopFeed)" : ")")))
+                + ". Delete the computers in Splashtop that no longer exist. If all of them exist, one was copied from the other or reports a wrong serial number.",
+                inUse.Select(r => r.DeviceId).FirstOrDefault()));
+        }
+
         // Sync failures
         var integrations = await db.Integrations.AsNoTracking().Where(i => i.Enabled).ToListAsync(ct);
         foreach (var i in integrations.Where(i => i.ConsecutiveFailures >= 3))

@@ -46,7 +46,7 @@ public static class Display
         SourceKind.ActiveDirectory => "Computer accounts in the on-premises directory. Reliable names, little hardware data.",
         SourceKind.Intune => "Managed devices in Microsoft Intune. Good hardware, user and compliance data.",
         SourceKind.CrowdStrike => "Endpoint protection sensor. Good activity and OS data.",
-        SourceKind.Splashtop => "Remote access agent. Only used to detect devices that are still active.",
+        SourceKind.Splashtop => "Remote access agent. Shows when a device was last online; hardware data from its inventory can be old.",
         SourceKind.VCenter => "VMware vCenter. Authoritative for virtual machines and hypervisor hosts.",
         SourceKind.Azure => "Virtual machines in Microsoft Azure: size, region, subscription and power state.",
         SourceKind.Topdesk => "The asset register itself.",
@@ -79,7 +79,7 @@ public static class Display
         IntegrationType.ActiveDirectory => "Reads computer accounts over LDAP.",
         IntegrationType.Intune => "Reads managed devices from Microsoft Graph.",
         IntegrationType.CrowdStrike => "Reads hosts from the CrowdStrike Falcon API.",
-        IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers.",
+        IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers and hardware.",
         IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
         IntegrationType.Azure => "Reads virtual machines from Microsoft Azure. Add one per tenant.",
         IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
@@ -277,6 +277,7 @@ public static class Display
         nameof(MatchMethod.Mac) => "MAC address",
         nameof(MatchMethod.HostnameScored) => "Hostname with evidence",
         nameof(MatchMethod.HostnameWeak) => "Hostname only",
+        nameof(MatchMethod.NameAndMac) => "Hostname and MAC address",
         nameof(MatchMethod.Manual) => "Linked manually",
         null or "" or nameof(MatchMethod.None) => "-",
         _ => m,
@@ -301,6 +302,7 @@ public static class Display
         Core.Alerts.AlertType.AgentApprovalPending => "Push agent waiting for approval",
         Core.Alerts.AlertType.CertificateExpiry => "Certificate expires",
         Core.Alerts.AlertType.WrongTemplate => "Wrong template",
+        Core.Alerts.AlertType.DuplicateSerial => "Duplicate serial number in Splashtop",
         _ => t.ToString(),
     };
 
@@ -324,6 +326,7 @@ public static class Display
         Core.Alerts.AlertType.AgentApprovalPending => "A push agent registered without an enrollment key and waits for an admin to approve it.",
         Core.Alerts.AlertType.CertificateExpiry => "An uploaded server certificate or trusted CA certificate expires within 30 days or has expired.",
         Core.Alerts.AlertType.WrongTemplate => "A template routing rule on the TOPdesk mapping page says an asset belongs in another template than the one it is in.",
+        Core.Alerts.AlertType.DuplicateSerial => "Splashtop lists several computers with the same serial number. TopFeed keeps using the same one.",
         _ => "",
     };
 

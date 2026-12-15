@@ -87,9 +87,9 @@ public sealed record MergePolicy
         var vol = MasteringMode.Freshest;
         return new()
         {
-            [FieldKeys.Hostname] = new([SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.CrowdStrike]),
-            [FieldKeys.Model] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike]),
-            [FieldKeys.Manufacturer] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike]),
+            [FieldKeys.Hostname] = new([SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.CrowdStrike, SourceKind.Splashtop]),
+            [FieldKeys.Model] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop]),
+            [FieldKeys.Manufacturer] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop]),
             [FieldKeys.PrimaryUser] = new([SourceKind.Intune, SourceKind.PushAgent]),
             [FieldKeys.ComplianceState] = new([SourceKind.Intune]),
             [FieldKeys.Description] = new([SourceKind.Intune, SourceKind.ActiveDirectory]),
@@ -99,7 +99,7 @@ public sealed record MergePolicy
             [FieldKeys.HypervisorHost] = new([SourceKind.VCenter]),
             [FieldKeys.PowerState] = new([SourceKind.VCenter, SourceKind.Azure]),
             [FieldKeys.IpAddress] = new(DefaultPriority, vol),
-            [FieldKeys.LastLoggedOnUser] = new([SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.Intune], vol),
+            [FieldKeys.LastLoggedOnUser] = new([SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.Intune, SourceKind.Splashtop], vol),
             [FieldKeys.OsVersion] = new(DefaultPriority, vol),
             [FieldKeys.OsBuild] = new(DefaultPriority, vol),
             [FieldKeys.BitLocker] = new([SourceKind.PushAgent, SourceKind.Intune], vol),
@@ -142,11 +142,13 @@ public sealed class FieldMerger(MergePolicy policy)
 
         var freshest = eligible.Select(r => r.LastSeen).Where(x => x is not null).Max();
 
-        bool IsStale(SourceRecord r)
+        // A value can be older than its record: Splashtop sees a computer today, but its inventory is from months ago.
+        bool IsStale(SourceRecord r, FieldValue? value)
         {
             if (sourcesInOutage.Contains(r.Source)) return false; // freeze: an outage never makes values stale
-            if (freshest is null || r.LastSeen is null) return false;
-            return freshest.Value - r.LastSeen.Value > policy.TimeoutFor(r.Source);
+            var at = value?.SourceUpdatedAt is { } v && (r.LastSeen is not { } seen || v < seen) ? v : r.LastSeen;
+            if (freshest is null || at is null) return false;
+            return freshest.Value - at.Value > policy.TimeoutFor(r.Source);
         }
 
         var result = new Dictionary<string, MergedField>(StringComparer.Ordinal);
@@ -164,7 +166,7 @@ public sealed class FieldMerger(MergePolicy policy)
                 continue;
             }
 
-            var fresh = candidates.Where(c => !IsStale(c.Record)).ToList();
+            var fresh = candidates.Where(c => !IsStale(c.Record, c.Value)).ToList();
             (SourceRecord Record, FieldValue? Value) winner;
             string reason;
             if (fresh.Count == 0)

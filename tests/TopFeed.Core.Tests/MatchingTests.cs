@@ -226,7 +226,34 @@ public class MatchingTests
     }
 
     [Fact]
-    public void Splashtop_weak_link_for_moderate_score()
+    public void Splashtop_is_linked_by_serial_number_or_name_and_mac_never_by_one_of_the_two()
+    {
+        var attributes = new DeviceAttributes { OsFamily = OsFamily.Windows, OsBuild = "26200", Domain = "corp", RamMb = 16384, DiskTotalGb = 512, LastLoggedOnUser = "user1", Macs = ["00:11:22:33:44:55"] };
+        MatchIndex Index(bool shared) => new([Dev(A, d => d with { Hostnames = ["nb-9"], Serials = [(null, "PF000001")], Attributes = attributes, LastStrongSeen = Now.AddDays(-1) })],
+            [new MacIndexEntry("00:11:22:33:44:55", new HashSet<Guid> { A }, Now.AddDays(-90), shared)]);
+        var one = Index(false);
+        SourceRecord Computer(string? serial, string host = "nb-9", string mac = "00:11:22:33:44:55")
+        {
+            var r = Rec(SourceKind.Splashtop, "st", b => b.Host(host).Seen(Now).F(FieldKeys.OsName, "Windows 11").F(FieldKeys.OsBuild, "26200").F(FieldKeys.RamMb, "16384")
+                .F(FieldKeys.DiskTotalGb, "512").F(FieldKeys.LastLoggedOnUser, "user1"));
+            return r with { Ids = r.Ids with { Serial = serial }, Adapters = [new NetworkAdapter(mac)] };
+        }
+
+        var byName = Matcher.Match(Computer(null, mac: "00:11:22:33:44:66"), one, Ctx());
+        Assert.Equal((MatchOutcome.Candidate, (Guid?)null), (byName.Outcome, byName.DeviceId));
+        Assert.Contains("only the name matches", byName.Reason);
+        Assert.Equal(A, byName.Candidates[0].DeviceId);
+        Assert.Equal(MatchOutcome.Unmatched, Matcher.Match(Computer(null, "nb-other"), one, Ctx()).Outcome); // the MAC address alone
+        Assert.Equal(MatchOutcome.Candidate, Matcher.Match(Computer("PF000002"), one, Ctx()).Outcome); // another serial number
+        Assert.Equal(MatchOutcome.Candidate, Matcher.Match(Computer(null), Index(true), Ctx()).Outcome); // a docking station
+        var both = Matcher.Match(Computer(null), one, Ctx());
+        Assert.Equal((MatchOutcome.Linked, MatchMethod.NameAndMac, (Guid?)A), (both.Outcome, both.Method, both.DeviceId));
+        var bySerial = Matcher.Match(Computer("PF000001", "renamed"), one, Ctx());
+        Assert.Equal((MatchOutcome.Linked, MatchMethod.Serial, (Guid?)A), (bySerial.Outcome, bySerial.Method, bySerial.DeviceId));
+    }
+
+    [Fact]
+    public void Ad_weak_link_for_moderate_score()
     {
         var index = new MatchIndex([Dev(A, d => d with
         {
@@ -234,7 +261,7 @@ public class MatchingTests
             Attributes = new DeviceAttributes { OsFamily = OsFamily.Windows, Domain = "corp", OuPath = "ou=clients" },
             LastStrongSeen = Now.AddDays(-1),
         })]);
-        var r = Matcher.Match(Rec(SourceKind.Splashtop, "st", b => b.Host("nb-555").F(FieldKeys.OsName, "Windows 11")), index, Ctx());
+        var r = Matcher.Match(Rec(SourceKind.ActiveDirectory, "st", b => b.Host("nb-555").F(FieldKeys.OsName, "Windows 11")), index, Ctx());
         Assert.Equal(MatchOutcome.WeakLinked, r.Outcome);
     }
 

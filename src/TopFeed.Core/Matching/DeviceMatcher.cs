@@ -20,7 +20,7 @@ public enum MatchOutcome
     OutOfScope,
 }
 
-public enum MatchMethod { None, Existing, IdentityAnchor, Serial, Mac, HostnameScored, HostnameWeak, Manual }
+public enum MatchMethod { None, Existing, IdentityAnchor, Serial, Mac, HostnameScored, HostnameWeak, Manual, NameAndMac }
 
 public sealed record Evidence(string Attribute, string? RecordValue, string? DeviceValue, int Points, bool IsVeto = false);
 
@@ -140,7 +140,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
                     hints.Add($"possible hardware change of device {e.DeviceIds.First()} (MAC {mac})");
             }
         }
-        else
+        else if (!caps.NameNeedsMac)
         {
             // Step 2: MAC (only without valid serial)
             var macDevices = new HashSet<Guid>();
@@ -184,6 +184,20 @@ public sealed class DeviceMatcher(MatchSettings settings)
         if (best.Veto is not null)
             return new MatchResult { Outcome = MatchOutcome.Candidate, Reason = $"hostname veto: {best.Veto}", Candidates = scored };
 
+        if (caps.NameNeedsMac)
+        {
+            // A MAC address known on several devices is a docking station: it says nothing about who is connected.
+            var sameMac = scored.Where(c => c.Veto is null && index.Get(c.DeviceId) is { } d
+                && f.CandidateMacs.Any(m => d.Attributes.Macs.Contains(m) && index.Mac(m) is not { IsShared: true })).ToList();
+            if (sameMac.Count == 1)
+                return new MatchResult
+                {
+                    Outcome = MatchOutcome.Linked, DeviceId = sameMac[0].DeviceId, Method = MatchMethod.NameAndMac,
+                    Confidence = 80, Candidates = scored, Reason = "same name and MAC address",
+                };
+            return new MatchResult { Outcome = MatchOutcome.Candidate, Reason = "only the name matches, please confirm", Candidates = scored };
+        }
+
         var second = scored.Skip(1).Where(c => c.Veto is null).Select(c => c.Score).DefaultIfEmpty(int.MinValue).First();
         var lead = second == int.MinValue ? int.MaxValue : best.Score - second;
         var h = _s.Hostname;
@@ -194,7 +208,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
                 Outcome = MatchOutcome.Linked, DeviceId = best.DeviceId, Method = MatchMethod.HostnameScored,
                 Confidence = 60, Candidates = scored, Reason = $"hostname score {best.Score}",
             };
-        // Attach-only sources (AD without anchor, Splashtop) rarely have corroborating data. A unique, uncontradicted
+        // Attach-only sources (AD without anchor) rarely have corroborating data. A unique, uncontradicted
         // hostname is enough for a weak link, which is used only for ghost detection and the source's own last_seen.
         if (caps.AttachOnly && candidates.Count == 1 && best.Score >= h.WeakLinkThreshold)
             return new MatchResult
@@ -283,9 +297,9 @@ public sealed class DeviceMatcher(MatchSettings settings)
             rb.Ip == ra.Ip && (rb.SeenAt - ra.SeenAt).Duration() <= h.IpWindow));
         if (ipMatch.Ip is not null) Add("ip", ipMatch.Ip, ipMatch.Ip, h.SameIp);
 
-        // Azure and vCenter assign a network interface to one VM. CrowdStrike and Intune report its MAC without a type, so
+        // The same name and MAC address. Azure and vCenter assign a network interface to one VM. CrowdStrike and Intune report its MAC without a type, so
         // it does not seed the MAC index, but together with the same name it is the same machine.
-        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter && a.Macs.FirstOrDefault(b.Macs.Contains) is { } mac)
+        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter or SourceKind.Splashtop && a.Macs.FirstOrDefault(b.Macs.Contains) is { } mac)
             Add("vm_mac", mac, mac, h.SameVmMac);
 
         if (d.LastStrongSeen is { } seen && ctx.Now - seen <= h.ContinuityWindow

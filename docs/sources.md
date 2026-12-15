@@ -15,25 +15,25 @@ A source is an integration that delivers records. This page describes each sourc
 | vCenter | Pull | Yes | Yes | Yes | Yes | No |
 | Azure | Pull | Yes | Yes | Yes | Yes | No |
 | Active Directory | Pull | No | Yes | Yes | Yes | Yes |
-| Splashtop | Pull | No | Yes | No | No | Yes |
+| Splashtop | Pull | Serial number, if the gateway sends it | Yes | Yes | Yes | No, confirmed by hand |
 
 What the columns mean:
 
-- **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory and Splashtop know a device only by name and by their own object ID.
-- **Can form an unknown device**: every source does. A record without a TOPdesk asset appears on the Devices page (tab Not in TOPdesk). Active Directory and Splashtop records join the group of a hardware record with the same hostname; two hardware records are never grouped by name alone.
-- **Supplies field values**: the source takes part in [merging](merging.md). Splashtop never supplies a field value.
-- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date. Splashtop is used for the "inactive or retired device still seen" and "missing security agent" checks. A device known only to Splashtop raises "Inactive device" once its threshold has passed since it was linked.
+- **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory knows a device only by name and by its own object ID, and so does Splashtop without the gateway's inventory.
+- **Can form an unknown device**: every source does. A record without a TOPdesk asset appears on the Devices page (tab Not in TOPdesk). Active Directory and Splashtop records without a serial number join the group of a hardware record with the same hostname; two hardware records are never grouped by name alone.
+- **Supplies field values**: the source takes part in [merging](merging.md).
+- **Counts for "last seen"**: the source's last-seen date feeds the device's last-seen date.
 - **Link by name only**: see below.
 
 ## Strong and weak links
 
 A **strong** link is backed by a device ID, a serial number, a stable MAC address or a hostname with enough supporting evidence. Records with a strong link take part in merging, activity and alerts.
 
-A **weak** link ("Linked by name only") is granted only to the two sources that cannot offer anything better than a name: Active Directory and Splashtop. If the hostname of such a record matches exactly one active asset and nothing contradicts it, the record is attached weakly. A weak link:
+A **weak** link ("Linked by name only") is granted only to Active Directory, which often cannot offer anything better than a name. If the hostname of such a record matches exactly one active asset and nothing contradicts it, the record is attached weakly. A weak link:
 
 - shows the record on the device page
 - lets the source's "disabled" signal and last-seen date be used by alert rules that look at that source
-- fills only fields that no strongly linked source has, for example the OU path of an asset that only Active Directory reports, or that no other source reports the OU for. It never overrides a strongly linked source, never supplies the hostname, and such values are not used as matching evidence. Splashtop supplies no field values at all.
+- fills only fields that no strongly linked source has, for example the OU path of an asset that only Active Directory reports, or that no other source reports the OU for. It never overrides a strongly linked source, never supplies the hostname, and such values are not used as matching evidence.
 - does **not** count for the device's last-seen date
 - does not take part in the superseded logic
 
@@ -132,18 +132,19 @@ Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFil
 | | |
 | --- | --- |
 | Connection | One of three: a **Splashtop On-Prem gateway** (its Open API, signed in with an API client: `POST /api/oauth/v1/token` with the client ID and secret, then a bearer token valid for up to 24 hours), the **Splashtop cloud** Open API with a token, or a CSV export read from a file path. The CSV may be separated by commas, semicolons or tabs (taken from the header line). A file whose rows cannot be read (other separator, no ID column) makes the run fail instead of counting as an empty list. |
-| What is read | Gateway: all computers from `GET /api/open/v1/computers` (UUID, host name, status, platform, MAC and private IP addresses) and, unless switched off, serial number, manufacturer, model and OS from `POST /api/open/v1/computers/inventory` in batches of 1'000. Cloud and CSV: name, Splashtop ID, online state and last-online time. |
+| What is read | Gateway: all computers from `GET /api/open/v1/computers` (UUID, host name, status, platform, MAC and private IP addresses) and, unless switched off, the inventory from `POST /api/open/v1/computers/inventory` in batches of 1'000: serial number, manufacturer, model, operating system, domain, last logged-on user, processor, memory and drives, as far as the gateway sends them. Software is not read. The serial number is the one in the BIOS ("BIOS Serial Number" in the web console), else the one of the computer as a whole, never the one of the motherboard. Where the model is empty, the product number is used. The last logged-on user and the OS version and build are used only if the inventory is at most 30 days old. "Test connection" says how many of the first 100 computers have which details and how old they are. If a detail is missing on all of them, it lists the names of the fields the gateway sent, without values. Cloud and CSV: name, Splashtop ID, online state and last-online time. |
 | Record ID | Gateway: the computer's UUID. Cloud and CSV: the Splashtop computer ID. |
-| Identifiers for matching | Splashtop ID, hostname and, from the gateway's inventory, the serial number with the manufacturer. With a serial a Splashtop record links like any other source with a serial, not only by name. The MAC addresses carry no adapter type: they are looked up, but never seed MAC matching. |
-| Last seen | Now if the computer is online (gateway: `online` or `connected`), otherwise the last-online time (cloud and CSV only). |
+| Identifiers for matching | Splashtop ID, hostname and, from the gateway's inventory, the serial number with the manufacturer. **A Splashtop computer is linked automatically** by its serial number, by the same name together with the same MAC address, or by the Splashtop ID if a push agent on the device reports it. A MAC address known on several devices (a docking station) does not count. The same name alone is only a suggestion: it waits on the Devices page (tab Needs a decision) until someone confirms it. |
+| Last seen | Now if the computer is online (gateway: `online` or `connected`). Otherwise the last-online time (cloud and CSV) or the date of the inventory (gateway), but never earlier than when TopFeed last saw it online. |
+| Duplicates | Several computers with the same serial number raise the alert "Duplicate serial number in Splashtop". TopFeed keeps using the same one and changes to another only after that one has been seen for a week longer, so values do not flip. |
 | Incomplete | The gateway lists at most 4'096 computers and has no paging. A list of exactly that size may be cut off, so the run is marked incomplete and no record is removed. If the inventory cannot be read, the computers are read without serial numbers and the run shows a warning. |
 | Disabled | Not available. |
-| Role | Splashtop supplies no field values and does not count for activity. It is used as evidence that a device is still reachable, mainly for the "inactive or retired device still seen" alert. |
+| Role | A source like the others: it follows the source order under Rules (last by default) and counts for "last seen". Its inventory counts by the date it was reported (see [merging](merging.md#stale-sources)). |
 
 Settings: `deployment` (`cloud`, the default, or `onprem`). Gateway: `gatewayUrl`, `clientId`, `clientSecret`, `readInventory` (default on). Cloud: `baseUrl` (default `https://webapi.splashtop.com`), `teamId`, `pathTemplate` (default `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}`), `pageSize` (default 100), `apiToken`. Both: `csvPath`.
 
-!!! warning "Not tested against a real gateway or cloud"
-    The gateway's paths and field names come from Splashtop's On-Prem API reference (version 3.38). The cloud's field names are assumptions; the adapter accepts several spellings per field. Use "Test connection" and check the first records on the Devices page before you rely on this source.
+!!! warning "Barely tested against a real gateway, never against the cloud"
+    The gateway's paths and field names come from Splashtop's On-Prem API reference (version 3.38). "Test connection" worked on a real gateway (3.42); reading the serial numbers and the hardware is not confirmed yet. Splashtop documents only manufacturer, model, operating system and software; TopFeed looks for the rest under likely names. The cloud's field names are assumptions; the adapter accepts several spellings per field. Use "Test connection" and check the first records on the Devices page before you rely on this source.
 
 ## vCenter
 
@@ -159,7 +160,11 @@ Settings: `deployment` (`cloud`, the default, or `onprem`). Gateway: `gatewayUrl
 
 If reading a single VM fails, the result is marked incomplete and no record is deleted in that run.
 
-Settings: `baseUrl`, `username`, `password`, `validateCertificate`, `hostHardwareViaSoap`, `excludeVmNameRegex`, `parallelism`. Use an account with a read-only role.
+Settings: `baseUrl`, `username`, `password`, `validateCertificate`, `hostHardwareViaSoap`, `excludeVmNameRegex`, `parallelism`. Use an account with a read-only role, with its domain in the user name (`svc-topfeed@vsphere.local`).
+
+**"refused the user name or password" (HTTP 401)**: the usual causes are a user name without its domain, a locked account, or a user of an external identity provider (AD FS, Entra ID, Okta), who cannot sign in with a password through the API. Use a local `vsphere.local` user then.
+
+**"accepted the user name and password, but refuses to show ..." (HTTP 401 or 403)**: the sign-in works, but the user most likely has no role in vCenter. Add it under **Administration > Access Control > Global Permissions** with the role **Read-only** and **Propagate to children**.
 
 ## Azure
 

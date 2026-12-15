@@ -2,8 +2,8 @@
 
 This page says plainly what has been verified and what has not. Read it before you connect TopFeed to production systems.
 
-!!! danger "Nothing has been run against real systems"
-    TopFeed has only been exercised with its built-in demo data, with recorded sample responses in unit tests and with a local PostgreSQL database. No real TOPdesk, Active Directory, Intune, CrowdStrike, Splashtop, vCenter or Azure has been connected so far. Expect to find differences when you do. Keep dry run on until you have reviewed the planned changes.
+!!! danger "Almost nothing has been run against real systems"
+    TopFeed has only been exercised with its built-in demo data, with recorded sample responses in unit tests and with a local PostgreSQL database. The only known contacts with real systems are the connection test of a Splashtop On-Prem gateway and the sign-in to a vCenter (reading its hosts was refused there, most likely for a missing role). No full run with a real TOPdesk, Active Directory, Intune, CrowdStrike, Splashtop, vCenter or Azure is confirmed. Expect to find differences when you do. Keep dry run on until you have reviewed the planned changes.
 
 ## What was tested and how
 
@@ -50,7 +50,7 @@ If any of these differ in your TOPdesk version, reads or writes will fail or beh
 
 | Source | Open points |
 | --- | --- |
-| Splashtop | On-Prem gateway: paths, sign-in and field names follow Splashtop's On-Prem API reference (3.38) but are not tested against a real gateway; the serial number in the inventory appears only in Splashtop's example, not in its schema. Cloud: the field names of the Open API response are not confirmed; the adapter accepts several aliases and the request path is configurable. A CSV export can be used instead. |
+| Splashtop | On-Prem gateway: paths, sign-in and field names follow Splashtop's On-Prem API reference (3.38). Confirmed on a real gateway (3.42): "Test connection" with sign-in, the computer list and the inventory request. Not confirmed: the serial number, processor, memory, drives, domain and last user. Splashtop does not document their names, or only in an example. The serial number in the inventory appears only in Splashtop's example of a Mac, not in its schema, and the name of the BIOS serial number of a Windows computer is not documented. TopFeed looks for it under any likely name. Cloud: the field names of the Open API response are not confirmed; the adapter accepts several aliases and the request path is configurable. A CSV export can be used instead. |
 | Intune | Some optional properties are requested and dropped again if Graph rejects them. The software report export was only tested with sample data. |
 | CrowdStrike | The query for hidden hosts and the Discover applications API were only tested with sample data. |
 | vCenter | Host hardware through the SOAP API is optional and was only tested with sample data. |

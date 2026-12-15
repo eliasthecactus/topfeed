@@ -10,6 +10,13 @@ public sealed record SourceCapabilities(
     bool CountsForActivity,
     bool AttachOnly)
 {
+    /// <summary>
+    /// Besides serial number and the IDs that the device itself reports (the push agent knows the Splashtop ID), only the
+    /// same name together with the same MAC address links automatically. The same name alone is a suggestion that a person
+    /// confirms, whatever else fits.
+    /// </summary>
+    public bool NameNeedsMac { get; init; }
+
     public static SourceCapabilities For(SourceKind kind) => kind switch
     {
         SourceKind.PushAgent => new(true, true, true, true, false),
@@ -18,7 +25,7 @@ public sealed record SourceCapabilities(
         SourceKind.VCenter => new(true, true, true, true, false),
         SourceKind.Azure => new(true, true, true, true, false),
         SourceKind.ActiveDirectory => new(false, true, true, true, true),
-        SourceKind.Splashtop => new(false, true, false, false, true),
+        SourceKind.Splashtop => new(false, true, true, true, true) { NameNeedsMac = true },
         SourceKind.Topdesk => new(true, false, false, false, false),
         _ => new(false, false, false, false, true),
     };

@@ -167,7 +167,7 @@ Type-specific settings:
     | `gatewayUrl` | | On-Prem: address of the gateway's web console, https only |
     | `clientId` | | On-Prem: API client ID |
     | `clientSecret` | | On-Prem: API client secret (secret) |
-    | `readInventory` | `true` | On-Prem: read serial number, manufacturer, model and OS from the inventory (gateway 3.38 or later) |
+    | `readInventory` | `true` | On-Prem: read serial number, hardware, operating system, domain and last user from the inventory (gateway 3.38 or later). Software is not read |
     | `baseUrl` | `https://webapi.splashtop.com` | Cloud: API address |
     | `teamId` | | Cloud: team ID |
     | `pathTemplate` | `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}` | Cloud: request path |
@@ -220,7 +220,7 @@ Edited on the **Rules** page.
 | Label in the UI | Default | Meaning |
 | --- | --- | --- |
 | Link threshold | 40 | Minimum score for a link by hostname |
-| Weak link threshold | 0 | Minimum score for "linked by name only". Only for sources that know a device by name alone (Active Directory without a hardware ID, Splashtop), and only if exactly one device has the hostname. |
+| Weak link threshold | 0 | Minimum score for "linked by name only". Only for sources that know a device by name alone (Active Directory without a hardware ID), and only if exactly one device has the hostname. |
 | Required lead | 20 | Lead over the second-best asset |
 | Same domain and OU | 15 | Both domain and organisational unit are the same |
 | Same model, rare | 15 | Upper bound for a model match (rare model) |
@@ -229,7 +229,7 @@ Edited on the **Rules** page.
 | Same OS build | 5 | |
 | Same user | 10 | Compared by account name, so `DOMAIN\jdoe` and `jdoe@example.com` count as the same user |
 | Same IP address | 10 | |
-| Same VM network card | 40 | Azure and vCenter: another source of the asset reports the MAC address of the VM's network interface |
+| Same network card | 40 | Azure, vCenter and Splashtop: another source of the asset reports the same MAC address |
 | Both recently active | 15 | Asset and record both seen within the hand-over window |
 | Different model | -15 | |
 | Different hardware | -10 | |
