@@ -109,6 +109,7 @@ public static class Display
         [FieldKeys.PrimaryUser] = "Primary user",
         [FieldKeys.LastLoggedOnUser] = "Last logged-on user",
         [FieldKeys.IpAddress] = "IP address",
+        [FieldKeys.PrivateIpAddresses] = "IP addresses (Splashtop)",
         [FieldKeys.BitLocker] = "BitLocker",
         [FieldKeys.SecureBoot] = "Secure Boot",
         [FieldKeys.Tpm] = "TPM",

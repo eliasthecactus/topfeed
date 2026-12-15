@@ -34,8 +34,15 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         // software report yields no instance is what is wanted, so the model warning about it says nothing new.
         options.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.OptionalDependentWithoutIdentifyingPropertyWarning));
 
+    /// <summary>Text at a path of a jsonb column (PostgreSQL's <c>jsonb_extract_path_text</c>); only in queries.</summary>
+    public static string? JsonText(string json, string key) => throw new NotSupportedException();
+    /// <inheritdoc cref="JsonText(string, string)"/>
+    public static string? JsonText(string json, string key, string child) => throw new NotSupportedException();
+
     protected override void OnModelCreating(ModelBuilder b)
     {
+        foreach (var types in new[] { new[] { typeof(string), typeof(string) }, [typeof(string), typeof(string), typeof(string)] })
+            b.HasDbFunction(typeof(TopFeedDbContext).GetMethod(nameof(JsonText), types)!).HasName("jsonb_extract_path_text").IsBuiltIn().HasParameter("json").HasStoreType("jsonb");
         b.Entity<IntegrationEntity>(e =>
         {
             e.HasKey(x => x.Id);

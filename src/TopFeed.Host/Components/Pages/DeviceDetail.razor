@@ -269,7 +269,7 @@
                             {
                                 <tr>
                                     <td class="tf-mono">@a.Adapter.Mac</td>
-                                    <td>@Display.Source(a.Source)</td>
+                                    <td>@a.Sources</td>
                                     <td>@NetworkGrid.TypeText(a.Adapter)</td>
                                     <td class="tf-wrap">@a.Adapter.Description</td>
                                     <td class="tf-wrap">@string.Join(", ", a.Adapter.IpAddresses ?? [])</td>
@@ -532,7 +532,7 @@
     private sealed record TopdeskCell(string FieldName, string? Value, bool Differs, string? Wanted, string? Note);
     private sealed record RecordRow(SourceRecordEntity Entity, SourceRecord? Record, List<CandidateScore> Evidence);
     private sealed record IdRow(DateTimeOffset At, string Source, string? Hostname, string? Serial, string? Uuid);
-    private sealed record AdapterRow(string Source, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
+    private sealed record AdapterRow(string Sources, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
 
     /// <summary>Why a MAC address is not in the matching index, as far as the record tells.</summary>
     private static string MacReason(TopFeed.Core.Model.NetworkAdapter a, SourceKind source, IReadOnlySet<string> ouis)
@@ -672,9 +672,21 @@
                 var index = entry is not null
                     ? sharedMacs.Contains(entry.Mac) && !entry.ClearedShared ? "No, shared with other devices" : $"Yes, since {Fmt.Date(entry.FirstSeenAt)}"
                     : "No" + MacReason(a, r.Record.Source, ouis);
-                return (Key: (r.Entity.Source, norm ?? a.Mac), Row: new AdapterRow(r.Entity.Source, a, index));
+                return (Source: r.Entity.Source, Mac: norm ?? a.Mac, Adapter: a, Index: index);
             }))
-            .DistinctBy(x => x.Key).Select(x => x.Row).ToList();
+            .DistinctBy(x => (x.Source, x.Mac)).GroupBy(x => x.Mac).Select(g =>
+            {
+                // One row per address. A source that knows the kind of adapter goes before one that only lists addresses.
+                var known = g.OrderBy(x => x.Adapter.Type == TopFeed.Core.Model.AdapterType.Unknown).ToList();
+                List<string> All(Func<TopFeed.Core.Model.NetworkAdapter, IReadOnlyList<string>?> values) => known.SelectMany(x => values(x.Adapter) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var adapter = known[0].Adapter with
+                {
+                    Mac = g.Key, Description = known.Select(x => x.Adapter.Description).FirstOrDefault(d => !string.IsNullOrWhiteSpace(d)),
+                    IpAddresses = All(a => a.IpAddresses), Gateways = All(a => a.Gateways), DnsServers = All(a => a.DnsServers),
+                    Dhcp = known.Select(x => x.Adapter.Dhcp).FirstOrDefault(d => d is not null),
+                };
+                return new AdapterRow(string.Join(", ", g.Select(x => Display.Source(x.Source)).Distinct().Order()), adapter, known[0].Index);
+            }).ToList();
 
         _software = await (from s in db.DeviceSoftware.AsNoTracking()
                            join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id

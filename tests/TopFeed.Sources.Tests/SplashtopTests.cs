@@ -54,6 +54,16 @@ public class SplashtopTests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void The_addresses_belong_to_the_adapter_only_when_there_is_just_one()
+    {
+        SourceRecord Map(string macs) => SplashtopMapper.Map("st", new Dictionary<string, string?> { ["uuid"] = "u1", ["host_name"] = "PC-1", ["mac_addresses"] = macs, ["private_ip_addresses"] = "10.0.0.9,10.0.0.5" }, DateTimeOffset.UtcNow)!;
+        var one = Map("00:11:22:33:44:55");
+        Assert.Equal(["10.0.0.9", "10.0.0.5"], one.Adapters.Single().IpAddresses!);
+        Assert.Null(one.Field(FieldKeys.PrivateIpAddresses));
+        Assert.Equal("10.0.0.5, 10.0.0.9", Map("00:11:22:33:44:55,00:11:22:33:44:56").Field(FieldKeys.PrivateIpAddresses));
+    }
+
     // ------------------------------------------------------------------ On-Prem gateway
 
     private const string Token = """{ "token_type": "Bearer", "expires_in": 43200, "access_token": "jwt-1" }""";
@@ -107,7 +117,8 @@ public class SplashtopTests
         Assert.Equal("Windows 11 Pro", pc.Field(FieldKeys.OsName));
         Assert.NotNull(pc.LastSeen);
         Assert.Equal(["00:11:22:33:44:55", "66:77:88:99:aa:bb"], pc.Adapters.Select(a => a.Mac));
-        Assert.Equal(["10.0.0.5"], pc.Adapters[0].IpAddresses!);
+        Assert.All(pc.Adapters, a => Assert.Null(a.IpAddresses)); // the gateway does not say which adapter has it
+        Assert.Equal("10.0.0.5", pc.Field(FieldKeys.PrivateIpAddresses));
         var nb = result.Records.Single(r => r.RecordId == "b1b2c3d4e5f60718");
         Assert.Null(nb.Ids.Serial);
         Assert.Null(nb.LastSeen);

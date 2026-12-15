@@ -433,7 +433,7 @@ The **Installed software** grid lists the software of a device on its asset, as 
 
 As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher or source changes. A row is known by its title and source, so a browser update changes that one row on each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
 
-The **Network** grid lists the network adapters of a device, as the Network tab of the device page shows them: one row per adapter and source, physical adapters first. An adapter that two sources report gives two rows. It is off until you choose a grid field. Columns:
+The **Network** grid lists the network adapters of a device: one row per adapter and source, physical adapters first. An adapter that two sources report gives two rows (the Network tab of the device page shows it once, with both sources). It is off until you choose a grid field. Columns:
 
 | Column ID | Content |
 | --- | --- |

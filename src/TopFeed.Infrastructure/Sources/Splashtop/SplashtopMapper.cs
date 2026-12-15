@@ -48,8 +48,11 @@ public static class SplashtopMapper
         foreach (var (key, value) in Inventory(row, now)) fields[key] = value;
         var ips = Get(row, ["private_ip_addresses"])?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         // The gateway lists the MACs without their adapter type, so they are stored but do not count as a physical adapter.
-        var adapters = (Get(row, ["mac_addresses"])?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [])
-            .Select(mac => new NetworkAdapter(mac, Description: "Splashtop, unclassified", IpAddresses: ips)).ToList();
+        // Nor does it say which adapter has which address: only with a single adapter that is clear.
+        var macs = Get(row, ["mac_addresses"])?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        var adapters = macs.Select(mac => new NetworkAdapter(mac, Description: "Splashtop, unclassified", IpAddresses: macs.Length == 1 ? ips : null)).ToList();
+        if (macs.Length != 1 && ips is { Length: > 0 })
+            fields[FieldKeys.PrivateIpAddresses] = FieldValue.Of(string.Join(", ", ips.Distinct().Order(StringComparer.Ordinal)), lastSeen);
         return new SourceRecord
         {
             Source = SourceKind.Splashtop,

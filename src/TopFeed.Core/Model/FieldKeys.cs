@@ -23,6 +23,8 @@ public static class FieldKeys
     public const string PrimaryUser = "primary_user";
     public const string LastLoggedOnUser = "last_logged_on_user";
     public const string IpAddress = "ip_address";
+    /// <summary>All addresses of a computer whose source does not say which adapter has which (Splashtop).</summary>
+    public const string PrivateIpAddresses = "private_ip_addresses";
     public const string BitLocker = "bitlocker";
     public const string SecureBoot = "secure_boot";
     public const string Tpm = "tpm";

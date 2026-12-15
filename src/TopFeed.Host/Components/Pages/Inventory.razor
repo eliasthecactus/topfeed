@@ -1,5 +1,7 @@
 @page "/inventory"
 @inherits AppPage
+@using System.Linq.Expressions
+@using TopFeed.Core.Merging
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject NavigationManager Nav
 @inject SettingsStore Settings
@@ -30,6 +32,7 @@
         }
     </ChildContent>
     <End>
+        <FluentButton IconStart="@(new Icons.Regular.Size16.TableSimple())" OnClick="() => _columnsOpen = true" Title="Choose which columns this list shows. Your choice is kept for you and changes nothing for others.">Columns</FluentButton>
         @if (HasFilters)
         {
             <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Dismiss())" OnClick="ClearFilters">Clear filters</FluentButton>
@@ -39,44 +42,149 @@
 
 <div class="tf-grid-card">
     <div class="tf-grid-scroll">
-        <FluentDataGrid @ref="_grid" TGridItem="DeviceRow" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true" Style="min-width:1120px"
+        @* The user's columns are known after loading: the list does not appear with others first. *@
+        @if (!Loaded) { <LoadingSkeleton Rows="10" /> }
+        else
+        {
+        @* A new grid when the columns change: an existing one puts every added column last. *@
+        <FluentDataGrid @key="ColumnSet" @ref="_grid" TGridItem="DeviceRow" ItemsProvider="_provider" Pagination="_pagination" ShowHover="true" Style="@($"min-width:{GridWidth}px")"
                         DisplayMode="DataGridDisplayMode.Table" OnRowClick="OpenRow" RowClass="@(_ => "tf-row-link")">
             <ChildContent>
-                <TemplateColumn Title="Name" SortBy="_byName" IsDefaultSortColumn="true" Width="170px">
+                <TemplateColumn ColumnId="name" Title="Name" HeaderTooltip="The name of the asset in TOPdesk." SortBy="_byName" IsDefaultSortColumn="true" Width="170px">
                     <a href="@($"inventory/{context.Id}")" @onclick:stopPropagation="true"><strong>@context.Name</strong></a>
                     @if (context.Ignore) { <StatusBadge Text="Excluded from sync" Color="BadgeColor.Subtle" Tip="The &quot;exclude from sync&quot; field is set on the asset in TOPdesk. TopFeed never writes to it and raises no alerts for it." /> }
                 </TemplateColumn>
-                <TemplateColumn Title="Asset ID" HeaderTooltip="The ID of the asset in TOPdesk." SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px"><span class="tf-ellipsis" title="@context.AssetId">@context.AssetId</span></TemplateColumn>
-                <TemplateColumn Title="Type" HeaderTooltip="The TOPdesk template the asset is in. Below it: the device class, or for servers the server type and role." SortBy="@(GridSorting.Server<DeviceRow>())" Width="190px">
-                    @(context.TemplateKey is { } tk && _templateNames.TryGetValue(tk, out var tn) ? tn : Display.Type(context.Template))
-                    <div class="tf-muted tf-small">@Kind(context)</div>
-                </TemplateColumn>
-                <TemplateColumn Title="TOPdesk status" HeaderTooltip="The asset's status in TOPdesk, or Archived for an archived asset." SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px">@(context.Archived ? "Archived" : context.Status ?? "-")</TemplateColumn>
-                <TemplateColumn Title="Activity" HeaderTooltip="Whether the sources still see the device, from the inactivity thresholds. Set by the alert step of each sync run." SortBy="@(GridSorting.Server<DeviceRow>())" Width="110px"><StatusBadge Status="@context.Activity" Text="@Display.Activity(context.Activity)" Tip="@(context.Activity switch { "active" => "Seen by a source within the inactivity threshold.", "inactive" => "Not seen for longer than the inactivity threshold, or a source reports it as disabled.", "orphan" => "No source reports this asset. It exists only in TOPdesk.", _ => null })" /></TemplateColumn>
-                <TemplateColumn Title="Last seen" HeaderTooltip="The newest last-seen date among the current records of the asset. Hover a value for the exact time." SortBy="_bySeen" Width="120px"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
-                <TemplateColumn Title="Reported by" HeaderTooltip="The sources whose records are linked to this asset. &quot;(weak)&quot;: linked by hostname only, needs review.">
-                    <div class="tf-badges">
-                        @if (context.Sources.Count == 0) { <span class="tf-muted">Only in TOPdesk</span> }
-                        @foreach (var s in context.Sources)
-                        {
-                            <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Tip="@(s.Weak ? "Weak link: needs review" : null)">
-                                @Display.Source(s.Source)@(s.Weak ? " (weak)" : "")
-                            </StatusBadge>
-                        }
-                    </div>
-                </TemplateColumn>
+                @if (Shows("hostname"))
+                {
+                    <TemplateColumn ColumnId="hostname" Title="Hostname" HeaderTooltip="The hostname the sources report, by the source order under Rules. If no source reports one: the hostname in TOPdesk, in grey." SortBy="@(GridSorting.Server<DeviceRow>())" Width="170px">
+                        @if (context.Hostname is null) { <span class="tf-muted">-</span> }
+                        else { <span class="tf-ellipsis @(context.HostnameSource is null ? "tf-muted" : null)" title="@($"{context.Hostname} (from {(context.HostnameSource is { } hs ? Display.Source(hs) : "TOPdesk")})")">@context.Hostname</span> }
+                    </TemplateColumn>
+                }
+                @if (Shows("asset_id"))
+                {
+                    <TemplateColumn ColumnId="asset_id" Title="Asset ID" HeaderTooltip="The ID of the asset in TOPdesk." SortBy="@(GridSorting.Server<DeviceRow>())" Width="120px"><span class="tf-ellipsis" title="@context.AssetId">@context.AssetId</span></TemplateColumn>
+                }
+                @if (Shows("type"))
+                {
+                    <TemplateColumn ColumnId="type" Title="Type" HeaderTooltip="The TOPdesk template the asset is in. Below it: the device class, or for servers the server type and role." SortBy="@(GridSorting.Server<DeviceRow>())" Width="190px">
+                        @(context.TemplateKey is { } tk && _templateNames.TryGetValue(tk, out var tn) ? tn : Display.Type(context.Template))
+                        <div class="tf-muted tf-small">@Kind(context)</div>
+                    </TemplateColumn>
+                }
+                @if (Shows("status"))
+                {
+                    <TemplateColumn ColumnId="status" Title="TOPdesk status" HeaderTooltip="The asset's status in TOPdesk, or Archived for an archived asset." SortBy="@(GridSorting.Server<DeviceRow>())" Width="150px">@(context.Archived ? "Archived" : context.Status ?? "-")</TemplateColumn>
+                }
+                @if (Shows("activity"))
+                {
+                    <TemplateColumn ColumnId="activity" Title="Activity" HeaderTooltip="Whether the sources still see the device, from the inactivity thresholds. Set by the alert step of each sync run." SortBy="@(GridSorting.Server<DeviceRow>())" Width="110px"><StatusBadge Status="@context.Activity" Text="@Display.Activity(context.Activity)" Tip="@(context.Activity switch { "active" => "Seen by a source within the inactivity threshold.", "inactive" => "Not seen for longer than the inactivity threshold, or a source reports it as disabled.", "orphan" => "No source reports this asset. It exists only in TOPdesk.", _ => null })" /></TemplateColumn>
+                }
+                @if (Shows("last_seen"))
+                {
+                    <TemplateColumn ColumnId="last_seen" Title="Last seen" HeaderTooltip="The newest last-seen date among the current records of the asset. Hover a value for the exact time." SortBy="_bySeen" Width="120px"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
+                }
+                @foreach (var key in Extra)
+                {
+                    var field = key;
+                    <TemplateColumn @key="field" ColumnId="@field" Title="@Display.Field(field)" HeaderTooltip="The value the sources report, by the source order under Rules. Empty if no source reports one." SortBy="@(GridSorting.Server<DeviceRow>())" Width="@($"{ExtraWidth}px")">
+                        @if (context.Merged.GetValueOrDefault(field) is { } m) { <span class="tf-ellipsis" title="@($"{m.Value} (from {Display.Source(m.Source)})")">@m.Value</span> }
+                        else { <span class="tf-muted">-</span> }
+                    </TemplateColumn>
+                }
+                @if (Shows("sources"))
+                {
+                    <TemplateColumn ColumnId="sources" Title="Reported by" HeaderTooltip="The sources whose records are linked to this asset. &quot;(weak)&quot;: linked by hostname only, needs review.">
+                        <div class="tf-badges">
+                            @if (context.Sources.Count == 0) { <span class="tf-muted">Only in TOPdesk</span> }
+                            @foreach (var s in context.Sources)
+                            {
+                                <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Tip="@(s.Weak ? "Weak link: needs review" : null)">
+                                    @Display.Source(s.Source)@(s.Weak ? " (weak)" : "")
+                                </StatusBadge>
+                            }
+                        </div>
+                    </TemplateColumn>
+                }
             </ChildContent>
             <EmptyContent><EmptyState Title="No devices found" Text="No device matches the filters. Try a broader search or clear the filters." /></EmptyContent>
             <LoadingContent><LoadingSkeleton Rows="10" /></LoadingContent>
         </FluentDataGrid>
+        }
     </div>
     <div class="tf-grid-footer"><span>Click a device for details.</span><FluentPaginator State="_pagination" /></div>
 </div>
 
+<SidePanel @bind-Open="_columnsOpen" Title="Columns" Subtitle="Only for you; kept for your next visit" Width="480px">
+    <ChildContent>
+        <FluentTextInput @bind-Value="_columnSearch" Immediate="true" ImmediateDelay="150" Placeholder="Search fields" Width="100%" AriaLabel="Search fields" />
+        @ColumnGroup("Standard", Standard.Select(c => (c.Key, c.Name)))
+        @ColumnGroup("Values the sources report", Display.AllFieldKeysWithCustom.Where(k => Standard.All(c => c.Key != k)).Select(k => (k, Display.Field(k))))
+    </ChildContent>
+    <Footer>
+        <FluentButton OnClick="() => SaveColumns(null)" Title="Shows the standard columns again and removes the ones you added.">Reset to default</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _columnsOpen = false">Done</FluentButton>
+    </Footer>
+</SidePanel>
+
 @code {
+    // Keys of the columns that are always offered first; the keys of all others are the field keys of the merged values.
+    private static readonly (string Key, string Name, int Width)[] Standard =
+    [
+        (FieldKeys.Hostname, "Hostname", 170), ("asset_id", "Asset ID", 120), ("type", "Type", 190), ("status", "TOPdesk status", 150),
+        (FieldKeys.Activity, "Activity", 110), ("last_seen", "Last seen", 120), ("sources", "Reported by", 290),
+    ];
+    private const int NameWidth = 170, ExtraWidth = 160;
+    private List<string>? _columns;
+    private bool _columnsOpen;
+    private string? _columnSearch;
+
+    private bool Shows(string key) => _columns?.Contains(key) ?? Standard.Any(c => c.Key == key);
+    /// <summary>The added columns, in the order they were added. A custom field that was deleted is left out.</summary>
+    private IEnumerable<string> Extra => (_columns ?? []).Where(k => Standard.All(c => c.Key != k) && Display.AllFieldKeysWithCustom.Contains(k));
+    private string ColumnSet => string.Join(',', _columns ?? []);
+    private int GridWidth => NameWidth + Standard.Where(c => Shows(c.Key)).Sum(c => c.Width) + Extra.Count() * ExtraWidth;
+
+    private RenderFragment ColumnGroup(string title, IEnumerable<(string Key, string Name)> columns) =>
+        @<text>
+            @{ var shown = columns.Where(c => string.IsNullOrWhiteSpace(_columnSearch) || c.Name.Contains(_columnSearch.Trim(), StringComparison.OrdinalIgnoreCase)).ToList(); }
+            @if (shown.Count > 0)
+            {
+                <h3 class="tf-h3 tf-mt">@title</h3>
+                @foreach (var c in shown)
+                {
+                    var key = c.Key;
+                    <div @key="key"><FluentCheckbox Label="@c.Name" Value="@Shows(key)" ValueChanged="on => ToggleColumn(key, on)" /></div>
+                }
+            }
+        </text>;
+
+    private Task ToggleColumn(string key, bool on)
+    {
+        var columns = (_columns ?? Standard.Select(c => c.Key)).Where(c => c != key).ToList();
+        if (on) columns.Add(key);
+        return SaveColumns(columns);
+    }
+
+    private async Task SaveColumns(List<string>? columns)
+    {
+        _columns = columns;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await DeviceColumnChoice.SaveAsync(db, UserName, columns);
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "The columns of the device list could not be saved");
+            await ToastError("The columns are shown now, but could not be saved for your next visit.");
+        }
+    }
+
     private sealed record SourceBadge(string Source, bool Weak);
     private sealed record DeviceRow(Guid Id, string Name, string AssetId, string Template, string Class, string ServerType, string ServerRole,
-        string? Status, bool Archived, bool Ignore, string Activity, DateTimeOffset? LastSeen, List<SourceBadge> Sources, string? TemplateKey);
+        string? Status, bool Archived, bool Ignore, string Activity, DateTimeOffset? LastSeen, List<SourceBadge> Sources, string? TemplateKey,
+        string? Hostname, SourceKind? HostnameSource, Dictionary<string, MergedField> Merged);
 
     private FluentDataGrid<DeviceRow>? _grid;
     private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
@@ -104,6 +212,7 @@
     protected override async Task LoadAsync()
     {
         var mapping = await Settings.MappingAsync();
+        await using (var db = await DbFactory.CreateDbContextAsync()) _columns = (await DeviceColumnChoice.LoadAsync(db, UserName)).Columns;
         _templateNames = mapping.HardwareTemplates.ToDictionary(t => t.Key, t => t.Name);
         _assetTemplateOptions = [new("", "All"), .. mapping.HardwareTemplates.Select(t => new Opt(t.Key, t.Name)), new(WrongTemplate, "In the wrong template")];
     }
@@ -134,14 +243,17 @@
     {
         var ct = req.CancellationToken;
         await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var hostnameFields = DeviceValue.HostnameFields(await Settings.MappingAsync(ct));
+        var hostname = DeviceValue.Hostname(hostnameFields);
         var q = db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null);
         if (!string.IsNullOrWhiteSpace(_search))
         {
             var s = _search.Trim();
             var like = $"%{s}%";
             var upper = s.ToUpperInvariant();
-            q = q.Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s
-                             || db.SourceRecords.Any(r => r.DeviceId == d.Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper)));
+            Expression<Func<DeviceEntity, bool>> found = d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s
+                || db.SourceRecords.Any(r => r.DeviceId == d.Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper));
+            q = q.Where(found.Or(hostname, h => EF.Functions.ILike(h!, like)));
         }
         if (_template is not null) q = q.Where(d => d.DeviceType == _template);
         if (_assetTemplate == WrongTemplate) q = q.Where(d => d.SuggestedTemplateKey != null);
@@ -158,23 +270,30 @@
         var total = await q.CountAsync(ct);
         var sort = req.SortColumns.FirstOrDefault();
         var asc = sort?.Ascending ?? true;
-        q = sort?.Column.Title switch
+        q = sort?.Column.ColumnId switch
         {
-            "Last seen" => asc ? q.OrderBy(d => d.LastSeenAt) : q.OrderByDescending(d => d.LastSeenAt),
-            "Asset ID" => asc ? q.OrderBy(d => d.TopdeskAssetId) : q.OrderByDescending(d => d.TopdeskAssetId),
-            "Type" => asc ? q.OrderBy(d => d.DeviceType).ThenBy(d => d.DeviceClass) : q.OrderByDescending(d => d.DeviceType).ThenByDescending(d => d.DeviceClass),
-            "TOPdesk status" => asc ? q.OrderBy(d => d.TopdeskArchived).ThenBy(d => d.TopdeskStatus) : q.OrderByDescending(d => d.TopdeskArchived).ThenByDescending(d => d.TopdeskStatus),
-            "Activity" => asc ? q.OrderBy(d => d.ActivityState) : q.OrderByDescending(d => d.ActivityState),
+            "last_seen" => asc ? q.OrderBy(d => d.LastSeenAt) : q.OrderByDescending(d => d.LastSeenAt),
+            "hostname" => DeviceValue.Sort(q, hostname, asc),
+            "asset_id" => asc ? q.OrderBy(d => d.TopdeskAssetId) : q.OrderByDescending(d => d.TopdeskAssetId),
+            "type" => asc ? q.OrderBy(d => d.DeviceType).ThenBy(d => d.DeviceClass) : q.OrderByDescending(d => d.DeviceType).ThenByDescending(d => d.DeviceClass),
+            "status" => asc ? q.OrderBy(d => d.TopdeskArchived).ThenBy(d => d.TopdeskStatus) : q.OrderByDescending(d => d.TopdeskArchived).ThenByDescending(d => d.TopdeskStatus),
+            "activity" => asc ? q.OrderBy(d => d.ActivityState) : q.OrderByDescending(d => d.ActivityState),
+            { } field when Extra.Contains(field) => DeviceValue.Sort(q, DeviceValue.Merged(field), asc),
             _ => asc ? q.OrderBy(d => d.TopdeskName) : q.OrderByDescending(d => d.TopdeskName),
         };
         var page = await q.Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(ct);
         var ids = page.Select(d => (Guid?)d.Id).ToList();
         var sources = await db.SourceRecords.AsNoTracking().Where(r => ids.Contains(r.DeviceId) && !r.IsDeleted)
             .Select(r => new { r.DeviceId, r.Source, r.IsWeakLink }).Distinct().ToListAsync(ct);
-        var rows = page.Select(d => new DeviceRow(d.Id, d.TopdeskName, d.TopdeskAssetId, d.DeviceType, d.DeviceClass, d.ServerType, d.ServerRole,
-            d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.ActivityState, d.LastSeenAt,
-            sources.Where(s => s.DeviceId == d.Id).GroupBy(s => s.Source).Select(g => new SourceBadge(g.Key, g.All(x => x.IsWeakLink)))
-                .OrderBy(b => Display.Source(b.Source)).ToList(), d.TemplateKey)).ToList();
+        var rows = page.Select(d =>
+        {
+            var merged = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [];
+            var (host, hostSource) = DeviceValue.HostnameOf(d, merged, hostnameFields);
+            return new DeviceRow(d.Id, d.TopdeskName, d.TopdeskAssetId, d.DeviceType, d.DeviceClass, d.ServerType, d.ServerRole,
+                d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.ActivityState, d.LastSeenAt,
+                sources.Where(s => s.DeviceId == d.Id).GroupBy(s => s.Source).Select(g => new SourceBadge(g.Key, g.All(x => x.IsWeakLink)))
+                    .OrderBy(b => Display.Source(b.Source)).ToList(), d.TemplateKey, host, hostSource, merged);
+        }).ToList();
         return GridItemsProviderResult.From(rows, total);
     }
 }

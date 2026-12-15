@@ -13,6 +13,11 @@ public sealed record RecordFacts
     public string? Hostname { get; init; }
     public IReadOnlyList<(AnchorType Type, string Value)> Anchors { get; init; } = [];
     public IReadOnlyList<string> CandidateMacs { get; init; } = [];
+    /// <summary>
+    /// <see cref="CandidateMacs"/> and the addresses with the prefix of a virtualization vendor. Those repeat across
+    /// machines, so they count only against an address that a device is known to own (a VM's, from vCenter).
+    /// </summary>
+    public IReadOnlyList<string> ReportedMacs { get; init; } = [];
     public DeviceAttributes Attributes { get; init; } = new();
     public bool IsMobile { get; init; }
     public bool IsVdiNonPersistent { get; init; }
@@ -52,10 +57,10 @@ public sealed record RecordFacts
             case SourceKind.PushAgent: AddId(AnchorType.AgentId, r.RecordId); break;
         }
 
-        var macs = r.Adapters
-            .Where(a => MacAddressNormalizer.CheckRecordSide(a, r.Source, settings.MacOuiBlocklist) == MacRejectReason.None)
-            .Select(a => MacAddressNormalizer.Normalize(a.Mac)!)
-            .Distinct().ToList();
+        var checkedMacs = r.Adapters.Select(a => (a.Mac, Reject: MacAddressNormalizer.CheckRecordSide(a, r.Source, settings.MacOuiBlocklist))).ToList();
+        List<string> Macs(params MacRejectReason[] allowed) =>
+            checkedMacs.Where(m => allowed.Contains(m.Reject)).Select(m => MacAddressNormalizer.Normalize(m.Mac)!).Distinct().ToList();
+        var macs = Macs(MacRejectReason.None);
 
         var osName = r.Field(FieldKeys.OsName);
         var osFamilyRaw = r.Field(FieldKeys.OsFamily);
@@ -65,6 +70,7 @@ public sealed record RecordFacts
         // An address counts as "recent" only with a time: without one, two records that never reported a last-seen
         // date would look as if they had the address at the same moment.
         var ips = r.LastSeen is not { } seenAt ? [] : r.Adapters.SelectMany(a => a.IpAddresses ?? []).Append(r.Field(FieldKeys.IpAddress))
+            .Concat(r.Field(FieldKeys.PrivateIpAddresses)?.Split(',', StringSplitOptions.TrimEntries) ?? [])
             .Where(ip => !string.IsNullOrWhiteSpace(ip)).Distinct()
             .Select(ip => (ip!, seenAt)).ToList();
 
@@ -76,6 +82,7 @@ public sealed record RecordFacts
             Hostname = HostnameNormalizer.Normalize(r.Ids.Hostname ?? r.Field(FieldKeys.Hostname)),
             Anchors = anchors,
             CandidateMacs = macs,
+            ReportedMacs = Macs(MacRejectReason.None, MacRejectReason.BlockedOui),
             IsMobile = osFamily is OsFamily.Ios or OsFamily.Android || deviceType is "phone" or "tablet" or "mobile",
             IsVdiNonPersistent = string.Equals(r.Field("vdi"), "nonpersistent", StringComparison.OrdinalIgnoreCase),
             Attributes = new DeviceAttributes

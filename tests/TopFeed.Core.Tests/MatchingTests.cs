@@ -252,6 +252,22 @@ public class MatchingTests
         Assert.Equal((MatchOutcome.Linked, MatchMethod.Serial, (Guid?)A), (bySerial.Outcome, bySerial.Method, bySerial.DeviceId));
     }
 
+    [Theory]
+    [InlineData("00-50-56-a2-00-01", true)] // the VM's network card, as vCenter reports it
+    [InlineData("00:50:56:C0:00:01", false)] // an adapter of VMware Workstation, the same on every machine
+    public void A_splashtop_computer_on_a_vm_links_by_name_and_the_address_vcenter_reports(string mac, bool links)
+    {
+        var settings = new MatchSettings();
+        var vm = Rec(SourceKind.VCenter, "vm", b => b.Host("srv-9").Seen(Now)) with { Adapters = [new NetworkAdapter("00:50:56:a2:00:01", AdapterType.Virtual)] };
+        var index = new MatchIndex([Dev(A, d => d with { Hostnames = ["srv-9"], Attributes = new DeviceAttributes { Macs = RecordFacts.From(vm, settings).CandidateMacs } })],
+            [new MacIndexEntry("00:50:56:A2:00:01", new HashSet<Guid> { A }, Now, false)]);
+        var computer = Rec(SourceKind.Splashtop, "st", b => b.Host("srv-9").Seen(Now)) with { Adapters = [new NetworkAdapter("00:50:56:C0:00:08"), new NetworkAdapter(mac)] };
+        Assert.Empty(RecordFacts.From(computer, settings).CandidateMacs); // not used to find or describe other devices
+        var r = Matcher.Match(computer, index, Ctx());
+        Assert.Equal(links ? MatchOutcome.Linked : MatchOutcome.Candidate, r.Outcome);
+        if (links) Assert.Equal(MatchMethod.NameAndMac, r.Method);
+    }
+
     [Fact]
     public void Ad_weak_link_for_moderate_score()
     {

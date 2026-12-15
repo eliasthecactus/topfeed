@@ -188,7 +188,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
         {
             // A MAC address known on several devices is a docking station: it says nothing about who is connected.
             var sameMac = scored.Where(c => c.Veto is null && index.Get(c.DeviceId) is { } d
-                && f.CandidateMacs.Any(m => d.Attributes.Macs.Contains(m) && index.Mac(m) is not { IsShared: true })).ToList();
+                && f.ReportedMacs.Any(m => d.Attributes.Macs.Contains(m) && index.Mac(m) is not { IsShared: true })).ToList();
             if (sameMac.Count == 1)
                 return new MatchResult
                 {
@@ -299,7 +299,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
 
         // The same name and MAC address. Azure and vCenter assign a network interface to one VM. CrowdStrike and Intune report its MAC without a type, so
         // it does not seed the MAC index, but together with the same name it is the same machine.
-        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter or SourceKind.Splashtop && a.Macs.FirstOrDefault(b.Macs.Contains) is { } mac)
+        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter or SourceKind.Splashtop && f.ReportedMacs.FirstOrDefault(b.Macs.Contains) is { } mac)
             Add("vm_mac", mac, mac, h.SameVmMac);
 
         if (d.LastStrongSeen is { } seen && ctx.Now - seen <= h.ContinuityWindow

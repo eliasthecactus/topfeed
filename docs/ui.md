@@ -62,6 +62,12 @@ Filters:
 
 "Not reported by" is the quickest way to find gaps, for example computers without a push agent.
 
+Columns: the asset name, the hostname, the asset ID, the type, the TOPdesk status, the activity, when the device was last seen and the sources that report it.
+
+- **Hostname** is the merged value of the sources. If no source reports one, the hostname in TOPdesk is shown in grey.
+- **Columns** (top right) hides columns and adds any merged value, for example the serial number, the model or the primary user. The choice is kept per user and applies in every browser; "Reset to default" brings back the standard columns.
+- Click a column title to sort. Numbers sort by size, and devices without a value come last.
+
 ### Device page
 
 Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
@@ -72,7 +78,7 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | --- | --- |
 | Properties | Every merged field with its value, the source that supplied it and the [reason](merging.md#the-reason-column). |
 | Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its values and the match evidence; where value rules changed a value, also the value "as sent". Admins can **unlink** a record or **link** another one. |
-| Network | Adapters, MAC and IP addresses. |
+| Network | Adapters with MAC and IP addresses, one row per MAC address with all sources that report it, and whether the address is used for matching. |
 | Software | The effective software list with version and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |
 | History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
