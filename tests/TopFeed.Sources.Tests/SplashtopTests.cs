@@ -174,6 +174,7 @@ public class SplashtopTests
         Assert.Equal(("21XX0000MZ", "Microsoft Windows 11 Enterprise", "corp.example.ch"), (r.Field(FieldKeys.Model), r.Field(FieldKeys.OsName), r.Field(FieldKeys.Domain)));
         Assert.Equal(("Intel Core Ultra 5", "12", "16384", "512"), (r.Field(FieldKeys.Cpu), r.Field(FieldKeys.CpuCores), r.Field(FieldKeys.RamMb), r.Field(FieldKeys.DiskTotalGb)));
         Assert.Equal(recent ? ("CORP\\user1", "10.0.26200", "26200") : (null, null, null), (r.Field(FieldKeys.LastLoggedOnUser), r.Field(FieldKeys.OsVersion), r.Field(FieldKeys.OsBuild)));
+        Assert.Equal([new Drive("Drive 1", "SSD", "SSD", 512)], r.Drives!);
         Assert.Null(r.Software);
         Assert.Equal(updated.Length == 0 ? null : DateTimeOffset.Parse(updated, System.Globalization.CultureInfo.InvariantCulture), r.LastSeen); // offline: when it last reported
         row["status"] = "connected";
@@ -189,6 +190,18 @@ public class SplashtopTests
     {
         var r = SplashtopMapper.Map("st", Read(json), DateTimeOffset.UnixEpoch)!;
         Assert.Equal(["hostname"], r.Fields.Keys);
+    }
+
+    [Fact]
+    public void Drives_keep_their_number_when_the_gateway_lists_them_in_another_order()
+    {
+        const string big = """{ "model": "ST2000", "capacity": "2 TB", "type": "HDD" }""", small = """{ "name": "PM9A1", "size": "512 GB", "bus_type": "NVMe", "type": "SSD" }""";
+        foreach (var list in new[] { $"{big}, {small}", $"{small}, {big}" })
+        {
+            var r = SplashtopMapper.Map("st", Read($$"""{ "hardware": { "drive": [ {{list}} ] } }"""), DateTimeOffset.UnixEpoch)!;
+            Assert.Equal([new Drive("Drive 1", "ST2000", "HDD", 2000), new Drive("Drive 2", "PM9A1", "NVMe", 512)], r.Drives!);
+            Assert.Equal("2512", r.Field(FieldKeys.DiskTotalGb));
+        }
     }
 
     private static Dictionary<string, string?> Read(string json)

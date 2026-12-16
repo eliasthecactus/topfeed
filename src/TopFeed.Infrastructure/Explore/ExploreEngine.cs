@@ -210,6 +210,10 @@ public static partial class ExploreEngine
         ExploreFields.LastSeen => d.LastSeen is { } t ? FormatDate(t) : null,
         ExploreFields.Sources => string.Join(", ", d.Sources),
         ExploreFields.Activity => d.Activity,
+        ExploreFields.Drives => string.Join(", ", d.Drives.Select(x => string.Join(" ", new[] { x.Model ?? x.Name, x.Type, Core.Reconciliation.DrivesGrid.SizeText(x.SizeGb) }.Where(t => t is not null)))),
+        ExploreFields.DriveCount => d.Drives.Count == 0 ? null : d.Drives.Count.ToString(CultureInfo.InvariantCulture),
+        ExploreFields.FullestVolume => d.Drives.SelectMany(x => x.Volumes ?? []).Max(v => v.UsedPercent)?.ToString(CultureInfo.InvariantCulture),
+        ExploreFields.DrivesEncrypted => d.Drives.Select(x => x.Encryption).OfType<string>().Distinct().ToList() switch { [] => null, [var one] => one, _ => "Partly" },
         _ when key.StartsWith(ExploreFields.TopdeskPrefix, StringComparison.OrdinalIgnoreCase) =>
             d.Fields.GetValueOrDefault(key[ExploreFields.TopdeskPrefix.Length..]),
         _ => null,

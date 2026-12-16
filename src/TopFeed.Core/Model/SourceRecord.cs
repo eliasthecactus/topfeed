@@ -116,6 +116,10 @@ public sealed record SourceRecord
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyCollection<string> UnreadFields { get; init; } = [];
     public IReadOnlyList<NetworkAdapter> Adapters { get; init; } = [];
+    /// <summary>The built-in drives; null when the source does not report any.</summary>
+    public IReadOnlyList<Drive>? Drives { get; init; }
+    /// <summary>In <see cref="UnreadFields"/>: the drives as a whole, or only which volumes are on them.</summary>
+    public const string UnreadDrives = "drives", UnreadDriveVolumes = "drive_volumes";
     public SoftwareReport? Software { get; init; }
     public DisableSignal? Disabled { get; init; }
     public Ownership Ownership { get; init; } = Ownership.Unknown;

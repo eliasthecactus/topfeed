@@ -286,6 +286,49 @@
         </div>
     </FluentTab>
 
+    <FluentTab Header="@(_drives is { } n ? $"Drives ({n.Drives.Count})" : "Drives")" title="The built-in drives of this device with their size, used space and encryption.">
+        <div class="tf-grid-card">
+            @if (_drives is not { } drives)
+            {
+                <EmptyState Title="No drives" Text="None of the linked sources reports drives for this device. The agent, Splashtop, vCenter and Azure can." />
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table">
+                        <thead><tr><th>Drive</th><th>Model</th><th>Type</th><th>Size</th><th title="The volumes on the drive and how full each one is.">Volumes</th><th title="Used space of all volumes on the drive. TOPdesk gets it in steps of 5 %.">Used</th><th title="Whether the volumes on the drive are encrypted.">Encrypted</th></tr></thead>
+                        <tbody>
+                            @foreach (var d in drives.Drives)
+                            {
+                                <tr>
+                                    <td>@d.Name</td>
+                                    <td class="tf-wrap">@d.Model</td>
+                                    <td>@d.Type</td>
+                                    <td class="tf-nowrap">@DrivesGrid.SizeText(d.SizeGb)</td>
+                                    <td>
+                                        @foreach (var v in d.Volumes ?? [])
+                                        {
+                                            <div>@VolumeText(v)</div>
+                                        }
+                                    </td>
+                                    <td class="tf-nowrap">
+                                        @if (d.UsedPercent is { } used)
+                                        {
+                                            @if (used >= 90) { <StatusBadge Text="@($"{used} %")" Color="BadgeColor.Warning" Tip="The drive is nearly full." /> }
+                                            else { @($"{used} %") }
+                                        }
+                                    </td>
+                                    <td>@d.Encryption</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="tf-grid-footer"><span>Reported by @Display.Source(drives.Source.ToString())@(_otherDriveSources.Count == 0 ? "." : $". {string.Join(" and ", _otherDriveSources)} also {(_otherDriveSources.Count == 1 ? "reports" : "report")} drives of this device; only one list is used, so that no drive appears twice.")</span></div>
+            }
+        </div>
+    </FluentTab>
+
     <FluentTab Header="@($"Software ({_software.Count})")" title="The software list of this device with version and the source that reported it.">
         <CommandBar>
             <FluentTextInput Label="Filter" @bind-Value="_swFilter" Immediate="true" ImmediateDelay="200" Width="260px" Placeholder="Product or publisher">
@@ -541,6 +584,13 @@
     private sealed record IdRow(DateTimeOffset At, string Source, string? Hostname, string? Serial, string? Uuid);
     private sealed record AdapterRow(string Sources, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
 
+    private (IReadOnlyList<TopFeed.Core.Model.Drive> Drives, SourceKind Source)? _drives;
+    private List<string> _otherDriveSources = [];
+
+    private static string VolumeText(TopFeed.Core.Model.DriveVolume v) =>
+        (v.UsedPercent is null ? v.Name : v.Name.TrimEnd(':')) + (v.UsedPercent is { } used ? $": {used} % of {DrivesGrid.SizeText((long)Math.Round(v.SizeMb!.Value / 1024m))}" : "")
+        + (v.Encrypted switch { true => ", encrypted", false => ", not encrypted", null => "" });
+
     /// <summary>Why a MAC address is not in the matching index, as far as the record tells.</summary>
     private static string MacReason(TopFeed.Core.Model.NetworkAdapter a, SourceKind source, IReadOnlySet<string> ouis)
     {
@@ -698,6 +748,10 @@
                 };
                 return new AdapterRow(string.Join(", ", g.Select(x => Display.Source(x.Source)).Distinct().Order()), adapter, known[0].Index);
             }).ToList();
+
+        var withDrives = _records.Where(r => r.Record?.Drives is { Count: > 0 } && !r.Entity.IsDeleted && r.Entity.SupersededBy is null).ToList();
+        _drives = TopFeed.Core.Model.DriveList.Choose(withDrives.Select(r => (r.Record!, r.Entity.LastSeenAt)));
+        _otherDriveSources = withDrives.Where(r => r.Record!.Source != _drives?.Source).Select(r => Display.Source(r.Entity.Source)).Distinct().Order().ToList();
 
         _software = await (from s in db.DeviceSoftware.AsNoTracking()
                            join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id

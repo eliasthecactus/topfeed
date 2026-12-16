@@ -18,7 +18,7 @@ There are two scripts:
 | --- | --- |
 | Identity of the machine | Hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtual or physical |
 | Operating system | Family, name, version, build |
-| Hardware | CPU, RAM, disks (model, size, type) |
+| Hardware | CPU, RAM, built-in drives: model, size, type and (from agent 1.7) the volumes on them with size, used space and encryption. USB drives and memory cards are left out. |
 | Security | Disk encryption of the OS volume (BitLocker on Windows) with method and protectors, Secure Boot, TPM presence and version |
 | IDs in other systems | Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID, domain |
 | User | Last logged-on user |

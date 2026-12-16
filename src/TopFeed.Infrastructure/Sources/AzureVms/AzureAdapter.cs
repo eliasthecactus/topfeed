@@ -46,6 +46,19 @@ public sealed class AzureAdapter(IHttpClientFactory httpFactory, IGraphCredentia
 
         if (!nicsComplete) warnings.Add("Azure Resource Graph cut the list of network interfaces off: some VMs have no IP and MAC address.");
 
+        // The disks are an extra: the VMs are read without them, and keep those they had.
+        ILookup<string, System.Text.Json.JsonElement>? disksByVm = null;
+        try
+        {
+            var (disks, disksComplete) = await azure.QueryAsync(AzureVmMapper.DiskQuery, ids, ct).ConfigureAwait(false);
+            if (disksComplete) disksByVm = disks.ToLookup(d => d.Str("vm") ?? "", StringComparer.OrdinalIgnoreCase);
+            else warnings.Add("Azure Resource Graph cut the list of disks off: the drives of the VMs are kept as they were.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            warnings.Add($"The disks could not be read ({SafeError.Describe(ex)}): the drives of the VMs are kept as they were.");
+        }
+
         var names = subscriptions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
         var nicsByVm = nics.ToLookup(n => n.Str("vm") ?? "", StringComparer.OrdinalIgnoreCase);
         var includeScaleSets = config.Flag("includeScaleSets", false);
@@ -54,7 +67,7 @@ public sealed class AzureAdapter(IHttpClientFactory httpFactory, IGraphCredentia
         var records = vms
             .Where(v => includeScaleSets || v.Str("scaleSet") is null)
             .Where(v => excludeTag is null || !AzureVmMapper.HasTag(v, excludeTag))
-            .Select(v => AzureVmMapper.Vm(config.IntegrationIdOrKind(), v, nicsByVm[v.Str("id") ?? "-"].ToList(),
+            .Select(v => AzureVmMapper.Vm(config.IntegrationIdOrKind(), v, nicsByVm[v.Str("id") ?? "-"].ToList(), disksByVm?[v.Str("id") ?? "-"].ToList(),
                 names.GetValueOrDefault(v.Str("subscriptionId") ?? ""), now))
             .OfType<SourceRecord>().ToList();
 

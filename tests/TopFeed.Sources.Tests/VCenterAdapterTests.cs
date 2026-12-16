@@ -22,7 +22,9 @@ public class VCenterAdapterTests
           "name": "srv-app01", "power_state": "POWERED_ON", "guest_OS": "WINDOWS_9_SERVER_64",
           "cpu": { "count": 4, "cores_per_socket": 2 }, "memory": { "size_MiB": 16384 },
           "identity": { "name": "srv-app01", "bios_uuid": "421A2B3C-4D5E-6F70-8192-A3B4C5D6E7F8", "instance_uuid": "50123456-789a-bcde-f012-3456789abcde" },
-          "nics": { "4000": { "mac_address": "00:50:56:aa:bb:cc", "mac_type": "ASSIGNED" } }
+          "nics": { "4000": { "mac_address": "00:50:56:aa:bb:cc", "mac_type": "ASSIGNED" } },
+          "disks": { "16000": { "label": "Hard disk 3", "type": "SATA", "capacity": 10737418240 }, "2000": { "label": "Hard disk 1", "type": "SCSI", "capacity": 107374182400 },
+                     "2001": { "label": "Hard disk 2", "type": "SCSI", "capacity": 53687091200 } }
         }
         """;
 
@@ -43,6 +45,11 @@ public class VCenterAdapterTests
         .Json("GET", "/api/vcenter/vm/vm-1/guest/identity", """
             { "name": "WINDOWS_9_SERVER_64", "family": "WINDOWS", "host_name": "srv-app01.corp.example.ch", "ip_address": "10.10.1.10",
               "full_name": { "id": "x", "default_message": "Microsoft Windows Server 2022 (64-bit)", "args": [] } }
+            """)
+        .Json("GET", "/api/vcenter/vm/vm-1/guest/local-filesystem", """
+            { "C:\\": { "capacity": 104857600000, "free_space": 26214400000, "filesystem": "NTFS", "mappings": [ { "disk": "2000" } ] },
+              "D:\\": { "capacity": 50000000000, "free_space": 1000, "mappings": [ { "disk": "2001" }, { "disk": "16000" } ] },
+              "E:\\": { "capacity": 1000, "free_space": 10 } }
             """)
         .Json("GET", "/api/vcenter/vm/vm-2", """
             { "name": "lx-off", "power_state": "POWERED_OFF", "guest_OS": "UBUNTU_64", "cpu": { "count": 2 }, "memory": { "size_MiB": 4096 },
@@ -98,7 +105,14 @@ public class VCenterAdapterTests
         Assert.Equal(AdapterType.Virtual, nic.Type);
         Assert.True(MacRejectReasonNone(nic));
 
+        // Only C: is on one disk for sure; a volume over two disks, or on none vCenter knows, is on none of them.
+        Assert.Equal([("Hard disk 1", 100L, 75), ("Hard disk 2", 50L, null), ("Hard disk 3", 10L, (int?)null)], vm.Drives!.Select(d => (d.Name, d.SizeGb!.Value, d.UsedPercent)));
+        Assert.Equal("C:", Assert.Single(vm.Drives![0].Volumes!).Name);
+        Assert.Null(vm.Drives[1].Volumes);
+        Assert.Empty(vm.UnreadFields);
+
         var off = vms.Single(v => v.Field("vm_name") == "lx-off");
+        Assert.Equal([SourceRecord.UnreadDriveVolumes], off.UnreadFields);
         Assert.Null(off.LastSeen);
         Assert.Equal("powered_off", off.Field(FieldKeys.PowerState));
         Assert.Equal("UBUNTU_64", off.Field(FieldKeys.OsName));
@@ -125,6 +139,17 @@ public class VCenterAdapterTests
 
         Assert.False(result.IsComplete);
         Assert.Contains(result.Warnings, w => w.Contains("vm-2"));
+    }
+
+    [Fact]
+    public async Task Vm_is_read_also_when_its_file_systems_cannot_be()
+    {
+        var handler = Handler().Status("GET", "/api/vcenter/vm/vm-1/guest/local-filesystem", HttpStatusCode.Forbidden);
+        var result = await new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance).FetchAsync(Config(), CancellationToken.None);
+        Assert.True(result.IsComplete);
+        var vm = result.Records.Single(r => r.Field("vm_name") == "srv-app01");
+        Assert.Equal([SourceRecord.UnreadDriveVolumes], vm.UnreadFields);
+        Assert.Equal(3, vm.Drives!.Count);
     }
 
     [Fact]

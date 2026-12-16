@@ -167,7 +167,7 @@ Give each integration account read access only, with one exception:
 | CrowdStrike | API client with read access to hosts (and Discover, if software is read) |
 | Splashtop | On-Prem gateway: an API client with the narrowest scope that reads computers and the inventory. Cloud: an API token with "Read only". |
 | vCenter | Read-only role |
-| Azure | App registration with the role Reader on the subscriptions, or a custom role with `Microsoft.Resources/subscriptions/read`, `Microsoft.Compute/virtualMachines/read` and `Microsoft.Network/networkInterfaces/read`. No Graph permission. |
+| Azure | App registration with the role Reader on the subscriptions, or a custom role with `Microsoft.Resources/subscriptions/read`, `Microsoft.Compute/virtualMachines/read`, `Microsoft.Compute/disks/read` and `Microsoft.Network/networkInterfaces/read`. No Graph permission. |
 | TOPdesk | Operator with an application password. Read and write on asset management for the mapped templates. Create incidents only if you use that channel. |
 
 ## Audit

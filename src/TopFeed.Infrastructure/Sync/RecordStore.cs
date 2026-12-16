@@ -165,6 +165,11 @@ public static class RecordStore
             // For an offline computer Splashtop only knows the date of its inventory. TopFeed may have seen it online since.
             if (raw.Source == SourceKind.Splashtop && existing.TryGetValue(raw.RecordId, out var known) && known.LastSeenAt > raw.LastSeen)
                 raw = raw with { LastSeen = known.LastSeenAt };
+            if (raw.Drives is not null || raw.UnreadFields.Contains(SourceRecord.UnreadDrives))
+            {
+                var before = existing.TryGetValue(raw.RecordId, out var prior) ? Json.TryRead<SourceRecord>(prior.NormalizedJson)?.Drives : null;
+                raw = raw with { Drives = DriveList.Continue(raw.UnreadFields.Contains(SourceRecord.UnreadDrives) ? before : raw.Drives, before, raw.UnreadFields.Contains(SourceRecord.UnreadDriveVolumes)) };
+            }
             var enriched = Enrich(raw with { IntegrationId = integrationId });
             var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
             var (normalizedJson, softwareJson) = SourceRecordJson.Write(r);
@@ -285,6 +290,8 @@ public static class RecordStore
         AllProfiles = r.Software?.AllUserProfilesEnumerated,
         Disabled = r.Disabled?.Reason,
         SeenDay = r.LastSeen?.UtcDateTime.Date,
+        // Only what TOPdesk shows: used space counts in its steps. Left out without drives.
+        Drives = r.Drives?.Select(d => string.Join('/', d.Name, d.Model, d.Type, d.SizeGb, string.Join('+', (d.Volumes ?? []).Select(v => v.Name)), d.UsedStep, d.Encryption)),
     });
 
     private static string Hash(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..32];

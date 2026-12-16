@@ -70,7 +70,7 @@ The push agent integration is never in outage as a whole. A single silent agent 
 
 | | |
 | --- | --- |
-| What is read | Hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtual flag, OS family, name, version and build, CPU, RAM, disks, disk encryption, Secure Boot, TPM, network adapters with MAC and IP addresses, last logged-on user, domain, and the installed software. |
+| What is read | Hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtual flag, OS family, name, version and build, CPU, RAM, built-in drives with their volumes, used space and encryption, Secure Boot, TPM, network adapters with MAC and IP addresses, last logged-on user, domain, and the installed software. |
 | Record ID | The agent ID, a random UUID created on the device at first run. |
 | Identifiers for matching | Agent ID, serial number, SMBIOS UUID, MAC addresses of physical adapters, hostname, plus the IDs the device knows about itself in other systems: Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID. |
 | Last seen | The collection time of the newest accepted payload. |
@@ -151,7 +151,7 @@ Settings: `deployment` (`cloud`, the default, or `onprem`). Gateway: `gatewayUrl
 | | |
 | --- | --- |
 | Connection | vCenter REST API (`/api/vcenter/...`) with user name and password. Certificate validation is on by default. |
-| What is read | Clusters, hosts and virtual machines. For each VM the details and the guest identity (hostname, OS, IP). VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
+| What is read | Clusters, hosts and virtual machines. For each VM the details with the virtual disks, the guest identity (hostname, OS, IP) and the guest's file systems with their used space (both only while VMware Tools run). VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
 | Record ID | VM: the instance UUID. Host: the managed object reference. |
 | Identifiers for matching | VM: instance UUID, BIOS UUID, a serial of the form `VMware-<bytes>` derived from the BIOS UUID, MAC addresses of the virtual adapters, guest hostname. Host: serial number and hostname. |
 | Last seen | VM: now if powered on. Host: now if connected. |
@@ -172,9 +172,9 @@ Reads virtual machines. Other Azure resources (App Services, databases, storage)
 
 | | |
 | --- | --- |
-| Connection | Azure Resource Manager (`management.azure.com`) with an app registration (certificate or client secret). TopFeed lists the subscriptions the app can read and asks Azure Resource Graph for their VMs and network interfaces, up to 1'000 rows per request: the number of requests hardly grows with the number of VMs. |
-| Permissions | The role **Reader** on the subscriptions or on a management group, or a custom role with three read actions. No Graph permission. The steps are on the Integrations page under "How to set it up with least privilege". |
-| What is read | VM name, size, region, resource group, subscription, tags, operating system, hostname, power state, private IP addresses and MAC addresses. Not CPU and memory: Azure only gives the size, for example `Standard_D2s_v5`. |
+| Connection | Azure Resource Manager (`management.azure.com`) with an app registration (certificate or client secret). TopFeed lists the subscriptions the app can read and asks Azure Resource Graph for their VMs, network interfaces and disks, up to 1'000 rows per request: the number of requests hardly grows with the number of VMs. |
+| Permissions | The role **Reader** on the subscriptions or on a management group, or a custom role with four read actions (without `Microsoft.Compute/disks/read` the VMs have no drives). No Graph permission. The steps are on the Integrations page under "How to set it up with least privilege". |
+| What is read | VM name, size, region, resource group, subscription, tags, operating system, hostname, power state, private IP addresses, MAC addresses and the managed disks with size and kind. Not CPU and memory: Azure only gives the size, for example `Standard_D2s_v5`. |
 | Record ID | The VM ID (`vmId`). It stays when the VM is moved to another resource group. |
 | Identifiers for matching | The VM ID, which is the SMBIOS UUID the VM sees itself, so the push agent's record of the same VM has it too; MAC addresses of the network interfaces; hostname. Azure gives no serial number. |
 | Last seen | Now if the VM is running. A VM that is off keeps the date it was last seen running. |

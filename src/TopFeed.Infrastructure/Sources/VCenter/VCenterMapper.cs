@@ -52,9 +52,9 @@ public static class VCenterMapper
 
     /// <summary>
     /// VM from <c>GET /api/vcenter/vm/{vm}</c> plus optional <c>/guest/identity</c>. RecordId = instance UUID,
-    /// ParentRecordId = host MoRef. Returns null when the VM has no instance UUID (cannot be identified stably).
+    /// and <c>/guest/local-filesystem</c> (both from VMware Tools). ParentRecordId = host MoRef. Returns null when the VM has no instance UUID (cannot be identified stably).
     /// </summary>
-    public static SourceRecord? Vm(string integrationId, JsonElement info, JsonElement? guest, VCenterHostRef host, DateTimeOffset now)
+    public static SourceRecord? Vm(string integrationId, JsonElement info, JsonElement? guest, JsonElement? fileSystems, VCenterHostRef host, DateTimeOffset now)
     {
         var identity = info.Prop("identity");
         var instanceUuid = UuidNormalizer.Normalize(identity?.Str("instance_uuid"));
@@ -105,6 +105,9 @@ public static class VCenterMapper
             },
             Fields = fields.Build(),
             Adapters = adapters,
+            Drives = Drives(info, fileSystems),
+            // Off, or VMware Tools did not answer: the volumes read before stay.
+            UnreadFields = fileSystems is null ? [SourceRecord.UnreadDriveVolumes] : [],
         };
     }
 
@@ -123,18 +126,38 @@ public static class VCenterMapper
     public static bool IsTemplate(JsonElement info) => info.Bool("template") == true;
 
     /// <summary><c>/api</c> returns nics as a map keyed by device key; the legacy <c>/rest</c> shape is a key/value list.</summary>
-    private static IEnumerable<JsonElement> Nics(JsonElement info)
+    private static IEnumerable<JsonElement> Nics(JsonElement info) => Map(info.Prop("nics")).Select(e => e.Value);
+
+    private static IEnumerable<(string Key, JsonElement Value)> Map(JsonElement? map)
     {
-        var nics = info.Prop("nics");
-        if (nics is null) yield break;
-        if (nics.Value.ValueKind == JsonValueKind.Object)
+        if (map is { ValueKind: JsonValueKind.Object } o)
         {
-            foreach (var p in nics.Value.EnumerateObject()) yield return p.Value;
+            foreach (var p in o.EnumerateObject()) yield return (p.Name, p.Value);
         }
-        else if (nics.Value.ValueKind == JsonValueKind.Array)
+        else if (map is { ValueKind: JsonValueKind.Array } a)
         {
-            foreach (var e in nics.Value.EnumerateArray()) yield return e.Prop("value") ?? e;
+            foreach (var e in a.EnumerateArray()) yield return (e.Str("key") ?? "", e.Prop("value") ?? e);
         }
+    }
+
+    /// <summary>
+    /// The virtual disks ("Hard disk 1") with the guest's file systems on them. vCenter names the disks of a file system
+    /// (<c>mappings</c>); one over several disks, or over none that vCenter can tell (dynamic disks), is on none of them.
+    /// </summary>
+    private static IReadOnlyList<Drive>? Drives(JsonElement info, JsonElement? fileSystems)
+    {
+        var byDisk = Map(fileSystems)
+            .Select(f => (Path: f.Key, Capacity: f.Value.Long("capacity"), Free: f.Value.Long("free_space"),
+                Disks: f.Value.Array("mappings").Select(m => m.Str("disk")).OfType<string>().Distinct().ToList()))
+            .Where(f => f.Path.Length > 0 && f.Disks.Count == 1 && f.Path is not "/boot" && !f.Path.StartsWith("/boot/", StringComparison.Ordinal))
+            // Mounts of the same file system (btrfs subvolumes) report the same numbers: counted once.
+            .OrderBy(f => f.Path.Length).ThenBy(f => f.Path, StringComparer.Ordinal).DistinctBy(f => (f.Disks[0], f.Capacity, f.Free))
+            .ToLookup(f => f.Disks[0], f => new DriveVolume(f.Path.Length == 3 && f.Path.EndsWith(":\\", StringComparison.Ordinal) ? f.Path[..2] : f.Path,
+                f.Capacity / (1 << 20), (f.Capacity - f.Free) / (1 << 20)));
+        return DriveList.Clean(Map(info.Prop("disks"))
+            .OrderBy(d => d.Key.Length).ThenBy(d => d.Key, StringComparer.Ordinal)
+            .Select(d => new Drive(d.Value.Str("label") ?? "", null, "virtual", (long?)Math.Round((d.Value.Long("capacity") ?? 0) / (decimal)(1 << 30)),
+                byDisk[d.Key].ToList())));
     }
 
     private static string? PowerState(string? raw) => raw?.ToUpperInvariant() switch

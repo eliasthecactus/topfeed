@@ -21,6 +21,8 @@ public static class SplashtopMapper
     /// <summary>The user and the OS version change often. From an older inventory they would be wrong rather than missing.</summary>
     internal static readonly TimeSpan ChangingValuesMaxAge = TimeSpan.FromDays(30);
     private const string InventoryPrefix = "inventory:";
+    /// <summary>The drives as JSON; empty when the inventory could not be read this time.</summary>
+    internal const string DrivesKey = "drives:";
     private static readonly string[] SerialKeys = ["serial_number", "serial", "Serial Number"];
     private static readonly string[] OnlineKeys = ["online", "is_online", "isOnline", "status", "Status", "Online"];
     private static readonly string[] LastOnlineKeys = ["last_online", "last_online_time", "lastOnline", "last_seen", "last_connected", "Last Online", "Last Online Time"];
@@ -61,6 +63,8 @@ public static class SplashtopMapper
             LastSeen = lastSeen,
             Ids = new Identifiers { SplashtopId = id, Hostname = hostname, Serial = serial, Manufacturer = manufacturer },
             Adapters = adapters,
+            Drives = row.GetValueOrDefault(DrivesKey) is { Length: > 0 } drives ? System.Text.Json.JsonSerializer.Deserialize<List<Drive>>(drives) : null,
+            UnreadFields = row.GetValueOrDefault(DrivesKey) == "" ? [SourceRecord.UnreadDrives] : [],
             Fields = fields,
         };
     }
@@ -86,6 +90,7 @@ public static class SplashtopMapper
         Put(FieldKeys.CpuCores, hw.CpuCores);
         Put(FieldKeys.RamMb, hw.RamMb);
         Put(FieldKeys.DiskTotalGb, hw.DiskGb);
+        if (hw.Drives is not null) row[DrivesKey] = System.Text.Json.JsonSerializer.Serialize(hw.Drives);
         Put("", hw.ReportedAt?.ToString("O", CultureInfo.InvariantCulture));
     }
 

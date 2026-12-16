@@ -503,7 +503,7 @@ else
 
     private IEnumerable<ExploreField> FieldsToPick() =>
         (_data?.Fields ?? []).Where(f => string.IsNullOrWhiteSpace(_fieldSearch) || f.Name.Contains(_fieldSearch, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f.Group switch { "Software" => 0, "TOPdesk" => 1, "TopFeed" => 3, _ => 2 }).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
+            .OrderBy(f => f.Group switch { "Software" => 0, "TOPdesk" => 1, "TopFeed" => 3, "Drives" => 4, _ => 2 }).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
 
     private void PickField(ExploreField f)
     {

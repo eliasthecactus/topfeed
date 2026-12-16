@@ -72,7 +72,7 @@ CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.6.3"
+AGENT_VERSION="1.7.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -163,6 +163,19 @@ js_lines() {
 $(awk 'NF && !seen[$0]++' | head -n "${1:-8}")
 EOF_LINES
     printf '%s' "$out"
+}
+
+# JSON list of the volumes on disk $1, from lines "disk<TAB>size MiB<TAB>used MiB<TAB>encrypted<TAB>name" in $2. A value that is
+# not known is "-"; "null" when no volume is known to be on the disk.
+volumes_json() {
+    local out="" disk size used enc name
+    while IFS="$(printf '\t')" read -r disk size used enc name; do
+        [ "$disk" = "$1" ] && [ -n "$name" ] || continue
+        out="${out:+$out,}{\"name\":$(js "$name"),\"size_mb\":$(jn "$size"),\"used_mb\":$(jn "$used"),\"encrypted\":$(jb "$enc")}"
+    done <<EOF_VOLUMES
+$(printf '%s\n' "$2" | awk -F '\t' -v d="$1" '$1 == d' | head -n 32)
+EOF_VOLUMES
+    if [ -n "$out" ]; then printf '[%s]' "$out"; else printf 'null'; fi
 }
 
 # JSON bool from "true"/"false".
@@ -294,6 +307,7 @@ linux_collect() {
     RAM_MB="$(awk '/^MemTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null)"
 
     DISKS_JSON=""
+    local volumes; volumes="$(linux_volumes)"
     if have lsblk; then
         while read -r name size rota tran; do
             [ -z "$name" ] && continue
@@ -304,7 +318,7 @@ linux_collect() {
             type=""
             case "$name" in nvme*) type=nvme ;; *) [ "$rota" = "0" ] && type=ssd || type=hdd ;; esac
             gb=$(( size / 1024 / 1024 / 1024 ))
-            DISKS_JSON="${DISKS_JSON:+$DISKS_JSON,}{\"model\":$(js "$model"),\"size_gb\":$gb,\"type\":$(js "$type")}"
+            DISKS_JSON="${DISKS_JSON:+$DISKS_JSON,}{\"name\":$(js "$name"),\"model\":$(js "$model"),\"size_gb\":$gb,\"type\":$(js "$type"),\"volumes\":$(volumes_json "$name" "$volumes")}"
         done <<EOF
 $(lsblk -dbn -o NAME,SIZE,ROTA,TRAN,TYPE 2>/dev/null | awk '$NF == "disk" { print $1, $2, $3, ($5 == "" ? "-" : $4) }' | head -n 16)
 EOF
@@ -412,6 +426,32 @@ EOF_VIRT
     fi
 }
 
+# The mounted file systems that lie on exactly one disk, as volumes_json reads them. One over several disks (RAID, a volume
+# group, multipath) is left out: its space says nothing about a single disk. /boot is left out as well: it is small and
+# never encrypted, so every encrypted computer would look partly encrypted.
+linux_volumes() {
+    have lsblk && have df || return 0
+    local src mnt fs rest chain disks enc seen=" "
+    while read -r src mnt fs rest; do
+        [ "$src" = /dev/root ] && have findmnt && src="$(findmnt -n -o SOURCE "$mnt" 2>/dev/null | head -1)"
+        case "$src" in /dev/loop*|/dev/sr*|/dev/fd*|/dev/zram*) continue ;; /dev/*) ;; *) continue ;; esac
+        case "$fs" in squashfs|iso9660|udf) continue ;; esac
+        case "$mnt" in /boot|/boot/*|/efi) continue ;; esac
+        # The same file system mounted again (a btrfs subvolume, a bind mount) counts once.
+        case "$seen" in *" $src "*) continue ;; esac
+        seen="$seen$src "
+        chain="$(lsblk -snro NAME,TYPE "$src" 2>/dev/null)"
+        disks="$(printf '%s\n' "$chain" | awk '$2 == "disk" { print $1 }' | sort -u)"
+        [ "$(printf '%s\n' "$disks" | grep -c .)" = 1 ] || continue
+        enc=false
+        printf '%s\n' "$chain" | grep -q ' crypt$' && enc=true
+        # /proc/mounts writes a space as \040.
+        mnt="$(printf '%b' "$(printf '%s' "$mnt" | sed 's/\\\([0-7][0-7][0-7]\)/\\0\1/g')")"
+        # Size without what is reserved for root, as df counts its percentage.
+        printf '%s\t%s\t%s\t%s\n' "$disks" "$(df -Pk "$mnt" 2>/dev/null | awk 'NR == 2 { printf "%d\t%d", ($3 + $4) / 1024, $3 / 1024 }' | grep . || printf -- '-\t-')" "$enc" "$mnt"
+    done < "${PROC_MOUNTS:-/proc/mounts}"
+}
+
 linux_software() {
     # Prints one "name<TAB>version<TAB>publisher" line per package.
     if have dpkg-query; then
@@ -433,6 +473,36 @@ linux_software() {
 # -----------------------------------------------------------------------------------------------------------------------
 # Collection: macOS
 # -----------------------------------------------------------------------------------------------------------------------
+
+# The mounted volumes of the internal disks, as volumes_json reads them. The volumes of an APFS container share its space, so a
+# container is one entry under the name of its first volume (macOS itself and its "Data" volume, say).
+mac_volumes() {
+    local dev info container disk total free mb_total mb_used enc name seen=" "
+    info_of() { printf '%s\n' "$info" | sed -n "s/^ *$1: *//p"; }
+    bytes_of() { info_of "$1" | sed -n 's/.*(\([0-9]*\) Bytes).*/\1/p' | head -1; }
+    for dev in $(mount | awk '$2 == "on" && ($3 == "/" || $3 ~ /^\/Volumes\//) && $1 ~ /^\/dev\/disk/ { print $1 }'); do
+        info="$(diskutil info "$dev" 2>/dev/null)"
+        container="$(info_of 'APFS Container' | head -1)"
+        if [ -n "$container" ]; then
+            disk="$(info_of 'APFS Physical Store')"
+            total="$(bytes_of 'Container Total Space')"; free="$(bytes_of 'Container Free Space')"
+        else
+            container="$dev"; disk="$(info_of 'Part of Whole' | head -1)"
+            total="$(bytes_of 'Volume Total Space')"; free="$(bytes_of 'Volume Free Space')"
+        fi
+        case "$seen" in *" $container "*) continue ;; esac
+        seen="$seen$container "
+        # A container over two disks (Fusion Drive) has two physical stores.
+        [ "$(printf '%s\n' "$disk" | grep -c .)" = 1 ] || continue
+        disk="$(printf '%s' "$disk" | sed 's/s[0-9]*$//')"
+        mb_total=-; mb_used=-
+        if [ -n "$total" ] && [ -n "$free" ]; then mb_total=$(( total / 1048576 )); mb_used=$(( (total - free) / 1048576 )); fi
+        enc=-
+        case "$(info_of FileVault | head -1)" in Yes*) enc=true ;; No*) enc=false ;; esac
+        name="$(info_of 'Volume Name' | head -1)"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$disk" "$mb_total" "$mb_used" "$enc" "${name:-$dev}"
+    done
+}
 
 mac_collect() {
     local hw
@@ -461,6 +531,7 @@ mac_collect() {
     RAM_MB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024 ))
 
     DISKS_JSON=""
+    local volumes; volumes="$(mac_volumes)"
     for disk in $(diskutil list internal physical 2>/dev/null | awk '/^\/dev\/disk/ { print $1 }' | head -n 16); do
         info="$(diskutil info "$disk" 2>/dev/null)"
         bytes="$(printf '%s\n' "$info" | sed -n 's/.*Disk Size:.*(\([0-9]*\) Bytes).*/\1/p' | head -1)"
@@ -469,7 +540,7 @@ mac_collect() {
         proto="$(printf '%s\n' "$info" | sed -n 's/^ *Protocol: *//p' | head -1)"
         type=""; [ "$ssd" = "Yes" ] && type=ssd; [ "$proto" = "Apple Fabric" ] || [ "$proto" = "PCI-Express" ] && [ "$ssd" = "Yes" ] && type=nvme
         gb=""; [ -n "$bytes" ] && gb=$(( bytes / 1000 / 1000 / 1000 ))
-        DISKS_JSON="${DISKS_JSON:+$DISKS_JSON,}{\"model\":$(js "$model"),\"size_gb\":$(jn "$gb"),\"type\":$(js "$type")}"
+        DISKS_JSON="${DISKS_JSON:+$DISKS_JSON,}{\"name\":$(js "${disk#/dev/}"),\"model\":$(js "$model"),\"size_gb\":$(jn "$gb"),\"type\":$(js "$type"),\"volumes\":$(volumes_json "${disk#/dev/}" "$volumes")}"
     done
 
     SECURE_BOOT=unsupported

@@ -18,6 +18,7 @@ public sealed class GridCheckTests : IDisposable
     private static readonly (string Field, string Kind)[] OnDevices =
     [
         (FakeTopdeskClient.SoftwareGridField, "TopdeskInstalledSoftwareGrid"), (FakeTopdeskClient.SourcesGridField, "TopdeskSourcesGrid"), (FakeTopdeskClient.NetworkGridField, "TopdeskNetworkGrid"),
+        (FakeTopdeskClient.DrivesGridField, "TopdeskDrivesGrid"),
     ];
 
     private static async Task<Pipeline> StartAsync(bool live = true)
@@ -27,6 +28,7 @@ public sealed class GridCheckTests : IDisposable
         await settings.SetAsync(SettingKeys.TopdeskMapping, await settings.MappingAsync() with
         {
             InstalledSoftwareGridFieldId = FakeTopdeskClient.SoftwareGridField, SourcesGridFieldId = FakeTopdeskClient.SourcesGridField, NetworkGridFieldId = FakeTopdeskClient.NetworkGridField,
+            DrivesGridFieldId = FakeTopdeskClient.DrivesGridField,
         }, "test");
         await p.RunAsync();
         return p;
@@ -46,7 +48,7 @@ public sealed class GridCheckTests : IDisposable
         p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.GridHash != null && v.TopdeskAssetId != null).OrderByDescending(v => v.InstallCount).ThenBy(v => v.Id).FirstAsync());
 
     private static Task<DeviceEntity> DeviceAsync(Pipeline p) =>
-        p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.SoftwareGridHash != null && d.SourcesGridHash != null && d.NetworkGridHash != null && !d.TopdeskArchived && !d.IgnoreDynamicSync)
+        p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.SoftwareGridHash != null && d.SourcesGridHash != null && d.NetworkGridHash != null && d.DrivesGridHash != null && !d.TopdeskArchived && !d.IgnoreDynamicSync)
             .OrderByDescending(d => db.DeviceSoftware.Count(s => s.DeviceId == d.Id)).ThenBy(d => d.Id).FirstAsync());
 
     [Fact]
@@ -81,14 +83,14 @@ public sealed class GridCheckTests : IDisposable
         Assert.Equal(right, p.Topdesk.GetGrid(asset, OnSoftware));
         foreach (var (field, _) in OnDevices) Assert.Equal(rightOnDevice[field], p.Topdesk.GetGrid(device, field));
         var writes = (await WritesAsync(p)).OrderByDescending(a => a.CreatedAt).ToList();
-        Assert.Equal(before + 4, writes.Count);   // only the lists that differed
-        Assert.Equal("the list was changed in TOPdesk: 1 missing, 1 changed, 1 too many", Assert.Single(writes.Take(4), a => a.Kind == "TopdeskSoftwareGrid").Reason);
-        foreach (var (_, kind) in OnDevices) Assert.Equal("the list was changed in TOPdesk: 1 missing", Assert.Single(writes.Take(4), a => a.Kind == kind).Reason);
+        Assert.Equal(before + 5, writes.Count);   // only the lists that differed
+        Assert.Equal("the list was changed in TOPdesk: 1 missing, 1 changed, 1 too many", Assert.Single(writes.Take(5), a => a.Kind == "TopdeskSoftwareGrid").Reason);
+        foreach (var (_, kind) in OnDevices) Assert.Equal("the list was changed in TOPdesk: 1 missing", Assert.Single(writes.Take(5), a => a.Kind == kind).Reason);
 
         // Right again: compared, not written.
         await LetAnHourPassAsync(p);
         await p.RunAsync();
-        Assert.Equal(before + 4, (await WritesAsync(p)).Count);
+        Assert.Equal(before + 5, (await WritesAsync(p)).Count);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Sources.Common;
 
@@ -21,6 +22,7 @@ internal sealed record SplashtopHardware
     public long? CpuCores { get; init; }
     public long? RamMb { get; init; }
     public long? DiskGb { get; init; }
+    public IReadOnlyList<Drive>? Drives { get; init; }
     /// <summary>When the computer reported it. It can be months ago.</summary>
     public DateTimeOffset? ReportedAt { get; init; }
 }
@@ -55,6 +57,7 @@ internal static partial class SplashtopInventory
     public static SplashtopHardware Read(JsonElement item)
     {
         var leaves = Leaves(item, "", [], 0).Where(l => l.Value is not null).ToList();
+        var drives = Drives(leaves);
         var hardware = item.Prop("hardware");
         var os = item.Prop("system")?.Str("operating_system") ?? item.Str("os_product") ?? item.Str("os");
         var version = os is null ? null : VersionInName().Match(os);
@@ -76,7 +79,8 @@ internal static partial class SplashtopInventory
             CpuCores = Sum(cpus.Where(l => l.Name is "numberofcores" or "cores" or "corecount")
                 .Select(l => long.TryParse(l.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : (long?)null)),
             RamMb = Ram(leaves),
-            DiskGb = Disk(leaves),
+            DiskGb = Sum(drives.Select(d => d.SizeGb)),
+            Drives = DriveList.Clean(drives),
             ReportedAt = Date(item.Str("updated_at")),
         };
     }
@@ -105,15 +109,32 @@ internal static partial class SplashtopInventory
         return Sum(sizes.Where(l => l.In(ModuleParents)).Select(Mb)) ?? sizes.Where(l => !l.In(ModuleParents)).Select(Mb).Max();
     }
 
-    /// <summary>Built-in drives, in the decimal GB on their label; partitions, USB sticks and optical drives do not count.</summary>
-    private static long? Disk(List<Leaf> leaves) =>
-        Sum(leaves.Where(l => DriveParents.Contains(l.Parent)).GroupBy(l => l.Owner, ReferenceEqualityComparer.Instance)
+    /// <summary>
+    /// Built-in drives, in the decimal GB on their label; partitions, USB sticks and optical drives do not count. Numbered
+    /// in a fixed order, so that a drive keeps its name when the gateway lists them in another one.
+    /// </summary>
+    private static List<Drive> Drives(List<Leaf> leaves) =>
+        leaves.Where(l => DriveParents.Contains(l.Parent)).GroupBy(l => l.Owner, ReferenceEqualityComparer.Instance)
             .Where(d => !d.Any(l => l.Name is "type" or "mediatype" && NotBuiltIn().IsMatch(l.Value!)))
-            .Select(d => (d.FirstOrDefault(l => l.Name == "capacity") ?? d.FirstOrDefault(l => l.Name == "size"))?.Value)
-            .Select(v => v is not null && SizeText().Match(v) is { Success: true } m && m.Groups[2].Value.Length > 0
-                ? Number(m) is { } n ? (long?)Math.Round(m.Groups[2].Value.ToUpperInvariant()[0] switch { 'T' => n * 1000, 'G' => n, 'M' => n / 1000, _ => 0 }) : null
-                : null)
-            .Select(gb => gb > 0 ? gb : null));
+            .Select(d => (
+                Model: (d.FirstOrDefault(l => l.Name == "model") ?? d.FirstOrDefault(l => l.Name is "name" or "product"))?.Value,
+                Type: d.Where(l => l.Name is "type" or "mediatype" or "bustype" or "interface").Select(l => KindOf(l.Value!)).Order(StringComparer.Ordinal).FirstOrDefault(t => t is not null),
+                Gb: DecimalGb((d.FirstOrDefault(l => l.Name == "capacity") ?? d.FirstOrDefault(l => l.Name == "size"))?.Value)))
+            .Where(d => d.Model is not null || d.Gb is not null)
+            .OrderByDescending(d => d.Gb).ThenBy(d => d.Model, StringComparer.OrdinalIgnoreCase)
+            .Select((d, i) => new Drive($"Drive {i + 1}", d.Model, d.Type, d.Gb)).ToList();
+
+    private static string? KindOf(string type) =>
+        type.Contains("nvme", StringComparison.OrdinalIgnoreCase) ? "NVMe"
+        : type.Contains("ssd", StringComparison.OrdinalIgnoreCase) || type.Contains("solid", StringComparison.OrdinalIgnoreCase) ? "SSD"
+        : type.Contains("hdd", StringComparison.OrdinalIgnoreCase) ? "HDD" : null;
+
+    private static long? DecimalGb(string? size)
+    {
+        if (size is null || SizeText().Match(size) is not { Success: true } m || m.Groups[2].Value.Length == 0 || Number(m) is not { } n) return null;
+        var gb = (long)Math.Round(m.Groups[2].Value.ToUpperInvariant()[0] switch { 'T' => n * 1000, 'G' => n, 'M' => n / 1000, _ => 0 });
+        return gb > 0 ? gb : null;
+    }
 
     private static long? Bytes(string? text, long bareUnit, long max)
     {

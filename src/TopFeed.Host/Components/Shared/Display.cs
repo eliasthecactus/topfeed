@@ -375,6 +375,7 @@ public static class Display
         Core.DryRun.WriteKind.TopdeskSourcesGrid => "Update the list of sources on assets",
         Core.DryRun.WriteKind.TopdeskInstalledSoftwareGrid => "Update the list of installed software on assets",
         Core.DryRun.WriteKind.TopdeskNetworkGrid => "Update the list of network adapters on assets",
+        Core.DryRun.WriteKind.TopdeskDrivesGrid => "Update the list of drives on assets",
         Core.DryRun.WriteKind.TopdeskAssetStatus => "Set assets to in use or inactive",
         Core.DryRun.WriteKind.TopdeskIncident => "Create TOPdesk incidents",
         Core.DryRun.WriteKind.Email => "Send e-mails",

@@ -49,6 +49,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     public const string SourcesGridField = "topfeed_sources";
     public const string SoftwareGridField = "topfeed_software";
     public const string NetworkGridField = "topfeed_network";
+    public const string DrivesGridField = "topfeed_drives";
     public IReadOnlyList<TopdeskTemplate> Templates { get; } = BuildTemplates();
 
     public FakeTopdeskClient(FakeFleet fleet, TimeProvider? timeProvider = null)
@@ -519,6 +520,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T(SourcesGridField, "TopFeed: sources", "grid"),
             T(SoftwareGridField, "TopFeed: installed software", "grid"),
             T(NetworkGridField, "TopFeed: network", "grid"),
+            T(DrivesGridField, "TopFeed: drives", "grid"),
             T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
         ];
         TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number")];

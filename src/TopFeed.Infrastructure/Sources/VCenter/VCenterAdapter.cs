@@ -105,19 +105,28 @@ public sealed class VCenterAdapter(IHttpClientFactory httpFactory, ILogger<VCent
         return new SourceFetchResult(records.ToList(), complete, warnings.ToList());
     }
 
-    private static async Task<SourceRecord?> FetchVmAsync(VCenterRestClient api, string integrationId, string vm, VCenterHostRef host, DateTimeOffset now, CancellationToken ct)
+    private async Task<SourceRecord?> FetchVmAsync(VCenterRestClient api, string integrationId, string vm, VCenterHostRef host, DateTimeOffset now, CancellationToken ct)
     {
         var path = $"api/vcenter/vm/{Uri.EscapeDataString(vm)}";
         // 404: VM deleted between list and detail call; it is gone, not a failure.
         var info = await api.GetAsync(path, ct, HttpStatusCode.NotFound).ConfigureAwait(false);
         if (info is null || VCenterMapper.IsTemplate(info.Value)) return null;
-        JsonElement? guest = null;
+        JsonElement? guest = null, fileSystems = null;
         if (string.Equals(info.Value.Str("power_state"), "POWERED_ON", StringComparison.OrdinalIgnoreCase))
         {
             // Without running VMware Tools the endpoint answers 503 (or 404 on some builds).
             guest = await api.GetAsync(path + "/guest/identity", ct, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NotFound).ConfigureAwait(false);
+            // Also from VMware Tools. The used space is an extra: a VM is not skipped because it cannot be read.
+            try
+            {
+                if (guest is not null) fileSystems = await api.GetAsync(path + "/guest/local-filesystem", ct, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NotFound).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogDebug("vCenter: the file systems of {Vm} could not be read: {Error}", vm, SafeError.Describe(ex));
+            }
         }
-        return VCenterMapper.Vm(integrationId, info.Value, guest, host, now);
+        return VCenterMapper.Vm(integrationId, info.Value, guest, fileSystems, host, now);
     }
 
     public async Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct)

@@ -36,7 +36,10 @@ public sealed record PushPayload
 }
 
 public sealed record PushOs([property: MaxLength(40)] string? Family, [property: MaxLength(200)] string? Name, [property: MaxLength(60)] string? Version, [property: MaxLength(60)] string? Build);
-public sealed record PushDisk([property: MaxLength(200)] string? Model, long? SizeGb, [property: MaxLength(20)] string? Type);
+/// <param name="Name">"Disk 0", "nvme0n1": agent 1.7 and later, as are the volumes.</param>
+public sealed record PushDisk([property: MaxLength(200)] string? Model, long? SizeGb, [property: MaxLength(20)] string? Type,
+    [property: MaxLength(60)] string? Name = null, [property: MaxLength(32)] List<PushVolume>? Volumes = null);
+public sealed record PushVolume([property: MaxLength(260)] string? Name, long? SizeMb, long? UsedMb, bool? Encrypted);
 public sealed record PushHardware([property: MaxLength(200)] string? Cpu, long? RamMb, [property: MaxLength(16)] List<PushDisk>? Disks);
 public sealed record PushSecurity(object? Bitlocker, [property: MaxLength(20)] string? SecureBoot, object? Tpm, object? BiosPassword);
 public sealed record PushIdentity(
@@ -119,7 +122,11 @@ public static class PushIngest
         Check(p, "");
         Check(p.Os, "Os.");
         Check(p.Hardware, "Hardware.");
-        for (var i = 0; i < (p.Hardware?.Disks?.Count ?? 0); i++) Check(p.Hardware!.Disks![i], $"Hardware.Disks[{i}].");
+        for (var i = 0; i < (p.Hardware?.Disks?.Count ?? 0); i++)
+        {
+            Check(p.Hardware!.Disks![i], $"Hardware.Disks[{i}].");
+            for (var j = 0; j < (p.Hardware.Disks[i]?.Volumes?.Count ?? 0); j++) Check(p.Hardware.Disks[i].Volumes![j], $"Hardware.Disks[{i}].Volumes[{j}].");
+        }
         Check(p.Security, "Security.");
         foreach (var (name, value) in new[] { ("Bitlocker", p.Security?.Bitlocker), ("Tpm", p.Security?.Tpm), ("BiosPassword", p.Security?.BiosPassword) })
             if (value is not null && Json.Write(value).Length > MaxSecurityJsonLength) Add($"Security.{name}", $"must not exceed {MaxSecurityJsonLength} characters");
@@ -232,6 +239,9 @@ public static class PushIngest
                 Enum.TryParse<AdapterType>(a.Type?.Replace("_", ""), true, out var t) ? t : AdapterType.Unknown,
                 Enum.TryParse<BusType>(a.Bus, true, out var b) ? b : BusType.Unknown,
                 a.Physical, a.Description, Clean(a.Ips), Clean(a.Gateways), Clean(a.DnsServers), a.Dhcp)).ToList(),
+            // What a virtual machine says about the kind of its disks is made up by the hypervisor.
+            Drives = DriveList.Clean(((IEnumerable<PushDisk?>?)p.Hardware?.Disks ?? []).OfType<PushDisk>().Select(d => new Drive(d.Name ?? "", d.Model, p.IsVirtual == true ? "virtual" : d.Type, d.SizeGb,
+                d.Volumes?.Where(v => v?.Name is not null).Select(v => new DriveVolume(v.Name!, v.SizeMb, v.UsedMb, v.Encrypted)).ToList()))),
             Software = p.Software is null ? null : new SoftwareReport(
                 p.Software.Where(s => !string.IsNullOrWhiteSpace(s?.Name)).Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher,
                     string.Equals(s.Scope, "user", StringComparison.OrdinalIgnoreCase) ? SoftwareScope.User : SoftwareScope.Machine,

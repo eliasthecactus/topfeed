@@ -39,12 +39,21 @@ public static class AzureVmMapper
         | order by id asc
         """;
 
+    /// <summary>The managed disks attached to a VM. The VM itself names its disks, but not always their size.</summary>
+    public const string DiskQuery = """
+        resources
+        | where type =~ 'microsoft.compute/disks' and isnotempty(managedBy)
+        | project id, vm = tostring(managedBy), name, sizeGb = tolong(properties.diskSizeGB), sku = tostring(sku.name), osType = tostring(properties.osType)
+        | order by id asc
+        """;
+
     /// <summary>What the guest's own hardware data says, so that the records of the same VM agree.</summary>
     public const string Manufacturer = "Microsoft Corporation";
     public const string Model = "Virtual Machine";
 
     /// <param name="nics">The network interfaces attached to this VM.</param>
-    public static SourceRecord? Vm(string integrationId, JsonElement vm, IReadOnlyList<JsonElement> nics, string? subscriptionName, DateTimeOffset now)
+    /// <param name="disks">The disks attached to this VM; null when the disks could not be read.</param>
+    public static SourceRecord? Vm(string integrationId, JsonElement vm, IReadOnlyList<JsonElement> nics, IReadOnlyList<JsonElement>? disks, string? subscriptionName, DateTimeOffset now)
     {
         var id = vm.Str("id");
         if (id is null) return null;
@@ -62,6 +71,8 @@ public static class AzureVmMapper
         if (vm.Str("osName") is null) unread.AddRange([FieldKeys.OsName, FieldKeys.ServerType]);
         if (vm.Str("osVersion") is null) unread.Add(FieldKeys.OsVersion);
         if (vm.Str("computerName") is null) unread.Add(FieldKeys.Hostname);
+
+        if (disks is null) unread.Add(SourceRecord.UnreadDrives);
 
         var adapters = new List<NetworkAdapter>();
         string? ip = null;
@@ -106,8 +117,23 @@ public static class AzureVmMapper
             Fields = fields.Build(),
             UnreadFields = unread,
             Adapters = adapters,
+            // The system disk first.
+            Drives = DriveList.Clean((disks ?? []).OrderBy(d => d.Str("osType") is null).ThenBy(d => d.Str("name"), StringComparer.OrdinalIgnoreCase)
+                .Select(d => new Drive(d.Str("name") ?? "", DiskKind(d.Str("sku")), "virtual", d.Long("sizeGb")))),
         };
     }
+
+    /// <summary>The performance tier as the Azure portal names it; "Premium_LRS" also says how it is replicated.</summary>
+    private static string? DiskKind(string? sku) => sku?.Split('_')[0].ToLowerInvariant() switch
+    {
+        null => null,
+        "premiumv2" => "Premium SSD v2",
+        "premium" => "Premium SSD",
+        "standardssd" => "Standard SSD",
+        "standard" => "Standard HDD",
+        "ultrassd" => "Ultra Disk",
+        _ => sku,
+    };
 
     /// <summary>The tags as custom values (<c>custom_azure_tag_costcenter</c>), without the ones the Azure portal hides.</summary>
     private static IEnumerable<(string Key, string Value)> Tags(JsonElement vm)

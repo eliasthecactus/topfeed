@@ -63,9 +63,11 @@ public sealed class AzureAdapterTests
         return page;
     }
 
-    private static FakeHandler Azure(object[] vms, object[]? nics = null, (string, string)[]? subscriptions = null) => new FakeHandler()
+    private static FakeHandler Azure(object[] vms, object[]? nics = null, (string, string)[]? subscriptions = null, object[]? disks = null) => new FakeHandler()
         .On("GET", "/subscriptions", _ => Ok(new { value = (subscriptions ?? [(SubA, "Production")]).Select(s => new { subscriptionId = s.Item1, displayName = s.Item2, state = "Enabled" }) }))
-        .On("POST", QueryPath, req => Ok(Page(Body(req).GetProperty("query").GetString()!.Contains("networkinterfaces") ? nics ?? [] : vms)));
+        .On("POST", QueryPath, req => Ok(Page(Asks(req, "networkinterfaces") ? nics ?? [] : Asks(req, "compute/disks") ? disks ?? [] : vms)));
+
+    private static bool Asks(HttpRequestMessage req, string type) => Body(req).GetProperty("query").GetString()!.Contains(type);
 
     private static JsonElement Body(HttpRequestMessage req) => JsonDocument.Parse(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult()).RootElement.Clone();
 
@@ -126,6 +128,23 @@ public sealed class AzureAdapterTests
     }
 
     [Fact]
+    public async Task Disks_are_the_drives_of_their_vm_and_stay_when_they_cannot_be_read()
+    {
+        object Disk(string name, int gb, string sku, string os, string vm) => new { id = "/disk/" + name, vm = ResourceId(vm).ToUpperInvariant(), name, sizeGb = gb, sku, osType = os };
+        object[] disks = [Disk("a-data", 1024, "StandardSSD_LRS", "", "srv-web01"), Disk("b-os", 127, "Premium_ZRS", "Windows", "srv-web01"), Disk("c", 30, "Standard_LRS", "Linux", "other")];
+        var r = Assert.Single((await FetchAsync(Azure([Vm(1, "srv-web01")], disks: disks))).Records);
+        Assert.Equal([new Drive("b-os", "Premium SSD", "Virtual", 127), new Drive("a-data", "Standard SSD", "Virtual", 1024)], r.Drives!);
+
+        var refused = Azure([Vm(1, "srv-web01")]);
+        refused.On("POST", QueryPath, req => Asks(req, "compute/disks") ? new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("{}") }
+            : Ok(Page(Asks(req, "networkinterfaces") ? [] : [Vm(1, "srv-web01")])));
+        var result = await FetchAsync(refused);
+        Assert.True(result.IsComplete);
+        Assert.Contains("The disks could not be read", Assert.Single(result.Warnings));
+        Assert.Contains(SourceRecord.UnreadDrives, Assert.Single(result.Records).UnreadFields);
+    }
+
+    [Fact]
     public async Task Vm_that_is_off_has_no_date_and_says_what_it_could_not_report()
     {
         var r = await OneAsync(Off);
@@ -162,7 +181,7 @@ public sealed class AzureAdapterTests
         var handler = Azure([]).On("POST", QueryPath, req =>
         {
             var body = Body(req);
-            if (body.GetProperty("query").GetString()!.Contains("networkinterfaces")) return Ok(Page([]));
+            if (body.GetProperty("query").GetString() is { } q && (q.Contains("networkinterfaces") || q.Contains("compute/disks"))) return Ok(Page([]));
             Assert.Contains("order by id asc", body.GetProperty("query").GetString());
             var options = body.GetProperty("options");
             Assert.Equal(("objectArray", 1000), (options.GetProperty("resultFormat").GetString(), options.GetProperty("$top").GetInt32()));

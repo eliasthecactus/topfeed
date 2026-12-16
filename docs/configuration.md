@@ -396,6 +396,7 @@ Routing is used in two places:
 | Sources (data grid, optional) | empty: not written |
 | Installed software (data grid, optional) | empty: not written |
 | Network (data grid, optional) | empty: not written |
+| Drives (data grid, optional) | empty: not written |
 | Software: product name | `product` |
 | Software: version | `version` |
 | Software: publisher | `publisher` |
@@ -449,6 +450,27 @@ The **Network** grid lists the network adapters of a device: one row per adapter
 | `dhcp` | `Yes` when the adapter takes its address from DHCP, `No` for a fixed address, empty when the source does not say |
 
 Gateway, DNS servers and DHCP come from the push agent (1.6 and later); CrowdStrike Falcon reports the gateway of its one adapter. The other sources leave these columns empty. A row is known by its MAC address and source, so a new IP address from DHCP updates that one row. Leave out the columns you do not want: a value in a column the grid does not have causes no write. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
+
+<a id="the-drives-grid"></a>
+The **Drives** grid lists the built-in drives of a device, one row per drive. It is off until you choose a grid field. Columns:
+
+| Column ID | Content |
+| --- | --- |
+| `drive` | Name of the drive: `Disk 0` (Windows), `nvme0n1` (Linux), `disk0` (macOS), `Hard disk 1` (vCenter), the name of the disk (Azure), `Drive 1` (Splashtop) |
+| `model` | Model of the drive; for Azure the kind of disk, for example `Premium SSD` |
+| `type` | `NVMe`, `SSD`, `HDD` or `Virtual` |
+| `size` | Size, for example `932 GB`. The agent on Windows and Linux counts as the operating system does: a drive sold as 1 TB has 932 GB |
+| `volumes` | Volumes on the drive, separated by commas: `C:, D:` |
+| `used` | Used space of these volumes together, in steps of 5 %: `60 %` |
+| `encrypted` | `Yes`, `No`, or `Partly` when some volumes of the drive are encrypted and others are not |
+| `source` | Source the list comes from |
+
+- **One source.** The same drive has another name in each source, so the list comes from one of them: the push agent, else vCenter, Azure, Splashtop. A source that was last heard from more than 30 days before the most recent one is used only when there is no other.
+- **Used space** changes all the time. TopFeed shows the exact value on the Drives tab and writes it to TOPdesk in steps of 5 %. A step changes only when the value is clearly past the middle between two steps, so a drive at 62 or 63 % is not written again and again.
+- **Who knows what.** Volumes, used space and encryption come from the push agent 1.7 and later. vCenter reports the volumes and used space of a running VM with VMware Tools, Azure and Splashtop only the drives and their size. Values a source does not have stay empty. While a VM is off, the values read last stay.
+- **Volumes over several drives** (RAID, storage pools, LVM over several drives) are on none of the drives, and `used` stays empty there. On Linux `/boot` is left out: it is never encrypted.
+
+A row is known by its `drive`. Leave out the columns you do not want, but keep `drive`. The dry run switch is "Update the list of drives on assets". Nothing is written for archived or excluded assets.
 
 The **Installed on** grid is on the software template and lists the devices that have the version. Columns:
 

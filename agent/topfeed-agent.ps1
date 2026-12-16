@@ -112,7 +112,7 @@ $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.6.3'
+$AgentVersion = '1.7.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -504,21 +504,61 @@ function Get-OsInfo {
     return [ordered]@{ family = 'windows'; name = [string]$os.Caption; version = [string]$os.Version; build = $build }
 }
 
+# The volumes with a drive letter (or mounted in a folder) of each disk, by disk number: size, used space, BitLocker.
+# The EFI, recovery and other partitions without a path are left out. A volume of a storage pool lies on several
+# drives and is on none of them here. Whether BitLocker protects a volume is readable for administrators only.
+function Get-VolumesByDisk {
+    $byDisk = @{}
+    $protected = @{}
+    foreach ($b in @(Invoke-Safely { Get-BitLockerVolume -ErrorAction Stop })) {
+        if (-not $b) { continue }
+        # A locked volume reports its protection as unknown, but it is encrypted.
+        $protected[([string]$b.MountPoint).TrimEnd('\')] = [bool]([string]$b.ProtectionStatus -eq 'On' -or [string]$b.LockStatus -eq 'Locked')
+    }
+    $pools = @(Invoke-Safely { Get-Disk -ErrorAction Stop | Where-Object { [string]$_.BusType -eq 'Spaces' } | ForEach-Object { [string]$_.Number } })
+    foreach ($p in @(Invoke-Safely { Get-Partition -ErrorAction Stop })) {
+        if (-not $p -or $pools -contains [string]$p.DiskNumber) { continue }
+        $name = @($p.AccessPaths | Where-Object { $_ -match '^[A-Za-z]:\\' } | Sort-Object Length)[0]
+        if (-not $name) { continue }
+        $name = ([string]$name).TrimEnd('\')
+        $v = Invoke-Safely { $p | Get-Volume -ErrorAction Stop | Select-Object -First 1 }
+        $size = $null; $used = $null
+        if ($v -and $v.Size -gt 0) {
+            $size = [int64][math]::Floor($v.Size / 1MB)
+            $used = [int64][math]::Floor(($v.Size - $v.SizeRemaining) / 1MB)
+        }
+        $encrypted = $null
+        if ($protected.ContainsKey($name)) { $encrypted = $protected[$name] }
+        $disk = [string]$p.DiskNumber
+        if (-not $byDisk.ContainsKey($disk)) { $byDisk[$disk] = @() }
+        $byDisk[$disk] += [ordered]@{ name = $name; size_mb = $size; used_mb = $used; encrypted = $encrypted }
+    }
+    return $byDisk
+}
+
 function Get-HardwareInfo {
     $cpu = Get-Cim Win32_Processor | Select-Object -First 1
     $cs = Get-Cim Win32_ComputerSystem
     $disks = @()
-    $physical = Invoke-Safely { Get-PhysicalDisk -ErrorAction Stop }
+    $byDisk = Get-VolumesByDisk
+    $physical = Invoke-Safely { Get-PhysicalDisk -ErrorAction Stop | Sort-Object { $n = 0; if ([int]::TryParse([string]$_.DeviceId, [ref]$n)) { $n } else { 9999 } } }
     if ($physical) {
         foreach ($d in $physical) {
-            if ([string]$d.BusType -in 'USB', 'SD', 'MMC', 'File Backed Virtual') { continue }
+            # Assigned, not used as a value: an "if" that returns a list of one hands over the entry instead.
+            $volumes = $null
+            if ($byDisk.ContainsKey([string]$d.DeviceId)) { $volumes = @($byDisk[[string]$d.DeviceId] | Select-Object -First 32) }
+            # MMC is a card, or the soldered storage of a small notebook: then Windows is on it.
+            $system = $volumes -and @($volumes | ForEach-Object { $_.name }) -contains $env:SystemDrive
+            if ([string]$d.BusType -in 'USB', 'SD', 'File Backed Virtual' -or ([string]$d.BusType -eq 'MMC' -and -not $system)) { continue }
             $type = switch ([string]$d.MediaType) { 'SSD' { if ([string]$d.BusType -eq 'NVMe') { 'nvme' } else { 'ssd' } } 'HDD' { 'hdd' } default { $null } }
-            $disks += [ordered]@{ model = ([string]$d.FriendlyName).Trim(); size_gb = [int64][math]::Round($d.Size / 1GB); type = $type }
+            $disks += [ordered]@{ name = "Disk $($d.DeviceId)"; model = ([string]$d.FriendlyName).Trim(); size_gb = [int64][math]::Round($d.Size / 1GB); type = $type; volumes = $volumes }
         }
     } else {
-        foreach ($d in @(Get-Cim Win32_DiskDrive)) {
+        foreach ($d in @(Get-Cim Win32_DiskDrive | Sort-Object Index)) {
             if ($d.InterfaceType -eq 'USB') { continue }
-            $disks += [ordered]@{ model = ([string]$d.Model).Trim(); size_gb = [int64][math]::Round($d.Size / 1GB); type = $null }
+            $volumes = $null
+            if ($byDisk.ContainsKey([string]$d.Index)) { $volumes = @($byDisk[[string]$d.Index] | Select-Object -First 32) }
+            $disks += [ordered]@{ name = "Disk $($d.Index)"; model = ([string]$d.Model).Trim(); size_gb = [int64][math]::Round($d.Size / 1GB); type = $null; volumes = $volumes }
         }
     }
     return [ordered]@{

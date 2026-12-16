@@ -19,6 +19,15 @@ Limits:
 
 A few columns are not TOPdesk's but TopFeed's own and say so in their name: **Last seen (TopFeed)**, **Sources (TopFeed)** and **Activity (TopFeed)**.
 
+The drives are TopFeed's own as well, under **Drives** in the list of fields:
+
+- **Drives**: model, type and size of each drive. "Drives contains HDD" finds the devices that still have a hard disk.
+- **Number of drives**.
+- **Fullest volume (% used)**: "at least 90" finds the devices where a volume is nearly full, also when the rest of the drive is empty.
+- **Drives encrypted**: Yes, No or Partly, over all drives of the device.
+
+They need no grid in TOPdesk. Where they come from is described under [the Drives grid](configuration.md#the-drives-grid).
+
 ## Asking a question
 
 1. **Show**: what one row is.

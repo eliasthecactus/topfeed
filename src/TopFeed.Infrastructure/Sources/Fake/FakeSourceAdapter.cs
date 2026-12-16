@@ -244,6 +244,19 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
         };
     }
 
+    /// <summary>Every third computer has a second drive that is not encrypted; every seventh is nearly full.</summary>
+    private static IReadOnlyList<Drive>? Drives(FakeDevice d, bool isVm)
+    {
+        if (d.DiskGb <= 0) return null;
+        DriveVolume Volume(string name, long gb, int used, bool? encrypted) => new(name, gb * 1000, gb * 10 * used, encrypted);
+        var computer = d.Kind is FakeKind.Notebook or FakeKind.Desktop;
+        var used = d.Index % 7 == 0 ? 94 : 30 + d.Index * 13 % 50;
+        if (!computer) return DriveList.Clean([new("Disk 0", isVm ? "VMware Virtual disk" : "RAID controller", isVm ? "virtual" : "ssd", d.DiskGb, [Volume("C:", d.DiskGb, used, false)])]);
+        List<Drive> drives = [new("Disk 0", "NVMe SSD 9A1", "nvme", d.DiskGb - 35, [Volume("C:", d.DiskGb - 40, used, true)])];
+        if (d.Index % 3 == 0) drives.Add(new("Disk 1", "ST1000LM035", "hdd", 932, [Volume("D:", 930, 12, false)]));
+        return DriveList.Clean(drives);
+    }
+
     /// <summary>Push agent payloads (as the ingest API would produce them) for every device with an agent.</summary>
     public static IReadOnlyList<SourceRecord> PushRecords(FakeFleet fleet) =>
         fleet.Devices.Where(d => d.HasAgent).Select(d => Push(fleet, d)).ToList();
@@ -297,6 +310,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set("custom_risk_score", d.Kind is FakeKind.Notebook or FakeKind.Desktop ? (d.Index * 37 % 100).ToString() : null)
                 .Build(),
             Adapters = adapters,
+            Drives = Drives(d, isVm),
             Software = new SoftwareReport(d.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher)).ToList(), IsComplete: true),
         };
     }

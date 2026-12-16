@@ -21,6 +21,7 @@ Every outgoing action has a kind:
 | Update the list of sources on assets | Writes the "sources" grid of a hardware asset, if a grid field is configured. |
 | Update the list of installed software on assets | Writes the "installed software" grid of a hardware asset, if a grid field is configured. |
 | Update the list of network adapters on assets | Writes the "network" grid of a hardware asset, if a grid field is configured. |
+| Update the list of drives on assets | Writes the "drives" grid of a hardware asset, if a grid field is configured. |
 | Set assets to in use or inactive | Sets the status of a hardware asset by what the sources show, if "Set the status in TOPdesk" is on (Rules, Inactivity). |
 | Create TOPdesk incidents | Sends an alert as an incident. |
 | Send e-mails | Sends alert e-mails, digests and the baseline report. |

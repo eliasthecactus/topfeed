@@ -81,6 +81,7 @@ public sealed class ExploreDevice
     public string Activity { get; init; } = "";
     public IReadOnlyList<string> Sources { get; init; } = [];
     public IReadOnlyList<ExploreInstall> Installs { get; init; } = [];
+    public IReadOnlyList<Core.Model.Drive> Drives { get; init; } = [];
 }
 
 /// <summary>The data a query runs on: TopFeed's copy of TOPdesk at one moment.</summary>
@@ -117,6 +118,11 @@ public static class ExploreFields
     public const string LastSeen = "tf.lastSeen";
     public const string Sources = "tf.sources";
     public const string Activity = "tf.activity";
+    public const string Drives = "tf.drives";
+    public const string DriveCount = "tf.driveCount";
+    /// <summary>How full the fullest volume of the device is, in percent.</summary>
+    public const string FullestVolume = "tf.fullestVolume";
+    public const string DrivesEncrypted = "tf.drivesEncrypted";
     /// <summary>Prefix of a TOPdesk field of a template: "td." and the field ID.</summary>
     public const string TopdeskPrefix = "td.";
     /// <summary>The number of devices of a row of the Software view.</summary>
@@ -140,6 +146,10 @@ public static class ExploreFields
         new(LastSeen, "Last seen (TopFeed)", ExploreScope.Device, ExploreKind.Date, "TopFeed"),
         new(Sources, "Sources (TopFeed)", ExploreScope.Device, ExploreKind.Text, "TopFeed"),
         new(Activity, "Activity (TopFeed)", ExploreScope.Device, ExploreKind.Text, "TopFeed"),
+        new(Drives, "Drives", ExploreScope.Device, ExploreKind.Text, "Drives"),
+        new(DriveCount, "Number of drives", ExploreScope.Device, ExploreKind.Number, "Drives"),
+        new(FullestVolume, "Fullest volume (% used)", ExploreScope.Device, ExploreKind.Number, "Drives"),
+        new(DrivesEncrypted, "Drives encrypted", ExploreScope.Device, ExploreKind.Text, "Drives"),
     ];
 
     public static bool IsSoftware(string key) => key.StartsWith("sw.", StringComparison.OrdinalIgnoreCase);

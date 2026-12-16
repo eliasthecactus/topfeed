@@ -47,8 +47,8 @@ Registers an agent ID with a secret. Called by the agent on its first run.
   "manufacturer": "LENOVO",
   "model": "ThinkPad T14 Gen 4",
   "os_name": "Windows 11 Pro",
-  "agent_version": "1.6.3",
-  "reason": "no saved credential in C:\\ProgramData\\TopFeed\\agent-secret. Running as NT AUTHORITY\\SYSTEM, agent 1.6.3."
+  "agent_version": "1.7.0",
+  "reason": "no saved credential in C:\\ProgramData\\TopFeed\\agent-secret. Running as NT AUTHORITY\\SYSTEM, agent 1.7.0."
 }
 ```
 
@@ -81,7 +81,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 
 ```json
 {
-  "agent_version": "1.6.3",
+  "agent_version": "1.7.0",
   "server": "https://topfeed.example.com",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "key_id": "c504c2b334b5787e",
@@ -177,7 +177,10 @@ No API key is needed or used.
   "hardware": {
     "cpu": "Intel(R) Core(TM) i7-1365U",
     "ram_mb": 32768,
-    "disks": [ { "model": "NVMe SSD", "size_gb": 512, "type": "ssd" } ]
+    "disks": [
+      { "name": "Disk 0", "model": "NVMe SSD", "size_gb": 477, "type": "nvme",
+        "volumes": [ { "name": "C:", "size_mb": 486400, "used_mb": 301568, "encrypted": true } ] }
+    ]
   },
   "security": {
     "bitlocker": { "os_volume": "on", "method": "XtsAes256", "protectors": ["tpm", "recoverypassword"] },
@@ -233,7 +236,7 @@ No API key is needed or used.
 | `agent_id` | Required, must equal the agent ID of the credential |
 | `hostname` | Required, at most 255 characters |
 | `collected_at` | At most 5 minutes in the future, at most 30 days old |
-| `hardware.disks` | At most 16 |
+| `hardware.disks` | At most 16, each with at most 32 `volumes`. `name` and `volumes` are optional (agents before 1.7 do not send them). `volumes` is null when the agent cannot tell which volumes are on the drive; `size_mb`, `used_mb` (MiB) and `encrypted` are null when unknown. |
 | `security.*` | Each value at most 4'000 characters as JSON |
 | `network_adapters` | At most 32, each with at most 16 `ips`, 8 `gateways` and 8 `dns_servers`. `gateways`, `dns_servers` and `dhcp` are optional (agents before 1.6 do not send them). |
 | `software` | At most 5'000 |

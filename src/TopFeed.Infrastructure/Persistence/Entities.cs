@@ -53,6 +53,8 @@ public sealed class DeviceEntity
     public string? SoftwareGridHash { get; set; }
     /// <summary>Hash of the network grid last written to TOPdesk.</summary>
     public string? NetworkGridHash { get; set; }
+    /// <summary>Hash of the drives grid last written to TOPdesk.</summary>
+    public string? DrivesGridHash { get; set; }
     /// <summary>
     /// When the grids of the asset are next compared with TOPdesk, where they can be changed by hand; null: as soon as
     /// possible. The hash of a grid that differed there is empty until it is written again.

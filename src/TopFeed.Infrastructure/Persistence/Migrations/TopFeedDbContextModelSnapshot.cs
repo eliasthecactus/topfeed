@@ -434,6 +434,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("dirty_reason");
 
+                    b.Property<string>("DrivesGridHash")
+                        .HasColumnType("text")
+                        .HasColumnName("drives_grid_hash");
+
                     b.Property<DateTimeOffset?>("GridCheckAfter")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("grid_check_after");

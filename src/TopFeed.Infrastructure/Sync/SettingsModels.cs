@@ -295,6 +295,8 @@ public sealed record TopdeskMappingConfig
     public string InstalledSoftwareGridFieldId { get; init; } = "";
     /// <summary>Grid field on hardware assets that lists the network adapters of the device. Empty: not written.</summary>
     public string NetworkGridFieldId { get; init; } = "";
+    /// <summary>Grid field on hardware assets that lists the drives of the device. Empty: not written.</summary>
+    public string DrivesGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
     /// <summary>
     /// A checkbox of the software template, for example "Delete if not in use". TopFeed ticks it on the software assets it

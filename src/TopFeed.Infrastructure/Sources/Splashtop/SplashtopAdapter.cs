@@ -213,6 +213,7 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                foreach (var row in rows) row.TryAdd(SplashtopMapper.DrivesKey, "");
                 warnings.Add("The inventory could not be read (" + SafeError.Describe(ex) + "), so computers are read without serial numbers and hardware. Give the API client access to the inventory, or set \"Inventory\" to \"Do not read\".");
             }
         }

@@ -307,7 +307,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public int NotTried { get; private set; }
     private readonly HashSet<WriteKind> refusedGrids = [];
     private static bool IsGrid(WriteKind k) =>
-        k is WriteKind.TopdeskSourcesGrid or WriteKind.TopdeskInstalledSoftwareGrid or WriteKind.TopdeskNetworkGrid or WriteKind.TopdeskSoftwareGrid;
+        k is WriteKind.TopdeskSourcesGrid or WriteKind.TopdeskInstalledSoftwareGrid or WriteKind.TopdeskNetworkGrid or WriteKind.TopdeskDrivesGrid or WriteKind.TopdeskSoftwareGrid;
 
     private readonly HashSet<string> _covered = [];
     private readonly HashSet<string> _confirmed = [];
