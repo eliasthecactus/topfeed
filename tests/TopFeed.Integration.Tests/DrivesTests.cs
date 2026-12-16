@@ -83,7 +83,8 @@ public sealed class DrivesTests
             Assert.Matches("^([0-9]{1,2}[05]|[05]) %$", row["used"]!);
             Assert.Equal("Push agent", row["source"]);
         }));
-        var two = devices.First(d => p.Topdesk.GetGrid(d.TopdeskAssetId, FakeTopdeskClient.DrivesGridField).Count == 2);
+        // Two drives, the first with room for the 10 % more below: some demo drives are nearly full, and the order of the devices is random.
+        var two = devices.First(d => p.Topdesk.GetGrid(d.TopdeskAssetId, FakeTopdeskClient.DrivesGridField) is { Count: 2 } rows && int.Parse(rows[0]["used"]!.Split(' ')[0]) <= 80);
         Assert.Equal([("Disk 0", "Yes"), ("Disk 1", "No")], p.Topdesk.GetGrid(two.TopdeskAssetId, FakeTopdeskClient.DrivesGridField).Select(r => (r["drive"]!, r["encrypted"]!)));
 
         var written = await WritesAsync();
