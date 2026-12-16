@@ -31,7 +31,13 @@
                             </TemplateColumn>
                             <PropertyColumn Title="Publisher" Property="@(p => p.Entity.Publisher)" Sortable="true" />
                             <TemplateColumn Title="Versions" HeaderTooltip="Versions in the catalog, including those only TOPdesk still has." SortBy="_byVersions" Width="100px">@context.Versions</TemplateColumn>
-                            <TemplateColumn Title="Devices" HeaderTooltip="TOPdesk assets with the product. A device with two versions counts once." SortBy="_byDevices" Width="100px">@context.Devices</TemplateColumn>
+                            <TemplateColumn Title="Devices" HeaderTooltip="TOPdesk assets with the product. A device with two versions counts once." SortBy="_byDevices" Width="160px">
+                                @context.Devices
+                                @if (context.Missing > 0)
+                                {
+                                    <div><StatusBadge Status="missing" Color="BadgeColor.Warning" Text="@($"{context.Missing} not reported")" Tip="@($"On {context.Missing} of these devices the newest reports no longer list the product. It is removed there after {InstallStatus.GraceDays} days and {InstallStatus.GraceReports} reports without it. The device page shows since when.")" /></div>
+                                }
+                            </TemplateColumn>
                             <TemplateColumn Title="Not in TOPdesk" HeaderTooltip="Machines that report the product but have no TOPdesk asset yet." SortBy="_byUnlinked" Width="130px">
                                 @if (context.Unlinked > 0)
                                 {
@@ -46,7 +52,7 @@
                             </TemplateColumn>
                             <TemplateColumn Title="Track in TOPdesk" HeaderTooltip="Whether TopFeed maintains software assets in TOPdesk for the product. Saved immediately, applies from the next sync." Width="140px">
                                 <FluentSwitch Value="!context.Entity.Excluded" ValueChanged="v => SetExcluded(context.Entity, !v)" Disabled="@(!IsAdmin || Busy)"
-                                              title="@(context.Entity.Excluded ? "Not tracked: the product gets no updates in TOPdesk. Switch on to track it again from the next sync." : "Tracked: TopFeed maintains its software assets in TOPdesk. Switch off to stop updates; assets already in TOPdesk stay as they are.")"
+                                              title="@(context.Entity.Excluded ? "Not tracked: the product gets no updates in TOPdesk. Switch on to track it again from the next sync." : "Tracked: TopFeed maintains its software assets in TOPdesk. Switch off to stop updates; assets already in TOPdesk stay, only their links to devices are removed.")"
                                               AriaLabel="@($"Track {context.Entity.DisplayName} in TOPdesk")" />
                             </TemplateColumn>
                         </ChildContent>
@@ -158,7 +164,7 @@
 </FluentTabs>
 
 @code {
-    private sealed record ProductRow(SoftwareProductEntity Entity, int Versions, int Devices, int Unlinked);
+    private sealed record ProductRow(SoftwareProductEntity Entity, int Versions, int Devices, int Unlinked, int Missing);
     private sealed class Vm
     {
         public List<PairListEditor.Pair> Aliases { get; set; } = [];
@@ -241,11 +247,16 @@
         var devices = await db.DeviceSoftware.AsNoTracking()
             .Join(db.SoftwareVersions.AsNoTracking(), s => s.VersionId, v => v.Id, (s, v) => new { v.ProductId, s.DeviceId }).Distinct()
             .GroupBy(x => x.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        // Devices where every version of the product waits to be removed (a device that has another version still has the product).
+        var missing = await db.DeviceSoftware.AsNoTracking()
+            .Join(db.SoftwareVersions.AsNoTracking(), s => s.VersionId, v => v.Id, (s, v) => new { v.ProductId, s.DeviceId, Missing = s.MissingSince != null })
+            .GroupBy(x => new { x.ProductId, x.DeviceId }).Where(g => g.Count(x => !x.Missing) == 0).Select(g => g.Key.ProductId)
+            .GroupBy(id => id).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
         var unlinked = await db.ClusterSoftware.AsNoTracking()
             .Join(db.SoftwareVersions.AsNoTracking(), s => s.VersionId, v => v.Id, (s, v) => new { v.ProductId, s.ClusterId }).Distinct()
             .GroupBy(x => x.ProductId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
         _products = (await db.SoftwareProducts.AsNoTracking().OrderBy(p => p.DisplayName).ToListAsync())
-            .Select(p => new ProductRow(p, versionCounts.GetValueOrDefault(p.Id), devices.GetValueOrDefault(p.Id), unlinked.GetValueOrDefault(p.Id))).ToList();
+            .Select(p => new ProductRow(p, versionCounts.GetValueOrDefault(p.Id), devices.GetValueOrDefault(p.Id), unlinked.GetValueOrDefault(p.Id), missing.GetValueOrDefault(p.Id))).ToList();
         await LoadRulesAsync();
     }
 

@@ -67,6 +67,12 @@ public interface ITopdeskClient
     Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct);
 
     /// <summary>
+    /// Compares the rows of a data grid field on an asset with the given ones, without writing. Columns the rows do not
+    /// name, columns the grid does not have and the order of the rows do not count.
+    /// </summary>
+    Task<GridDifference> CompareGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct);
+
+    /// <summary>
     /// The columns (field ID and display name) of a data grid field, as the grid on this asset has them; null when TOPdesk
     /// does not say.
     /// </summary>
@@ -75,6 +81,15 @@ public interface ITopdeskClient
     /// <summary>Parent/child asset link (hypervisor → VM).</summary>
     Task LinkAsync(string parentId, string childId, CancellationToken ct);
     Task UnlinkAsync(string parentId, string childId, CancellationToken ct);
+    /// <summary>The link types of TOPdesk that are not archived (ID and name).</summary>
+    Task<IReadOnlyList<(string Id, string Name)>> GetLinkTypesAsync(CancellationToken ct);
+    /// <summary>The assets an asset is linked to with this link type.</summary>
+    Task<IReadOnlyList<string>> GetLinksAsync(string assetId, string linkTypeId, CancellationToken ct);
+    /// <summary>
+    /// Makes the given assets the only ones <paramref name="assetId"/> is linked to with this link type; links of other
+    /// types stay. Returns the assets TOPdesk refused to link or unlink; the others are done.
+    /// </summary>
+    Task<IReadOnlyList<string>> SetLinksAsync(string assetId, string linkTypeId, IReadOnlyCollection<string> targetIds, CancellationToken ct);
 
     Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct);
 }

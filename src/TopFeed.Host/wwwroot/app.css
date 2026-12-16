@@ -289,6 +289,27 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-banner strong { font-size: 15px; }
 .tf-banner-text { flex: 1 1 320px; }
 
+/* ---------- Running sync ---------- */
+
+.tf-sync {
+    display: grid;
+    gap: 8px;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusLarge, 8px);
+    background: var(--colorNeutralBackground1);
+}
+.tf-sync-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.tf-sync-percent { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tf-sync-track { height: 6px; border-radius: 3px; overflow: hidden; background: var(--colorNeutralBackground5, #ebebeb); }
+.tf-sync-track > div { height: 100%; border-radius: 3px; background: var(--colorBrandBackground, #0f6cbd); transition: width .9s linear; }
+@media (prefers-reduced-motion: reduce) { .tf-sync-track > div { transition: none; } }
+@media (forced-colors: active) {
+    .tf-sync-track { border: 1px solid CanvasText; }
+    .tf-sync-track > div { background: Highlight; forced-color-adjust: none; }
+}
+
 /* ---------- Settings rows ---------- */
 
 .tf-setting {

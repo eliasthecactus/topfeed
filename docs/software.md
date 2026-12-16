@@ -62,6 +62,18 @@ This protects against a half-finished inventory or a single bad report. A merge 
 
 Nothing is counted while the source that last reported the product is in an outage: nobody can say then whether it is still installed.
 
+Until then the product is **marked** wherever TopFeed connects it with the device:
+
+| Where | What you see |
+| --- | --- |
+| Device page, Software tab | Status "Not reported since 2026-11-03"; hold the mouse over it to see when it is removed |
+| Software catalog | "2 not reported" next to the number of devices |
+| Explore | Fields "Installation status" (Installed, No longer reported) and "Not reported since" |
+| TOPdesk, software asset | Column `status` of the "installed on" list |
+| TOPdesk, device asset | Column `status` of the "installed software" list |
+
+The two TOPdesk lists show it once their grid has a text column with the ID or name `status`: add it to both grids in TOPdesk, TopFeed fills it in the next run. TOPdesk links have no room for a mark; a link stays until the product is removed.
+
 **Exception: upgrades.** If another version of the same product is present on the device, the old version is removed at once. An upgrade from 7-Zip 23.01 to 24.08 shows up as one change, not as two versions side by side for a week.
 
 **Exception: the source left the device.** When the record of the source that reported a product is no longer on the device (you unlinked it, matching moved it to another device, or the source no longer lists the machine), its products are removed in the next sync run. Nobody reports them any more, so there is nothing to wait for. Products another source on the device still lists stay. If the record went to another device, its software shows there.
@@ -87,13 +99,31 @@ flowchart TD
 Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 
 - There is one software asset per product and version, with product, version and publisher fields. Its Asset-ID (the asset's name) follows a [pattern of your own](configuration.md#asset-id-of-new-assets) when one is set, for example `SW-{product} {version}`. Without one it follows the template: with automatic numbering switched on in TOPdesk, TOPdesk gives it the next number, as for an asset created by hand. Should TOPdesk still ask for an Asset-ID ("Feld kann nicht leer sein"), TopFeed sends the name after all and does so for that template until it restarts. If someone deletes a software asset in TOPdesk, the next sync run creates it again while devices have that version (an archived asset counts as still there and stays archived). Each run lists the software assets once to notice this; if the list cannot be read, or it would mean that most assets are gone at once, nothing is recreated in that run. Without numbering it is named `<product> <version>`, cut to the length TOPdesk allows for the Asset-ID: the product is shortened at a word and marked with "…", the version stays whole ("Microsoft Visual Studio Tools for… 16.0.31110"). If TOPdesk does not say how long the Asset-ID may be, TopFeed shortens the name after a "too long" refusal and uses the length that worked for the rest of the run, shorter again if TOPdesk refuses a later name.
-- Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source and last seen. Without a grid field on the mapping page the list is not written.
+- Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source, last seen and status (installed, or no longer reported). Without a grid field on the mapping page the list is not written.
 - Only devices that are not archived and not excluded from sync are listed, and not those whose TOPdesk status is one of the inactive or retired statuses on the Rules page. A status in none of the lists counts as in use: TOPdesk's own `@status`, the default status field, only says OPERATIONAL or IMPACTED.
-- The list is written only when its content changed.
-- A title reported **only by push agents** gets an asset only when at least 2 devices have it (setting "push-only software minimum devices"). This keeps one-off tools out of the catalog.
+- The list is written only when its content changed. About once an hour it is compared with TOPdesk, and rows someone changed by hand are corrected (see [Special fields](configuration.md#special-fields)).
+- A title reported **only by push agents** gets an asset once as many devices have it as set under "Minimum devices for agent-only software" (default 1, so at once). A higher number keeps one-off tools out of TOPdesk.
 - When no device has a software version any more, its asset gets the "unused" status, at once by default ("Software unused after", Software catalog). When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.
 
 On the **Software catalog** page you choose which products are tracked in TOPdesk ("Track in TOPdesk").
+
+## Links between software and devices
+
+The lists above are text: you cannot click from them to the other asset. If you want real TOPdesk links (relationships), choose a link type under **TOPdesk mapping > Special fields > Link to devices**. It is off by default. TopFeed then links each software asset to the same devices as in its "installed on" list, and removes the link when the software is gone from a device. You see the link on both assets.
+
+Set it up in TOPdesk first:
+
+1. Create a link type only for this, for example "Installed on". TopFeed makes its list of devices the only links of this type on the software assets TopFeed manages: links of this type made by hand are removed. Links of other types, and parent and child links, are not touched.
+2. Add the relationships widget to the software template and to every hardware template, and let the software template offer the link type.
+
+Good to know:
+
+- TopFeed sends one request per software version, and only when its devices change. The first run after you switch it on sends one for every version: at 5 requests per second, about 7 minutes for 2'000 versions.
+- If TOPdesk refuses some devices (their template has no relationships widget, say), the others are linked, and the change shows as failed with the names. TopFeed tries again the next day, or as soon as the devices change. If TOPdesk refuses the whole request, the other versions wait for the next run.
+- Links changed by hand in TOPdesk are corrected: a removed link comes back, and an extra one of this link type goes. TopFeed compares each software asset with TOPdesk about once an hour (one request each, at most 200 in a run, the longest unchecked first). With many versions it takes longer: 2'000 versions and a sync every 15 minutes take about 2.5 hours. The change says what was different.
+- When you choose another link type, the links of the previous one are removed and created again with the new one. When you choose "No links", they are removed. Both happen in the next sync.
+- A product you set to not tracked loses its links to devices, because they would no longer be kept up to date.
+- The dry run switch is "Link software assets to devices".
 
 ## Software no device has any more
 

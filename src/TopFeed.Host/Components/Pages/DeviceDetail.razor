@@ -299,6 +299,13 @@
                         <PropertyColumn Title="Product" Property="@(s => s.Product)" Sortable="true" />
                         <PropertyColumn Title="Version" Property="@(s => s.Version)" Sortable="true" />
                         <PropertyColumn Title="Publisher" Property="@(s => s.Publisher)" Sortable="true" />
+                        <TemplateColumn Title="Status" HeaderTooltip="Whether the newest reports still list the software. If not, it stays for a grace period before it is removed." SortBy="_swByStatus">
+                            @if (context.MissingSince is { } since)
+                            {
+                                <StatusBadge Status="missing" Color="BadgeColor.Warning" Text="@InstallStatus.Text(since)" Tip="@MissingTip(since, context.MissingCount)" />
+                            }
+                            else { @InstallStatus.Installed }
+                        </TemplateColumn>
                         <TemplateColumn Title="Reported by" HeaderTooltip="The source whose report the entry comes from." SortBy="_swBySource">@Display.Source(context.Source)</TemplateColumn>
                         <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_swBySeen">@Fmt.Date(context.LastSeen)</TemplateColumn>
                         <TemplateColumn Title="In TOPdesk" HeaderTooltip="Whether a TOPdesk software asset exists for this product and version." SortBy="_swByTopdesk">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
@@ -550,7 +557,7 @@
         };
         return why is null ? "" : $": {why}";
     }
-    private sealed record SoftwareRow(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, string? TopdeskAssetId);
+    private sealed record SoftwareRow(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, string? TopdeskAssetId, DateTimeOffset? MissingSince, int MissingCount);
     public sealed record RecordOption(Guid Id, string Label);
 
     private DeviceEntity? _d;
@@ -577,6 +584,10 @@
     private readonly PaginationState _swPage = new() { ItemsPerPage = 25 };
     private readonly PaginationState _histPage = new() { ItemsPerPage = 15 };
     private readonly PaginationState _actPage = new() { ItemsPerPage = 15 };
+    private readonly GridSort<SoftwareRow> _swByStatus = GridSort<SoftwareRow>.ByDescending(s => s.MissingSince != null).ThenDescending(s => s.MissingSince);
+    private static string MissingTip(DateTimeOffset since, int count) => since.AddDays(InstallStatus.GraceDays) is var end && end > DateTimeOffset.UtcNow
+        ? $"The newest reports no longer list this software. It is removed from the device after {Fmt.Date(end)}, once {InstallStatus.GraceReports} reports in a row did not list it ({count} so far)."
+        : $"The newest reports no longer list this software. The {InstallStatus.GraceDays} days are over: it is removed with the next report that does not list it.";
     private readonly GridSort<SoftwareRow> _swBySeen = GridSort<SoftwareRow>.ByDescending(s => s.LastSeen);
     private RecordRow? _record;
     private bool _recordOpen;
@@ -693,7 +704,7 @@
                            join p in db.SoftwareProducts.AsNoTracking() on v.ProductId equals p.Id
                            where s.DeviceId == Id
                            orderby p.DisplayName, v.Version
-                           select new SoftwareRow(p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, v.TopdeskAssetId)).ToListAsync();
+                           select new SoftwareRow(p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, v.TopdeskAssetId, s.MissingSince, s.MissingCount)).ToListAsync();
 
         _parent = await db.Relations.AsNoTracking().FirstOrDefaultAsync(r => r.ChildDeviceId == Id);
         _children = await db.Relations.AsNoTracking().Where(r => r.ParentDeviceId == Id).ToListAsync();

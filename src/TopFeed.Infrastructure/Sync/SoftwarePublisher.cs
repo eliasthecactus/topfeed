@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Software;
@@ -7,7 +11,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Infrastructure.Sync;
 
-public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, int MarkedUnused, int Removed = 0);
+public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, int MarkedUnused, int Removed = 0, int Linked = 0, string? LinkCheckError = null,
+    int GridsCompared = 0, string? GridCheckError = null, int UnsettledGrids = 0);
 
 /// <summary>A software asset as the list of the run shows it: archived, and whether its removal checkbox is ticked.</summary>
 internal sealed record SoftwareAssetState(bool Archived, bool Marked);
@@ -21,12 +26,18 @@ public static class SoftwarePublisher
     /// <summary>Versions published per round. Tests lower it to prove that the result does not depend on it.</summary>
     internal static int BatchSize { get; set; } = 128;
 
+    /// <summary>Software assets whose links are compared with TOPdesk in one run: one request each.</summary>
+    private const int LinkChecksPerRun = 200;
+    /// <summary>A little under an hour, so a run every hour does not skip every other one.</summary>
+    private const int LinkCheckMinutes = 55;
+
     /// <summary>Columns that tell the rows of the "installed on" grid apart: the last-seen date updates the row of that device.</summary>
     private static readonly IReadOnlyList<string> SoftwareInstalledOnRowKey = ["device", "source"];
 
     public static async Task<SoftwareStats> PublishAsync(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
         TopdeskMappingConfig mapping, RulesConfig rules, string? softwareTemplate,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct)
+        IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct,
+        SyncProgress? progress = null)
     {
         if (softwareTemplate is null) return new(0, 0, 0, 0);
 
@@ -47,13 +58,34 @@ public static class SoftwarePublisher
         // @status (the default status field) only says OPERATIONAL or IMPACTED, which tells nothing about use.
         var outOfUse = rules.InactiveStatuses.Concat(rules.RetiredStatuses).Except(rules.InUseStatuses, StringComparer.OrdinalIgnoreCase)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        int created = 0, grids = 0, unused = 0, removed = 0;
+        int created = 0, grids = 0, unused = 0, removed = 0, linked = 0;
         // The longest asset name TOPdesk takes: asked once, when the first asset is created. Without an answer the name is
         // only shortened after TOPdesk refused it as too long, and the length that worked is kept for the rest of the run.
         int? nameMax = null;
         var nameMaxAsked = false;
         var numbering = new AssetIdNumbering(db, client);
         var nameMaxFromTopdesk = false;
+
+        // Links can be changed in TOPdesk by hand. Each version is compared about once an hour, the longest unchecked first,
+        // and so many in a run that a large catalog is through at least once a day with a run every hour.
+        var linkType = mapping.SoftwareLinkTypeId.Trim();
+        string? linkCheckError = null, gridCheckError = null;
+        int linkCheckErrors = 0, gridCheckErrors = 0, gridsCompared = 0, unsettled = 0;
+        HashSet<Guid> linksToCheck = [], gridsToCheck = [];
+        if (linkType.Length > 0 && !actions.IsPreview)
+        {
+            var before = now.AddMinutes(-LinkCheckMinutes);
+            linksToCheck = (await db.SoftwareVersions.Where(v => v.LinksHash != null && v.TopdeskAssetId != null && (v.LinksCheckedAt == null || v.LinksCheckedAt <= before))
+                .OrderBy(v => v.LinksCheckedAt).Select(v => v.Id).Take(Math.Max(LinkChecksPerRun, versionIds.Count / 24 + 1)).ToListAsync(ct)).ToHashSet();
+        }
+
+        // The lists of devices can be changed there too: the same check for them.
+        if (!string.IsNullOrWhiteSpace(mapping.SoftwareGridFieldId) && !actions.IsPreview)
+            gridsToCheck = (await db.SoftwareVersions.Where(v => v.GridHash != null && v.GridHash != "" && v.TopdeskAssetId != null && v.Status != "archived"
+                    && (v.GridCheckAfter == null || v.GridCheckAfter <= now))
+                .OrderBy(v => v.GridCheckAfter != null).ThenBy(v => v.GridCheckAfter).ThenBy(v => v.Id).Select(v => v.Id)
+                .Take(Math.Max(DeviceProcessor.GridChecksPerRun, versionIds.Count / 24 + 1)).ToListAsync(ct)).ToHashSet();
+        progress?.Expect(versionIds.Count);
 
         // Bound memory use without keeping a database reader open during TOPdesk writes. Only the versions of a round
         // are tracked, so the save after each created asset does not walk the whole catalog.
@@ -65,12 +97,16 @@ public static class SoftwarePublisher
             // Installations on devices that are not in TOPdesk yet count as a source of the version too.
             var unlinked = (await db.ClusterSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId))
                 .Select(i => new { i.VersionId, i.Source }).Distinct().ToListAsync(ct)).ToLookup(i => i.VersionId, i => i.Source);
-            foreach (var version in batch) await PublishVersionAsync(version, byVersion[version.Id].ToList(), unlinked[version.Id]);
+            foreach (var version in batch)
+            {
+                progress?.Advance();
+                await PublishVersionAsync(version, byVersion[version.Id].ToList(), unlinked[version.Id]);
+            }
             await db.SaveChangesAsync(ct);
             db.ReleaseSaved();
         }
         await db.SaveChangesAsync(ct);
-        return new SoftwareStats(versionIds.Count, created, grids, unused, removed);
+        return new SoftwareStats(versionIds.Count, created, grids, unused, removed, linked, linkCheckError, gridsCompared, gridCheckError, unsettled);
 
         // Ticks the removal checkbox once on an asset TopFeed created before the checkbox was mapped. It is never ticked
         // again: unticked in TOPdesk, it stays unticked.
@@ -109,6 +145,7 @@ public static class SoftwarePublisher
                 // Gone from TOPdesk: a device that has the version again brings a new asset.
                 v.TopdeskAssetId = null;
                 v.GridHash = null;
+                v.LinksHash = null;
                 v.Status = "active";
                 v.RemovalMarkField = null;
             }
@@ -168,7 +205,14 @@ public static class SoftwarePublisher
         async Task PublishVersionAsync(SoftwareVersionEntity v, IReadOnlyList<DeviceSoftwareEntity> installed, IEnumerable<string> unlinkedSources)
         {
             var product = products[v.ProductId];
-            if (product.Excluded) return;
+            if (product.Excluded)
+            {
+                // Not tracked: the asset stays, but its links would no longer follow the devices.
+                if (v.LinksHash is not null)
+                    await WriteLinksAsync(v, $"{product.DisplayName} {v.Version}", [], v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                        .SelectMany(src => integrationsBySource.GetValueOrDefault(src) ?? []).Distinct().ToList(), "the software is no longer tracked");
+                return;
+            }
             // The sources that report this version now, not every source that ever did: a version once seen from a
             // source in dry run would otherwise stay held back for good. While nothing reports it (no installation
             // left), the last known sources stay, so its last writes are held back like the ones before.
@@ -183,7 +227,7 @@ public static class SoftwarePublisher
                 {
                     var d = devices[i.DeviceId];
                     var host = hosts[d.Id];
-                    return new SoftwareGridRow(i.DeviceId, d.TopdeskName, host, i.Source, i.LastSeenAt);
+                    return new SoftwareGridRow(i.DeviceId, d.TopdeskName, host, i.Source, i.LastSeenAt, i.MissingSince);
                 })
                 .OrderBy(r => r.TopdeskAssetName, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.DeviceId)
                 .ToList();
@@ -205,6 +249,8 @@ public static class SoftwarePublisher
             if (rows.Count == 0)
             {
                 v.EmptySince ??= now;
+                // The links go first: TOPdesk does not delete an asset that is still linked.
+                if (v.Status != "archived") await WriteLinksAsync(v, name, rows, causing);
                 if (await RemoveIfDueAsync(v, name, causing)) return;
                 if (v.Status == "archived") return;
                 if (v.TopdeskAssetId is not null && v.Status != "unused" && now - v.EmptySince >= TimeSpan.FromDays(rules.SoftwareUnusedAfterDays))
@@ -230,7 +276,10 @@ public static class SoftwarePublisher
                     if (await actions.RunAsync(new PlannedAction(WriteKind.TopdeskSoftwareAssetRemove, archivedId, $"Take {name} out of the archive",
                             "archived", back.Length > 0 ? back : "status unchanged", $"{rows.Count} active installation(s)", CausingIntegrations: causing),
                             () => client.SetStatusAsync(archivedId, back, ct), PendingSlot.Software(v.Id, "remove"), ct))
+                    {
                         v.Status = "active";
+                        if (listed is not null) inTopdesk![archivedId] = listed with { Archived = false };
+                    }
                     // Still in the archive (dry run, or TOPdesk refused): its device list waits.
                     if (v.Status == "archived") return;
                 }
@@ -275,17 +324,29 @@ public static class SoftwarePublisher
                 }
             }
 
+            await WriteGridAsync(v, name, rows, causing);
+            if (rows.Count > 0) await WriteLinksAsync(v, name, rows, causing);
+        }
+
+        async Task WriteGridAsync(SoftwareVersionEntity v, string name, List<SoftwareGridRow> rows, List<string> causing)
+        {
             // Without a grid field there is no list to write (and nothing to keep pending).
             if (string.IsNullOrWhiteSpace(mapping.SoftwareGridFieldId)) return;
             var hash = SoftwareGridBuilder.Hash(rows) + ":" + mapping.SoftwareGridFieldId;
-            if (hash == v.GridHash) return;
-            var gridRows = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>
+            var reason = "installations changed";
+            if (hash == v.GridHash)
             {
-                ["device"] = r.TopdeskAssetName, ["hostname"] = r.Hostname, ["source"] = r.Source, ["last_seen"] = r.LastSeen?.ToString("yyyy-MM-dd"),
-            }).ToList();
+                if (await GridDifferenceAsync(v, rows) is not { } difference) return;
+                reason = difference;
+                v.GridHash = ""; // not as written any more: stays a change until the list is right again
+            }
+            else if (v.GridHash == "") reason = "the list was changed in TOPdesk";
+            var repair = v.GridHash == "";
+            var gridRows = rows.Select(r => GridRow(r, withLastSeen: true)).ToList();
             var target = v.TopdeskAssetId ?? name;
             var gridPlan = new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
-                string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName)) + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), "installations changed",
+                string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName + (r.MissingSince is null ? "" : $" ({InstallStatus.Text(r.MissingSince).ToLowerInvariant()})")))
+                    + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), reason,
                 CausingIntegrations: causing);
             var gridSlot = PendingSlot.Software(v.Id, "grid");
             if (v.TopdeskAssetId is null)
@@ -303,7 +364,131 @@ public static class SoftwarePublisher
             {
                 v.GridHash = hash; // only when really written (dry run never marks state as pushed)
                 grids++;
+                // TOPdesk keeps a value in another form than written: not written again every hour because of that.
+                if (repair && await DeviceProcessor.IsUnsettledAsync(client, v.TopdeskAssetId, mapping.SoftwareGridFieldId,
+                        rows.Select(r => GridRow(r, withLastSeen: false)).ToList(), SoftwareInstalledOnRowKey, ct))
+                {
+                    v.GridCheckAfter = now + DeviceProcessor.UnsettledGridInterval;
+                    unsettled++;
+                }
             }
+        }
+
+        static IReadOnlyDictionary<string, string?> GridRow(SoftwareGridRow r, bool withLastSeen)
+        {
+            var row = new Dictionary<string, string?>
+            {
+                ["device"] = r.TopdeskAssetName, ["hostname"] = r.Hostname, ["source"] = r.Source, ["status"] = InstallStatus.Text(r.MissingSince),
+            };
+            if (withLastSeen) row["last_seen"] = r.LastSeen?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return row;
+        }
+
+        // What is different in TOPdesk from the list TopFeed wrote (someone changed it there), or null. The last-seen date
+        // does not count: it moves every day, and the list is not written for that.
+        async Task<string?> GridDifferenceAsync(SoftwareVersionEntity v, List<SoftwareGridRow> rows)
+        {
+            if (!gridsToCheck.Contains(v.Id) || gridCheckErrors >= DeviceProcessor.MaxGridCheckErrors || v.TopdeskAssetId is not { } assetId
+                || inTopdesk?.GetValueOrDefault(assetId) is { Archived: true }) return null;
+            v.GridCheckAfter = now + DeviceProcessor.GridCheckInterval; // also after an error: one asset must not block the others
+            try
+            {
+                var difference = await client.CompareGridAsync(assetId, mapping.SoftwareGridFieldId, rows.Select(r => GridRow(r, withLastSeen: false)).ToList(), SoftwareInstalledOnRowKey, ct);
+                gridsCompared++;
+                return difference.Any ? difference.ToString() : null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                gridCheckErrors++;
+                gridCheckError ??= ex.Message;
+                return null;
+            }
+        }
+
+        // Links the software asset to the devices of its list, with the link type chosen for this. One call sets them all.
+        // Without a link type, or for a product no longer tracked (no rows), the links TopFeed made are removed.
+        async Task WriteLinksAsync(SoftwareVersionEntity v, string name, List<SoftwareGridRow> rows, List<string> causing, string reason = "installations changed")
+        {
+            if (linkType.Length == 0 && v.LinksHash is null) return;
+            if (v.TopdeskAssetId is { } known && inTopdesk?.GetValueOrDefault(known) is { Archived: true }) return; // TOPdesk links active assets only
+            var targets = linkType.Length == 0 ? [] : rows.Select(r => devices[r.DeviceId].TopdeskAssetId).Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+            if (targets.Count == 0 && v.LinksHash is null) return;
+            if (linkType.Length == 0) reason = "no link type is chosen";
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', targets))));
+            var today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var last = v.LinksHash?.Split(':') ?? [];
+            var same = last.Length >= 2 && last[0] == linkType && last[1] == hash;
+            if (same && last.Length == 2)
+            {
+                if (!linksToCheck.Contains(v.Id) || linkCheckErrors >= DeviceProcessor.MaxGridCheckErrors || v.TopdeskAssetId is null) return;
+                if (await LinkDifferenceAsync(v, targets) is not { } difference) return;
+                reason = difference;
+                same = false;
+                v.LinksHash = linkType + ":"; // not as written any more: stays a change until the links are right again
+            }
+
+            var plan = new PlannedAction(WriteKind.TopdeskSoftwareLinks, v.TopdeskAssetId ?? name,
+                targets.Count == 0 ? $"Remove the links of {name} to devices" : $"Link {name} to {targets.Count} device(s)", null,
+                targets.Count == 0 ? "no links" : string.Join(", ", rows.Select(r => r.TopdeskAssetName).Distinct().Take(50)) + (targets.Count > 50 ? $" … (+{targets.Count - 50})" : ""),
+                reason, CausingIntegrations: causing);
+            var slot = PendingSlot.Software(v.Id, "links");
+            if (v.TopdeskAssetId is not { } assetId)
+            {
+                // No asset yet (dry run or failed): the links wait with it.
+                if (actions.IsDry(WriteKind.TopdeskSoftwareLinks, causing)) await actions.RunAsync(plan, () => Task.CompletedTask, slot, ct);
+                else await actions.HoldAsync(plan, slot);
+                return;
+            }
+            // TOPdesk refused some of these devices today: the same list is tried once a day, not in every run.
+            if (same && last[2] == today && !actions.IsDry(WriteKind.TopdeskSoftwareLinks, causing))
+            {
+                await actions.HoldAsync(plan, slot, "TOPdesk refused to link some of these devices today. It is tried again tomorrow, or as soon as the devices change.");
+                return;
+            }
+            IReadOnlyList<string> refused = [];
+            var done = await actions.RunAsync(plan, async () =>
+            {
+                // Another link type was chosen, or none: the links of the one before go.
+                if (last.Length >= 2 && last[0] != linkType)
+                {
+                    try
+                    {
+                        var kept = await client.SetLinksAsync(assetId, last[0], [], ct);
+                        if (kept.Count > 0) throw new InvalidOperationException($"TOPdesk did not remove {kept.Count} of the links.");
+                    }
+                    catch (TopdeskApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { } // the link type is gone, and its links with it
+                }
+                if (linkType.Length == 0) return;
+                refused = await client.SetLinksAsync(assetId, linkType, targets, ct);
+                if (refused.Count == 0) return;
+                var names = rows.GroupBy(r => devices[r.DeviceId].TopdeskAssetId, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().TopdeskAssetName, StringComparer.OrdinalIgnoreCase);
+                throw new InvalidOperationException($"TOPdesk refused {refused.Count} of the links; the others are set. Refused: "
+                    + string.Join(", ", refused.Take(10).Select(id => names.GetValueOrDefault(id) ?? id)) + (refused.Count > 10 ? $" (+{refused.Count - 10})" : "")
+                    + ". The template of these assets needs the relationships widget.");
+            }, slot, ct);
+            if (done) linked++;
+            if (!done && refused.Count == 0) return;
+            v.LinksCheckedAt = now;
+            v.LinksHash = done && targets.Count == 0 ? null : $"{linkType}:{hash}" + (done ? "" : ":" + today);
+        }
+
+        // What is different in TOPdesk from the links TopFeed wrote (someone changed them there), or null.
+        async Task<string?> LinkDifferenceAsync(SoftwareVersionEntity v, List<string> targets)
+        {
+            IReadOnlyList<string> there;
+            v.LinksCheckedAt = now; // also after an error: one asset that cannot be read must not come first in every run
+            try { there = await client.GetLinksAsync(v.TopdeskAssetId!, linkType, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                linkCheckErrors++;
+                linkCheckError ??= ex.Message;
+                return null;
+            }
+            var missing = targets.Except(there, StringComparer.OrdinalIgnoreCase).Count();
+            var extra = there.Except(targets, StringComparer.OrdinalIgnoreCase).Count();
+            return missing + extra == 0 ? null : $"the links were changed in TOPdesk: {missing} missing, {extra} too many";
         }
     }
 
@@ -332,7 +517,7 @@ public static class SoftwarePublisher
         var gone = linked.Where(v => !inTopdesk.ContainsKey(v.TopdeskAssetId!)).Select(v => v.Id).ToHashSet();
         if (gone.Count == 0 || (gone.Count > 10 && gone.Count * 2 > linked.Count)) return ([], inTopdesk);
         await db.SoftwareVersions.Where(v => gone.Contains(v.Id)).ExecuteUpdateAsync(s => s
-            .SetProperty(v => v.TopdeskAssetId, (string?)null).SetProperty(v => v.GridHash, (string?)null)
+            .SetProperty(v => v.TopdeskAssetId, (string?)null).SetProperty(v => v.GridHash, (string?)null).SetProperty(v => v.LinksHash, (string?)null)
             .SetProperty(v => v.Status, "active").SetProperty(v => v.RemovalMarkField, (string?)null), ct);
         return (gone, inTopdesk);
     }

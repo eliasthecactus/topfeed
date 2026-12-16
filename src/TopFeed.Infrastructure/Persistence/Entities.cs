@@ -54,6 +54,11 @@ public sealed class DeviceEntity
     /// <summary>Hash of the network grid last written to TOPdesk.</summary>
     public string? NetworkGridHash { get; set; }
     /// <summary>
+    /// When the grids of the asset are next compared with TOPdesk, where they can be changed by hand; null: as soon as
+    /// possible. The hash of a grid that differed there is empty until it is written again.
+    /// </summary>
+    public DateTimeOffset? GridCheckAfter { get; set; }
+    /// <summary>
     /// The status TopFeed itself last gave the asset (in use or inactive by what the sources show). An inactive asset
     /// is set back to in use only while it still has this status: a status someone else chose is left alone.
     /// </summary>
@@ -198,13 +203,19 @@ public sealed class SoftwareVersionEntity
     public string Version { get; set; } = "";
     public string? TopdeskAssetId { get; set; }
     public string? GridHash { get; set; }
+    /// <summary>When the "installed on" grid is next compared with TOPdesk (see <see cref="DeviceEntity.GridCheckAfter"/>).</summary>
+    public DateTimeOffset? GridCheckAfter { get; set; }
     public int InstallCount { get; set; }
     public DateTimeOffset? EmptySince { get; set; }
     /// <summary>"active", "unused" (status for unused software set) or "archived" (archived in TOPdesk).</summary>
     public string Status { get; set; } = "active";
     /// <summary>The checkbox field TopFeed ticked on the asset (see <see cref="Sync.TopdeskMappingConfig.SoftwareRemovalFieldId"/>), once.</summary>
     public string? RemovalMarkField { get; set; }
-    /// <summary>Sources that reported this version (push-only titles need 2 devices before creation).</summary>
+    /// <summary>Link type and hash of the linked devices as last written; with a date when TOPdesk refused some of them that day.</summary>
+    public string? LinksHash { get; set; }
+    /// <summary>When the links were last written, or compared with those in TOPdesk.</summary>
+    public DateTimeOffset? LinksCheckedAt { get; set; }
+    /// <summary>Sources that reported this version (titles only agents report can need several devices before creation).</summary>
     public string SourcesCsv { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
 }

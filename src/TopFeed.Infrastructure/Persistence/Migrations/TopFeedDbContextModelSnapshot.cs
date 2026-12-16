@@ -434,6 +434,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("dirty_reason");
 
+                    b.Property<DateTimeOffset?>("GridCheckAfter")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("grid_check_after");
+
                     b.Property<bool>("IgnoreDynamicSync")
                         .HasColumnType("boolean")
                         .HasColumnName("ignore_dynamic_sync");
@@ -1152,6 +1156,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("empty_since");
 
+                    b.Property<DateTimeOffset?>("GridCheckAfter")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("grid_check_after");
+
                     b.Property<string>("GridHash")
                         .HasColumnType("text")
                         .HasColumnName("grid_hash");
@@ -1159,6 +1167,14 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.Property<int>("InstallCount")
                         .HasColumnType("integer")
                         .HasColumnName("install_count");
+
+                    b.Property<DateTimeOffset?>("LinksCheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("links_checked_at");
+
+                    b.Property<string>("LinksHash")
+                        .HasColumnType("text")
+                        .HasColumnName("links_hash");
 
                     b.Property<Guid>("ProductId")
                         .HasColumnType("uuid")

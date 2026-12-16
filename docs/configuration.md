@@ -288,7 +288,7 @@ On the Software catalog page, tab **Names and settings**.
 
 | Label in the UI | Default |
 | --- | --- |
-| Minimum devices for agent-only software | 2 |
+| Minimum devices for agent-only software | 1 |
 | Software unused after | 0 days (at once) |
 | Remove from TOPdesk | Never (or Archive, Delete) |
 | Remove after | 30 days |
@@ -400,6 +400,7 @@ Routing is used in two places:
 | Software: version | `version` |
 | Software: publisher | `publisher` |
 | Software: installed on (data grid) | `installed_on` |
+| Software: link to devices (link type, optional) | empty: no links |
 | Software: remove when unused (checkbox, optional) | empty: no checkbox |
 | Software: status for unused software | `unused` |
 | Software: status for software in use again | empty (the status is left as it is) |
@@ -430,8 +431,9 @@ The **Installed software** grid lists the software of a device on its asset, as 
 | `version` | Version, with the version detail of the product |
 | `publisher` | Publisher |
 | `source` | Source of the version: Push agent, Intune, CrowdStrike Falcon or vCenter |
+| `status` | `Installed`, or `Not reported since 2026-11-03` while the newest reports no longer list the software and it waits to be removed (see [When a product disappears](software.md#when-a-product-disappears)) |
 
-As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher or source changes. A row is known by its title and source, so a browser update changes that one row on each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
+As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher, source or status changes. A row is known by its title and source, so a browser update changes that one row on each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
 
 The **Network** grid lists the network adapters of a device: one row per adapter and source, physical adapters first. An adapter that two sources report gives two rows (the Network tab of the device page shows it once, with both sources). It is off until you choose a grid field. Columns:
 
@@ -448,9 +450,21 @@ The **Network** grid lists the network adapters of a device: one row per adapter
 
 Gateway, DNS servers and DHCP come from the push agent (1.6 and later); CrowdStrike Falcon reports the gateway of its one adapter. The other sources leave these columns empty. A row is known by its MAC address and source, so a new IP address from DHCP updates that one row. Leave out the columns you do not want: a value in a column the grid does not have causes no write. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
 
+The **Installed on** grid is on the software template and lists the devices that have the version. Columns:
+
+| Column ID | Content |
+| --- | --- |
+| `device` | Asset-ID of the device |
+| `hostname` | Hostname of the device |
+| `source` | Source that reports the software on the device |
+| `last_seen` | When the source last reported it, as of the last time the list was written |
+| `status` | `Installed`, or `Not reported since 2026-11-03`, as for the installed software |
+
+**Rows changed by hand.** TopFeed owns the rows of the four grids. It compares them with TOPdesk about once an hour and corrects what someone changed: a deleted row comes back, a changed one gets its value again, an added one goes. The change says what was different, for example "the list was changed in TOPdesk: 1 missing, 1 changed". The dates in `last_seen` do not count as a difference. In a run, TopFeed compares the grids of at most 100 devices and 100 software assets (more from 2'400 on, so that each has its turn within a day), the longest unchecked first. With 2'000 devices and a sync every 15 minutes, each device has its turn every 5 hours. Use text columns: when TOPdesk shows a value in another form right after TopFeed wrote it (in a date column, say), that grid is compared again only after 7 days, and the log of the run says so.
+
 **Grid columns.** TopFeed finds a column by its ID, or else by its name. Case, spaces, dashes, underscores and a plural "s" do not matter, so a column named "DNS server", "DNS-Servers" or with the ID `dns_servers` all get the DNS servers. A column that matches none of the IDs above stays empty.
 
-**Columns added later.** After reading TOPdesk, each sync run looks at the columns of every grid you chose (on one asset that has it). When they differ from the last run, because you added or renamed a column, every asset gets its grid written again in that run. Rows that are already right are kept, and only the new values are filled in. These writes appear under pending changes with the reason "the columns of the TOPdesk grid ... changed". The first run after updating to TopFeed 0.12.3 writes every grid once, because there are no columns from an earlier run to compare with.
+**Columns added later.** After reading TOPdesk, each sync run looks at the columns of every grid you chose (on one asset that has it). When they differ from the last run, because you added or renamed a column, every asset gets its grid written again in that run. Rows that are already right are kept, and only the new values are filled in. These writes appear under pending changes with the reason "the columns of the TOPdesk grid ... changed" (for the Installed on grid: "the list was changed in TOPdesk"). The first run after updating to TopFeed 0.12.3 writes every grid once, because there are no columns from an earlier run to compare with.
 
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
 

@@ -15,6 +15,8 @@
     </Actions>
 </PageHeader>
 
+<SyncStatus OnRunningChanged="RunningChanged" />
+
 <CommandBar>
     <FluentSelect TOption="Opt" TValue="string" Label="Result" Items="_statusOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                   Value="@(_status ?? "")" ValueChanged="v => Filter(() => _status = string.IsNullOrEmpty(v) ? null : v)" Width="170px" title="Show only runs with this result." />
@@ -108,6 +110,11 @@
         if (_grid is not null) await _grid.RefreshDataAsync(true);
     }
 
+    private async Task RunningChanged(bool running)
+    {
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+    }
+
     private async Task Refresh()
     {
         if (_grid is not null) await _grid.RefreshDataAsync(true);
@@ -137,7 +144,7 @@
 
     private Task RunNow() => AdminAsync(async () =>
     {
-        await ToastInfo("Sync started. This can take a minute.");
+        await ToastInfo("Sync started. The page shows how far it is.");
         var r = await Orchestrator.RunAsync("manual (UI)");
         await Report(r.Status is "ok" or "partial", $"Sync {Display.RunStatus(r.Status).ToLowerInvariant()}: {r.Summary.Split('\n').LastOrDefault()}");
         if (_grid is not null) await _grid.RefreshDataAsync(true);

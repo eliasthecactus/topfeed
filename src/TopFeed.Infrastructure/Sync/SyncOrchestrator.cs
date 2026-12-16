@@ -36,6 +36,10 @@ public sealed class SyncOrchestrator(
 
     public bool IsRunning => Gate.CurrentCount == 0;
 
+    /// <summary>Where the sync running in this process is.</summary>
+    public SyncProgress Progress { get; } = new();
+    private const string StepSecondsKey = "sync_step_seconds";
+
     private const long SyncLockKey = 0x54_4F_50_46_45_45_44; // "TOPFEED"
 
     private static async Task<bool> AdvisoryLockAsync(NpgsqlConnection conn, string sql, CancellationToken ct)
@@ -66,7 +70,7 @@ public sealed class SyncOrchestrator(
                 catch (Exception ex) { log.LogWarning(ex, "Releasing the sync lock failed; it is released when the connection closes"); }
             }
         }
-        finally { Gate.Release(); }
+        finally { Progress.Stop(); Gate.Release(); }
     }
 
     private async Task<RunResult> RunInternalAsync(string trigger, string? onlyIntegrationId, CancellationToken ct)
@@ -107,19 +111,27 @@ public sealed class SyncOrchestrator(
         var approved = await settings.GetAsync<WriteReview>(WriteReview.Setting, ct);
         var acceptEmpty = approved.ApprovedUntil > now ? approved.EmptySources() : [];
 
+        var stepSeconds = await db.Settings.AsNoTracking().Where(s => s.Key == StepSecondsKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
+        var pullable = configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent)
+            && (onlyIntegrationId is null || c.Id == onlyIntegrationId)).ToList();
+        Progress.Start(trigger, now, Json.TryRead<Dictionary<string, double>>(stepSeconds),
+            [SyncProgress.TopdeskStep, .. pullable.Select(c => SyncProgress.SourceStep(c.Id)), SyncProgress.AgentsStep, SyncProgress.MatchingStep,
+             SyncProgress.ListsStep, SyncProgress.PreviewStep, SyncProgress.DevicesStep, SyncProgress.SoftwareStep, SyncProgress.AlertsStep]);
+
         try
         {
             if (topdeskCfg is null) throw new InvalidOperationException("No enabled TOPdesk integration configured.");
             topdesk = topdeskFactory.Create(topdeskCfg);
 
             // 1. TOPdesk read. A failure counts for the TOPdesk integration like for any source (SyncFailure alert).
+            Progress.Step(SyncProgress.TopdeskStep, "Reading the assets from TOPdesk");
             TopdeskReadStats tdStats;
             string? softwareTemplateId;
             try
             {
                 var target = bool.TryParse(config?["Topdesk:IncrementalReads"], out var enabled) && enabled
                     ? Json.Write(new { topdeskCfg.Id, topdeskCfg.UseFake, topdeskCfg.Settings }) : null;
-                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent, log);
+                (tdStats, softwareTemplateId) = await TopdeskReader.ReadAsync(db, topdesk, mapping, now, ct, target, trigger == "scheduled", safety.AbsentPercent, log, Progress);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -154,10 +166,11 @@ public sealed class SyncOrchestrator(
             var emptyBefore = empty.ToHashSet();
             bool Due(IntegrationConfig c) => trigger != "scheduled" || onlyIntegrationId is not null
                 || lastRuns.GetValueOrDefault(c.Id) is not { } last || now - last >= TimeSpan.FromMinutes(Math.Max(1, c.IntervalMinutes - 1));
-            foreach (var cfg in configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent)))
+            var toPull = pullable.Where(Due).ToList();
+            Progress.OnlySources(toPull.Select(c => c.Id));
+            foreach (var cfg in toPull)
             {
-                if (onlyIntegrationId is not null && cfg.Id != onlyIntegrationId) continue;
-                if (!Due(cfg)) continue;
+                Progress.Step(SyncProgress.SourceStep(cfg.Id), toPull.Count == 1 ? $"Reading {cfg.Name}" : $"Reading {cfg.Name} (source {toPull.IndexOf(cfg) + 1} of {toPull.Count})");
                 try
                 {
                     var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -200,6 +213,7 @@ public sealed class SyncOrchestrator(
             }
 
             // 2b. Push agent queue
+            Progress.Step(SyncProgress.AgentsStep, "Reading the reports of the push agents");
             var pushCfg = configs.Active(IntegrationType.PushAgent);
             if (pushCfg is not null)
             {
@@ -216,6 +230,7 @@ public sealed class SyncOrchestrator(
             db.ReleaseSaved();
 
             // 3. Matching
+            Progress.Step(SyncProgress.MatchingStep, "Matching records to devices");
             var inUse = rules.InUseStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var m = await new MatchingService(matchSettings, inUse, mapping).RunAsync(db, now, ct);
             summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
@@ -251,19 +266,26 @@ public sealed class SyncOrchestrator(
             {
                 Integrations = configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
                 DropdownOptions = await TopdeskReader.OptionsAsync(db, ct),
+                Progress = Progress,
             };
             var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(c => c.Id).ToList());
             await db.SaveChangesAsync(ct);
+            // Lists changed by hand in TOPdesk: their devices are merged in this run, and so are part of the preview below.
+            Progress.Step(SyncProgress.ListsStep, "Comparing the lists on assets with TOPdesk");
+            var lists = await new DeviceProcessor().CheckGridsAsync(db, ctx, ct);
+            if (lists.Changed > 0) summary.Add($"Lists on assets: {lists.Changed} of {lists.Compared} compared were changed in TOPdesk and are written again");
+            if (lists.Error is { } listError) summary.Add("Some lists on assets could not be compared with TOPdesk: " + listError);
             var prior = await settings.GetAsync<WriteReview>(WriteReview.Setting, ct);
             if (!dry.Global && await PreviewNeededAsync(db, safety, prior, empty, tdStats, rules, now, ct))
             {
                 // Run the same planners on an isolated transaction. Never publish from this context.
+                Progress.Step(SyncProgress.PreviewStep, "Checking what would change before writing");
                 await using var simulation = await dbFactory.CreateDbContextAsync(ct);
                 await using var tx = await simulation.Database.BeginTransactionAsync(ct);
                 var preview = new ActionDispatcher(simulation, dry with { Global = true }, run.Id, dry);
                 await CreateAssetsForApprovedAgentsAsync(simulation, preview, now, ct);
-                await new DeviceProcessor().ProcessDirtyAsync(simulation, ctx with { Actions = preview }, ct);
+                await new DeviceProcessor().ProcessDirtyAsync(simulation, ctx with { Actions = preview, Progress = null }, ct);
                 await UnlinkedSoftware.RebuildAsync(simulation, rules, ct);
                 await SoftwarePublisher.PublishAsync(simulation, topdesk, preview, mapping, rules, softwareTemplateId, bySource, now, ct);
                 var fleet = await simulation.Devices.CountAsync(x => x.TopdeskReadAt != null && !x.TopdeskArchived, ct);
@@ -284,6 +306,7 @@ public sealed class SyncOrchestrator(
                     ctx = ctx with { Actions = actions };
                 }
             }
+            Progress.Step(SyncProgress.DevicesStep, "Updating devices");
             // Agents approved with "create the TOPdesk asset": create it once the device is an unknown device.
             var created = await CreateAssetsForApprovedAgentsAsync(db, actions, now, ct);
             if (created > 0) summary.Add($"Agent approvals: {created} TOPdesk asset(s) created");
@@ -293,13 +316,19 @@ public sealed class SyncOrchestrator(
             var processed = await new DeviceProcessor().ProcessDirtyAsync(db, ctx, ct);
             summary.Add($"Devices merged: {processed}");
 
+            Progress.Step(SyncProgress.SoftwareStep, "Updating software");
             // 5. Software (first that of devices not in TOPdesk yet: it goes into the catalog, not into TOPdesk)
             var unlinked = await UnlinkedSoftware.RebuildAsync(db, rules, ct);
             if (unlinked > 0) summary.Add($"Software of devices not in TOPdesk: {unlinked} device(s)");
             actions.Cover(PendingSlot.SoftwareScope);
-            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct);
+            var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct, Progress);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written" +
+                (sw.Linked > 0 ? $", {sw.Linked} linked to devices" : "") +
                 (sw.Removed > 0 ? $", {sw.Removed} {(rules.SoftwareRemoval == SoftwareRemoval.Archive ? "archived" : "deleted")}" : ""));
+            if (sw.LinkCheckError is { } linkError) summary.Add("Some links of software assets could not be compared with TOPdesk: " + linkError);
+            if (sw.GridCheckError is { } gridError) summary.Add("Some device lists of software assets could not be compared with TOPdesk: " + gridError);
+            if (ctx.UnsettledGrids.Count + sw.UnsettledGrids is > 0 and var unsettled)
+                summary.Add($"{unsettled} list(s) look different in TOPdesk right after they were written, probably because a column is not a text field. They are compared again in 7 days.");
             await actions.SavePendingAsync(ct);
             // Products that nothing reports any more, for example spellings the name rules now merge into one product.
             var removedProducts = await ProductCatalog.RemoveUnusedAsync(db, ct);
@@ -308,6 +337,7 @@ public sealed class SyncOrchestrator(
                 await settings.SetAsync(WriteReview.Setting, new WriteReview("dry", "Loss detected during dry run. Review the first live preview before approval."), "scheduler", ct);
 
             // 6. Alerts + notifications
+            Progress.Step(SyncProgress.AlertsStep, "Checking alerts and sending notifications");
             var statusWrites = rules.ToStatusWrites();
             var alerts = await AlertService.EvaluateAsync(db, rules, notifications, mapping, now, ct,
                 statusWrites is null ? null : new StatusPlan(statusWrites, causing => !actions.IsDry(WriteKind.TopdeskAssetStatus, causing)));
@@ -321,6 +351,7 @@ public sealed class SyncOrchestrator(
             var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
             summary.Add($"Notifications: {sent}");
             alertsDone = true;
+            await KeepStepSecondsAsync(db, Progress.Complete(), now, ct);
             if (trigger == "scheduled" && !dry.Global && !run.DryRun && safety.HistoryDays > 0)
             {
                 var since = now.AddDays(-safety.HistoryDays);
@@ -389,6 +420,17 @@ public sealed class SyncOrchestrator(
                 log.LogError(ex, "Evaluating alerts after the failed sync run failed too");
             }
         }
+    }
+
+    /// <summary>Keeps how long the steps took, for the progress bar of the next run.</summary>
+    private static async Task KeepStepSecondsAsync(TopFeedDbContext db, IReadOnlyDictionary<string, double> seconds, DateTimeOffset now, CancellationToken ct)
+    {
+        var row = await db.Settings.FirstOrDefaultAsync(s => s.Key == StepSecondsKey, ct);
+        if (row is null) db.Settings.Add(row = new SettingEntity { Key = StepSecondsKey });
+        row.ValueJson = Json.Write(seconds);
+        row.UpdatedAt = now;
+        row.UpdatedBy = "sync";
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>

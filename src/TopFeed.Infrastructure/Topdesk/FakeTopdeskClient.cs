@@ -289,7 +289,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
                 throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets/{id}", $"'{gridFieldId}' is not a grid field.");
             var columns = GridColumns.GetValueOrDefault(gridFieldId);
             _grids[(assetId, gridFieldId)] = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>(
-                r.Where(kv => columns is null || columns.Any(c => TopdeskClient.SameColumn(c, kv.Key))))).ToList();
+                r.Where(kv => columns is null || columns.Any(c => TopdeskClient.SameColumn(c, kv.Key)))
+                    .Select(kv => KeyValuePair.Create(kv.Key, StoreGridValue is { } store ? store(kv.Key, kv.Value) : kv.Value)))).ToList();
             asset.ModifiedAt = _time.GetUtcNow();
             Record("grid", $"{assetId}/{gridFieldId}", new Dictionary<string, string?>
             {
@@ -299,6 +300,29 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         }
         return Task.CompletedTask;
     }
+
+    /// <summary>How often the rows of a grid were compared, and whether that fails (for tests).</summary>
+    public int GridCompares { get; private set; }
+    public bool FailGridCompares { get; set; }
+    /// <summary>Changes a value on its way into a grid, as a column of another type does in TOPdesk (for tests).</summary>
+    public Func<string, string?, string?>? StoreGridValue { get; set; }
+
+    public Task<GridDifference> CompareGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            GridCompares++;
+            if (FailGridCompares) throw new TopdeskApiException(HttpStatusCode.InternalServerError, "GET", "/tas/api/assetmgmt/assets/getGridFieldValues", null);
+            Get(assetId);
+            var columns = GridColumns.GetValueOrDefault(gridFieldId);
+            bool Has(string key) => columns is null || columns.Any(c => TopdeskClient.SameColumn(c, key));
+            return Task.FromResult(GridDifference.Of(_grids.GetValueOrDefault((assetId, gridFieldId)) ?? [],
+                rows.Select(r => (IReadOnlyDictionary<string, string?>)r.Where(kv => Has(kv.Key)).ToDictionary()).ToList(), (rowKey ?? []).Where(Has).ToList()));
+        }
+    }
+
+    /// <summary>Test helper: changes the rows of a grid as someone does by hand in TOPdesk.</summary>
+    public void EditGrid(string assetId, string gridFieldId, Action<List<IReadOnlyDictionary<string, string?>>> edit) { lock (_lock) edit(_grids[(assetId, gridFieldId)]); }
 
     public Task LinkAsync(string parentId, string childId, CancellationToken ct)
     {
@@ -320,6 +344,45 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         }
         return Task.CompletedTask;
     }
+
+    public const string InstalledOnLinkType = "link-installed-on";
+    /// <summary>Assets that cannot be linked, as when their template has no relationships widget (for tests).</summary>
+    public HashSet<string> Unlinkable { get; } = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Asset, string LinkType), List<string>> _typedLinks = new();
+
+    public Task<IReadOnlyList<(string Id, string Name)>> GetLinkTypesAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<(string Id, string Name)>>([("link-depends-on", "Depends on"), (InstalledOnLinkType, "Installed on")]);
+
+    public Task<IReadOnlyList<string>> SetLinksAsync(string assetId, string linkTypeId, IReadOnlyCollection<string> targetIds, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (Get(assetId).Archived) throw new TopdeskApiException(HttpStatusCode.NotFound, "PUT", "links/outgoing", "The specified asset is archived.");
+            var refused = targetIds.Where(t => Unlinkable.Contains(t) || !_assets.ContainsKey(t)).ToList();
+            _typedLinks[(assetId, linkTypeId)] = targetIds.Except(refused, StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+            Record("links", assetId, new Dictionary<string, string?> { ["linkType"] = linkTypeId, ["ids"] = string.Join(",", targetIds) });
+            return Task.FromResult<IReadOnlyList<string>>(refused);
+        }
+    }
+
+    /// <summary>How often the links of an asset were read (for tests).</summary>
+    public int LinkReads { get; private set; }
+
+    public Task<IReadOnlyList<string>> GetLinksAsync(string assetId, string linkTypeId, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            Get(assetId);
+            LinkReads++;
+            return Task.FromResult<IReadOnlyList<string>>(GetLinks(assetId, linkTypeId).ToList());
+        }
+    }
+
+    /// <summary>Changes the links of an asset as someone would in TOPdesk (for tests).</summary>
+    public void EditLinks(string assetId, string linkTypeId, Action<List<string>> edit) { lock (_lock) edit(_typedLinks[(assetId, linkTypeId)]); }
+
+    /// <summary>Test helper: the assets linked to an asset with a link type.</summary>
+    public IReadOnlyList<string> GetLinks(string assetId, string linkTypeId) { lock (_lock) return _typedLinks.GetValueOrDefault((assetId, linkTypeId)) ?? []; }
 
     /// <summary>Test helper: the children linked to an asset (not part of <see cref="ITopdeskClient"/>).</summary>
     public Task<IReadOnlyList<string>> GetLinkedChildrenAsync(string parentId, CancellationToken ct)

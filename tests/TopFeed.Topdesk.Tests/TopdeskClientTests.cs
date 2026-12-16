@@ -332,6 +332,27 @@ public class TopdeskClientTests
     }
 
     [Fact]
+    public async Task Comparing_a_grid_reads_its_rows_once_and_tells_what_is_different()
+    {
+        const string rows = """
+            {"columns":[{"fieldName":"product","displayName":"Product","properties":{"maxLength":10}},{"fieldName":"v-1","displayName":"Version"}],
+             "dataSet":[{"unid":"r1","product":"7-Zip","v-1":"24.08 "},{"unid":"r2","product":"Firefox","v-1":"1"},{"unid":"r3","product":"By hand","v-1":"9"},
+                        {"unid":"r4","product":"Old","v-1":"1","archived":true},{"unid":"r5","product":"A very lon","v-1":null}]}
+            """;
+        var (client, handler, _) = TestConfig.Client(_ => StubHandler.Json(rows));
+        static IReadOnlyDictionary<string, string?> Row(string product, string version) =>
+            new Dictionary<string, string?> { ["product"] = product, ["version"] = version, ["status"] = "Installed" };
+
+        // The status has no column, the long name is cut to what the column takes, an empty value is the same as none.
+        var difference = await client.CompareGridAsync("host-1", GridKey, [Row("7-Zip", "24.08"), Row("Firefox", "2"), Row("Gone", "1"), Row("A very long name", "")], ["product"], CancellationToken.None);
+        Assert.Equal(new GridDifference(Missing: 1, Changed: 1, Extra: 1), difference);
+        Assert.Equal("the list was changed in TOPdesk: 1 missing, 1 changed, 1 too many", difference.ToString());
+        Assert.EndsWith("getGridFieldValues", Assert.Single(handler.Requests, r => r.Uri.AbsolutePath.Contains("assetmgmt")).Uri.AbsolutePath);
+
+        Assert.False((await client.CompareGridAsync("host-1", GridKey, [Row("A very long name", ""), Row("By hand", "9"), Row("Firefox", "1"), Row("7-Zip", "24.08")], ["product"], CancellationToken.None)).Any);
+    }
+
+    [Fact]
     public async Task Asset_IDs_are_searched_over_all_templates_and_archived_ones()
     {
         var (client, handler, _) = TestConfig.Client(r =>

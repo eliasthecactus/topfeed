@@ -1,0 +1,70 @@
+@* What the running sync does now, with a bar. Shows nothing while no sync runs. Reads the state every second. *@
+@using System.Globalization
+@implements IDisposable
+@inject SyncOrchestrator Orchestrator
+@if (_p is { } p)
+{
+    var percent = (int)Math.Floor(p.Fraction * 100);
+    <div class="tf-sync">
+        <div class="tf-sync-head">
+            <strong>Sync is running</strong>
+            <span class="tf-muted">@Display.Job(p.Trigger), for @Fmt.Duration(p.StartedAt, _now)</span>
+            <span class="tf-sync-percent" title="An estimate from how long each step took in earlier runs. It can jump when a step takes longer or shorter than before.">about @percent%</span>
+        </div>
+        <div class="tf-sync-track" role="progressbar" aria-label="Progress of the sync" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@percent" aria-valuetext="@Text(p)">
+            <div style="width: @((p.Fraction * 100).ToString("0.#", CultureInfo.InvariantCulture))%"></div>
+        </div>
+        <div>@Text(p)</div>
+    </div>
+}
+
+@code {
+    /// <summary>A sync began (true) or ended (false).</summary>
+    [Parameter] public EventCallback<bool> OnRunningChanged { get; set; }
+
+    private readonly CancellationTokenSource _stop = new();
+    private SyncProgressState? _p;
+    private DateTimeOffset _now = DateTimeOffset.UtcNow;
+
+    protected override void OnInitialized() => _p = Orchestrator.Progress.Current(_now);
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = WatchAsync();
+    }
+
+    private async Task WatchAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+            {
+                var now = DateTimeOffset.UtcNow;
+                var next = Orchestrator.Progress.Current(now);
+                if (next is null && _p is null) continue;
+                var changed = next is null != _p is null;
+                await InvokeAsync(async () =>
+                {
+                    (_p, _now) = (next, now);
+                    StateHasChanged();
+                    if (changed) await OnRunningChanged.InvokeAsync(next is not null);
+                });
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or Microsoft.JSInterop.JSDisconnectedException) { } // the page was left
+    }
+
+    private static string Text(SyncProgressState p) => p switch
+    {
+        { Total: { } total } => $"{p.Step}: {Fmt.Number(Math.Min(p.Done, total))} of {(p.Approximate ? "about " : "")}{Fmt.Number(total)}",
+        { Done: > 0 } => $"{p.Step}: {Fmt.Number(p.Done)}",
+        _ => p.Step,
+    };
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

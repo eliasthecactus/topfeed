@@ -421,4 +421,47 @@ public class TopdeskAssetRemovalTests
         var reasons = await Client(handler).GetArchivingReasonsAsync(CancellationToken.None);
         Assert.Equal(["r1", "r2"], reasons.Select(r => r.Id));
     }
+
+    /// <summary>The answer of GET assetLinks: "type" is the name of the template, the direction is "linkType".</summary>
+    private const string HostLinks = """
+        [{"linkId":"l1","linkType":"child","assetId":"vm-1","name":"VM-1","type":"Virtual server"},
+         {"linkId":"l2","linkType":"child","assetId":"vm-1","name":"VM-1","type":"Virtual server","capabilityId":"c1"},
+         {"linkId":"l3","linkType":"child","assetId":"vm-2","name":"VM-2","type":"Virtual server"},
+         {"linkId":"l4","linkType":"parent","assetId":"vm-1","name":"VM-1","type":"Virtual server"}]
+        """;
+
+    [Fact]
+    public async Task A_parent_child_link_that_exists_is_found_and_removed_by_its_id()
+    {
+        var handler = new StubHandler(r => StubHandler.Json(r.Method == HttpMethod.Get ? HostLinks : "{}"));
+        var client = Client(handler);
+        await client.LinkAsync("host-1", "vm-1", CancellationToken.None);
+        Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Post);   // it is there already
+        await client.UnlinkAsync("host-1", "vm-1", CancellationToken.None);
+        Assert.Equal("/tas/api/assetmgmt/assetLinks/l1", Assert.Single(handler.Requests, r => r.Method == HttpMethod.Delete).Uri.AbsolutePath);
+        await client.LinkAsync("host-1", "vm-3", CancellationToken.None);
+        Assert.Equal("vm-3", JsonNode.Parse(Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post).Body!)!["targetId"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task All_links_of_a_type_are_set_in_one_call_and_refused_assets_are_returned()
+    {
+        var handler = new StubHandler(r => r.Uri.AbsolutePath.EndsWith("/capabilities", StringComparison.Ordinal)
+            ? StubHandler.Json("""{"dataSet":[{"id":"t2","text":"Uses"},{"id":"t1","text":"Installed on","archived":false},{"id":"t0","text":"Old","archived":true}]}""")
+            : StubHandler.Json("""{"modified":true,"linkErrors":[{"id":"d2","errorCode":"value_unknown"}],"unlinkErrors":[]}"""));
+        var client = Client(handler);
+        Assert.Equal([("t1", "Installed on"), ("t2", "Uses")], await client.GetLinkTypesAsync(CancellationToken.None));
+        Assert.Equal(["d2"], await client.SetLinksAsync("sw-1", "t1", ["d1", "d2"], CancellationToken.None));
+        var put = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Put);
+        Assert.Equal("/tas/api/assetmgmt/import/assets/sw-1/links/outgoing/t1", put.Uri.AbsolutePath);
+        Assert.Equal("""{"ids":["d1","d2"]}""", put.Body);
+    }
+
+    [Fact]
+    public async Task The_links_of_one_type_are_read_without_the_others()
+    {
+        var handler = new StubHandler(_ => StubHandler.Json(HostLinks));
+        Assert.Equal(["vm-1"], await Client(handler).GetLinksAsync("host-1", "c1", CancellationToken.None));
+        Assert.Equal("?sourceId=host-1&capabilityId=c1", Assert.Single(handler.Requests).Uri.Query);
+    }
 }

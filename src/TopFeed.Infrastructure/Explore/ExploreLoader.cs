@@ -30,8 +30,8 @@ public static class ExploreLoader
                                join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id
                                join p in db.SoftwareProducts.AsNoTracking() on v.ProductId equals p.Id
                                where !p.Excluded
-                               select new { s.DeviceId, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt }).ToListAsync(ct))
-            .ToLookup(i => i.DeviceId, i => new ExploreInstall(i.DisplayName, i.Version, i.Publisher, sourceName(i.Source), i.LastSeenAt));
+                               select new { s.DeviceId, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, s.MissingSince }).ToListAsync(ct))
+            .ToLookup(i => i.DeviceId, i => new ExploreInstall(i.DisplayName, i.Version, i.Publisher, sourceName(i.Source), i.LastSeenAt, i.MissingSince));
 
         // The TOPdesk fields: every field the assets have a value for, named as in TOPdesk (else as in the mapping).
         var parsed = rows.Select(r => (Row: r, Fields: Parse(r.TopdeskFieldsJson))).ToList();

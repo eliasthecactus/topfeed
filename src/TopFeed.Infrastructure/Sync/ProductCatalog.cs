@@ -115,6 +115,8 @@ public static class ProductCatalog
                     if (same.TopdeskAssetId is null && v.TopdeskAssetId is not null) { same.TopdeskAssetId = v.TopdeskAssetId; same.Status = v.Status; }
                     else if (v.TopdeskAssetId is not null) left.Add(v.TopdeskAssetId);
                     same.GridHash = null;   // the list of devices is written again
+                    // The links too, and those of the link type before if another one is chosen.
+                    if ((same.LinksHash ?? v.LinksHash) is { } links) same.LinksHash = links.Split(':')[0] + ":";
                     db.SoftwareVersions.Remove(v);
                     versions.Remove(v);
                 }

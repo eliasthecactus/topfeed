@@ -200,7 +200,7 @@ public static class EffectiveSoftwareCalculator
 }
 
 /// <summary>Row of the data grid on a TOPdesk Software asset (spec 11.4).</summary>
-public sealed record SoftwareGridRow(Guid DeviceId, string? TopdeskAssetName, string? Hostname, string Source, DateTimeOffset? LastSeen);
+public sealed record SoftwareGridRow(Guid DeviceId, string? TopdeskAssetName, string? Hostname, string Source, DateTimeOffset? LastSeen, DateTimeOffset? MissingSince = null);
 
 public sealed record SoftwareVersionKey(string ProductKey, string Version);
 
@@ -231,7 +231,8 @@ public static class SoftwareGridBuilder
     {
         // The last-seen date is left out: it moves every day and would rewrite every grid daily. It is refreshed
         // whenever the grid is written for another reason.
-        var text = string.Join('\n', rows.Select(r => $"{r.DeviceId}|{r.TopdeskAssetName}|{r.Hostname}|{r.Source}"));
+        var text = string.Join('\n', rows.Select(r => $"{r.DeviceId}|{r.TopdeskAssetName}|{r.Hostname}|{r.Source}"
+            + (r.MissingSince is null ? "" : "|" + InstallStatus.Text(r.MissingSince))));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
     }
 }

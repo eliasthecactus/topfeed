@@ -158,7 +158,7 @@ public sealed record RulesConfig
     /// <summary>Extra publisher aliases (raw publisher contains → canonical), added to the built-in ones.</summary>
     public Dictionary<string, string> PublisherAliases { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Titles reported only by push agents are created in TOPdesk once seen on this many devices.</summary>
-    public int PushOnlySoftwareMinDevices { get; init; } = 2;
+    public int PushOnlySoftwareMinDevices { get; init; } = 1;
     /// <summary>Days without installations before a software asset gets the status for unused software; 0: at once.</summary>
     public int SoftwareUnusedAfterDays { get; init; } = 0;
     /// <summary>What happens in TOPdesk to a software asset that no device has had for <see cref="SoftwareRemoveAfterDays"/>.</summary>
@@ -306,6 +306,11 @@ public sealed record TopdeskMappingConfig
     /// Empty: TOPdesk's automatic numbering when the template has it, else "product version".
     /// </summary>
     public string SoftwareAssetIdPattern { get; init; } = "";
+    /// <summary>
+    /// TOPdesk link type that links a software asset to the devices that have it. TopFeed owns every link of this type
+    /// on the software assets. Empty: no links.
+    /// </summary>
+    public string SoftwareLinkTypeId { get; init; } = "";
     /// <summary>Status given back to unused software that is installed again. Empty: TopFeed leaves the status alone.</summary>
     public string SoftwareActiveStatus { get; init; } = "";
 

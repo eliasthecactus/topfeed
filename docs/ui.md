@@ -41,6 +41,7 @@ Path `/`. The starting point.
 - **Integration health**: per integration the last successful read, the record count and the last error.
 - **Recent runs** with status.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
+- **Sync is running**: while a sync runs, also a scheduled one, the page shows what it does now ("Reading Intune (source 3 of 7)", "Updating software: 340 of 2'000"), for how long it has been running and a bar. The percentage is an estimate from how long each step took in earlier runs: it can jump, and the first run after an update guesses. The figures of the page reload when the sync ends.
 
 ## Devices
 
@@ -79,7 +80,7 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | Properties | Every merged field with its value, the source that supplied it and the [reason](merging.md#the-reason-column). |
 | Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its values and the match evidence; where value rules changed a value, also the value "as sent". Admins can **unlink** a record or **link** another one. |
 | Network | Adapters with MAC and IP addresses, one row per MAC address with all sources that report it, and whether the address is used for matching. |
-| Software | The effective software list with version and reporting source. |
+| Software | The effective software list with version, status (installed, or no longer reported and waiting to be removed) and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |
 | History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
 | Alerts | Alerts of this device. |
@@ -147,7 +148,7 @@ See [Dry run](dry-run.md).
 
 ## Sync runs
 
-Path `/runs`. Every run with start, duration, trigger, status and counters. Opening a run shows its log, including the error of a failed source. Filters by result and integration.
+Path `/runs`. Every run with start, duration, trigger, status and counters. Opening a run shows its log, including the error of a failed source. Filters by result and integration. While a sync runs, the top of the page shows its current step and a progress bar, as on the Dashboard.
 
 ## Integrations
 
@@ -168,7 +169,7 @@ Path `/topdesk-mapping`. Four tabs.
 - **Templates**: the hardware templates TopFeed reads, the fallback template and the software template.
 - **Template routing**: which template a device belongs in, with **Try the routing**. See [Template routing](configuration.md#template-routing).
 - **Field mapping**: per hardware template, which TopFeed value goes to which TOPdesk field, what happens when the field was changed in TOPdesk, and value translations for dropdown fields. **Copy fields** takes the fields of another template.
-- **Special fields**: exclude from sync, mute alerts until, serial number, hostname, the optional sources grid, and the software fields.
+- **Special fields**: exclude from sync, mute alerts until, serial number, hostname, the optional sources grid, the software fields, and the optional links between software and devices.
 
 **Reload fields from TOPdesk** reads the templates and their fields so that you can pick them from lists. If TOPdesk cannot be reached you can still type field IDs by hand.
 

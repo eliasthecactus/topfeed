@@ -40,7 +40,7 @@ All filters must hold. The values of one filter are alternatives: "Operating sys
 | is empty, is not empty | all fields | |
 | includes, does not include | Installed software | "Installed software does not include CrowdStrike\*": devices without it |
 
-**Software filters belong together.** Product, version, publisher and "reported by" are filters on one installation: "Product is 7-Zip" and "Version below 24.0" finds devices with a 7-Zip below 24.0, not devices with 7-Zip and some other old program. In the Devices view, a device takes part when one of its installations passes all of them, and the table shows those installations' product and version.
+**Software filters belong together.** Product, version, publisher, "reported by" and "installation status" are filters on one installation: "Product is 7-Zip" and "Version below 24.0" finds devices with a 7-Zip below 24.0, not devices with 7-Zip and some other old program. In the Devices view, a device takes part when one of its installations passes all of them, and the table shows those installations' product and version.
 
 **Quick search** narrows the result to rows where any shown value contains the text.
 

@@ -379,14 +379,43 @@
             @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", HardwareFields(), () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", HardwareFields(), () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
             @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", HardwareFields(), () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
-            @SpecialField("Installed software", "Optional. A grid field that lists the software installed on the device. Columns: product, version, publisher, source. Leave empty to write nothing.", HardwareFields(), () => _v.Special.InstalledSoftwareGridFieldId, v => _v.Special.InstalledSoftwareGridFieldId = v, optional: true)
+            @SpecialField("Installed software", "Optional. A grid field that lists the software installed on the device. Columns: product, version, publisher, source, status. Leave empty to write nothing.", HardwareFields(), () => _v.Special.InstalledSoftwareGridFieldId, v => _v.Special.InstalledSoftwareGridFieldId = v, optional: true)
             @SpecialField("Network", "Optional. A grid field that lists the network adapters of the device. Columns: mac, type, description, ip_addresses, source. Leave empty to write nothing.", HardwareFields(), () => _v.Special.NetworkGridFieldId, v => _v.Special.NetworkGridFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
             @SpecialField("Product name", null, _softwareFields, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
             @SpecialField("Version", null, _softwareFields, () => _v.Special.SoftwareVersionFieldId, v => _v.Special.SoftwareVersionFieldId = v)
             @SpecialField("Publisher", null, _softwareFields, () => _v.Special.SoftwarePublisherFieldId, v => _v.Special.SoftwarePublisherFieldId = v)
-            @SpecialField("Installed on", "The list of devices that have this version installed.", _softwareFields, () => _v.Special.SoftwareGridFieldId, v => _v.Special.SoftwareGridFieldId = v)
+            @SpecialField("Installed on", "The list of devices that have this version installed. Columns: device, hostname, source, last_seen, status. The status says when the reports no longer list the software on a device.", _softwareFields, () => _v.Special.SoftwareGridFieldId, v => _v.Special.SoftwareGridFieldId = v)
+            <div class="tf-setting">
+                <div class="tf-setting-label">
+                    <span class="tf-label">Link to devices</span>
+                    <div class="tf-help">
+                        Optional. Links each software asset to the devices that have it, so you can click from one to the other in TOPdesk. Create a link type only for this, for example "Installed on":
+                        TopFeed removes every other link of this type from its software assets. The software and the hardware templates need the relationships widget, and the software template must offer the link type.
+                        TopFeed compares the links with TOPdesk about once an hour and corrects them. "No links" removes them.
+                    </div>
+                </div>
+                <div class="tf-setting-control">
+                    @if (_linkTypes is { Count: > 0 })
+                    {
+                        <FluentSelect TOption="TopdeskTemplateField" TValue="string" Items="LinkTypeOptions" OptionText="o => o?.Name ?? string.Empty" OptionValue="o => o?.Id"
+                                      Value="@_v.Special.SoftwareLinkTypeId" ValueChanged="v => { _v.Special.SoftwareLinkTypeId = v ?? string.Empty; Changed(); }" Disabled="!IsAdmin" Width="280px" AriaLabel="Link software to devices" />
+                    }
+                    else
+                    {
+                        <FluentTextInput @bind-Value="_v.Special.SoftwareLinkTypeId" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="Link software to devices"
+                                         Placeholder="ID of the link type" Message="@_linkTypeError" />
+                    }
+                </div>
+            </div>
+            @if (_savedLinkType.Length > 0 && _v.Special.SoftwareLinkTypeId.Trim() != _savedLinkType)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Existing links are removed" Class="tf-block">
+                    After you save, the next sync removes the links between software and devices of the link type "@LinkTypeName(_savedLinkType)" in TOPdesk@(_v.Special.SoftwareLinkTypeId.Trim().Length > 0 ? " and creates them with the new one" : "").
+                    To see this first, put "Link software assets to devices" in dry run.
+                </FluentMessageBar>
+            }
             @SpecialField("Remove when unused", "Optional. A checkbox, for example \"Delete if not in use\". TopFeed ticks it on the software assets it creates (and once on those it created before); untick it in TOPdesk to keep an asset. Whether software is removed is set in the Software catalog.", _softwareFields, () => _v.Special.SoftwareRemovalFieldId, v => _v.Special.SoftwareRemovalFieldId = v, optional: true)
             @{ var swPatternError = PatternError(_v.Special.SoftwareAssetIdPattern, SoftwarePlaceholders); }
             <div class="tf-setting">
@@ -539,6 +568,7 @@
         public string SoftwareRemovalFieldId { get; set; } = "";
         public string SoftwareActiveStatus { get; set; } = "";
         public string SoftwareAssetIdPattern { get; set; } = "";
+        public string SoftwareLinkTypeId { get; set; } = "";
     }
     private sealed class Vm
     {
@@ -616,10 +646,11 @@
                 IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus, SoftwareRemovalFieldId = m.SoftwareRemovalFieldId,
-                SoftwareAssetIdPattern = m.SoftwareAssetIdPattern,
+                SoftwareAssetIdPattern = m.SoftwareAssetIdPattern, SoftwareLinkTypeId = m.SoftwareLinkTypeId,
             },
         };
         _snapshot = Json.Write(_v);
+        _savedLinkType = _v.Special.SoftwareLinkTypeId;
         _preview = null;
         RefreshTemplateFields();
     }
@@ -636,6 +667,15 @@
     }
 
     private void Changed() => StateHasChanged();
+
+    private IReadOnlyList<(string Id, string Name)>? _linkTypes;
+    private string? _linkTypeError;
+    private string _savedLinkType = "";
+    private string LinkTypeName(string id) => _linkTypes?.FirstOrDefault(t => t.Id == id) is { Name: { } name } ? name : id;
+
+    private IEnumerable<TopdeskTemplateField> LinkTypeOptions =>
+        [new("", "No links", "", []), .. _linkTypes!.Select(t => new TopdeskTemplateField(t.Id, t.Name, "", [])),
+         .. _v!.Special.SoftwareLinkTypeId is { Length: > 0 } id && _linkTypes!.All(t => t.Id != id) ? new[] { new TopdeskTemplateField(id, id + " (not in TOPdesk)", "", []) } : []];
 
     private RenderFragment SpecialField(string label, string? help, IReadOnlyList<TopdeskTemplateField>? fields, Func<string> get, Action<string> set, bool optional = false) => __builder =>
     {
@@ -734,9 +774,16 @@
                 return;
             }
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            _tdTemplates = (await TopdeskFactory.Create(cfg).GetTemplatesAsync(cts.Token)).ToList();
+            var client = TopdeskFactory.Create(cfg);
+            _tdTemplates = (await client.GetTemplatesAsync(cts.Token)).ToList();
             _templateError = null;
             RefreshTemplateFields();
+            try
+            {
+                _linkTypes = await client.GetLinkTypesAsync(cts.Token);
+                _linkTypeError = _linkTypes.Count == 0 ? "TOPdesk has no link types yet." : null;
+            }
+            catch (Exception ex) { _linkTypeError = "The link types could not be read from TOPdesk (" + ex.Message + ")."; }
             if (manual) await ToastSuccess($"{_tdTemplates.Count} templates loaded from TOPdesk.");
         }
         catch (Exception ex)
@@ -895,7 +942,7 @@
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
             SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), NetworkGridFieldId = v.Special.NetworkGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(), SoftwareRemovalFieldId = v.Special.SoftwareRemovalFieldId.Trim(),
-            SoftwareAssetIdPattern = v.Special.SoftwareAssetIdPattern.Trim(),
+            SoftwareAssetIdPattern = v.Special.SoftwareAssetIdPattern.Trim(), SoftwareLinkTypeId = v.Special.SoftwareLinkTypeId.Trim(),
         };
     }
 

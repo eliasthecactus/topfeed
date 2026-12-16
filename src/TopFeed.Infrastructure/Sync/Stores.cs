@@ -297,10 +297,13 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         if (previewFor?.IsDry(plan.Kind, plan.CausingIntegrations) != true) Creates++;
     }
 
+    /// <summary>This is the simulation before a run: it writes nothing and its database changes are thrown away.</summary>
+    internal bool IsPreview => previewFor != null;
+
     public int Planned { get; private set; }
     public int Executed { get; private set; }
     public int Failed { get; private set; }
-    /// <summary>Grid writes not tried because TOPdesk refused one of the same kind earlier in the run.</summary>
+    /// <summary>Grid and link writes not tried because TOPdesk refused one of the same kind earlier in the run.</summary>
     public int NotTried { get; private set; }
     private readonly HashSet<WriteKind> refusedGrids = [];
     private static bool IsGrid(WriteKind k) =>
@@ -363,7 +366,10 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
             entity.Status = "Failed";
             entity.Error = Truncate(ex.Message, 2000);
             Failed++;
-            if (IsGrid(action.Kind) && ex is Topdesk.TopdeskApiException { StatusCode: >= System.Net.HttpStatusCode.InternalServerError or System.Net.HttpStatusCode.BadRequest })
+            if (ex is Topdesk.TopdeskApiException { StatusCode: var code } && (code is >= System.Net.HttpStatusCode.InternalServerError or System.Net.HttpStatusCode.BadRequest
+                    ? IsGrid(action.Kind) || action.Kind == WriteKind.TopdeskSoftwareLinks
+                    // No permission, or a template that cannot be linked: the same for every software asset.
+                    : action.Kind == WriteKind.TopdeskSoftwareLinks && code is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound))
                 refusedGrids.Add(action.Kind);
             if (slot is not null) await HoldAsync(action, slot, entity.Error);
             return false;

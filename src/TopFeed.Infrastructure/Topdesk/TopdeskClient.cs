@@ -656,38 +656,12 @@ public sealed class TopdeskClient : ITopdeskClient
                    ?? throw new InvalidOperationException($"The asset has no data grid '{gridFieldId}'. Choose the grid on the TOPdesk mapping page again (Reload fields from TOPdesk).");
         var etag = Str(host["data"] as JsonObject, "@etag");
 
-        var values = await SendAsync(HttpMethod.Get, AssetApi + "assets/getGridFieldValues?assetId=" + Uri.EscapeDataString(assetId)
-            + "&fieldId=" + Uri.EscapeDataString(grid.FieldId), null, ct).ConfigureAwait(false) as JsonObject;
-        var columns = (values?["columns"] as JsonArray ?? []).OfType<JsonObject>()
-            .Select(c => (Id: Str(c, "fieldName"), Name: Str(c, "displayName"),
-                Max: (c["properties"] as JsonObject)?["maxLength"] is JsonValue mv && mv.TryGetValue<int>(out var m) ? m : (int?)null))
-            .Where(c => c.Id is not null).ToList();
-        var existing = (values?["dataSet"] as JsonArray ?? []).OfType<JsonObject>()
-            .Where(r => Str(r, "unid") is not null && Bool(r, "archived") != true).ToList();
-
-        (string? Id, string? Name, int? Max) Column(string key)
-        {
-            var col = columns.FirstOrDefault(c => string.Equals(c.Id, key, StringComparison.OrdinalIgnoreCase));
-            if (col.Id is not null) return col;
-            col = columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
-            return col.Id is not null ? col : columns.FirstOrDefault(c => SameColumn(c.Id, key) || SameColumn(c.Name, key));
-        }
-
+        var (columns, existing) = await ReadGridAsync(assetId, grid.FieldId, ct).ConfigureAwait(false);
         // Our keys → the grid's columns.
-        var wanted = rows.Select(r =>
-        {
-            var row = new Dictionary<string, string?>(StringComparer.Ordinal);
-            foreach (var (key, value) in r)
-            {
-                var col = Column(key);
-                if (col.Id is null) continue;
-                row[col.Id] = value is not null && col.Max is { } max && value.Length > max ? value[..max] : value;
-            }
-            return row;
-        }).ToList();
+        var wanted = rows.Select(r => ToColumns(r, columns)).ToList();
         if (columns.Count > 0 && rows.Count > 0 && wanted.All(w => w.Count == 0))
             throw new InvalidOperationException($"The grid '{grid.Name}' has none of the columns {string.Join(", ", rows[0].Keys)}. Give its columns these IDs or names.");
-        var keyColumns = (rowKey ?? []).Select(k => Column(k).Id).OfType<string>().Distinct().ToList();
+        var keyColumns = (rowKey ?? []).Select(k => FindColumn(columns, k).Id).OfType<string>().Distinct().ToList();
 
         // A row that is there with the same values is kept; each existing row serves one wanted row at most.
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -770,6 +744,61 @@ public sealed class TopdeskClient : ITopdeskClient
         static string Norm(string? v) => (v ?? "").Trim();
     }
 
+    private async Task<(List<GridColumn> Columns, List<JsonObject> Rows)> ReadGridAsync(string assetId, string fieldId, CancellationToken ct)
+    {
+        var values = await SendAsync(HttpMethod.Get, AssetApi + "assets/getGridFieldValues?assetId=" + Uri.EscapeDataString(assetId)
+            + "&fieldId=" + Uri.EscapeDataString(fieldId), null, ct).ConfigureAwait(false) as JsonObject;
+        var columns = (values?["columns"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(c => new GridColumn(Str(c, "fieldName"), Str(c, "displayName"),
+                (c["properties"] as JsonObject)?["maxLength"] is JsonValue mv && mv.TryGetValue<int>(out var m) ? m : null))
+            .Where(c => c.Id is not null).ToList();
+        var existing = (values?["dataSet"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(r => Str(r, "unid") is not null && Bool(r, "archived") != true).ToList();
+        return (columns, existing);
+    }
+
+    private readonly record struct GridColumn(string? Id, string? Name, int? Max);
+
+    /// <summary>The column that stands for one of TopFeed's keys: by its ID, else its name, else a similar spelling.</summary>
+    private static GridColumn FindColumn(List<GridColumn> columns, string key)
+    {
+        var col = columns.FirstOrDefault(c => string.Equals(c.Id, key, StringComparison.OrdinalIgnoreCase));
+        if (col.Id is not null) return col;
+        col = columns.FirstOrDefault(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase));
+        return col.Id is not null ? col : columns.FirstOrDefault(c => SameColumn(c.Id, key) || SameColumn(c.Name, key));
+    }
+
+    /// <summary>A row with the IDs of the grid's columns as keys; values are cut to what the column takes, keys without a column are left out.</summary>
+    private static Dictionary<string, string?> ToColumns(IReadOnlyDictionary<string, string?> source, List<GridColumn> columns)
+    {
+        var row = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (key, value) in source)
+        {
+            var col = FindColumn(columns, key);
+            if (col.Id is null) continue;
+            row[col.Id] = value is not null && col.Max is { } max && value.Length > max ? value[..max] : value;
+        }
+        return row;
+    }
+
+    public async Task<GridDifference> CompareGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows,
+        IReadOnlyList<string>? rowKey, CancellationToken ct)
+    {
+        // The field ID of the grid is all that is needed. A grid chosen by its title is looked up on the asset first.
+        var fieldId = gridFieldId.Trim();
+        if (!fieldId.StartsWith(GridFieldPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var host = await SendAsync(HttpMethod.Get, AssetApi + "assets/" + Uri.EscapeDataString(assetId), null, ct).ConfigureAwait(false) as JsonObject;
+            fieldId = (host is null ? null : FindGrid(host, gridFieldId))?.FieldId
+                ?? throw new InvalidOperationException($"The asset has no data grid '{gridFieldId}'.");
+        }
+        var (columns, existing) = await ReadGridAsync(assetId, fieldId, ct).ConfigureAwait(false);
+        var wanted = rows.Select(r => ToColumns(r, columns)).ToList();
+        var ids = wanted.SelectMany(w => w.Keys).Distinct(StringComparer.Ordinal).ToList();
+        return GridDifference.Of(existing.Select(e => (IReadOnlyDictionary<string, string?>)ids.ToDictionary(c => c, c => Str(e, c))).ToList(), wanted,
+            (rowKey ?? []).Select(k => FindColumn(columns, k).Id).OfType<string>().Distinct().ToList());
+    }
+
     internal sealed record GridField(string FieldId, string Name, string RowTemplateId);
 
     /// <summary>
@@ -831,39 +860,69 @@ public sealed class TopdeskClient : ITopdeskClient
 
     // ------------------------------------------------------------------ asset links
 
-    /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assetmgmt/assetLinks</c> {sourceId, targetId, type: "child"}.</summary>
+    /// <summary>Parent/child link: <c>POST /assetmgmt/assetLinks</c> {sourceId, targetId, type: "child"}. TOPdesk refuses one that exists.</summary>
     public async Task LinkAsync(string parentId, string childId, CancellationToken ct)
     {
-        var existing = await GetLinksAsync(parentId, ct).ConfigureAwait(false);
-        if (existing.Any(l => l.ChildId == childId)) return;
+        if ((await GetLinkIdsAsync(parentId, childId, ct).ConfigureAwait(false)).Count > 0) return;
         var body = new JsonObject { ["sourceId"] = parentId, ["targetId"] = childId, ["type"] = "child" };
         await SendAsync(HttpMethod.Post, AssetApi + "assetLinks", body, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>DELETE /assetmgmt/assetLinks/{linkId}</c>.</summary>
     public async Task UnlinkAsync(string parentId, string childId, CancellationToken ct)
     {
-        foreach (var link in (await GetLinksAsync(parentId, ct).ConfigureAwait(false)).Where(l => l.ChildId == childId))
-            await SendAsync(HttpMethod.Delete, AssetApi + "assetLinks/" + Uri.EscapeDataString(link.LinkId), null, ct, allowNotFound: true).ConfigureAwait(false);
+        foreach (var linkId in await GetLinkIdsAsync(parentId, childId, ct).ConfigureAwait(false))
+            await SendAsync(HttpMethod.Delete, AssetApi + "assetLinks/" + Uri.EscapeDataString(linkId), null, ct, allowNotFound: true).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Child links of an asset. Unverified: confirm in M0 TOPdesk spike. Assumed: <c>GET /assetmgmt/assetLinks?sourceId=</c>
-    /// returns an array (or dataSet) of {id, targetId|assetId, type}; only type "child" counts.
+    /// The parent/child links between two assets. <c>GET /assetmgmt/assetLinks</c> answers with the linked assets:
+    /// {linkId, linkType: "child" or "parent", assetId, capabilityId, type: the name of the asset's template}. A link
+    /// with a capabilityId is one of a link type, not parent/child.
     /// </summary>
-    private async Task<IReadOnlyList<(string LinkId, string ChildId)>> GetLinksAsync(string parentId, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> GetLinkIdsAsync(string parentId, string childId, CancellationToken ct)
     {
-        var node = await SendAsync(HttpMethod.Get, AssetApi + "assetLinks?sourceId=" + Uri.EscapeDataString(parentId), null, ct, allowNotFound: true).ConfigureAwait(false);
-        var result = new List<(string, string)>();
-        foreach (var l in DataSet(node).OfType<JsonObject>())
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "assetLinks?sourceId=" + Uri.EscapeDataString(parentId) + "&targetId=" + Uri.EscapeDataString(childId),
+            null, ct, allowNotFound: true).ConfigureAwait(false);
+        return DataSet(node).OfType<JsonObject>()
+            .Where(l => string.Equals(Str(l, "assetId"), childId, StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(Str(l, "capabilityId"))
+                        && !string.Equals(Str(l, "linkType"), "parent", StringComparison.OrdinalIgnoreCase))
+            .Select(l => Str(l, "linkId")).OfType<string>().ToList();
+    }
+
+    public async Task<IReadOnlyList<(string Id, string Name)>> GetLinkTypesAsync(CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "capabilities", null, ct).ConfigureAwait(false);
+        return DataSet(node).OfType<JsonObject>().Where(o => Bool(o, "archived") != true)
+            .Select(o => (Id: Str(o, "id") ?? Str(o, "unid") ?? "", Name: Str(o, "text") ?? Str(o, "name") ?? Str(o, "id") ?? ""))
+            .Where(t => t.Id.Length > 0).OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public async Task<IReadOnlyList<string>> GetLinksAsync(string assetId, string linkTypeId, CancellationToken ct)
+    {
+        var node = await SendAsync(HttpMethod.Get, AssetApi + "assetLinks?sourceId=" + Uri.EscapeDataString(assetId) + "&capabilityId=" + Uri.EscapeDataString(linkTypeId),
+            null, ct).ConfigureAwait(false);
+        return DataSet(node).OfType<JsonObject>()
+            .Where(l => string.Equals(Str(l, "capabilityId"), linkTypeId, StringComparison.OrdinalIgnoreCase))
+            .Select(l => Str(l, "assetId")).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// <c>PUT /assetmgmt/import/assets/{id}/links/outgoing/{linkType}</c>: the list is the wanted state, so one call links
+    /// and unlinks. Single assets TOPdesk could not link are listed in an answer with status 200.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> SetLinksAsync(string assetId, string linkTypeId, IReadOnlyCollection<string> targetIds, CancellationToken ct)
+    {
+        var path = $"{AssetApi}import/assets/{Uri.EscapeDataString(assetId)}/links/outgoing/{Uri.EscapeDataString(linkTypeId)}";
+        var body = new JsonObject { ["ids"] = new JsonArray(targetIds.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()) };
+        JsonNode? node;
+        try { node = await SendAsync(HttpMethod.Put, path, body, ct).ConfigureAwait(false); }
+        catch (TopdeskApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
-            var type = Str(l, "type");
-            if (type is not null && !type.Equals("child", StringComparison.OrdinalIgnoreCase)) continue;
-            var linkId = Str(l, "id") ?? Str(l, "linkId");
-            var child = Str(l, "targetId") ?? Str(l, "assetId");
-            if (linkId is not null && child is not null) result.Add((linkId, child));
+            throw new TopdeskApiException(ex.StatusCode, "PUT", "links/outgoing",
+                "The template of the asset needs the relationships widget and must offer the chosen link type; an archived asset cannot be linked.");
         }
-        return result;
+        return new[] { "linkErrors", "unlinkErrors" }.SelectMany(k => ((node as JsonObject)?[k] as JsonArray ?? []).OfType<JsonObject>())
+            .Select(e => Str(e, "id") ?? "?").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     // ------------------------------------------------------------------ incidents

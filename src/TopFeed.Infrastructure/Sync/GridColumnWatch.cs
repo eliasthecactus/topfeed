@@ -8,7 +8,7 @@ namespace TopFeed.Infrastructure.Sync;
 /// <summary>
 /// Notices when the columns of a data grid change in TOPdesk (a column for the gateway added, say). TopFeed writes a grid
 /// only when its own rows change, so a new column would stay empty: when the columns differ from those of the last run,
-/// every asset gets its grid written again in this run. Asked once per grid and run, on one asset that has the grid.
+/// every asset gets its grid written again in this run (hardware assets, and the device lists of software assets). Asked once per grid and run, on one asset that has the grid.
 /// </summary>
 public static class GridColumnWatch
 {
@@ -22,6 +22,7 @@ public static class GridColumnWatch
             (mapping.SourcesGridFieldId.Trim(), "sources"),
             (mapping.InstalledSoftwareGridFieldId.Trim(), "software"),
             (mapping.NetworkGridFieldId.Trim(), "network"),
+            (mapping.SoftwareGridFieldId.Trim(), "versions"),
         }.Where(g => g.FieldId.Length > 0).ToList();
         if (grids.Count == 0) return;
 
@@ -32,7 +33,8 @@ public static class GridColumnWatch
         {
             // An asset this grid was written to: its grid has the columns of the template.
             var devices = db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived && d.TopdeskAssetId != "");
-            var sample = await (kind switch
+            var versions = db.SoftwareVersions.Where(v => v.GridHash != null && v.TopdeskAssetId != null && v.Status != "archived");
+            var sample = kind == "versions" ? await versions.OrderBy(v => v.Id).Select(v => v.TopdeskAssetId).FirstOrDefaultAsync(ct) : await (kind switch
             {
                 "sources" => devices.Where(d => d.SourcesGridHash != null),
                 "software" => devices.Where(d => d.SoftwareGridHash != null),
@@ -52,6 +54,9 @@ public static class GridColumnWatch
             if (known.TryGetValue(fieldId, out var before) && before == signature) continue;
             known[fieldId] = signature;
             changed = true;
+            // Looked at for the first time after an update of TopFeed: the hourly comparison with TOPdesk fills a column
+            // that is new, without writing every software asset at once.
+            if (kind == "versions" && before is null) continue;
 
             var reason = $"the columns of the TOPdesk grid '{fieldId}' changed";
             var written = kind switch
@@ -60,6 +65,7 @@ public static class GridColumnWatch
                     .SetProperty(d => d.SourcesGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),
                 "software" => await db.Devices.Where(d => d.SoftwareGridHash != null).ExecuteUpdateAsync(s => s
                     .SetProperty(d => d.SoftwareGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),
+                "versions" => await versions.ExecuteUpdateAsync(s => s.SetProperty(v => v.GridHash, ""), ct),
                 _ => await db.Devices.Where(d => d.NetworkGridHash != null).ExecuteUpdateAsync(s => s
                     .SetProperty(d => d.NetworkGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),
             };

@@ -146,11 +146,15 @@ public sealed class ExternalReviewMatchingTests
         public Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct) => inner.GetArchivingReasonsAsync(ct);
         public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) => inner.GetDropdownOptionsAsync(fieldId, ct);
         public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);
+        public Task<GridDifference> CompareGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.CompareGridAsync(assetId, gridFieldId, rows, rowKey, ct);
         public Task<IReadOnlyList<(string Id, string? Name)>?> GetGridColumnsAsync(string assetId, string gridFieldId, CancellationToken ct) => inner.GetGridColumnsAsync(assetId, gridFieldId, ct);
         public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) => inner.GetTextFieldMaxLengthAsync(fieldId, ct);
         public Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct) => inner.GetAssetNamesAsync(fragment, ct);
         public Task LinkAsync(string parentId, string childId, CancellationToken ct) => inner.LinkAsync(parentId, childId, ct);
         public Task UnlinkAsync(string parentId, string childId, CancellationToken ct) => inner.UnlinkAsync(parentId, childId, ct);
+        public Task<IReadOnlyList<(string Id, string Name)>> GetLinkTypesAsync(CancellationToken ct) => inner.GetLinkTypesAsync(ct);
+        public Task<IReadOnlyList<string>> GetLinksAsync(string assetId, string linkTypeId, CancellationToken ct) => inner.GetLinksAsync(assetId, linkTypeId, ct);
+    public Task<IReadOnlyList<string>> SetLinksAsync(string assetId, string linkTypeId, IReadOnlyCollection<string> targetIds, CancellationToken ct) => inner.SetLinksAsync(assetId, linkTypeId, targetIds, ct);
         public Task<string> CreateIncidentAsync(TopdeskIncidentRequest request, CancellationToken ct) => inner.CreateIncidentAsync(request, ct);
     }
 

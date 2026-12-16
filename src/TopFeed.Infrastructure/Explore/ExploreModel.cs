@@ -64,7 +64,7 @@ public sealed record ExploreQuery
 public sealed record ExploreSavedView(string Name, ExploreQuery Query, string By, DateTimeOffset At);
 
 /// <summary>An installed software version on a device, as in the TOPdesk software lists.</summary>
-public sealed record ExploreInstall(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen);
+public sealed record ExploreInstall(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, DateTimeOffset? MissingSince = null);
 
 /// <summary>A TOPdesk asset as TopFeed last read it, with its installed software.</summary>
 public sealed class ExploreDevice
@@ -111,6 +111,9 @@ public static class ExploreFields
     public const string Publisher = "sw.publisher";
     public const string InstallSource = "sw.source";
     public const string InstallSeen = "sw.lastSeen";
+    /// <summary>"Installed", or "No longer reported" while the software waits to be removed.</summary>
+    public const string InstallState = "sw.status";
+    public const string InstallMissing = "sw.missingSince";
     public const string LastSeen = "tf.lastSeen";
     public const string Sources = "tf.sources";
     public const string Activity = "tf.activity";
@@ -132,6 +135,8 @@ public static class ExploreFields
         new(Publisher, "Publisher", ExploreScope.Software, ExploreKind.Text, "Software"),
         new(InstallSource, "Reported by", ExploreScope.Software, ExploreKind.Text, "Software"),
         new(InstallSeen, "Installation last reported", ExploreScope.Software, ExploreKind.Date, "Software"),
+        new(InstallState, "Installation status", ExploreScope.Software, ExploreKind.Text, "Software"),
+        new(InstallMissing, "Not reported since", ExploreScope.Software, ExploreKind.Date, "Software"),
         new(LastSeen, "Last seen (TopFeed)", ExploreScope.Device, ExploreKind.Date, "TopFeed"),
         new(Sources, "Sources (TopFeed)", ExploreScope.Device, ExploreKind.Text, "TopFeed"),
         new(Activity, "Activity (TopFeed)", ExploreScope.Device, ExploreKind.Text, "TopFeed"),

@@ -16,6 +16,7 @@ Every outgoing action has a kind:
 | Change software asset status | Sets a software asset to the unused status, or back. |
 | Remove unused software assets | Archives or deletes a software asset no device has any more, takes an archived one out of the archive when a device has it again, and ticks the "Remove when unused" checkbox on software assets TopFeed created before. Only when switched on in the Software catalog. |
 | Update software device lists | Writes the "installed on" list of a software asset. |
+| Link software assets to devices | Links a software asset to the devices that have it, when a link type is chosen. |
 | Link virtual machines to hosts | Creates or removes the asset link between a VM and its host. |
 | Update the list of sources on assets | Writes the "sources" grid of a hardware asset, if a grid field is configured. |
 | Update the list of installed software on assets | Writes the "installed software" grid of a hardware asset, if a grid field is configured. |

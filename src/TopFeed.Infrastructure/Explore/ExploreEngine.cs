@@ -134,7 +134,7 @@ public static partial class ExploreEngine
         var keys = q.View switch
         {
             ExploreView.Software => [ExploreFields.Product, ExploreFields.Version, ExploreFields.Publisher, ExploreFields.Devices],
-            ExploreView.Installations => [ExploreFields.AssetId, ExploreFields.Product, ExploreFields.Version, ExploreFields.Publisher],
+            ExploreView.Installations => [ExploreFields.AssetId, ExploreFields.Product, ExploreFields.Version, ExploreFields.Publisher, ExploreFields.InstallState],
             _ => new List<string> { ExploreFields.AssetId, ExploreFields.Template }
                 .Concat(filters.Any(f => f.Field.Scope == ExploreScope.Software) ? [ExploreFields.Product, ExploreFields.Version] : []).ToList(),
         };
@@ -222,6 +222,8 @@ public static partial class ExploreEngine
         ExploreFields.Publisher => i.Publisher,
         ExploreFields.InstallSource => i.Source,
         ExploreFields.InstallSeen => i.LastSeen is { } t ? FormatDate(t) : null,
+        ExploreFields.InstallState => i.MissingSince is null ? Core.Software.InstallStatus.Installed : "No longer reported",
+        ExploreFields.InstallMissing => i.MissingSince is { } m ? FormatDate(m) : null,
         _ => null,
     };
 

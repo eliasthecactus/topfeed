@@ -16,6 +16,8 @@
     </Actions>
 </PageHeader>
 
+<SyncStatus OnRunningChanged="RunningChanged" />
+
 @if (_dry is not null)
 {
     @if (_dry.Global)
@@ -194,6 +196,12 @@
         _runs = runs.Select(r => new RunRow(r, counts.FirstOrDefault(c => c.Key == r.Id)?.N ?? 0)).ToList();
     }
 
+    // Also for a scheduled sync: the figures are up to date once it ends. A sync started here reloads them itself.
+    private async Task RunningChanged(bool running)
+    {
+        if (!running && !Busy) await LoadAsync();
+    }
+
     private async Task Refresh()
     {
         await LoadAsync();
@@ -202,7 +210,7 @@
 
     private Task RunNow() => AdminAsync(async () =>
     {
-        await ToastInfo("Sync started. This can take a minute.");
+        await ToastInfo("Sync started. The page shows how far it is.");
         var r = await Orchestrator.RunAsync("manual (UI)");
         await Report(r.Status is "ok" or "partial", $"Sync {Display.RunStatus(r.Status).ToLowerInvariant()}: {r.Summary.Split('\n').LastOrDefault()}");
         await LoadAsync();

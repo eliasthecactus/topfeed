@@ -106,7 +106,7 @@ public static class TopdeskReader
 
     public static async Task<(TopdeskReadStats Stats, string? SoftwareTemplateId)> ReadAsync(
         TopFeedDbContext db, ITopdeskClient client, TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct,
-        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20, ILogger? log = null)
+        string? incrementalTarget = null, bool scheduled = false, int absentPercent = 20, ILogger? log = null, SyncProgress? progress = null)
     {
         var templates = await client.GetTemplatesAsync(ct);
         TopdeskTemplate? Resolve(string? reference) => string.IsNullOrWhiteSpace(reference) ? null
@@ -160,7 +160,8 @@ public static class TopdeskReader
         var restored = new List<Guid>();
         if (since == null)
         {
-            await foreach (var asset in client.GetAssetsAsync(hardware.Keys, null, ct)) ReadAsset(asset);
+            progress?.Expect(expected, approximate: true);
+            await foreach (var asset in client.GetAssetsAsync(hardware.Keys, null, ct)) { progress?.Advance(); ReadAsset(asset); }
             if (count == 0 && absent.Count > 0)
                 throw new InvalidOperationException("Empty TOPdesk inventory after a nonempty read. Check the hardware templates and account permissions.");
         }
@@ -386,12 +387,25 @@ public sealed record ProcessContext(
     IReadOnlySet<string> IntegrationsInOutage,
     DateTimeOffset Now)
 {
+    /// <summary>Where the run says how far it is; null for the simulation.</summary>
+    public SyncProgress? Progress { get; init; }
+
     /// <summary>Name and base URL per integration ID, for the sources grid.</summary>
     public IReadOnlyDictionary<string, (string Name, string? BaseUrl)> Integrations { get; init; } = new Dictionary<string, (string, string?)>();
 
     /// <summary>Known options of TOPdesk dropdown fields, per field ID.</summary>
     public IReadOnlyDictionary<string, List<(string Id, string Name)>> DropdownOptions { get; init; } = new Dictionary<string, List<(string, string)>>();
+
+    /// <summary>What was different in TOPdesk, for the grids <see cref="DeviceProcessor.CheckGridsAsync"/> found changed in this run.</summary>
+    internal Dictionary<(Guid DeviceId, string FieldId), string> GridDifferences { get; } = [];
+    /// <summary>Grids TOPdesk still shows with other values right after they were written.</summary>
+    internal List<string> UnsettledGrids { get; } = [];
 }
+
+/// <param name="Compared">Grids compared with TOPdesk.</param>
+/// <param name="Changed">Grids that differed; their devices are merged again in this run.</param>
+/// <param name="Error">Why grids could not be compared, or null.</param>
+public sealed record GridCheckStats(int Compared, int Changed, string? Error);
 
 /// <summary>Merges dirty devices and reconciles their fields, software and hypervisor relation with TOPdesk.</summary>
 public sealed class DeviceProcessor
@@ -416,6 +430,7 @@ public sealed class DeviceProcessor
         var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId),
             versionsByKey.Values.ToDictionary(v => v.Id), productsByKey.Values.DistinctBy(p => p.Id).ToDictionary(p => p.Id));
         var processed = 0;
+        ctx.Progress?.Expect(dirtyIds.Count);
         foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
         {
             processed += await ProcessChunkAsync(db, ids, catalog, ctx, ct);
@@ -423,6 +438,120 @@ public sealed class DeviceProcessor
             db.ReleaseSaved();
         }
         return processed;
+    }
+
+    /// <summary>Devices, and software assets, whose grids are compared with TOPdesk in one run: one request per grid. Tests raise it.</summary>
+    internal static int GridChecksPerRun { get; set; } = 100;
+    /// <summary>A little under an hour, so a run every hour does not skip every other one.</summary>
+    internal static readonly TimeSpan GridCheckInterval = TimeSpan.FromMinutes(55);
+    /// <summary>A grid TOPdesk keeps in another form than written is not written again every hour.</summary>
+    internal static readonly TimeSpan UnsettledGridInterval = TimeSpan.FromDays(7);
+    /// <summary>After so many failed comparisons in a run the rest waits for the next one.</summary>
+    internal const int MaxGridCheckErrors = 3;
+
+    /// <summary>
+    /// Compares the grids TopFeed wrote to hardware assets with TOPdesk, where someone may have changed them. Each device
+    /// is compared about once an hour, the longest unchecked first, and at most <see cref="GridChecksPerRun"/> in a run
+    /// (more for a large fleet, so that each has its turn within a day). A grid that differs is written again: its device
+    /// is marked, and the merge of this run writes it like any other change (dry run and write review included).
+    /// </summary>
+    public async Task<GridCheckStats> CheckGridsAsync(TopFeedDbContext db, ProcessContext ctx, CancellationToken ct)
+    {
+        string sourcesGrid = ctx.Mapping.SourcesGridFieldId, softwareGrid = ctx.Mapping.InstalledSoftwareGridFieldId, networkGrid = ctx.Mapping.NetworkGridFieldId;
+        bool hasSources = !string.IsNullOrWhiteSpace(sourcesGrid), hasSoftware = !string.IsNullOrWhiteSpace(softwareGrid), hasNetwork = !string.IsNullOrWhiteSpace(networkGrid);
+        if (!hasSources && !hasSoftware && !hasNetwork) return new(0, 0, null);
+        var limit = Math.Max(GridChecksPerRun, await db.Devices.CountAsync(d => d.TopdeskReadAt != null, ct) / 24 + 1);
+        // A marked device is merged in this run anyway; its grids are compared once that is done.
+        var due = await db.Devices.Where(d => !d.Dirty && d.TopdeskReadAt != null && !d.TopdeskArchived && !d.IgnoreDynamicSync
+                && (d.GridCheckAfter == null || d.GridCheckAfter <= ctx.Now)
+                && ((hasSources && d.SourcesGridHash != null && d.SourcesGridHash != "")
+                    || (hasSoftware && d.SoftwareGridHash != null && d.SoftwareGridHash != "")
+                    || (hasNetwork && d.NetworkGridHash != null && d.NetworkGridHash != "")))
+            .OrderBy(d => d.GridCheckAfter != null).ThenBy(d => d.GridCheckAfter).ThenBy(d => d.Id).Select(d => d.Id).Take(limit).ToListAsync(ct);
+        int compared = 0, changed = 0, errors = 0;
+        string? error = null;
+        ctx.Progress?.Expect(due.Count);
+        foreach (var ids in due.Chunk(Math.Max(1, ChunkSize)))
+        {
+            var devices = await db.Devices.Where(d => ids.Contains(d.Id)).ToListAsync(ct);
+            var records = (await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && ids.Contains(r.DeviceId.Value) && !r.IsDeleted)
+                .OrderBy(r => r.Id).ToListAsync(ct)).ToLookup(r => r.DeviceId!.Value, r => (Entity: r, Record: SourceRecordJson.Read(r.NormalizedJson, null)));
+            var installed = (await (from s in db.DeviceSoftware.AsNoTracking()
+                                    join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id
+                                    join p in db.SoftwareProducts.AsNoTracking() on v.ProductId equals p.Id
+                                    where ids.Contains(s.DeviceId)
+                                    select new { Install = s, v.Version, Product = p }).ToListAsync(ct)).ToLookup(x => x.Install.DeviceId);
+            foreach (var d in devices)
+            {
+                if (error is not null && errors >= MaxGridCheckErrors) break;
+                var recs = records[d.Id].ToList();
+                // Also after an error: one asset that cannot be read must not come first in every run.
+                d.GridCheckAfter = ctx.Now + GridCheckInterval;
+                if (hasSources)
+                {
+                    var rows = SourcesRows(recs, ctx);
+                    if (await DiffersAsync(d, sourcesGrid, d.SourcesGridHash, SourcesGridBuilder.Hash(sourcesGrid, rows), rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), SourcesGridBuilder.RowKey))
+                        d.SourcesGridHash = "";
+                }
+                if (hasNetwork)
+                {
+                    var rows = NetworkRows(recs);
+                    if (await DiffersAsync(d, networkGrid, d.NetworkGridHash, NetworkGrid.Hash(networkGrid, rows), rows.Select(NetworkGrid.ToTopdesk).ToList(), NetworkGrid.RowKey))
+                        d.NetworkGridHash = "";
+                }
+                if (hasSoftware)
+                {
+                    var rows = SoftwareRows(installed[d.Id].Select(x => (x.Install, x.Version, x.Product)));
+                    if (await DiffersAsync(d, softwareGrid, d.SoftwareGridHash, InstalledSoftwareGrid.Hash(softwareGrid, rows), rows.Select(InstalledSoftwareGrid.ToTopdesk).ToList(), InstalledSoftwareGrid.RowKey))
+                        d.SoftwareGridHash = "";
+                }
+                ctx.Progress?.Advance();
+            }
+            await db.SaveChangesAsync(ct);
+            db.ReleaseSaved();
+            if (errors >= MaxGridCheckErrors) break;
+        }
+        return new(compared, changed, error);
+
+        async Task<bool> DiffersAsync(DeviceEntity d, string fieldId, string? written, string hash, List<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string> key)
+        {
+            // Never written, already known to differ, or about to change: there is nothing to compare with.
+            if (string.IsNullOrEmpty(written) || written != hash || errors >= MaxGridCheckErrors) return false;
+            GridDifference difference;
+            try { difference = await ctx.Topdesk.CompareGridAsync(d.TopdeskAssetId, fieldId, rows, key, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                errors++;
+                error ??= $"{d.TopdeskName}: {ex.Message}";
+                return false;
+            }
+            compared++;
+            if (!difference.Any) return false;
+            changed++;
+            ctx.GridDifferences[(d.Id, fieldId)] = difference.ToString();
+            d.Dirty = true;
+            d.DirtyReason = "a list was changed in TOPdesk";
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// After a grid was written because it differed: does TOPdesk show it as written now? When it keeps a value in another
+    /// form (a date column, say), the grid would differ at every comparison and be written every hour.
+    /// </summary>
+    private static async Task SettleAsync(DeviceEntity d, string fieldId, string? before, List<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string> key,
+        ProcessContext ctx, CancellationToken ct)
+    {
+        if (before != "" || !await IsUnsettledAsync(ctx.Topdesk, d.TopdeskAssetId, fieldId, rows, key, ct)) return;
+        d.GridCheckAfter = ctx.Now + UnsettledGridInterval;
+        ctx.UnsettledGrids.Add(d.TopdeskName);
+    }
+
+    internal static async Task<bool> IsUnsettledAsync(ITopdeskClient topdesk, string assetId, string fieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows,
+        IReadOnlyList<string> key, CancellationToken ct)
+    {
+        try { return (await topdesk.CompareGridAsync(assetId, fieldId, rows, key, ct)).Any; }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { return false; } // written all the same; the next comparison tells
     }
 
     private sealed record SoftwareCatalog(
@@ -458,6 +587,7 @@ public sealed class DeviceProcessor
 
         foreach (var d in dirty)
         {
+            ctx.Progress?.Advance();
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
             if (recs.Any(r => r.MatchOutcome == "Conflict"))
             {
@@ -690,6 +820,22 @@ public sealed class DeviceProcessor
         asset != null && !asset.Archived && asset.TemplateId == device.TopdeskTemplateId &&
         !TopdeskReader.IsTrue(asset.Fields.GetValueOrDefault(ctx.Mapping.IgnoreFieldId));
 
+    private static IReadOnlyList<SourceGridRow> SourcesRows(List<(SourceRecordEntity Entity, SourceRecord Record)> recs, ProcessContext ctx) =>
+        SourcesGridBuilder.Order(recs.Where(r => r.Entity.SupersededBy is null).Select(r =>
+        {
+            var info = ctx.Integrations.TryGetValue(r.Entity.IntegrationId, out var i) ? i : (Name: r.Entity.IntegrationId, BaseUrl: null);
+            return SourcesGridBuilder.Row(r.Record, info.Name, info.BaseUrl, r.Entity.IsWeakLink, r.Entity.FirstSeenAt);
+        }));
+
+    private static IReadOnlyList<NetworkAdapterRow> NetworkRows(List<(SourceRecordEntity Entity, SourceRecord Record)> recs) =>
+        NetworkGrid.Rows(recs.Where(r => r.Entity.SupersededBy is null)
+            .OrderByDescending(r => r.Entity.LastSeenAt)
+            .SelectMany(r => r.Record.Adapters.Select(a => (a, SourcesGridBuilder.DisplayName(r.Record.Source)))));
+
+    private static IReadOnlyList<InstalledSoftwareRow> SoftwareRows(IEnumerable<(DeviceSoftwareEntity Install, string Version, SoftwareProductEntity Product)> installed) =>
+        InstalledSoftwareGrid.Order(installed.Where(x => !x.Product.Excluded).Select(x => new InstalledSoftwareRow(x.Product.DisplayName, x.Version, x.Product.Publisher,
+            Enum.TryParse<SourceKind>(x.Install.Source, out var k) ? SourcesGridBuilder.DisplayName(k) : x.Install.Source, x.Install.MissingSince)));
+
     /// <summary>
     /// The grid on the asset that lists the systems the device is known to. Written only when the rows change, and only
     /// when a grid field is configured.
@@ -699,31 +845,31 @@ public sealed class DeviceProcessor
     {
         var fieldId = ctx.Mapping.SourcesGridFieldId;
         if (string.IsNullOrWhiteSpace(fieldId)) return;
-        var rows = SourcesGridBuilder.Order(recs.Where(r => r.Entity.SupersededBy is null).Select(r =>
-        {
-            var info = ctx.Integrations.TryGetValue(r.Entity.IntegrationId, out var i) ? i : (Name: r.Entity.IntegrationId, BaseUrl: null);
-            return SourcesGridBuilder.Row(r.Record, info.Name, info.BaseUrl, r.Entity.IsWeakLink, r.Entity.FirstSeenAt);
-        }));
+        var rows = SourcesRows(recs, ctx);
+        var before = d.SourcesGridHash;
+        var gridRows = rows.Select(SourcesGridBuilder.ToTopdesk).ToList();
         var hash = SourcesGridBuilder.Hash(fieldId, rows);
         // Nothing written yet and nothing to write: leave the asset alone.
         if (hash == d.SourcesGridHash || (rows.Count == 0 && d.SourcesGridHash is null)) return;
         var ok = await ctx.Actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskSourcesGrid, d.TopdeskAssetId,
                 rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
-                null, Json.Write(rows), GridReason(d, fieldId, "the list of sources changed"), d.Id, causing),
+                null, Json.Write(rows), GridReason(d, fieldId, before, "the list of sources changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(SourcesGridBuilder.ToTopdesk).ToList(), SourcesGridBuilder.RowKey, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, SourcesGridBuilder.RowKey, ct);
             },
             PendingSlot.Device(d.Id, "sources"), ct);
-        if (ok) d.SourcesGridHash = hash; // only when really written
+        if (!ok) return;
+        d.SourcesGridHash = hash; // only when really written
+        await SettleAsync(d, fieldId, before, gridRows, SourcesGridBuilder.RowKey, ctx, ct);
     }
 
     /// <summary>
     /// The grid on the asset that lists the software installed on the device, as the device page shows it (installations
-    /// that a source no longer lists stay until they are removed after two reports and 7 days). Written only when a
-    /// title, version, publisher or source changes, and only when a grid field is configured.
+    /// that a source no longer lists stay until they are removed after two reports and 7 days; the status column says so).
+    /// Written only when a title, version, publisher, source or status changes, and only when a grid field is configured.
     /// </summary>
     private static async Task ReconcileInstalledSoftwareGridAsync(DeviceEntity d, List<DeviceSoftwareEntity> installed,
         Dictionary<Guid, SoftwareVersionEntity> versionById, Dictionary<Guid, SoftwareProductEntity> productById,
@@ -731,28 +877,28 @@ public sealed class DeviceProcessor
     {
         var fieldId = ctx.Mapping.InstalledSoftwareGridFieldId;
         if (string.IsNullOrWhiteSpace(fieldId)) return;
-        var rows = InstalledSoftwareGrid.Order(installed
+        var rows = SoftwareRows(installed
             .Select(s => (Install: s, Version: versionById.GetValueOrDefault(s.VersionId)))
-            .Where(x => x.Version is not null && productById.TryGetValue(x.Version.ProductId, out var p) && !p.Excluded)
-            .Select(x =>
-            {
-                var p = productById[x.Version!.ProductId];
-                var source = Enum.TryParse<SourceKind>(x.Install.Source, out var k) ? SourcesGridBuilder.DisplayName(k) : x.Install.Source;
-                return new InstalledSoftwareRow(p.DisplayName, x.Version.Version, p.Publisher, source);
-            }));
+            .Where(x => x.Version is not null && productById.ContainsKey(x.Version.ProductId))
+            .Select(x => (x.Install, x.Version!.Version, productById[x.Version.ProductId])));
+        var before = d.SoftwareGridHash;
+        var gridRows = rows.Select(InstalledSoftwareGrid.ToTopdesk).ToList();
+        var missing = rows.Count(r => r.MissingSince is not null);
         var hash = InstalledSoftwareGrid.Hash(fieldId, rows);
         if (hash == d.SoftwareGridHash || (rows.Count == 0 && d.SoftwareGridHash is null)) return;
         var ok = await ctx.Actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskInstalledSoftwareGrid, d.TopdeskAssetId,
-                $"Installed software of {d.TopdeskName}: {rows.Count} title(s)",
-                null, Json.Write(rows), GridReason(d, fieldId, "the installed software changed"), d.Id, causing),
+                $"Installed software of {d.TopdeskName}: {rows.Count} title(s)" + (missing > 0 ? $", {missing} no longer reported" : ""),
+                null, Json.Write(rows), GridReason(d, fieldId, before, "the installed software changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(InstalledSoftwareGrid.ToTopdesk).ToList(), InstalledSoftwareGrid.RowKey, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, InstalledSoftwareGrid.RowKey, ct);
             },
             PendingSlot.Device(d.Id, "software"), ct);
-        if (ok) d.SoftwareGridHash = hash; // only when really written
+        if (!ok) return;
+        d.SoftwareGridHash = hash; // only when really written
+        await SettleAsync(d, fieldId, before, gridRows, InstalledSoftwareGrid.RowKey, ctx, ct);
     }
 
     /// <summary>
@@ -764,26 +910,32 @@ public sealed class DeviceProcessor
     {
         var fieldId = ctx.Mapping.NetworkGridFieldId;
         if (string.IsNullOrWhiteSpace(fieldId)) return;
-        var rows = NetworkGrid.Rows(recs.Where(r => r.Entity.SupersededBy is null)
-            .OrderByDescending(r => r.Entity.LastSeenAt)
-            .SelectMany(r => r.Record.Adapters.Select(a => (a, SourcesGridBuilder.DisplayName(r.Record.Source)))));
+        var rows = NetworkRows(recs);
+        var before = d.NetworkGridHash;
+        var gridRows = rows.Select(NetworkGrid.ToTopdesk).ToList();
         var hash = NetworkGrid.Hash(fieldId, rows);
         if (hash == d.NetworkGridHash || (rows.Count == 0 && d.NetworkGridHash is null)) return;
         var ok = await ctx.Actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskNetworkGrid, d.TopdeskAssetId,
                 $"Network adapters of {d.TopdeskName}: {rows.Count}",
-                null, Json.Write(rows), GridReason(d, fieldId, "the network adapters changed"), d.Id, causing),
+                null, Json.Write(rows), GridReason(d, fieldId, before, "the network adapters changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, rows.Select(NetworkGrid.ToTopdesk).ToList(), NetworkGrid.RowKey, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, NetworkGrid.RowKey, ct);
             },
             PendingSlot.Device(d.Id, "network"), ct);
-        if (ok) d.NetworkGridHash = hash; // only when really written
+        if (!ok) return;
+        d.NetworkGridHash = hash; // only when really written
+        await SettleAsync(d, fieldId, before, gridRows, NetworkGrid.RowKey, ctx, ct);
     }
 
-    /// <summary>Why a grid is written: its columns changed in TOPdesk (<see cref="GridColumnWatch"/>), or its rows did.</summary>
-    private static string GridReason(DeviceEntity d, string fieldId, string rowsChanged) =>
+    /// <summary>
+    /// Why a grid is written: someone changed it in TOPdesk (<see cref="CheckGridsAsync"/>), its columns changed there
+    /// (<see cref="GridColumnWatch"/>), or its rows did.
+    /// </summary>
+    private static string GridReason(DeviceEntity d, string fieldId, string? before, string rowsChanged, ProcessContext ctx) =>
+        before == "" ? ctx.GridDifferences.GetValueOrDefault((d.Id, fieldId)) ?? "the list was changed in TOPdesk" :
         d.DirtyReason is { } r && r.StartsWith("the columns of the TOPdesk grid", StringComparison.Ordinal) && r.Contains($"'{fieldId.Trim()}'", StringComparison.Ordinal) ? r : rowsChanged;
 
     /// <summary>Hypervisor (parent) → VM (child) link from vCenter placement, debounced (spec 16.3).</summary>
@@ -951,7 +1103,7 @@ public sealed class DeviceProcessor
                 gone.MissingCount = 1;
             }
             else if (ReportedBy(gone.Source) is not { } at || at > gone.MissingSince) gone.MissingCount++;
-            if (upgraded || (gone.MissingCount >= 2 && now - gone.MissingSince.Value >= TimeSpan.FromDays(7)))
+            if (upgraded || InstallStatus.IsOver(gone.MissingSince.Value, gone.MissingCount, now))
             {
                 db.DeviceSoftware.Remove(gone);
                 current.Remove(gone);
