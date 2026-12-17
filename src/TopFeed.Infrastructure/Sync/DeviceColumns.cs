@@ -13,7 +13,8 @@ public sealed record DeviceColumnChoice
     /// <summary>Null: the default columns.</summary>
     public List<string>? Columns { get; init; }
 
-    private static string Key(string user) => "device_columns:" + user.Trim().ToLowerInvariant();
+    public const string KeyPrefix = "device_columns:";
+    private static string Key(string user) => KeyPrefix + user.Trim().ToLowerInvariant();
 
     public static async Task<DeviceColumnChoice> LoadAsync(TopFeedDbContext db, string user, CancellationToken ct = default)
     {

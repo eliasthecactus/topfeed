@@ -112,7 +112,7 @@ public static class ProductCatalog
                     }
                     same.SourcesCsv = string.Join(',', same.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)
                         .Concat(v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)).Distinct());
-                    if (same.TopdeskAssetId is null && v.TopdeskAssetId is not null) { same.TopdeskAssetId = v.TopdeskAssetId; same.Status = v.Status; }
+                    if (same.TopdeskAssetId is null && v.TopdeskAssetId is not null) { same.TopdeskAssetId = v.TopdeskAssetId; same.Status = v.Status; same.Adopted = v.Adopted; }
                     else if (v.TopdeskAssetId is not null) left.Add(v.TopdeskAssetId);
                     same.GridHash = null;   // the list of devices is written again
                     // The links too, and those of the link type before if another one is chosen.

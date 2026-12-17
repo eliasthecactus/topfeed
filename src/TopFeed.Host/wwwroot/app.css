@@ -513,6 +513,7 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-props div { min-width: 0; }
 
 .tf-kv { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 6px 14px; font-size: 13px; }
+.tf-kv-narrow { grid-template-columns: 110px 1fr; }
 .tf-kv dt { color: var(--colorNeutralForeground3); margin: 0; }
 .tf-kv dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -658,6 +659,7 @@ body[data-theme="dark"] .tf-header { border-bottom-color: rgba(255, 255, 255, .0
 .tf-mb { margin-bottom: 8px; }
 .tf-h2 { font-size: 18px; font-weight: 600; margin: 8px 0 10px 0; }
 .tf-switch-row { padding: 4px 0; }
+.tf-choice .tf-help { margin: -2px 0 4px 28px; }
 .tf-plain-list { list-style: none; margin: 0; padding: 0; }
 .tf-plain-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--colorNeutralStroke3); }
 .tf-plain-list li:last-child { border-bottom: none; }

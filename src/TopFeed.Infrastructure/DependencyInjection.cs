@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddSingleton<TopdeskIncidentNotifier>();
         services.AddSingleton<INotificationDispatcher, NotificationDispatcher>();
         services.AddSingleton<SyncOrchestrator>();
+        services.AddSingleton<ResetService>();
         services.AddSingleton<MatchResolutionService>();
         services.AddSingleton<AdminActionsService>();
         services.AddSingleton<AgentEnrollmentService>();

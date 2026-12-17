@@ -213,6 +213,12 @@ public sealed class SoftwareVersionEntity
     public string Status { get; set; } = "active";
     /// <summary>The checkbox field TopFeed ticked on the asset (see <see cref="Sync.TopdeskMappingConfig.SoftwareRemovalFieldId"/>), once.</summary>
     public string? RemovalMarkField { get; set; }
+    /// <summary>
+    /// TopFeed did not create the asset in this database but found it in TOPdesk (same product, version and publisher): made
+    /// by hand, or by TopFeed before a reset. Its removal checkbox is never ticked by TopFeed, and it is only archived or
+    /// deleted while the checkbox is ticked.
+    /// </summary>
+    public bool Adopted { get; set; }
     /// <summary>Link type and hash of the linked devices as last written; with a date when TOPdesk refused some of them that day.</summary>
     public string? LinksHash { get; set; }
     /// <summary>When the links were last written, or compared with those in TOPdesk.</summary>

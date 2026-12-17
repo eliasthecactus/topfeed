@@ -426,6 +426,7 @@ public static class Display
         "trusted_ca" => "Trusted certificates",
         "server_certificate" => "Server certificate",
         "local_admin" => "Local administrator",
+        "reset" => "Reset",
         null or "" => "-",
         _ => Sentence(a.Replace('_', ' ')),
     };
@@ -436,6 +437,8 @@ public static class Display
         "rules" => "Rules",
         "topdesk_mapping" => "TOPdesk mapping",
         "notifications" => "Notifications",
+        "data" => "Data",
+        "everything" => "Everything",
         _ => k ?? "-",
     };
 

@@ -208,6 +208,22 @@ No. The application serves HTTPS itself. A reverse proxy is optional, see [Deplo
 
 On the History tab of the Changes page: in dry run nothing is written, so the difference to TOPdesk remains and is planned again whenever the device is merged. The same holds for planned e-mails. The Pending changes tab lists each change once, as the current state. See [Dry run](dry-run.md#what-you-see).
 
+### How do I start again from scratch?
+
+On the **Reset** page under System. "Reset the data" forgets the devices, links, software and alerts and keeps the settings; "Reset everything" also clears the settings. See [Reset](ui.md#reset). You need not delete the data folder. Nothing is deleted in TOPdesk, and assets that exist there are found again instead of created twice.
+
+### How do I move to another TOPdesk?
+
+Do not just replace the integration: TopFeed would look for the assets of the old TOPdesk in the new one. Instead:
+
+1. Take a backup.
+2. On the **Reset** page, tick "TOPdesk connection and mapping" and reset the data.
+3. Add the new TOPdesk under Integrations and set up the TOPdesk mapping.
+4. Check the statuses under Rules and the incident settings under Notifications: they name values of the old TOPdesk.
+5. Switch the integrations on, start a sync in dry run, look at the Changes page, then go live.
+
+Removing the integration and adding the same TOPdesk again needs no reset: TopFeed finds everything as before.
+
 ### Can I run two instances for availability?
 
 No. Run exactly one application container per database.

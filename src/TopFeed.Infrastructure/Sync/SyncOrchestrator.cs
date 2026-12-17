@@ -38,7 +38,7 @@ public sealed class SyncOrchestrator(
 
     /// <summary>Where the sync running in this process is.</summary>
     public SyncProgress Progress { get; } = new();
-    private const string StepSecondsKey = "sync_step_seconds";
+    public const string StepSecondsKey = "sync_step_seconds";
 
     private const long SyncLockKey = 0x54_4F_50_46_45_45_44; // "TOPFEED"
 
@@ -71,6 +71,36 @@ public sealed class SyncOrchestrator(
             }
         }
         finally { Progress.Stop(); Gate.Release(); }
+    }
+
+    /// <summary>
+    /// Does something that must not happen during a sync (a reset): waits for the running one, at most
+    /// <paramref name="wait"/>, and lets no other start until it is done.
+    /// </summary>
+    internal async Task<T> ExclusiveAsync<T>(TimeSpan wait, Func<Task<T>> action, CancellationToken ct = default)
+    {
+        const string busy = "A sync is still running, so nothing was done. Wait until it has finished and try again.";
+        var until = DateTimeOffset.UtcNow + wait;
+        if (!await Gate.WaitAsync(wait, ct)) throw new InvalidOperationException(busy);
+        try
+        {
+            string cs;
+            await using (var db = await dbFactory.CreateDbContextAsync(ct)) cs = db.Database.GetConnectionString()!;
+            await using var lockConn = new NpgsqlConnection(cs);
+            await lockConn.OpenAsync(ct);
+            while (!await AdvisoryLockAsync(lockConn, "select pg_try_advisory_lock(@k)", ct))
+            {
+                if (DateTimeOffset.UtcNow >= until) throw new InvalidOperationException(busy);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+            try { return await action(); }
+            finally
+            {
+                try { await AdvisoryLockAsync(lockConn, "select pg_advisory_unlock(@k)", CancellationToken.None); }
+                catch (Exception ex) { log.LogWarning(ex, "Releasing the sync lock failed; it is released when the connection closes"); }
+            }
+        }
+        finally { Gate.Release(); }
     }
 
     private async Task<RunResult> RunInternalAsync(string trigger, string? onlyIntegrationId, CancellationToken ct)
@@ -323,8 +353,11 @@ public sealed class SyncOrchestrator(
             actions.Cover(PendingSlot.SoftwareScope);
             var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct, Progress);
             summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written" +
+                (sw.Found > 0 ? $", {sw.Found} found in TOPdesk and used" : "") +
                 (sw.Linked > 0 ? $", {sw.Linked} linked to devices" : "") +
                 (sw.Removed > 0 ? $", {sw.Removed} {(rules.SoftwareRemoval == SoftwareRemoval.Archive ? "archived" : "deleted")}" : ""));
+            if (sw.Ambiguous > 0) summary.Add($"Software: {sw.Ambiguous} version(s) exist several times in TOPdesk, so none was chosen or created. See the Changes page.");
+            if (sw.ListError is { } listingError) summary.Add("The software assets in TOPdesk could not be listed, so no software asset was created: " + listingError);
             if (sw.LinkCheckError is { } linkError) summary.Add("Some links of software assets could not be compared with TOPdesk: " + linkError);
             if (sw.GridCheckError is { } gridError) summary.Add("Some device lists of software assets could not be compared with TOPdesk: " + gridError);
             if (ctx.UnsettledGrids.Count + sw.UnsettledGrids is > 0 and var unsettled)

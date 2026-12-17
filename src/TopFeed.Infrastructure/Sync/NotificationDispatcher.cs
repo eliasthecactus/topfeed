@@ -14,7 +14,7 @@ namespace TopFeed.Infrastructure.Sync;
 public sealed class NotificationDispatcher(IEmailSender email, NotificationRenderer renderer, TopdeskIncidentNotifier incidents, SecretProtector protector)
     : INotificationDispatcher
 {
-    private const string StateKey = "notification_state";
+    public const string StateKey = "notification_state";
 
     /// <param name="PlannedUnder">The dry run setup under which <paramref name="LastDigestPlanned"/> was recorded.</param>
     private sealed record State(DateOnly? LastDigest, DateOnly? LastDigestPlanned, string? PlannedUnder = null);

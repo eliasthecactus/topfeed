@@ -1,0 +1,146 @@
+@page "/reset"
+@inherits AppPage
+@inject ResetService Resets
+@inject SyncOrchestrator Orchestrator
+@inject IHostApplicationLifetime Lifetime
+<PageTitle>Reset · TopFeed</PageTitle>
+
+<PageHeader Title="Reset" Description="Start again with TopFeed. Both ways only clear what TopFeed itself stores: nothing is changed or deleted in TOPdesk." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (_restarting)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="TopFeed is restarting" Class="tf-block">
+        Everything was cleared. Open this address again in about a minute and choose the administrator password, as after the installation.
+        The setup page accepts a password only in the first minutes after the start. If TopFeed does not come back, start the container by hand.
+    </FluentMessageBar>
+}
+else if (!Loaded || _counts is null)
+{
+    <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
+}
+else
+{
+    <SectionCard Title="Before you start: take a backup" Description="A reset cannot be undone. With a backup you can go back.">
+        <div class="tf-cols-2">
+            <CopyField Label="One container" Value="docker exec topfeed topfeed-backup" />
+            <CopyField Label="Compose stack" Value="docker compose run --rm backup once" />
+        </div>
+    </SectionCard>
+
+    <SectionCard Title="Reset the data" Description="TopFeed forgets what it has collected and reads everything again. The settings stay.">
+        <dl class="tf-kv tf-kv-narrow">
+            <dt>Cleared</dt>
+            <dd>@N(_counts.Devices, "device") with @N(_counts.Records, "source record") and all links between them, also the ones you confirmed or removed by hand; @N(_counts.SoftwareVersions, "software version"); @N(_counts.Alerts, "alert"); @N(_counts.Runs, "sync run") with @N(_counts.Changes, "change"); the history; @N(_counts.WaitingReports, "waiting agent report")</dd>
+            <dt>Kept</dt>
+            <dd>Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator, saved views and the audit log</dd>
+            <dt>Afterwards</dt>
+            <dd>All integrations are off and dry run is on. Check the settings, switch the integrations on and start a sync. TOPdesk assets are found again, software assets too, so nothing is created twice. Agents from version 1.3 send everything again at their next check-in; older ones with their next report.</dd>
+        </dl>
+
+        <h3>Also reset</h3>
+        @foreach (var o in _options)
+        {
+            <div class="tf-switch-row tf-choice">
+                <FluentCheckbox Label="@o.Label" Value="@_also.Contains(o.Group)" ValueChanged="on => Toggle(o.Group, on)" Disabled="@(!IsAdmin || Busy)" />
+                <p class="tf-help">@o.Help</p>
+            </div>
+        }
+
+        @if (IsAdmin)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentTextInput Label="Type RESET to confirm" @bind-Value="_dataWord" Immediate="true" Width="240px" Disabled="Busy" />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.ArrowReset())" Disabled="@(Busy || !Confirmed(_dataWord))" Loading="@(Busy && _running == "data")" OnClick="ResetData">Reset the data</FluentButton>
+            </div>
+            @WaitNote("data")
+        }
+    </SectionCard>
+
+    <SectionCard Title="Reset everything" Description="TopFeed is empty afterwards, as after the installation.">
+        <dl class="tf-kv tf-kv-narrow">
+            <dt>Cleared</dt>
+            <dd>All of the above and every setting: @N(_counts.Topdesk + _counts.Sources, "integration") with passwords, mapping, rules, fields, notifications, @N(_counts.Agents, "approved agent"), all keys, the certificates with the private key, the administrator and the audit log (@N(_counts.AuditEntries, "entry", "entries"))</dd>
+            <dt>Kept</dt>
+            <dd>Only what is outside the database: the settings in the compose file or .env, and the backup files</dd>
+            <dt>Afterwards</dt>
+            <dd>TopFeed stops, and the restart policy of the container starts it again. Without a restart policy you start it by hand.</dd>
+        </dl>
+        <FluentMessageBar Intent="MessageBarIntent.Warning" Class="tf-block">
+            Whoever opens TopFeed first after the restart chooses the administrator password, so do it at once. The server gets a new self-signed certificate until you install yours again. Installed agents no longer fit: run the install command from Agent deployment on the devices again.
+        </FluentMessageBar>
+        @if (IsAdmin)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentTextInput Label="Type RESET to confirm" @bind-Value="_allWord" Immediate="true" Width="240px" Disabled="Busy" />
+                <FluentButton Appearance="ButtonAppearance.Outline" Class="tf-danger" IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="@(Busy || !Confirmed(_allWord))" Loading="@(Busy && _running == "everything")" OnClick="ResetEverything">Reset everything</FluentButton>
+            </div>
+            @WaitNote("everything")
+        }
+    </SectionCard>
+}
+
+@code {
+    private sealed record Option(ResetGroup Group, string Label, string Help);
+
+    private ResetCounts? _counts;
+    private readonly HashSet<ResetGroup> _also = [];
+    private List<Option> _options = [];
+    private string? _dataWord, _allWord, _running;
+    private bool _restarting;
+
+    protected override async Task LoadAsync()
+    {
+        var c = _counts = await Resets.CountAsync();
+        _options =
+        [
+            new(ResetGroup.Topdesk, "TOPdesk connection and mapping", "For moving to another TOPdesk: the connection, the templates and fields, and the Asset-ID counters. Afterwards also check the statuses under Rules and the incident settings under Notifications: they name values of the old TOPdesk."),
+            new(ResetGroup.Sources, $"Other integrations ({c.Sources})", "Deletes them with their addresses and passwords, the push agent integration included."),
+            new(ResetGroup.Rules, "Rules and fields", "Back to the defaults: priorities, matching, inactivity, software names and settings, own fields and value rules. Software that is not tracked is tracked again."),
+            new(ResetGroup.Notifications, "Notifications", "Mail server, recipients and templates."),
+            new(ResetGroup.Agents, $"Agents and enrollment keys ({N(c.Agents, "agent")}, {N(c.EnrollmentKeys, "key")})", "Also the extensions and the agent settings. Installed agents register again and wait for approval, because their enrollment key is gone."),
+        ];
+    }
+
+    private static string N(int n, string one, string? many = null) => $"{n.ToString("N0", Swiss)} {(n == 1 ? one : many ?? one + "s")}";
+    private static readonly System.Globalization.NumberFormatInfo Swiss = new() { NumberGroupSeparator = "'" };
+    private static bool Confirmed(string? word) => word?.Trim() == "RESET";
+    private void Toggle(ResetGroup group, bool on) { if (on) _also.Add(group); else _also.Remove(group); }
+
+    private RenderFragment WaitNote(string what) => @<text>
+        @if (Busy && _running == what && _waits)
+        {
+            <p class="tf-help" role="status">A sync is running. The reset starts when it has finished, at most @((int)Resets.Wait.TotalMinutes) minutes from now.</p>
+        }
+    </text>;
+    private bool _waits;
+
+    private Task ResetData() => RunAsync("data", async () =>
+    {
+        await Resets.ResetDataAsync(_also.ToList(), UserName);
+        _dataWord = null;
+        _also.Clear();
+        await LoadAsync();
+    }, "The data was reset. All integrations are off and dry run is on.");
+
+    private Task ResetEverything() => RunAsync("everything", async () =>
+    {
+        await Resets.ResetEverythingAsync(UserName);
+        _restarting = true;
+        // The page shows what happens next before the server goes away. Not tied to this page: closing it changes nothing.
+        var lifetime = Lifetime;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            lifetime.StopApplication();
+        });
+    });
+
+    private async Task RunAsync(string what, Func<Task> action, string? success = null)
+    {
+        if (Busy) return;
+        _running = what;
+        _waits = Orchestrator.IsRunning;
+        await AdminAsync(action, success);
+    }
+}

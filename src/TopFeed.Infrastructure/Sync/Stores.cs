@@ -34,6 +34,16 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     /// <summary>Raised after a setting was saved, with its key (for example so open pages can refresh).</summary>
     public event Action<string>? Changed;
 
+    /// <summary>For settings changed without this store (a reset).</summary>
+    internal void RaiseChanged(IEnumerable<string> keys)
+    {
+        foreach (var key in keys)
+        {
+            try { Changed?.Invoke(key); }
+            catch (Exception ex) { log?.LogWarning(ex, "A listener for setting changes failed"); }
+        }
+    }
+
     public Task SetAsync<T>(string key, T value, string user, CancellationToken ct = default) =>
         SaveAsync(key, value, user, null, ct);
 

@@ -28,7 +28,7 @@ Navigation:
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
 | Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Dry run |
-| System | API keys, Certificates, Audit log |
+| System | API keys, Certificates, Audit log, Reset |
 
 Hold the mouse over a button, badge, number or column header, or move to it with the keyboard, to see what it means or does.
 
@@ -228,3 +228,29 @@ Path `/account`, reached through the user name in the header.
 ## Audit log
 
 Path `/audit`. Every settings change and every manual decision with time, user, area and a before and after comparison. Filters by area, user and text. Secrets are masked.
+
+## Reset
+
+Path `/reset`, for admins (viewers only see what is stored). It starts TopFeed again. Nothing is changed or deleted in TOPdesk. A reset cannot be undone, so take the backup the page shows first. It asks you to type `RESET`, waits for a running sync, and happens completely or not at all. The audit log says who did it.
+
+**Reset the data.** TopFeed forgets what it collected and keeps its settings.
+
+| | |
+| --- | --- |
+| Cleared | Devices, source records and all links between them (also the ones you confirmed or removed by hand), software versions, alerts, sync runs, changes, history, waiting agent reports |
+| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator, saved views, the audit log |
+| Afterwards | All integrations are off and dry run is on. Check the settings, switch the integrations on, start a sync, look at the planned changes, then go live. |
+
+TOPdesk assets are found again by serial number, MAC address and name as at the first sync, and existing software assets are [used again](software.md#software-assets-in-topdesk). Agents from version 1.3 send everything again at their next check-in, older ones with their next report.
+
+You can tick more to reset at the same time:
+
+| Choice | What else goes |
+| --- | --- |
+| TOPdesk connection and mapping | The TOPdesk integration, templates and fields, the Asset-ID counters and the archiving reason. For [moving to another TOPdesk](faq.md#how-do-i-move-to-another-topdesk). |
+| Other integrations | All other integrations with addresses and passwords, the push agent integration included |
+| Rules and fields | Rules, software settings, own fields and value rules go back to the defaults; software that is not tracked is tracked again |
+| Notifications | Mail server, recipients and templates |
+| Agents and enrollment keys | Approvals, enrollment keys, extensions and agent settings. Installed agents register again and wait for approval. Monitoring keys stay. |
+
+**Reset everything.** Empties the whole database: also every setting, the certificates with the private key, the administrator, the key that signs agent updates and the audit log. What stays is outside the database: the settings in the compose file or `.env`, and the backup files. TopFeed then stops, and the restart policy of the container starts it again (without one, start it by hand). Open it at once: as after the installation, whoever comes first chooses the administrator password, within 5 minutes. Run the install command on the devices again, because the installed agents trust the old certificate and key.

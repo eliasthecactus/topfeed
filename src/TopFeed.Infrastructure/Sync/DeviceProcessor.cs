@@ -59,7 +59,7 @@ internal static class TopdeskSerial
 public static class TopdeskReader
 {
     private sealed record ReadCursor(string Scope, DateTimeOffset Full, DateTimeOffset Last);
-    private const string CursorKey = "topdesk_read_cursor";
+    public const string CursorKey = "topdesk_read_cursor";
 
     /// <summary>
     /// Makes the next read a full one. For what a single asset cannot tell: it is gone, or it moved to another
