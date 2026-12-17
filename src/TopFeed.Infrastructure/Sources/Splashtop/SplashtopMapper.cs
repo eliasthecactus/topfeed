@@ -52,7 +52,7 @@ public static class SplashtopMapper
         // The gateway lists the MACs without their adapter type, so they are stored but do not count as a physical adapter.
         // Nor does it say which adapter has which address: only with a single adapter that is clear.
         var macs = Get(row, ["mac_addresses"])?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
-        var adapters = macs.Select(mac => new NetworkAdapter(mac, Description: "Splashtop, unclassified", IpAddresses: macs.Length == 1 ? ips : null)).ToList();
+        var adapters = macs.Select(mac => new NetworkAdapter(mac, IpAddresses: macs.Length == 1 ? ips : null)).ToList();
         if (macs.Length != 1 && ips is { Length: > 0 })
             fields[FieldKeys.PrivateIpAddresses] = FieldValue.Of(string.Join(", ", ips.Distinct().Order(StringComparer.Ordinal)), lastSeen);
         return new SourceRecord

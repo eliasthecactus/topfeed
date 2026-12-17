@@ -838,8 +838,7 @@ public sealed class DeviceProcessor
 
     private static IReadOnlyList<NetworkAdapterRow> NetworkRows(List<(SourceRecordEntity Entity, SourceRecord Record)> recs) =>
         NetworkGrid.Rows(recs.Where(r => r.Entity.SupersededBy is null)
-            .OrderByDescending(r => r.Entity.LastSeenAt)
-            .SelectMany(r => r.Record.Adapters.Select(a => (a, SourcesGridBuilder.DisplayName(r.Record.Source)))));
+            .SelectMany(r => r.Record.Adapters.Select(a => new ReportedAdapter(a, r.Record.Source, r.Entity.LastSeenAt))));
 
     private static IReadOnlyList<DriveRow> DriveRows(List<(SourceRecordEntity Entity, SourceRecord Record)> recs) =>
         DrivesGrid.Rows(DriveList.Choose(recs.Where(r => r.Entity.SupersededBy is null).Select(r => (r.Record, r.Entity.LastSeenAt))));

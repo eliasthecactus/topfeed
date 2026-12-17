@@ -79,7 +79,7 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | --- | --- |
 | Properties | Every merged field with its value, the source that supplied it and the [reason](merging.md#the-reason-column). |
 | Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its values and the match evidence; where value rules changed a value, also the value "as sent". Admins can **unlink** a record or **link** another one. |
-| Network | Adapters with MAC and IP addresses, one row per MAC address with all sources that report it, and whether the address is used for matching. |
+| Network | Adapters with MAC and IP addresses, gateway, DNS servers, DHCP and the vCenter network, one row per MAC address with all sources that report it, and whether the address is used for matching. |
 | Drives | The built-in drives with model, type, size, used space and encryption, and how full each volume is. From one source: see [the Drives grid](configuration.md#the-drives-grid). |
 | Software | The effective software list with version, status (installed, or no longer reported and waiting to be removed) and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |

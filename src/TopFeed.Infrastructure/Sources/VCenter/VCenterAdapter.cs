@@ -81,12 +81,13 @@ public sealed class VCenterAdapter(IHttpClientFactory httpFactory, ILogger<VCent
             }
         }
 
+        var networkNames = await NetworkNamesAsync(api, ct).ConfigureAwait(false);
         var failed = 0;
         await Parallel.ForEachAsync(vms, new ParallelOptions { MaxDegreeOfParallelism = s.Parallelism, CancellationToken = ct }, async (item, token) =>
         {
             try
             {
-                var record = await FetchVmAsync(api, integrationId, item.Vm, item.Host, now, token).ConfigureAwait(false);
+                var record = await FetchVmAsync(api, integrationId, item.Vm, item.Host, networkNames, now, token).ConfigureAwait(false);
                 if (record is not null) records.Add(record);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
@@ -105,28 +106,53 @@ public sealed class VCenterAdapter(IHttpClientFactory httpFactory, ILogger<VCent
         return new SourceFetchResult(records.ToList(), complete, warnings.ToList());
     }
 
-    private async Task<SourceRecord?> FetchVmAsync(VCenterRestClient api, string integrationId, string vm, VCenterHostRef host, DateTimeOffset now, CancellationToken ct)
+    private async Task<SourceRecord?> FetchVmAsync(VCenterRestClient api, string integrationId, string vm, VCenterHostRef host,
+        IReadOnlyDictionary<string, string> networkNames, DateTimeOffset now, CancellationToken ct)
     {
         var path = $"api/vcenter/vm/{Uri.EscapeDataString(vm)}";
         // 404: VM deleted between list and detail call; it is gone, not a failure.
         var info = await api.GetAsync(path, ct, HttpStatusCode.NotFound).ConfigureAwait(false);
         if (info is null || VCenterMapper.IsTemplate(info.Value)) return null;
-        JsonElement? guest = null, fileSystems = null;
+        JsonElement? guest = null, fileSystems = null, interfaces = null, routes = null;
         if (string.Equals(info.Value.Str("power_state"), "POWERED_ON", StringComparison.OrdinalIgnoreCase))
         {
             // Without running VMware Tools the endpoint answers 503 (or 404 on some builds).
             guest = await api.GetAsync(path + "/guest/identity", ct, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NotFound).ConfigureAwait(false);
-            // Also from VMware Tools. The used space is an extra: a VM is not skipped because it cannot be read.
-            try
+            if (guest is not null)
             {
-                if (guest is not null) fileSystems = await api.GetAsync(path + "/guest/local-filesystem", ct, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NotFound).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                logger.LogDebug("vCenter: the file systems of {Vm} could not be read: {Error}", vm, SafeError.Describe(ex));
+                fileSystems = await ExtraAsync("/guest/local-filesystem").ConfigureAwait(false);
+                interfaces = await ExtraAsync("/guest/networking/interfaces").ConfigureAwait(false);
+                if (interfaces is not null) routes = await ExtraAsync("/guest/networking/routes").ConfigureAwait(false);
             }
         }
-        return VCenterMapper.Vm(integrationId, info.Value, guest, fileSystems, host, now);
+        return VCenterMapper.Vm(integrationId, info.Value, guest, fileSystems, host, now, new VCenterGuestNetwork(interfaces, routes), networkNames);
+
+        // Also from VMware Tools, but extras: a VM is not skipped because they cannot be read.
+        async Task<JsonElement?> ExtraAsync(string what)
+        {
+            try { return await api.GetAsync(path + what, ct, HttpStatusCode.ServiceUnavailable, HttpStatusCode.NotFound).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogDebug("vCenter: {What} of {Vm} could not be read: {Error}", what, vm, SafeError.Describe(ex));
+                return null;
+            }
+        }
+    }
+
+    /// <summary>The names of the networks by ID. Empty when they cannot be read: the adapters then come without the name of a distributed port group.</summary>
+    private async Task<IReadOnlyDictionary<string, string>> NetworkNamesAsync(VCenterRestClient api, CancellationToken ct)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var n in await api.ListAsync("api/vcenter/network", ct).ConfigureAwait(false))
+                if (n.Str("network") is { } id && n.Str("name") is { } name) names[id] = name;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogDebug("vCenter: the names of the networks could not be read: {Error}", SafeError.Describe(ex));
+        }
+        return names;
     }
 
     public async Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct)

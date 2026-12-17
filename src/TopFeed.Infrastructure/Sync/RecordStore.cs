@@ -3,6 +3,7 @@ using System.Text;
 using TopFeed.Core.Matching;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
+using TopFeed.Core.Reconciliation;
 using TopFeed.Core.Transformation;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -170,6 +171,9 @@ public static class RecordStore
                 var before = existing.TryGetValue(raw.RecordId, out var prior) ? Json.TryRead<SourceRecord>(prior.NormalizedJson)?.Drives : null;
                 raw = raw with { Drives = DriveList.Continue(raw.UnreadFields.Contains(SourceRecord.UnreadDrives) ? before : raw.Drives, before, raw.UnreadFields.Contains(SourceRecord.UnreadDriveVolumes)) };
             }
+            if (raw.UnreadFields.Contains(SourceRecord.UnreadAdapterDetails) && existing.TryGetValue(raw.RecordId, out var earlier)
+                && Json.TryRead<SourceRecord>(earlier.NormalizedJson)?.Adapters is { } adaptersBefore)
+                raw = raw with { Adapters = AdapterList.KeepDetails(raw.Adapters, adaptersBefore) };
             var enriched = Enrich(raw with { IntegrationId = integrationId });
             var (r, ruleChanges) = ValueRuleEngine.Apply(valueRules, enriched);
             var (normalizedJson, softwareJson) = SourceRecordJson.Write(r);
@@ -292,6 +296,10 @@ public static class RecordStore
         SeenDay = r.LastSeen?.UtcDateTime.Date,
         // Only what TOPdesk shows: used space counts in its steps. Left out without drives.
         Drives = r.Drives?.Select(d => string.Join('/', d.Name, d.Model, d.Type, d.SizeGb, string.Join('+', (d.Volumes ?? []).Select(v => v.Name)), d.UsedStep, d.Encryption)),
+        // What TOPdesk shows of the network adapters. Left out when the source only knows their addresses.
+        Net = r.Adapters.Where(a => a.IpAddresses is not null || a.Gateways is not null || a.DnsServers is not null || a.Dhcp is not null || a.Network is not null)
+            .Select(a => string.Join('/', a.Mac, a.Description, string.Join('+', a.IpAddresses ?? []), string.Join('+', a.Gateways ?? []), string.Join('+', a.DnsServers ?? []), a.Dhcp, a.Network))
+            .Order(StringComparer.Ordinal).ToList() is { Count: > 0 } net ? net : null,
     });
 
     private static string Hash(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..32];

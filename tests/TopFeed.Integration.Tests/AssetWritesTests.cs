@@ -37,7 +37,7 @@ public sealed class AssetWritesTests
     }
 
     [Fact]
-    public async Task The_network_adapters_are_listed_on_the_asset_once_per_source_and_written_again_only_when_they_change()
+    public async Task The_network_adapters_are_listed_on_the_asset_once_each_and_written_again_only_when_they_change()
     {
         await using var p = await Pipeline.CreateAsync(live: true);
         var settings = p.Services.GetRequiredService<SettingsStore>();
@@ -50,17 +50,42 @@ public sealed class AssetWritesTests
         {
             var records = await p.QueryAsync(db => db.SourceRecords.Where(r => r.DeviceId == d.Id && r.SupersededBy == null).ToListAsync());
             var expected = records.SelectMany(r => SourceRecordJson.Read(r.NormalizedJson, null).Adapters
-                    .Select(a => (r.Source, Mac: Core.Normalization.MacAddressNormalizer.Normalize(a.Mac))))
-                .Where(x => x.Mac is not null).Distinct().Count();
+                    .Select(a => Core.Normalization.MacAddressNormalizer.Normalize(a.Mac)))
+                .Where(mac => mac is not null).Distinct().Count();
             var grid = p.Topdesk.GetGrid(d.TopdeskAssetId, FakeTopdeskClient.NetworkGridField);
             Assert.Equal(expected, grid.Count);
             Assert.All(grid, row => Assert.Matches("^([0-9A-F]{2}:){5}[0-9A-F]{2}$", row["mac"]!));
-            Assert.Equal(grid.Count, grid.Select(r => (r["mac"], r["source"])).Distinct().Count());
+            Assert.Equal(grid.Count, grid.Select(r => r["mac"]).Distinct().Count());
         }
 
         var written = await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskNetworkGrid"));
         await p.RunAsync();
         Assert.Equal(written, await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskNetworkGrid")));
+    }
+
+    [Fact]
+    public async Task Addresses_of_an_adapter_that_could_not_be_read_stay_and_a_new_one_is_a_change()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        async Task<(Core.Model.NetworkAdapter Adapter, int Changed)> StoreAsync(string[]? ips, params string[] unread)
+        {
+            var r = new Core.Model.SourceRecord
+            {
+                Source = Core.Model.SourceKind.VCenter, RecordId = "vm", LastSeen = now, Ids = new Core.Model.Identifiers { Hostname = "net-vm" }, UnreadFields = unread,
+                Adapters = [new Core.Model.NetworkAdapter("00:50:56:A2:00:01", Core.Model.AdapterType.Virtual, IpAddresses: ips)],
+            };
+            var stats = await p.QueryAsync(async db => await RecordStore.UpsertAsync(db, "vc-x", [r], true, true, new Core.Matching.MatchSettings(), DateTimeOffset.UtcNow, default));
+            var json = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(x => x.IntegrationId == "vc-x").Select(x => x.NormalizedJson).SingleAsync());
+            return (Json.Read<Core.Model.SourceRecord>(json).Adapters[0], stats.Changed);
+        }
+
+        await StoreAsync(["10.0.0.5"]);
+        Assert.Equal(1, (await StoreAsync(["10.0.0.6"])).Changed);
+        var off = await StoreAsync(null, Core.Model.SourceRecord.UnreadAdapterDetails);
+        Assert.Equal(["10.0.0.6"], off.Adapter.IpAddresses!);
+        Assert.Equal(0, off.Changed);
+        Assert.Null((await StoreAsync(null)).Adapter.IpAddresses); // read, and there is none
     }
 
     [Fact]

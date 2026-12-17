@@ -83,7 +83,7 @@ public class IntuneAdapterTests
         Assert.Equal("hybridAzureADJoined", nb.Field("join_type"));
         Assert.Equal("windowsRT", nb.Field(FieldKeys.DeviceType));
         var wifi = Assert.Single(nb.Adapters);
-        Assert.Equal(AdapterType.Unknown, wifi.Type);
+        Assert.Equal(AdapterType.Wifi, wifi.Type);
         Assert.Null(nb.Disabled);
 
         var phone = result.Records[1];

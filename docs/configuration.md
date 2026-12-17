@@ -436,7 +436,7 @@ The **Installed software** grid lists the software of a device on its asset, as 
 
 As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher, source or status changes. A row is known by its title and source, so a browser update changes that one row on each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
 
-The **Network** grid lists the network adapters of a device: one row per adapter and source, physical adapters first. An adapter that two sources report gives two rows (the Network tab of the device page shows it once, with both sources). It is off until you choose a grid field. Columns:
+The **Network** grid lists the network adapters of a device: one row per adapter (MAC address), physical adapters first, like the Network tab of the device page. It is off until you choose a grid field. Columns:
 
 | Column ID | Content |
 | --- | --- |
@@ -444,12 +444,24 @@ The **Network** grid lists the network adapters of a device: one row per adapter
 | `type` | Ethernet, Wifi, Virtual, Vpn and so on; "(virtual)" when the source says the adapter is not physical |
 | `description` | Name of the adapter, for example "Intel(R) 82574L Gigabit Network Connection" |
 | `ip_addresses` | IP addresses of the adapter, separated by commas |
-| `source` | Source that reports the adapter |
+| `source` | Sources that report the adapter, separated by commas |
 | `gateway` | Default gateways of the adapter, separated by commas |
 | `dns_servers` | DNS servers the adapter uses, separated by commas |
 | `dhcp` | `Yes` when the adapter takes its address from DHCP, `No` for a fixed address, empty when the source does not say |
+| `network` | Network (port group) a virtual adapter is connected to, from vCenter |
 
-Gateway, DNS servers and DHCP come from the push agent (1.6 and later); CrowdStrike Falcon reports the gateway of its one adapter. The other sources leave these columns empty. A row is known by its MAC address and source, so a new IP address from DHCP updates that one row. Leave out the columns you do not want: a value in a column the grid does not have causes no write. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
+When several sources report an adapter, each value comes from the best source that has it: push agent, vCenter, Azure, CrowdStrike, Splashtop, Intune, in this order. A source last seen more than 7 days before the newest one only fills what the others leave empty. Values of two sources are never mixed in one column.
+
+| Source | What it knows about an adapter |
+| --- | --- |
+| Push agent (1.6 and later) | Everything except the network |
+| vCenter | Name and type of the virtual adapter and its network. IP addresses, gateway, DNS servers and DHCP only while VMware Tools run; the values read last stay while the VM is off. |
+| Azure | IP addresses |
+| CrowdStrike Falcon | IP address and gateway of its one adapter |
+| Intune | The Wi-Fi adapter, without addresses |
+| Splashtop | MAC addresses only. It lists the IP addresses without saying which adapter has which, so they are filled in only when there is a single adapter. |
+
+An adapter whose type no source knows is listed as "Virtual" when its MAC address belongs to VMware, Hyper-V, VirtualBox, KVM or similar, otherwise as "Unknown". A row is known by its MAC address, so a new IP address from DHCP updates that one row. Leave out the columns you do not want: a value in a column the grid does not have causes no write. Its dry run switch is "Update the list of network adapters on assets". Nothing is written for archived or excluded assets.
 
 <a id="the-drives-grid"></a>
 The **Drives** grid lists the built-in drives of a device, one row per drive. It is off until you choose a grid field. Columns:

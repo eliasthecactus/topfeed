@@ -45,7 +45,7 @@ public static class IntuneMapper
 
         var imeis = new[] { d.Str("imei"), d.Str("meid") }.OfType<string>().Select(s => s.Replace(" ", "")).Where(s => s.Length > 0).Distinct().ToList();
         var adapters = d.Str("wiFiMacAddress") is { } wifi
-            ? new List<NetworkAdapter> { new(wifi, Description: "Wi-Fi (Intune, unclassified)") }
+            ? new List<NetworkAdapter> { new(wifi, AdapterType.Wifi, Description: "Wi-Fi") }
             : [];
 
         var fields = new FieldBag(lastSync)

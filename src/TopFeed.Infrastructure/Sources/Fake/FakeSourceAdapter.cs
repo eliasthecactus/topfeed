@@ -70,7 +70,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
         var seen = LastSeen(f, d);
         var personal = d.PersonalPhone;
         var serial = personal ? null : d.Serial;
-        var wifi = d.Macs.Where(m => m.Type == "wifi").Select(m => new NetworkAdapter(m.Mac, Description: "Wi-Fi (Intune, unclassified)")).Take(1).ToList();
+        var wifi = d.Macs.Where(m => m.Type == "wifi").Select(m => new NetworkAdapter(m.Mac, AdapterType.Wifi, Description: "Wi-Fi")).Take(1).ToList();
         var deviceType = d.Kind switch { FakeKind.Phone => "iPhone", FakeKind.Tablet => "iPad", _ => "windowsRT" };
         return new SourceRecord
         {
@@ -124,7 +124,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.OuPath, d.OuPath)
                 .Set(FieldKeys.IpAddress, d.Ip)
                 .Build(),
-            Adapters = mac.Mac is null ? [] : [new NetworkAdapter(mac.Mac, Description: "primary (Falcon, unclassified)", IpAddresses: d.Ip is null ? null : [d.Ip])],
+            Adapters = mac.Mac is null ? [] : [new NetworkAdapter(mac.Mac, IpAddresses: d.Ip is null ? null : [d.Ip])],
         };
     }
 
@@ -203,7 +203,9 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                     .Set(FieldKeys.Manufacturer, vm.Manufacturer)
                     .Set(FieldKeys.IpAddress, poweredOn ? vm.Ip : null)
                     .Build(),
-                Adapters = vm.Macs.Select(m => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "vNIC")).ToList(),
+                Adapters = vm.Macs.Select((m, i) => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: $"Network adapter {i + 1} (VMXNET3)",
+                    IpAddresses: i == 0 && vm.Ip is not null ? [vm.Ip] : null, Gateways: i == 0 && vm.Ip is not null ? [vm.Ip[..vm.Ip.LastIndexOf('.')] + ".1"] : null,
+                    DnsServers: i == 0 ? ["10.10.0.10", "10.10.0.11"] : null, Dhcp: i == 0 ? false : null, Network: "VLAN 110 Servers")).ToList(),
             });
         }
         return result;

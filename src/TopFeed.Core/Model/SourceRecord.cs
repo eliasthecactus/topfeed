@@ -46,6 +46,7 @@ public enum BusType { Unknown, Pci, Usb, Thunderbolt, Virtual }
 /// <param name="Gateways">Default gateways of the adapter, when the source reports them.</param>
 /// <param name="DnsServers">DNS servers the adapter uses, when the source reports them.</param>
 /// <param name="Dhcp">The adapter takes its address from DHCP; null when the source does not say.</param>
+/// <param name="Network">Network a virtual adapter is connected to (the port group in vCenter), when the source reports it.</param>
 public sealed record NetworkAdapter(
     string Mac,
     AdapterType Type = AdapterType.Unknown,
@@ -55,7 +56,8 @@ public sealed record NetworkAdapter(
     IReadOnlyList<string>? IpAddresses = null,
     IReadOnlyList<string>? Gateways = null,
     IReadOnlyList<string>? DnsServers = null,
-    bool? Dhcp = null);
+    bool? Dhcp = null,
+    string? Network = null);
 
 /// <summary>Cross-source identifiers and hardware keys of a record.</summary>
 public sealed record Identifiers
@@ -120,6 +122,8 @@ public sealed record SourceRecord
     public IReadOnlyList<Drive>? Drives { get; init; }
     /// <summary>In <see cref="UnreadFields"/>: the drives as a whole, or only which volumes are on them.</summary>
     public const string UnreadDrives = "drives", UnreadDriveVolumes = "drive_volumes";
+    /// <summary>In <see cref="UnreadFields"/>: the addresses, gateways, DNS servers and DHCP of the network adapters.</summary>
+    public const string UnreadAdapterDetails = "adapter_details";
     public SoftwareReport? Software { get; init; }
     public DisableSignal? Disabled { get; init; }
     public Ownership Ownership { get; init; } = Ownership.Unknown;

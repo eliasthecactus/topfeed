@@ -646,35 +646,84 @@ public class StatusToSetTests
 
 public class NetworkGridTests
 {
+    private static readonly DateTimeOffset Now = new(2026, 12, 17, 8, 0, 0, TimeSpan.Zero);
+    private static ReportedAdapter From(SourceKind source, NetworkAdapter adapter, int daysAgo = 0) => new(adapter, source, Now.AddDays(-daysAgo));
+
     [Fact]
-    public void An_adapter_is_listed_once_per_source_physical_first()
+    public void An_adapter_is_listed_once_with_all_its_sources_physical_first()
     {
         var eth = new NetworkAdapter("00-50-56-a2-5e-1b", AdapterType.Ethernet, BusType.Pci, true, "Intel(R) 82574L", ["172.22.48.144"]);
         var vm8 = new NetworkAdapter("00:50:56:C0:00:08", AdapterType.Virtual, BusType.Unknown, false, "VMnet8", ["192.168.58.1"]);
-        var rows = NetworkGrid.Rows([(vm8, "Push agent"), (eth, "Push agent"), (eth with { Mac = "00:50:56:A2:5E:1B" }, "Push agent"), (eth, "vCenter"), (new NetworkAdapter("nonsense"), "Push agent")]);
+        var rows = NetworkGrid.Rows([From(SourceKind.PushAgent, vm8), From(SourceKind.PushAgent, eth), From(SourceKind.PushAgent, eth with { Mac = "00:50:56:A2:5E:1B" }),
+            From(SourceKind.VCenter, eth), From(SourceKind.PushAgent, new NetworkAdapter("nonsense"))]);
 
-        Assert.Equal(3, rows.Count);
-        Assert.Equal(("00:50:56:A2:5E:1B", "Push agent"), (rows[0].Mac, rows[0].Source));
-        Assert.Equal(("00:50:56:A2:5E:1B", "vCenter"), (rows[1].Mac, rows[1].Source));
-        Assert.Equal("Virtual", rows[2].Type);
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(("00:50:56:A2:5E:1B", "Push agent, vCenter"), (rows[0].Mac, rows[0].Source));
+        Assert.Equal("Virtual", rows[1].Type);
         Assert.Equal("172.22.48.144", rows[0].IpAddresses);
         Assert.Equal("Ethernet (virtual)", NetworkGrid.TypeText(eth with { IsPhysical = false }));
-        Assert.NotEqual(NetworkGrid.Hash("g", rows), NetworkGrid.Hash("g", [rows[0] with { IpAddresses = "10.0.0.1" }, rows[1], rows[2]]));
+        Assert.NotEqual(NetworkGrid.Hash("g", rows), NetworkGrid.Hash("g", [rows[0] with { IpAddresses = "10.0.0.1" }, rows[1]]));
     }
 
     [Fact]
-    public void Gateway_dns_servers_and_dhcp_are_columns_and_a_row_is_known_by_mac_and_source()
+    public void Gateway_dns_servers_dhcp_and_network_are_columns_and_a_row_is_known_by_mac()
     {
         var wifi = new NetworkAdapter("84:2F:57:02:A6:F7", AdapterType.Wifi, BusType.Pci, true, "Wi-Fi", ["192.168.1.226"],
             ["192.168.1.1"], ["192.168.1.1", "8.8.8.8"], true);
-        var row = Assert.Single(NetworkGrid.Rows([(wifi, "Push agent")]));
+        NetworkAdapterRow Row(NetworkAdapter a) => Assert.Single(NetworkGrid.Rows([From(SourceKind.PushAgent, a)]));
+        var row = Row(wifi);
         var cells = NetworkGrid.ToTopdesk(row);
         Assert.Equal("192.168.1.1", cells["gateway"]);
         Assert.Equal("192.168.1.1, 8.8.8.8", cells["dns_servers"]);
         Assert.Equal("Yes", cells["dhcp"]);
-        Assert.Equal("No", NetworkGrid.ToTopdesk(Assert.Single(NetworkGrid.Rows([(wifi with { Dhcp = false }, "Push agent")])))["dhcp"]);
-        Assert.Null(NetworkGrid.ToTopdesk(Assert.Single(NetworkGrid.Rows([(wifi with { Dhcp = null, Gateways = [] }, "Push agent")])))["gateway"]);
+        Assert.Null(cells["network"]);
+        Assert.Equal("No", NetworkGrid.ToTopdesk(Row(wifi with { Dhcp = false }))["dhcp"]);
+        Assert.Null(NetworkGrid.ToTopdesk(Row(wifi with { Dhcp = null, Gateways = [] }))["gateway"]);
+        Assert.Equal("VLAN 20", NetworkGrid.ToTopdesk(Row(wifi with { Network = "VLAN 20" }))["network"]);
         Assert.All(NetworkGrid.RowKey, k => Assert.True(cells.ContainsKey(k)));
         Assert.NotEqual(NetworkGrid.Hash("g", [row]), NetworkGrid.Hash("g", [row with { Gateways = "10.0.0.1" }]));
+        Assert.NotEqual(NetworkGrid.Hash("g", [row]), NetworkGrid.Hash("g", [row with { Network = "VLAN 20" }]));
+    }
+
+    [Fact]
+    public void A_source_that_only_lists_addresses_adds_nothing_but_its_name()
+    {
+        // A VM with VMware Workstation and Hyper-V inside: vCenter knows its own adapter only, Splashtop all addresses.
+        var vnic = new NetworkAdapter("00:50:56:A2:00:01", AdapterType.Virtual, BusType.Virtual, false, "Network adapter 1 (VMXNET3)", ["10.0.0.5"], ["10.0.0.1"], ["10.0.0.2"], false, "Servers");
+        var rows = NetworkGrid.Rows([
+            From(SourceKind.Splashtop, new NetworkAdapter("00:15:5D:00:00:01")), From(SourceKind.Splashtop, new NetworkAdapter("00:50:56:A2:00:01")),
+            From(SourceKind.Splashtop, new NetworkAdapter("00:50:56:C0:00:08")), From(SourceKind.Splashtop, new NetworkAdapter("3C:52:82:00:00:01")), From(SourceKind.VCenter, vnic)]);
+
+        Assert.Equal([("3C:52:82:00:00:01", "Unknown", "Splashtop"), ("00:15:5D:00:00:01", "Virtual", "Splashtop"), ("00:50:56:A2:00:01", "Virtual", "Splashtop, vCenter"), ("00:50:56:C0:00:08", "Virtual", "Splashtop")],
+            rows.Select(r => (r.Mac, r.Type, r.Source)));
+        Assert.Equal(new NetworkAdapterRow("00:50:56:A2:00:01", "Virtual", "Network adapter 1 (VMXNET3)", "10.0.0.5", "Splashtop, vCenter", "10.0.0.1", "10.0.0.2", "No", "Servers"), rows[2]);
+        Assert.Null(rows[0].Description);
+    }
+
+    [Fact]
+    public void Values_come_from_the_best_source_and_not_from_an_outdated_one()
+    {
+        var agent = new NetworkAdapter("3C:52:82:00:00:01", AdapterType.Ethernet, BusType.Pci, true, "Intel", ["10.0.0.5"], Dhcp: true);
+        var other = new NetworkAdapter("3C:52:82:00:00:01", IpAddresses: ["10.0.0.9"], Gateways: ["10.0.0.1"]);
+
+        // Both are current: the agent's address, however little older it is, and the gateway only the other one knows.
+        var row = Assert.Single(NetworkGrid.Rows([From(SourceKind.CrowdStrike, other), From(SourceKind.PushAgent, agent, 1)]));
+        Assert.Equal(("10.0.0.5", "10.0.0.1", "Ethernet"), (row.IpAddresses, row.Gateways, row.Type));
+
+        // The agent has been silent for weeks: its address is the old one, but the kind of adapter is still right.
+        row = Assert.Single(NetworkGrid.Rows([From(SourceKind.PushAgent, agent, 30), From(SourceKind.CrowdStrike, other)]));
+        Assert.Equal(("10.0.0.9", "Intel", "Ethernet", "Yes"), (row.IpAddresses, row.Description, row.Type, row.Dhcp));
+    }
+
+    [Fact]
+    public void Details_that_could_not_be_read_stay()
+    {
+        var before = new NetworkAdapter("00:50:56:A2:00:01", AdapterType.Virtual, Description: "old", IpAddresses: ["10.0.0.5"], Gateways: ["10.0.0.1"], DnsServers: ["10.0.0.2"], Dhcp: false);
+        var kept = AdapterList.KeepDetails([new NetworkAdapter("00-50-56-a2-00-01", AdapterType.Virtual, Description: "new"), new NetworkAdapter("00:50:56:A2:00:02")], [before]);
+        Assert.Equal("new", kept[0].Description);
+        Assert.Equal(["10.0.0.5"], kept[0].IpAddresses!);
+        Assert.Equal(["10.0.0.1"], kept[0].Gateways!);
+        Assert.False(kept[0].Dhcp);
+        Assert.Null(kept[1].IpAddresses);
     }
 }

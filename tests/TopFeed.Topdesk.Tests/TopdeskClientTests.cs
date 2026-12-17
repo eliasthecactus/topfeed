@@ -414,6 +414,20 @@ public class TopdeskClientTests
     }
 
     [Fact]
+    public async Task Two_rows_with_the_same_key_become_one()
+    {
+        // As the network list had one row per source before: the first row is updated, the other one deleted.
+        var (client, handler, _) = TestConfig.Client(GridTenant);
+        await client.SetGridAsync("host-1", GridKey, [new Dictionary<string, string?> { ["source"] = "Intune, vCenter", ["name"] = "NB-1" }], ["name"], CancellationToken.None);
+
+        var posts = handler.Requests.Where(r => r.Method == HttpMethod.Post).ToList();
+        Assert.Equal(1, posts.Count(r => r.Uri.AbsolutePath.EndsWith("/gridFieldAsset", StringComparison.Ordinal)));
+        Assert.Equal("Intune, vCenter", (string?)JsonNode.Parse(posts[0].Body!)!["source"]);
+        Assert.Equal(1, posts.Count(r => r.Uri.AbsolutePath.EndsWith("/deleteGridFieldAsset", StringComparison.Ordinal)));
+        Assert.DoesNotContain(posts, r => r.Uri.AbsolutePath.EndsWith("/assets", StringComparison.Ordinal)); // none created
+    }
+
+    [Fact]
     public async Task A_row_TOPdesk_does_not_let_update_is_replaced()
     {
         var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("/gridFieldAsset", StringComparison.Ordinal)

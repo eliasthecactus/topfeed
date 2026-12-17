@@ -38,13 +38,13 @@ public class FakeSourceAdapterTests
     }
 
     [Fact]
-    public void Intune_hides_serial_of_personal_devices_and_has_unclassified_wifi()
+    public void Intune_hides_serial_of_personal_devices_and_has_the_wifi_adapter()
     {
         var intune = Records(IntegrationType.Intune);
         var personal = Assert.Single(intune, r => r.Ownership == Ownership.Personal);
         Assert.Null(personal.Ids.Serial);
         var notebook = intune.First(r => r.Adapters.Count > 0);
-        Assert.All(notebook.Adapters, a => Assert.Equal(AdapterType.Unknown, a.Type));
+        Assert.All(notebook.Adapters, a => Assert.Equal(AdapterType.Wifi, a.Type));
         Assert.All(notebook.Adapters, a => Assert.False(MacAddressNormalizer.CanSeedIndex(a, SourceKind.Intune)));
     }
 

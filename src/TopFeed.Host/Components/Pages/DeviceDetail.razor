@@ -263,7 +263,7 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table">
-                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th>IP addresses</th><th>Gateway</th><th>DNS servers</th><th>DHCP</th><th title="Whether the MAC address is in the matching index, and if not, why.">Used for matching</th></tr></thead>
+                        <thead><tr><th>MAC address</th><th>Reported by</th><th>Type</th><th>Description</th><th title="The network (port group) a virtual adapter is connected to in vCenter.">Network</th><th>IP addresses</th><th>Gateway</th><th>DNS servers</th><th>DHCP</th><th title="Whether the MAC address is in the matching index, and if not, why.">Used for matching</th></tr></thead>
                         <tbody>
                             @foreach (var a in _adapters)
                             {
@@ -272,6 +272,7 @@
                                     <td>@a.Sources</td>
                                     <td>@NetworkGrid.TypeText(a.Adapter)</td>
                                     <td class="tf-wrap">@a.Adapter.Description</td>
+                                    <td class="tf-wrap">@a.Adapter.Network</td>
                                     <td class="tf-wrap">@string.Join(", ", a.Adapter.IpAddresses ?? [])</td>
                                     <td class="tf-wrap">@string.Join(", ", a.Adapter.Gateways ?? [])</td>
                                     <td class="tf-wrap">@string.Join(", ", a.Adapter.DnsServers ?? [])</td>
@@ -725,29 +726,23 @@
         // The adapters of the current records only: a deleted record, or one replaced by a newer record of the same
         // source (a re-registered agent, say), would list the same adapters again. Newest record first per source.
         var ouis = (await Settings.RulesAsync()).ToMatchSettings().MacOuiBlocklist;
-        _adapters = _records.Where(r => r.Record is not null && !r.Entity.IsDeleted && r.Entity.SupersededBy is null)
-            .SelectMany(r => r.Record!.Adapters.Select(a =>
+        // Put together as in the network list in TOPdesk.
+        var reported = _records.Where(r => r.Record is not null && !r.Entity.IsDeleted && r.Entity.SupersededBy is null).ToList();
+        _adapters = AdapterList.Merge(reported.SelectMany(r => r.Record!.Adapters.Select(a => new ReportedAdapter(a, r.Record.Source, r.Entity.LastSeenAt)))).Select(m =>
+        {
+            var mac = m.Adapter.Mac;
+            string index;
+            if (macs.FirstOrDefault(e => e.Mac == mac) is { } entry)
+                index = sharedMacs.Contains(entry.Mac) && !entry.ClearedShared ? "No, shared with other devices" : $"Yes, since {Fmt.Date(entry.FirstSeenAt)}";
+            else
             {
-                var norm = TopFeed.Core.Normalization.MacAddressNormalizer.Normalize(a.Mac);
-                var entry = macs.FirstOrDefault(m => m.Mac == norm);
-                var index = entry is not null
-                    ? sharedMacs.Contains(entry.Mac) && !entry.ClearedShared ? "No, shared with other devices" : $"Yes, since {Fmt.Date(entry.FirstSeenAt)}"
-                    : "No" + MacReason(a, r.Record.Source, ouis);
-                return (Source: r.Entity.Source, Mac: norm ?? a.Mac, Adapter: a, Index: index);
-            }))
-            .DistinctBy(x => (x.Source, x.Mac)).GroupBy(x => x.Mac).Select(g =>
-            {
-                // One row per address. A source that knows the kind of adapter goes before one that only lists addresses.
-                var known = g.OrderBy(x => x.Adapter.Type == TopFeed.Core.Model.AdapterType.Unknown).ToList();
-                List<string> All(Func<TopFeed.Core.Model.NetworkAdapter, IReadOnlyList<string>?> values) => known.SelectMany(x => values(x.Adapter) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var adapter = known[0].Adapter with
-                {
-                    Mac = g.Key, Description = known.Select(x => x.Adapter.Description).FirstOrDefault(d => !string.IsNullOrWhiteSpace(d)),
-                    IpAddresses = All(a => a.IpAddresses), Gateways = All(a => a.Gateways), DnsServers = All(a => a.DnsServers),
-                    Dhcp = known.Select(x => x.Adapter.Dhcp).FirstOrDefault(d => d is not null),
-                };
-                return new AdapterRow(string.Join(", ", g.Select(x => Display.Source(x.Source)).Distinct().Order()), adapter, known[0].Index);
-            }).ToList();
+                // The reason is that of the source that knows the adapter best, for the adapter as it reports it.
+                var own = reported.Where(r => r.Record!.Source == m.Sources[0]).SelectMany(r => r.Record!.Adapters)
+                    .First(a => TopFeed.Core.Normalization.MacAddressNormalizer.Normalize(a.Mac) == mac);
+                index = "No" + MacReason(own, m.Sources[0], ouis);
+            }
+            return new AdapterRow(string.Join(", ", m.Sources.Select(s => Display.Source(s)).Order()), m.Adapter, index);
+        }).ToList();
 
         var withDrives = _records.Where(r => r.Record?.Drives is { Count: > 0 } && !r.Entity.IsDeleted && r.Entity.SupersededBy is null).ToList();
         _drives = TopFeed.Core.Model.DriveList.Choose(withDrives.Select(r => (r.Record!, r.Entity.LastSeenAt)));

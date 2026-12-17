@@ -22,7 +22,9 @@ public class VCenterAdapterTests
           "name": "srv-app01", "power_state": "POWERED_ON", "guest_OS": "WINDOWS_9_SERVER_64",
           "cpu": { "count": 4, "cores_per_socket": 2 }, "memory": { "size_MiB": 16384 },
           "identity": { "name": "srv-app01", "bios_uuid": "421A2B3C-4D5E-6F70-8192-A3B4C5D6E7F8", "instance_uuid": "50123456-789a-bcde-f012-3456789abcde" },
-          "nics": { "4000": { "mac_address": "00:50:56:aa:bb:cc", "mac_type": "ASSIGNED" } },
+          "nics": { "4001": { "label": "Network adapter 2", "type": "E1000E", "mac_address": "00:50:56:aa:bb:cd", "backing": { "type": "STANDARD_PORTGROUP", "network": "network-9", "network_name": "Backup" } },
+                    "4000": { "label": "Network adapter 1", "type": "VMXNET3", "mac_address": "00:50:56:aa:bb:cc", "mac_type": "ASSIGNED",
+                              "backing": { "type": "DISTRIBUTED_PORTGROUP", "network": "dvportgroup-20" } } },
           "disks": { "16000": { "label": "Hard disk 3", "type": "SATA", "capacity": 10737418240 }, "2000": { "label": "Hard disk 1", "type": "SCSI", "capacity": 107374182400 },
                      "2001": { "label": "Hard disk 2", "type": "SCSI", "capacity": 53687091200 } }
         }
@@ -50,6 +52,18 @@ public class VCenterAdapterTests
             { "C:\\": { "capacity": 104857600000, "free_space": 26214400000, "filesystem": "NTFS", "mappings": [ { "disk": "2000" } ] },
               "D:\\": { "capacity": 50000000000, "free_space": 1000, "mappings": [ { "disk": "2001" }, { "disk": "16000" } ] },
               "E:\\": { "capacity": 1000, "free_space": 10 } }
+            """)
+        .Json("GET", "/api/vcenter/network", """[{ "network": "dvportgroup-20", "name": "VLAN 110 Servers", "type": "DISTRIBUTED_PORTGROUP" }]""")
+        .Json("GET", "/api/vcenter/vm/vm-1/guest/networking/interfaces", """
+            [ { "mac_address": "00:15:5d:00:00:01", "ip": { "ip_addresses": [ { "ip_address": "172.20.0.1", "prefix_length": 20, "state": "PREFERRED" } ] } },
+              { "mac_address": "00:50:56:AA:BB:CC", "nic": "4000", "dns": { "ip_addresses": [ "10.10.0.10", "10.10.0.11", "fec0:0:0:ffff::1" ], "search_domains": [ "corp.example.ch" ] },
+                "ip": { "dhcp": { "ipv4_enabled": false, "ipv6_enabled": true },
+                        "ip_addresses": [ { "ip_address": "fe80::1", "prefix_length": 64 }, { "ip_address": "2001:db8::10", "prefix_length": 64 },
+                                          { "ip_address": "10.10.1.9", "prefix_length": 24 }, { "ip_address": "10.10.1.10", "prefix_length": 24 } ] } } ]
+            """)
+        .Json("GET", "/api/vcenter/vm/vm-1/guest/networking/routes", """
+            [ { "network": "0.0.0.0", "prefix_length": 0, "gateway_address": "10.10.1.1", "interface_index": 1 },
+              { "network": "10.10.1.0", "prefix_length": 24, "interface_index": 1 }, { "network": "10.99.0.0", "prefix_length": 16, "gateway_address": "10.10.1.254", "interface_index": 1 } ]
             """)
         .Json("GET", "/api/vcenter/vm/vm-2", """
             { "name": "lx-off", "power_state": "POWERED_OFF", "guest_OS": "UBUNTU_64", "cpu": { "count": 2 }, "memory": { "size_MiB": 4096 },
@@ -101,9 +115,17 @@ public class VCenterAdapterTests
         Assert.Equal("esx-01.corp.example.ch", vm.Field(FieldKeys.HypervisorHost));
         Assert.Equal("cl-prod", vm.Field(FieldKeys.Cluster));
         Assert.NotNull(vm.LastSeen);
-        var nic = Assert.Single(vm.Adapters);
+        // The adapters vCenter gave the VM, not the one of Hyper-V inside it: its address must not identify the VM.
+        Assert.Equal(["Network adapter 1 (VMXNET3)", "Network adapter 2 (E1000E)"], vm.Adapters.Select(a => a.Description));
+        var nic = vm.Adapters[0];
         Assert.Equal(AdapterType.Virtual, nic.Type);
         Assert.True(MacRejectReasonNone(nic));
+        Assert.Equal(["10.10.1.10", "10.10.1.9", "2001:db8::10"], nic.IpAddresses!);
+        Assert.Equal(["10.10.1.1"], nic.Gateways!);
+        Assert.Equal(["10.10.0.10", "10.10.0.11"], nic.DnsServers!);
+        Assert.False(nic.Dhcp);
+        Assert.Equal(("VLAN 110 Servers", "Backup"), (nic.Network, vm.Adapters[1].Network));
+        Assert.Null(vm.Adapters[1].IpAddresses); // not connected in the guest
 
         // Only C: is on one disk for sure; a volume over two disks, or on none vCenter knows, is on none of them.
         Assert.Equal([("Hard disk 1", 100L, 75), ("Hard disk 2", 50L, null), ("Hard disk 3", 10L, (int?)null)], vm.Drives!.Select(d => (d.Name, d.SizeGb!.Value, d.UsedPercent)));
@@ -112,7 +134,7 @@ public class VCenterAdapterTests
         Assert.Empty(vm.UnreadFields);
 
         var off = vms.Single(v => v.Field("vm_name") == "lx-off");
-        Assert.Equal([SourceRecord.UnreadDriveVolumes], off.UnreadFields);
+        Assert.Equal([SourceRecord.UnreadDriveVolumes, SourceRecord.UnreadAdapterDetails], off.UnreadFields);
         Assert.Null(off.LastSeen);
         Assert.Equal("powered_off", off.Field(FieldKeys.PowerState));
         Assert.Equal("UBUNTU_64", off.Field(FieldKeys.OsName));
@@ -150,6 +172,20 @@ public class VCenterAdapterTests
         var vm = result.Records.Single(r => r.Field("vm_name") == "srv-app01");
         Assert.Equal([SourceRecord.UnreadDriveVolumes], vm.UnreadFields);
         Assert.Equal(3, vm.Drives!.Count);
+    }
+
+    [Fact]
+    public async Task Vm_is_read_also_when_its_network_cannot_be()
+    {
+        var handler = Handler().Status("GET", "/api/vcenter/vm/vm-1/guest/networking/interfaces", HttpStatusCode.Forbidden)
+            .Status("GET", "/api/vcenter/network", HttpStatusCode.Forbidden);
+        var result = await new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance).FetchAsync(Config(), CancellationToken.None);
+        Assert.True(result.IsComplete);
+        Assert.Empty(result.Warnings);
+        var vm = result.Records.Single(r => r.Field("vm_name") == "srv-app01");
+        Assert.Equal([SourceRecord.UnreadAdapterDetails], vm.UnreadFields);
+        Assert.Equal(("00:50:56:aa:bb:cc", null, null), (vm.Adapters[0].Mac, vm.Adapters[0].IpAddresses, vm.Adapters[0].Network));
+        Assert.Equal("Backup", vm.Adapters[1].Network);
     }
 
     [Fact]

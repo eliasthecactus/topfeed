@@ -104,7 +104,7 @@ Settings: `server`, `port`, `baseDn`, `filter`, `bindDn`, `password`, `searchTim
 | Permissions | Graph application permission `DeviceManagementManagedDevices.Read.All`, with admin consent. For software also `DeviceManagementConfiguration.ReadWrite.All` (the narrowest permission Microsoft lists for report exports). TopFeed reaches `login.microsoftonline.com`, `graph.microsoft.com` and, for the software report, Microsoft's storage (`*.blob.core.windows.net`). The steps are on the Integrations page under "How to set it up with least privilege". |
 | What is read | `deviceManagement/managedDevices` with a fixed list of properties: device name, serial number, manufacturer, model, OS and version, primary user, compliance state, encryption state, ownership, Wi-Fi and Ethernet MAC, Entra device ID, last sync time, IMEI for mobile devices. A few optional properties are requested and dropped if Graph rejects them. |
 | Record ID | The Intune managed device ID. |
-| Identifiers for matching | Intune device ID, Entra device ID, serial number (IMEI as a fallback for mobile devices), hostname. The Wi-Fi MAC is stored but its adapter type is unknown, so it does not seed MAC matching. |
+| Identifiers for matching | Intune device ID, Entra device ID, serial number (IMEI as a fallback for mobile devices), hostname. The Wi-Fi MAC is stored but does not seed MAC matching. |
 | Last seen | Last sync time. |
 | Disabled | Management states `retirePending`, `retireIssued`, `wipePending`, `wipeIssued`, `wiped`. |
 | Ownership | `company` or `personal`. Personal devices are out of scope and never linked. |
@@ -151,7 +151,7 @@ Settings: `deployment` (`cloud`, the default, or `onprem`). Gateway: `gatewayUrl
 | | |
 | --- | --- |
 | Connection | vCenter REST API (`/api/vcenter/...`) with user name and password. Certificate validation is on by default. |
-| What is read | Clusters, hosts and virtual machines. For each VM the details with the virtual disks, the guest identity (hostname, OS, IP) and the guest's file systems with their used space (both only while VMware Tools run). VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
+| What is read | Clusters, hosts and virtual machines. For each VM the details with the virtual disks, the guest identity (hostname, OS, IP) the guest's file systems with their used space, and the IP addresses, gateway, DNS servers and DHCP of each adapter (all only while VMware Tools run; VMware documents the network details from vCenter 7.0 U2). The names of the networks come from `/api/vcenter/network`. VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
 | Record ID | VM: the instance UUID. Host: the managed object reference. |
 | Identifiers for matching | VM: instance UUID, BIOS UUID, a serial of the form `VMware-<bytes>` derived from the BIOS UUID, MAC addresses of the virtual adapters, guest hostname. Host: serial number and hostname. |
 | Last seen | VM: now if powered on. Host: now if connected. |

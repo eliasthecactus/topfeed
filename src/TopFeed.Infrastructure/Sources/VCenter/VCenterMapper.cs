@@ -8,6 +8,12 @@ namespace TopFeed.Infrastructure.Sources.VCenter;
 /// <summary>Placement of a host: MoRef, display name and cluster name.</summary>
 public sealed record VCenterHostRef(string MoRef, string Name, string? Cluster);
 
+/// <summary>
+/// What VMware Tools says about the network inside a VM: <c>/guest/networking/interfaces</c> and <c>/guest/networking/routes</c>;
+/// null what could not be read.
+/// </summary>
+public sealed record VCenterGuestNetwork(JsonElement? Interfaces, JsonElement? Routes);
+
 /// <summary>Maps vSphere Automation REST payloads to <see cref="SourceRecord"/>s.</summary>
 public static class VCenterMapper
 {
@@ -52,9 +58,10 @@ public static class VCenterMapper
 
     /// <summary>
     /// VM from <c>GET /api/vcenter/vm/{vm}</c> plus optional <c>/guest/identity</c>. RecordId = instance UUID,
-    /// and <c>/guest/local-filesystem</c> (both from VMware Tools). ParentRecordId = host MoRef. Returns null when the VM has no instance UUID (cannot be identified stably).
+    /// <c>/guest/local-filesystem</c> and <paramref name="network"/> (all from VMware Tools). ParentRecordId = host MoRef. Returns null when the VM has no instance UUID (cannot be identified stably).
     /// </summary>
-    public static SourceRecord? Vm(string integrationId, JsonElement info, JsonElement? guest, JsonElement? fileSystems, VCenterHostRef host, DateTimeOffset now)
+    public static SourceRecord? Vm(string integrationId, JsonElement info, JsonElement? guest, JsonElement? fileSystems, VCenterHostRef host, DateTimeOffset now,
+        VCenterGuestNetwork? network = null, IReadOnlyDictionary<string, string>? networkNames = null)
     {
         var identity = info.Prop("identity");
         var instanceUuid = UuidNormalizer.Normalize(identity?.Str("instance_uuid"));
@@ -67,12 +74,7 @@ public static class VCenterMapper
         var guestOs = guest?.Prop("full_name")?.Str("default_message") ?? guest?.Str("full_name");
         var ip = guest?.Str("ip_address");
 
-        var adapters = Nics(info)
-            .Select(n => n.Str("mac_address"))
-            .Where(m => m is not null)
-            .Select(m => new NetworkAdapter(m!, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "vNIC",
-                IpAddresses: null))
-            .ToList();
+        var adapters = Adapters(info, network, networkNames, ip);
 
         var fields = new FieldBag(lastSeen)
             .Set(FieldKeys.Hostname, guestHost)
@@ -107,8 +109,53 @@ public static class VCenterMapper
             Adapters = adapters,
             Drives = Drives(info, fileSystems),
             // Off, or VMware Tools did not answer: the volumes read before stay.
-            UnreadFields = fileSystems is null ? [SourceRecord.UnreadDriveVolumes] : [],
+            UnreadFields = [.. fileSystems is null ? new[] { SourceRecord.UnreadDriveVolumes } : [], .. network is { Interfaces: not null, Routes: not null } ? Array.Empty<string>() : [SourceRecord.UnreadAdapterDetails]],
         };
+    }
+
+    /// <summary>
+    /// The virtual network adapters, with what VMware Tools knows about them in the guest. Only the adapters vCenter itself
+    /// gave the VM: others the guest has (of Hyper-V or VMware Workstation inside it) have addresses that occur on many
+    /// computers and must not identify this one.
+    /// </summary>
+    private static List<NetworkAdapter> Adapters(JsonElement info, VCenterGuestNetwork? network, IReadOnlyDictionary<string, string>? networkNames, string? mainIp)
+    {
+        var interfaces = Items(network?.Interfaces).ToList();
+        // A route names its interface by the position in the list of interfaces.
+        var gateways = Items(network?.Routes)
+            .Where(r => r.Long("prefix_length") == 0 && r.Str("network") is "0.0.0.0" or "::" && r.Str("gateway_address") is not (null or "0.0.0.0" or "::"))
+            .ToLookup(r => r.Long("interface_index") ?? -1, r => r.Str("gateway_address")!);
+        var adapters = new List<NetworkAdapter>();
+        foreach (var nic in Map(info.Prop("nics")).OrderBy(n => n.Key.Length).ThenBy(n => n.Key, StringComparer.Ordinal).Select(n => n.Value))
+        {
+            if (nic.Str("mac_address") is not { } mac) continue;
+            var normalized = MacAddressNormalizer.Normalize(mac);
+            // A team of adapters in the guest has the address of one of them: more than one interface is possible.
+            var own = interfaces.Select((e, i) => (Interface: e, Index: (long)i))
+                .Where(x => normalized is not null && MacAddressNormalizer.Normalize(x.Interface.Str("mac_address")) == normalized).ToList();
+            var dhcp = own.Select(x => x.Interface.Prop("ip")?.Prop("dhcp")?.Bool("ipv4_enabled")).Where(d => d is not null).ToList();
+            var backing = nic.Prop("backing");
+            var label = nic.Str("label");
+            var type = nic.Str("type");
+            adapters.Add(new NetworkAdapter(mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false,
+                Description: label is null ? type ?? "vNIC" : type is null ? label : $"{label} ({type})",
+                IpAddresses: Values(own.SelectMany(x => x.Interface.Prop("ip") is { } c ? c.Array("ip_addresses").Select(a => a.Str("ip_address")) : [])
+                    // In a fixed order (the guest's own can change), the VM's main address first.
+                    .OrderBy(a => a == mainIp ? 0 : 1).ThenBy(a => a?.Contains(':')).ThenBy(a => a, StringComparer.Ordinal), 16),
+                Gateways: Values(own.SelectMany(x => gateways[x.Index]), 8),
+                DnsServers: Values(own.SelectMany(x => x.Interface.Prop("dns") is { } c ? Strings(c.Prop("ip_addresses")) : []), 8),
+                Dhcp: dhcp.Count == 0 ? null : dhcp.Contains(true),
+                // A standard port group comes with its name, a distributed one only with its ID.
+                Network: backing?.Str("network_name") ?? (backing?.Str("network") is { } id ? networkNames?.GetValueOrDefault(id) : null)));
+        }
+        return adapters;
+
+        // Link-local addresses and the placeholder DNS servers of Windows say nothing; the push agent leaves them out too.
+        static IReadOnlyList<string>? Values(IEnumerable<string?> values, int max) =>
+            values.OfType<string>().Where(v => v.Length > 0 && !v.StartsWith("fe80", StringComparison.OrdinalIgnoreCase) && !v.StartsWith("fec0:", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(max).ToList() is { Count: > 0 } list ? list : null;
+        static IEnumerable<JsonElement> Items(JsonElement? list) => list is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray() : [];
+        static IEnumerable<string?> Strings(JsonElement? list) => Items(list).Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString());
     }
 
     /// <summary>
@@ -126,8 +173,6 @@ public static class VCenterMapper
     public static bool IsTemplate(JsonElement info) => info.Bool("template") == true;
 
     /// <summary><c>/api</c> returns nics as a map keyed by device key; the legacy <c>/rest</c> shape is a key/value list.</summary>
-    private static IEnumerable<JsonElement> Nics(JsonElement info) => Map(info.Prop("nics")).Select(e => e.Value);
-
     private static IEnumerable<(string Key, JsonElement Value)> Map(JsonElement? map)
     {
         if (map is { ValueKind: JsonValueKind.Object } o)
