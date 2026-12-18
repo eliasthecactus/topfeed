@@ -329,8 +329,13 @@ public static class TopdeskReader
                     .SetProperty(r => r.ParentDeviceId, (Guid?)null)
                     .SetProperty(r => r.LinkedParentTopdeskId, (string?)null), ct);
         }
-        await SaveOptionsAsync(db, options, now, ct);
+        var optionsChanged = await SaveOptionsAsync(db, options, now, ct);
         await db.SaveChangesAsync(ct);
+        // A value that could not be written (no dropdown option for it) may fit now: TOPdesk has a new option, or the
+        // mapping page translates it. Such devices are merged again in this run, so the note and its alert go away.
+        if (optionsChanged || cursor?.Scope != scope)
+            await DeviceDirty.MarkAsync(db, db.Devices.Where(d => d.WriteNotesJson != null && !d.Dirty),
+                d => d.WriteNotesJson != null && !d.Dirty, "dropdown options or mapping changed", ct);
         if (seenAssets.Count > 0)
             await db.Devices.Where(d => seenAssets.Contains(d.Id)).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskReadAt, now), ct);
 
@@ -369,19 +374,27 @@ public static class TopdeskReader
         }
     }
 
-    /// <summary>Adds new options and renames changed ones; options no longer seen are kept (they may still be valid).</summary>
-    private static async Task SaveOptionsAsync(TopFeedDbContext db, Dictionary<(string Field, string Id), string> seen, DateTimeOffset now, CancellationToken ct)
+    /// <summary>
+    /// Adds new options and renames changed ones; options no longer seen are kept (they may still be valid).
+    /// Returns whether an option was added or renamed.
+    /// </summary>
+    private static async Task<bool> SaveOptionsAsync(TopFeedDbContext db, Dictionary<(string Field, string Id), string> seen, DateTimeOffset now, CancellationToken ct)
     {
-        if (seen.Count == 0) return;
+        if (seen.Count == 0) return false;
         var stored = await db.TopdeskOptions.ToDictionaryAsync(o => (o.FieldId, o.OptionId), ct);
+        var changed = false;
         foreach (var ((field, id), name) in seen)
         {
             if (field.Length > 200 || id.Length > 200) continue;
             var clean = name.Length > 500 ? name[..500] : name;
             if (!stored.TryGetValue((field, id), out var o))
-                db.TopdeskOptions.Add(new TopdeskOptionEntity { FieldId = field, OptionId = id, Name = clean, SeenAt = now });
-            else if (o.Name != clean) { o.Name = clean; o.SeenAt = now; }
+            {
+                db.TopdeskOptions.Add(stored[(field, id)] = new TopdeskOptionEntity { FieldId = field, OptionId = id, Name = clean, SeenAt = now });
+                changed = true;
+            }
+            else if (o.Name != clean) { o.Name = clean; o.SeenAt = now; changed = true; }
         }
+        return changed;
     }
 
     /// <summary>Known options per TOPdesk field ID.</summary>

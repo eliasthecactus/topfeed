@@ -612,6 +612,8 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public bool NoTemplateOptions { get; set; }
     /// <summary>The dropdown endpoint knows no field.</summary>
     public bool NoDropdownEndpoint { get; set; }
+    /// <summary>Dropdown options TOPdesk does not have (yet): left out of the templates and the dropdown endpoint.</summary>
+    public HashSet<string> HiddenOptions { get; } = new(StringComparer.Ordinal);
 
     public async Task<IReadOnlyList<TopdeskTemplate>> GetTemplatesAsync(CancellationToken ct)
     {
@@ -621,7 +623,10 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
             await hook();
         }
         var templates = await inner.GetTemplatesAsync(ct);
-        return NoTemplateOptions ? templates.Select(t => t with { Fields = t.Fields.Select(f => f with { Options = [] }).ToList() }).ToList() : templates;
+        return templates.Select(t => t with
+        {
+            Fields = t.Fields.Select(f => f with { Options = NoTemplateOptions ? [] : f.Options.Where(o => !HiddenOptions.Contains(o.Id)).ToList() }).ToList(),
+        }).ToList();
     }
 
     public IAsyncEnumerable<TopdeskAsset> GetAssetsAsync(IReadOnlyCollection<string> templateIds, DateTimeOffset? modifiedSince, CancellationToken ct) =>
@@ -636,7 +641,10 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
         public Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct) => inner.ArchiveAssetAsync(id, reasonId, ct);
         public Task<IReadOnlyList<(string Id, string Name)>> GetArchivingReasonsAsync(CancellationToken ct) => inner.GetArchivingReasonsAsync(ct);
     public Task<IReadOnlyList<(string Id, string Name)>?> GetDropdownOptionsAsync(string fieldId, CancellationToken ct) =>
-        NoDropdownEndpoint ? Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(null) : inner.GetDropdownOptionsAsync(fieldId, ct);
+        NoDropdownEndpoint ? Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(null) : OptionsAsync(fieldId, ct);
+
+    private async Task<IReadOnlyList<(string Id, string Name)>?> OptionsAsync(string fieldId, CancellationToken ct) =>
+        (await inner.GetDropdownOptionsAsync(fieldId, ct))?.Where(o => !HiddenOptions.Contains(o.Id)).ToList();
     public Task<int?> GetTextFieldMaxLengthAsync(string fieldId, CancellationToken ct) => inner.GetTextFieldMaxLengthAsync(fieldId, ct);
     public Task<IReadOnlyList<string>> GetAssetNamesAsync(string fragment, CancellationToken ct) => inner.GetAssetNamesAsync(fragment, ct);
     public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct) => inner.SetGridAsync(assetId, gridFieldId, rows, rowKey, ct);

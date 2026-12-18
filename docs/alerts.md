@@ -22,6 +22,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 | **Certificate expires** | The uploaded HTTPS certificate or an uploaded trusted CA certificate has less than 30 days left, or has expired. See [Certificate expiry](#certificate-expiry). | Yes | Administrators | Immediate |
 | **Wrong template** | A flagging [routing rule](configuration.md#template-routing) puts an asset in another TOPdesk template than the one it is in, for example a notebook in the Desktop template. TopFeed never moves assets; correct it in TOPdesk or adjust the rule. Not raised for archived assets. | Yes | Asset managers | Digest |
 | **Duplicate serial number in Splashtop** | Splashtop lists two or more computers with the same serial number, for example after a reinstallation or because a machine was copied. The alert names them and says which one TopFeed uses. Resolves once only one is left in Splashtop. | Yes | Asset managers | Digest |
+| **Value not written to TOPdesk** | A value cannot be written to a TOPdesk field: the dropdown has no option for it, two TopFeed fields go to the same TOPdesk field, or TOPdesk refused it. One alert per field and value, naming the devices (for example every VM with the manufacturer "VMware, Inc."). The other fields of these assets are written. Resolves once the option or a [translation](configuration.md#field-mapping) exists, or the value is gone. Not raised for devices whose alerts are muted. | Yes | Administrators | Digest |
 
 !!! note "Details on three newer types"
     - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared. Both reports must be current: each source must have seen the device within its merge timeout (14 days by default, set under Rules), and weak links do not count.
@@ -163,7 +164,7 @@ A recipient group is a named list of e-mail addresses. Four groups exist by defa
 | Support | Unknown device, Matching conflict, Hardware changed |
 | Asset managers | Hostname match without evidence, Inactive device, Only in TOPdesk, Manual edit in TOPdesk, Wrong template, Duplicate serial number in Splashtop |
 | Security | Inactive or retired device still seen, Missing security agent, Security settings differ |
-| Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval, Certificate expires |
+| Administrators | Sync failure, Too many alerts at once, Push agent waiting for approval, Certificate expires, Value not written to TOPdesk |
 
 You can add groups and move alert types between them. An e-mail to an empty group is recorded as a failed action with the reason "recipient group is empty".
 

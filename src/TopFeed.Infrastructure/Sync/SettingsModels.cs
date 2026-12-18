@@ -463,6 +463,7 @@ public sealed record NotificationConfig
         [AlertType.CertificateExpiry] = new() { RecipientGroup = "admins", Digest = false },
         [AlertType.WrongTemplate] = new() { RecipientGroup = "asset_manager" },
         [AlertType.DuplicateSerial] = new() { RecipientGroup = "asset_manager" },
+        [AlertType.ValueNotWritten] = new() { RecipientGroup = "admins" },
     };
 
     public Dictionary<string, List<string>> RecipientGroups { get; init; } = new()

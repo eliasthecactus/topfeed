@@ -304,6 +304,7 @@ public static class Display
         Core.Alerts.AlertType.CertificateExpiry => "Certificate expires",
         Core.Alerts.AlertType.WrongTemplate => "Wrong template",
         Core.Alerts.AlertType.DuplicateSerial => "Duplicate serial number in Splashtop",
+        Core.Alerts.AlertType.ValueNotWritten => "Value not written to TOPdesk",
         _ => t.ToString(),
     };
 
@@ -328,6 +329,7 @@ public static class Display
         Core.Alerts.AlertType.CertificateExpiry => "An uploaded server certificate or trusted CA certificate expires within 30 days or has expired.",
         Core.Alerts.AlertType.WrongTemplate => "A template routing rule on the TOPdesk mapping page says an asset belongs in another template than the one it is in.",
         Core.Alerts.AlertType.DuplicateSerial => "Splashtop lists several computers with the same serial number. TopFeed keeps using the same one.",
+        Core.Alerts.AlertType.ValueNotWritten => "A value cannot be written to a TOPdesk field, mostly because the dropdown has no option for it. One alert per field and value, naming the devices.",
         _ => "",
     };
 

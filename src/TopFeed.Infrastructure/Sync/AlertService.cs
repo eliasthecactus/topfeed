@@ -53,6 +53,8 @@ public static class AlertService
             .GroupBy(r => r.DeviceId!.Value).Select(g => new { Id = g.Key, At = g.Max(r => r.LastReceivedAt) })
             .ToDictionaryAsync(x => x.Id, x => x.At, ct);
         var stateChanges = new Dictionary<string, List<Guid>>();
+        // Values the last merge could not write to TOPdesk, with the devices that have each.
+        var notWritten = new Dictionary<string, List<(Guid Id, string Name)>>(StringComparer.Ordinal);
         foreach (var d in devices)
         {
             var recs = byDevice.GetValueOrDefault(d.Id) ?? [];
@@ -144,6 +146,23 @@ public static class AlertService
                         $"{d.TopdeskName}: {c.FieldKey} was changed in TOPdesk",
                         $"TOPdesk has '{c.TopdeskValue ?? "(empty)"}', TopFeed last wrote '{c.LastPushed ?? "(empty)"}' and would now write '{c.Desired}'. "
                         + "The field is skipped. Clear it in TOPdesk or set the field to 'TopFeed owns' to let TopFeed write it again.", d.Id));
+
+            if (!alertsSuppressed)
+                foreach (var note in (Json.TryRead<List<string>>(d.WriteNotesJson) ?? []).Distinct(StringComparer.Ordinal))
+                    (notWritten.TryGetValue(note, out var list) ? list : notWritten[note] = []).Add((d.Id, d.TopdeskName));
+        }
+
+        // One alert per field and value: a missing dropdown option usually concerns many devices (every VM has the same
+        // manufacturer), and one alert per device would flood the list. Resolves once no device has the note any more.
+        foreach (var (note, list) in notWritten)
+        {
+            var holders = list.Select(x => x.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            candidates.Add(new AlertCandidate(AlertType.ValueNotWritten, $"notwritten:{(note.Length <= 200 ? note : WriteReview.Hash(note))}",
+                $"Not written to TOPdesk: {note} ({(list.Count == 1 ? holders[0] : $"{list.Count} devices")})",
+                $"{(list.Count == 1 ? "Device" : $"{list.Count} devices")}: {string.Join(", ", holders.Take(20))}{(holders.Count > 20 ? $" and {holders.Count - 20} more" : "")}. "
+                + "The other fields of these assets are written. For a dropdown field, add the option in TOPdesk (TopFeed reads the options at every sync) "
+                + "or translate the value under Dropdown values on the TOPdesk mapping page.",
+                list.Count == 1 ? list[0].Id : null));
         }
 
         // What the sources show (active, inactive, no source) is kept on the device for the inventory.
