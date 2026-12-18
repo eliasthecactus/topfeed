@@ -377,6 +377,7 @@
     <FluentTab Header="Special fields" title="Fields TopFeed reads or writes on every hardware asset, the fields of the software template and the software statuses." IconStart="@(new Icons.Regular.Size20.Options())">
         <SectionCard Title="Hardware assets" Description="Fields TopFeed reads or writes on every hardware template.">
             @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", HardwareFields(), () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
+            @SpecialField("Status", "Optional. The field that says whether an asset is in use, in stock or retired. The status lists on the Rules page compare with it; for a dropdown, with the option names. TopFeed writes it only when \"Set the status in TOPdesk\" is on. Leave empty for TOPdesk's own status, which only says operational or impacted.", HardwareFields(), () => _v.Special.StatusFieldId, v => _v.Special.StatusFieldId = v, optional: true, noneText: "TOPdesk status (@status)")
             @SpecialField("Mute alerts until", "A date field. No alerts are raised for the asset until this date.", HardwareFields(), () => _v.Special.SuppressAlertsFieldId, v => _v.Special.SuppressAlertsFieldId = v)
             @SpecialField("Sources", "Optional. A grid field that lists the systems the device is in. Columns: source, integration, record_id, name, link, since, details, url. Leave empty to write nothing.", HardwareFields(), () => _v.Special.SourcesGridFieldId, v => _v.Special.SourcesGridFieldId = v, optional: true)
             @SpecialField("Installed software", "Optional. A grid field that lists the software installed on the device. Columns: product, version, publisher, source, status. Leave empty to write nothing.", HardwareFields(), () => _v.Special.InstalledSoftwareGridFieldId, v => _v.Special.InstalledSoftwareGridFieldId = v, optional: true)
@@ -557,6 +558,7 @@
     private sealed class Special
     {
         public string IgnoreFieldId { get; set; } = "";
+        public string StatusFieldId { get; set; } = "";
         public string SuppressAlertsFieldId { get; set; } = "";
         public string SourcesGridFieldId { get; set; } = "";
         public string InstalledSoftwareGridFieldId { get; set; } = "";
@@ -645,7 +647,7 @@
             }).ToList(),
             Special = new Special
             {
-                IgnoreFieldId = m.IgnoreFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId, DrivesGridFieldId = m.DrivesGridFieldId,
+                IgnoreFieldId = m.IgnoreFieldId, StatusFieldId = m.StatusFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId, DrivesGridFieldId = m.DrivesGridFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus, SoftwareRemovalFieldId = m.SoftwareRemovalFieldId,
                 SoftwareAssetIdPattern = m.SoftwareAssetIdPattern, SoftwareLinkTypeId = m.SoftwareLinkTypeId,
@@ -679,7 +681,7 @@
         [new("", "No links", "", []), .. _linkTypes!.Select(t => new TopdeskTemplateField(t.Id, t.Name, "", [])),
          .. _v!.Special.SoftwareLinkTypeId is { Length: > 0 } id && _linkTypes!.All(t => t.Id != id) ? new[] { new TopdeskTemplateField(id, id + " (not in TOPdesk)", "", []) } : []];
 
-    private RenderFragment SpecialField(string label, string? help, IReadOnlyList<TopdeskTemplateField>? fields, Func<string> get, Action<string> set, bool optional = false) => __builder =>
+    private RenderFragment SpecialField(string label, string? help, IReadOnlyList<TopdeskTemplateField>? fields, Func<string> get, Action<string> set, bool optional = false, string? noneText = null) => __builder =>
     {
         <div class="tf-setting">
             <div class="tf-setting-label">
@@ -689,12 +691,12 @@
             <div class="tf-setting-control">
                 @if (fields is { Count: > 0 })
                 {
-                    <FluentSelect TOption="TopdeskTemplateField" TValue="string" Items="@(optional ? [NoField, .. WithCurrent(fields, get())] : WithCurrent(fields, get()))" OptionText="f => FieldLabel(f)" OptionValue="f => f?.Id"
+                    <FluentSelect TOption="TopdeskTemplateField" TValue="string" Items="@(optional ? [noneText is null ? NoField : NoField with { Name = noneText }, .. WithCurrent(fields, get())] : WithCurrent(fields, get()))" OptionText="f => FieldLabel(f)" OptionValue="f => f?.Id"
                                   Value="@get()" ValueChanged="v => { set(v ?? string.Empty); Changed(); }" Disabled="!IsAdmin" Width="280px" AriaLabel="@label" />
                 }
                 else
                 {
-                    <FluentTextInput Value="@get()" ValueChanged="v => { set(v ?? string.Empty); Changed(); }" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="@label" Placeholder="TOPdesk field ID" />
+                    <FluentTextInput Value="@get()" ValueChanged="v => { set(v ?? string.Empty); Changed(); }" Immediate="true" ReadOnly="!IsAdmin" Width="280px" AriaLabel="@label" Placeholder="@(noneText is null ? "TOPdesk field ID" : $"TOPdesk field ID, empty: {noneText}")" />
                 }
             </div>
         </div>
@@ -941,7 +943,7 @@
             TemplateRules = v.Rules.Select(r => new TemplateRule { Template = r.Template, Flag = r.Flag, Conditions = r.Conditions.Select(c => c.ToCondition()).ToList() }).ToList(),
             Templates = null,
             Fields = null,
-            IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
+            IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), StatusFieldId = v.Special.StatusFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),
             SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), NetworkGridFieldId = v.Special.NetworkGridFieldId.Trim(), DrivesGridFieldId = v.Special.DrivesGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(), SoftwareRemovalFieldId = v.Special.SoftwareRemovalFieldId.Trim(),
             SoftwareAssetIdPattern = v.Special.SoftwareAssetIdPattern.Trim(), SoftwareLinkTypeId = v.Special.SoftwareLinkTypeId.Trim(),

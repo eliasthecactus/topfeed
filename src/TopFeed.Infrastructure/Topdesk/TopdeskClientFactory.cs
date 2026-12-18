@@ -35,9 +35,25 @@ public sealed class TopdeskClientFactory(IHttpClientFactory httpClientFactory, T
         new("maxConcurrency", "Max concurrent requests", Required: false, Placeholder: "4"),
         new("pageSize", "Page size for asset lists", Required: false, Placeholder: "100"),
         new("assetFields", "Field IDs to read (comma-separated)", Required: false, Help: "Default: all non-grid fields of the template."),
-        new("statusFieldId", "Status field ID", Required: false, Placeholder: "@status"),
         new("archiveReasonId", "Archiving reason ID", Required: false),
     ];
+}
+
+public static class TopdeskStatusField
+{
+    /// <summary>The client setting the status field is handed over in; it is chosen on the TOPdesk mapping page.</summary>
+    public const string Setting = "statusFieldId";
+
+    /// <summary>
+    /// The integration with the status field of the mapping (empty: TOPdesk's <c>@status</c>). A value stored on the
+    /// integration by an earlier version never counts.
+    /// </summary>
+    public static IntegrationConfig WithStatusField(this IntegrationConfig config, string? fieldId)
+    {
+        var settings = config.Settings.Where(kv => kv.Key != Setting).ToDictionary(kv => kv.Key, kv => kv.Value);
+        if (!string.IsNullOrWhiteSpace(fieldId)) settings[Setting] = fieldId.Trim();
+        return config with { Settings = settings };
+    }
 }
 
 public static class TopdeskServiceCollectionExtensions

@@ -138,8 +138,76 @@ public class TopdeskHardeningTests
 
         var asset = Assert.Single(await ReadAll(client));
 
-        Assert.Equal("opt-1", asset.Status);
-        Assert.Equal("opt-1", asset.Fields["lifecycle"]);
+        Assert.Equal("In use", asset.Status);           // the status lists hold the names people see
+        Assert.Equal("opt-1", asset.StatusOptionId);
+        Assert.Equal("opt-1", asset.Fields["lifecycle"]); // mappings keep the option ID
+    }
+
+    private const string LifecycleOptions = """{"results":[{"id":"opt-1","name":"In use"},{"id":"opt-2","name":"Inactive"},{"id":"opt-3","name":"Disposed"}]}""";
+
+    [Fact]
+    public async Task A_status_that_comes_as_a_bare_option_id_is_read_as_its_name()
+    {
+        var (client, _, _) = TestConfig.Client(r =>
+        {
+            if (Templates(r) is { } t) return t;
+            if (r.Uri.AbsolutePath.EndsWith("/dropdowns/lifecycle")) return StubHandler.Json(LifecycleOptions);
+            if (r.Uri.Query.Contains("archived=true") || PageStart(r) > 0) return StubHandler.Json("""{"dataSet":[]}""");
+            return StubHandler.Json("""{"dataSet":[{"id":"a1","name":"NB-1","lifecycle":"opt-2"},{"id":"a2","name":"NB-2","lifecycle":"something else"}]}""");
+        }, new() { ["statusFieldId"] = "lifecycle" });
+
+        var assets = await ReadAll(client);
+
+        Assert.Equal(("Inactive", "opt-2"), (assets[0].Status, assets[0].StatusOptionId));
+        Assert.Equal(("something else", (string?)null), (assets[1].Status, assets[1].StatusOptionId));
+    }
+
+    [Fact]
+    public async Task A_status_name_is_written_as_the_id_of_its_option()
+    {
+        var (client, handler, _) = TestConfig.Client(r =>
+        {
+            if (Templates(r) is { } t) return t;
+            if (r.Uri.AbsolutePath.EndsWith("/dropdowns/lifecycle")) return StubHandler.Json(LifecycleOptions);
+            if (r.Method == HttpMethod.Get) return StubHandler.Json("""{"id":"a1","data":{"name":"NB-1","lifecycle":{"id":"opt-1","name":"In use"}}}""");
+            return StubHandler.Json("""{"id":"a1"}""");
+        }, new() { ["statusFieldId"] = "lifecycle" });
+
+        await client.SetStatusAsync("a1", "inactive", CancellationToken.None);
+        await client.SetStatusAsync("a1", "opt-3", CancellationToken.None); // an option ID entered by hand still works
+
+        var posts = handler.Requests.Where(r => r.Method == HttpMethod.Post).Select(r => JsonNode.Parse(r.Body!)!.AsObject()).ToList();
+        Assert.Equal(["opt-2", "opt-3"], posts.Select(p => p["lifecycle"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task A_status_the_dropdown_does_not_offer_is_refused_before_anything_is_written()
+    {
+        var (client, handler, _) = TestConfig.Client(r =>
+        {
+            if (Templates(r) is { } t) return t;
+            if (r.Uri.AbsolutePath.EndsWith("/dropdowns/lifecycle")) return StubHandler.Json(LifecycleOptions);
+            if (r.Method == HttpMethod.Get) return StubHandler.Json("""{"id":"a1","data":{"name":"NB-1","archived":true}}""");
+            return StubHandler.Json("""{"id":"a1"}""");
+        }, new() { ["statusFieldId"] = "lifecycle" });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetStatusAsync("a1", "In stock", CancellationToken.None));
+
+        Assert.Contains("no option \"In stock\"", ex.Message);
+        Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Post); // not even unarchived
+    }
+
+    [Fact]
+    public async Task The_default_status_field_is_written_as_text()
+    {
+        var (client, handler, _) = TestConfig.Client(r =>
+            r.Method == HttpMethod.Get ? StubHandler.Json("""{"id":"a1","data":{"name":"NB-1"}}""") : StubHandler.Json("""{"id":"a1"}"""));
+
+        await client.SetStatusAsync("a1", "IMPACTED", CancellationToken.None);
+
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath.Contains("/dropdowns/"));
+        var post = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Equal("IMPACTED", JsonNode.Parse(post.Body!)!["@status"]!.GetValue<string>());
     }
 
     [Fact]

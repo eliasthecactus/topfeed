@@ -122,6 +122,20 @@ public sealed class SyncReviewTests
         Assert.True(await p.QueryAsync(db => db.SourceRecords.Where(r => d.Records.Contains(r.Id) && r.Id != gone).AllAsync(r => r.DeviceId == null && r.NeedsMatch)));
     }
 
+    [Fact]
+    public void A_status_stored_as_an_option_id_becomes_its_name_without_counting_as_a_change()
+    {
+        var d = new DeviceEntity { TopdeskAssetId = "a1", TopdeskStatus = "opt-2", StatusSetByTopFeed = "opt-2" };
+        var a = new TopdeskAsset("a1", "NB-1", "tpl-1", null, "Inactive", false, new Dictionary<string, string?>()) { StatusOptionId = "opt-2" };
+
+        Assert.True(TopdeskReader.SameStatus(d.TopdeskStatus, a));
+        TopdeskReader.SetStatus(d, a);
+
+        Assert.Equal("Inactive", d.TopdeskStatus);
+        Assert.Equal("Inactive", d.StatusSetByTopFeed); // still recognised as the status TopFeed set
+        Assert.False(TopdeskReader.SameStatus("opt-1", a));
+    }
+
     // ---------------------------------------------------------------- F2
 
     [Fact]

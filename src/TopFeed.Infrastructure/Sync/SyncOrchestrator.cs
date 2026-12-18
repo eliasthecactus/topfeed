@@ -151,7 +151,7 @@ public sealed class SyncOrchestrator(
         try
         {
             if (topdeskCfg is null) throw new InvalidOperationException("No enabled TOPdesk integration configured.");
-            topdesk = topdeskFactory.Create(topdeskCfg);
+            topdesk = topdeskFactory.Create(topdeskCfg.WithStatusField(mapping.StatusFieldId));
 
             // 1. TOPdesk read. A failure counts for the TOPdesk integration like for any source (SyncFailure alert).
             Progress.Step(SyncProgress.TopdeskStep, "Reading the assets from TOPdesk");

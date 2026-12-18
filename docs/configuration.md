@@ -122,7 +122,6 @@ Type-specific settings:
     | `maxConcurrency` | 4 | Parallel requests |
     | `pageSize` | 100 | Assets per page |
     | `assetFields` | | Extra asset fields to read |
-    | `statusFieldId` | `@status` | Field that holds the asset status. TOPdesk's `@status` is its impact status (OPERATIONAL or IMPACTED), not whether the asset is in use. If your templates keep that in a field of their own (in use, in stock, retired), enter its ID here, so the status lists on the Rules page and "Set assets to in use or inactive" work with it. |
     | `archiveReasonId` | | Archive reason to use |
 
 === "Active Directory"
@@ -390,6 +389,7 @@ Routing is used in two places:
 | Purpose | Default field ID |
 | --- | --- |
 | Exclude from sync (yes/no) | `ignore_dynamic_sync` |
+| Status (optional) | empty: TOPdesk's own `@status` |
 | Mute alerts until (date) | `suppress_alerts_until` |
 | Serial number | `serial` |
 | Hostname | `hostname` |
@@ -501,6 +501,8 @@ The **Installed on** grid is on the software template and lists the devices that
 **Columns added later.** After reading TOPdesk, each sync run looks at the columns of every grid you chose (on one asset that has it). When they differ from the last run, because you added or renamed a column, every asset gets its grid written again in that run. Rows that are already right are kept, and only the new values are filled in. These writes appear under pending changes with the reason "the columns of the TOPdesk grid ... changed" (for the Installed on grid: "the list was changed in TOPdesk"). The first run after updating to TopFeed 0.12.3 writes every grid once, because there are no columns from an earlier run to compare with.
 
 These field IDs are defaults in the code. Your TOPdesk templates will have their own IDs. Use "Reload fields from TOPdesk" and pick the fields from the list.
+
+**Status.** The field that says whether an asset is in use, in stock or retired. The status lists on the Rules page (in use, inactive, retired) compare with it, and "Set the status in TOPdesk" writes it. Leave it empty for TOPdesk's own `@status`, which is its impact status (OPERATIONAL or IMPACTED) and says nothing about use. For a dropdown, TopFeed reads the option name and compares it with the lists (case ignored); when it writes a status, it sends the ID of the option with that name. A status the dropdown does not offer is not written, and the write fails with a message. After you change the field, the next sync reads all assets again. Up to TopFeed 0.12.19 this was the setting `statusFieldId` of the TOPdesk integration; the update moves it here.
 
 ### Field mapping
 

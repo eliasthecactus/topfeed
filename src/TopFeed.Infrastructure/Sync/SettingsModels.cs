@@ -284,6 +284,12 @@ public sealed record TopdeskMappingConfig
     public Dictionary<string, List<FieldMapping>>? Fields { get; init; }
 
     public string IgnoreFieldId { get; init; } = "ignore_dynamic_sync";
+    /// <summary>
+    /// Field of the hardware assets that holds the status the Rules lists compare with (in use, inactive, retired), and
+    /// that TopFeed writes when it sets the status. Empty: TOPdesk's own <c>@status</c>. Up to 0.12.19 this was the
+    /// TOPdesk integration's setting <c>statusFieldId</c>; the migration StatusFieldOnMapping moved it here.
+    /// </summary>
+    public string StatusFieldId { get; init; } = "";
     public string SuppressAlertsFieldId { get; init; } = "suppress_alerts_until";
     public string SoftwareProductFieldId { get; init; } = "product";
     public string SoftwareVersionFieldId { get; init; } = "version";

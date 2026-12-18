@@ -64,7 +64,7 @@ public sealed class TopdeskApiException(HttpStatusCode status, string method, st
 /// Settings: <c>baseUrl</c> (root URL, https), <c>username</c> (API operator), secret <c>applicationPassword</c>
 /// (Basic auth), optional <c>requestsPerSecond</c> (5), <c>maxConcurrency</c> (4), <c>pageSize</c> (100),
 /// <c>assetFields</c> (comma-separated field IDs to read; default: all fields of the template),
-/// <c>statusFieldId</c> (field holding the asset status; default TOPdesk's <c>@status</c>),
+/// <c>statusFieldId</c> (field holding the asset status, handed over from the mapping; default TOPdesk's <c>@status</c>),
 /// <c>archiveReasonId</c> (optional archiving reason).
 /// All request shapes that could not be verified against a TOPdesk tenant are isolated in methods marked
 /// "Unverified: confirm in M0 TOPdesk spike".
@@ -94,6 +94,8 @@ public sealed class TopdeskClient : ITopdeskClient
     private readonly int _pageSize;
     private readonly IReadOnlyList<string>? _assetFields;
     private readonly string _statusFieldId;
+    private readonly SemaphoreSlim _statusOptionsLock = new(1, 1);
+    private volatile IReadOnlyList<(string Id, string Name)>? _statusOptions;
     private readonly string? _archiveReasonId;
     private readonly SemaphoreSlim _templateLock = new(1, 1);
     private volatile IReadOnlyList<TopdeskTemplate>? _templates;
@@ -109,7 +111,7 @@ public sealed class TopdeskClient : ITopdeskClient
         _auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{password}")));
         _pageSize = int.TryParse(config.Setting("pageSize"), CultureInfo.InvariantCulture, out var ps) && ps > 0 ? ps : 100;
         _assetFields = config.Setting("assetFields")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        _statusFieldId = config.Setting("statusFieldId") ?? "@status";
+        _statusFieldId = config.Setting(TopdeskStatusField.Setting) ?? "@status"; // from the mapping, see WithStatusField
         _archiveReasonId = config.Setting("archiveReasonId");
     }
 
@@ -223,6 +225,7 @@ public sealed class TopdeskClient : ITopdeskClient
         [EnumeratorCancellation] CancellationToken ct)
     {
         var templates = await CachedTemplatesAsync(ct).ConfigureAwait(false);
+        await StatusOptionsAsync(ct).ConfigureAwait(false);
         foreach (var templateId in templateIds)
         {
             var template = templates.FirstOrDefault(t => t.Id == templateId);
@@ -351,6 +354,7 @@ public sealed class TopdeskClient : ITopdeskClient
     {
         var node = await SendAsync(HttpMethod.Get, AssetApi + "assets/" + Uri.EscapeDataString(id), null, ct, allowNotFound: true).ConfigureAwait(false);
         if (node is not JsonObject o) return null;
+        await StatusOptionsAsync(ct).ConfigureAwait(false);
         var asset = ParseAsset(o, null, null, false);
         if (asset is null) return null;
         if (asset.Id.Length == 0) asset = asset with { Id = id };
@@ -363,7 +367,8 @@ public sealed class TopdeskClient : ITopdeskClient
     /// Maps a list item or a single-asset response to <see cref="TopdeskAsset"/>.
     /// Unverified: confirm in M0 TOPdesk spike. Assumed: list items are flat objects (<c>id</c>, <c>text</c>/<c>name</c>,
     /// <c>archived</c>, field IDs as properties); the single GET wraps values in <c>data</c> and template info in
-    /// <c>metadata</c>. Dropdown values are objects; we keep their option <c>id</c> because mappings use option IDs.
+    /// <c>metadata</c>. Dropdown values are objects; fields keep their option <c>id</c> because mappings use option IDs,
+    /// the status keeps the option name (see <see cref="StatusOf"/>).
     /// </summary>
     internal TopdeskAsset? ParseAsset(JsonObject item, string? templateId, string? templateName, bool archivedDefault)
     {
@@ -388,9 +393,74 @@ public sealed class TopdeskClient : ITopdeskClient
         var archived = Bool(data, "archived") ?? Bool(meta, "archived") ?? Bool(item, "archived") ?? archivedDefault;
         var tplId = Str(meta, "templateId") ?? Str(data, "templateId") ?? Str(data, "type_id") ?? templateId ?? "";
         var tplName = Str(meta, "templateName") ?? Str(data, "templateName") ?? templateName;
-        var status = data.TryGetPropertyValue(_statusFieldId, out var statusNode) ? FieldValueToString(statusNode) : null;
+        var (status, statusOptionId) = data.TryGetPropertyValue(_statusFieldId, out var statusNode) ? StatusOf(statusNode) : (null, null);
         var modified = Date(meta, "modificationDate") ?? Date(data, "modificationDate") ?? Date(data, "@modificationDate");
-        return new TopdeskAsset(id, name, tplId, tplName, status, archived, fields, modified) { Options = options };
+        return new TopdeskAsset(id, name, tplId, tplName, status, archived, fields, modified) { Options = options, StatusOptionId = statusOptionId };
+    }
+
+    /// <summary>
+    /// The status as text: for a dropdown its option name, so the status lists on the Rules page hold the names people
+    /// see in TOPdesk, not option IDs. A bare option ID is translated with the options of the status field.
+    /// </summary>
+    private (string? Status, string? OptionId) StatusOf(JsonNode? value)
+    {
+        if (value is JsonObject o && Str(o, "id") is { } oid)
+            return (Str(o, "name") ?? Str(o, "text") ?? OptionName(oid) ?? oid, oid);
+        var text = FieldValueToString(value);
+        return text is not null && OptionName(text) is { } name ? (name, text) : (text, null);
+    }
+
+    private string? OptionName(string optionId) =>
+        _statusOptions?.FirstOrDefault(x => string.Equals(x.Id, optionId, StringComparison.OrdinalIgnoreCase)) is { Id: not null } hit ? hit.Name : null;
+
+    /// <summary>
+    /// The options of the status field when it is a dropdown, read once per client: from TOPdesk's dropdown list and the
+    /// template definitions. Empty for TOPdesk's own <c>@status</c> and for a field that is no dropdown.
+    /// </summary>
+    private async Task<IReadOnlyList<(string Id, string Name)>> StatusOptionsAsync(CancellationToken ct)
+    {
+        if (_statusOptions is { } known) return known;
+        if (_statusFieldId.StartsWith('@')) return _statusOptions = [];
+        await _statusOptionsLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_statusOptions is { } again) return again;
+            var list = new List<(string Id, string Name)>();
+            try { list.AddRange(await GetDropdownOptionsAsync(_statusFieldId, ct).ConfigureAwait(false) ?? []); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("The options of the status field {Field} could not be read from TOPdesk: {Error}", _statusFieldId, ex.Message);
+            }
+            try
+            {
+                foreach (var f in (await CachedTemplatesAsync(ct).ConfigureAwait(false)).SelectMany(t => t.Fields).Where(f => f.Id == _statusFieldId))
+                    foreach (var opt in f.Options)
+                        if (!list.Any(x => string.Equals(x.Id, opt.Id, StringComparison.OrdinalIgnoreCase))) list.Add(opt);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "Templates not read for the options of the status field");
+            }
+            return _statusOptions = list;
+        }
+        finally { _statusOptionsLock.Release(); }
+    }
+
+    /// <summary>
+    /// What to write into the status field for a status name: for a dropdown the ID of the option with that name (case
+    /// ignored), or the value itself when it already is an option ID. A name the dropdown does not offer is refused.
+    /// </summary>
+    internal async Task<string> StatusValueAsync(string status, CancellationToken ct)
+    {
+        var options = await StatusOptionsAsync(ct).ConfigureAwait(false);
+        if (options.Count == 0) return status;
+        var wanted = status.Trim();
+        foreach (var (id, name) in options)
+            if (string.Equals(name.Trim(), wanted, StringComparison.OrdinalIgnoreCase)) return id;
+        foreach (var (id, _) in options)
+            if (string.Equals(id, wanted, StringComparison.OrdinalIgnoreCase)) return id;
+        throw new InvalidOperationException(
+            $"The status field {_statusFieldId} in TOPdesk has no option \"{wanted}\". Add it there, or choose another status on the Rules page.");
     }
 
     internal static string? FieldValueToString(JsonNode? value) => value switch
@@ -561,7 +631,7 @@ public sealed class TopdeskClient : ITopdeskClient
 
     /// <summary>
     /// Status change. "archived" archives the asset, any other status unarchives it if needed and writes the status field
-    /// (<c>statusFieldId</c>, value = status or option ID as configured).
+    /// (<c>statusFieldId</c>; for a dropdown the ID of the option with that name, see <see cref="StatusValueAsync"/>).
     /// Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets/{id}/archive</c> (optional <c>reasonId</c>) and
     /// <c>POST /assets/{id}/unarchive</c>.
     /// </summary>
@@ -573,10 +643,12 @@ public sealed class TopdeskClient : ITopdeskClient
             await ArchiveAssetAsync(id, null, ct).ConfigureAwait(false);
             return;
         }
+        // A name the dropdown does not offer is refused before anything changes, also the unarchiving.
+        var value = string.IsNullOrWhiteSpace(status) ? null : await StatusValueAsync(status, ct).ConfigureAwait(false);
         var current = await GetAssetAsync(id, ct).ConfigureAwait(false) ?? throw new TopdeskApiException(HttpStatusCode.NotFound, "GET", "assets/{id}", null);
         if (current.Archived) await SendAsync(HttpMethod.Post, path + "/unarchive", new JsonObject(), ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(status)) return;
-        await SendAsync(HttpMethod.Post, path, BuildFieldPayload(new Dictionary<string, string?> { [_statusFieldId] = status }), ct).ConfigureAwait(false);
+        if (value is null) return;
+        await SendAsync(HttpMethod.Post, path, BuildFieldPayload(new Dictionary<string, string?> { [_statusFieldId] = value }), ct).ConfigureAwait(false);
     }
 
     public async Task ArchiveAssetAsync(string id, string? reasonId, CancellationToken ct)

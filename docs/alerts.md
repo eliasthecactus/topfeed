@@ -41,7 +41,7 @@ A disable signal from a source (disabled in Active Directory, retired or wiped i
 
 ### Status in TOPdesk and what the sources show
 
-TopFeed never changes the status of a hardware asset. It compares the status with what the sources show and raises an alert when the two do not fit.
+Unless "Set the status in TOPdesk" is on (see [configuration](configuration.md)), TopFeed never changes the status of a hardware asset. It compares the status with what the sources show and raises an alert when the two do not fit.
 
 TopFeed sorts the TOPdesk statuses into three groups. You set the lists under Rules, Inactivity.
 
@@ -52,6 +52,8 @@ TopFeed sorts the TOPdesk statuses into three groups. You set the lists under Ru
 | Retired | The device is gone and expected in no source. | `archived`, `archiviert`, `retired`, `disposed`, `ausgemustert`, and every archived asset |
 
 A status in none of the lists, for example "in stock", is not checked. A status listed as both inactive and retired counts as retired.
+
+The status is read from the field chosen as **Status** on the TOPdesk mapping page (Special fields), by default TOPdesk's `@status` (OPERATIONAL or IMPACTED, which says nothing about use). If that field is a dropdown, the lists hold its option names.
 
 What the sources show is one of three states. The Devices page shows it in the "Activity" column.
 

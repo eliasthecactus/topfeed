@@ -78,11 +78,26 @@ public static class TopdeskReader
     /// read. The template stays as it is (see <see cref="RequestFullReadAsync"/>). The name and an empty status are
     /// left alone: the single-asset response is not the list's, and neither decides whether TopFeed may write.
     /// </summary>
+    /// <summary>
+    /// The same status, also when it was stored as the option ID of a dropdown (as before 0.12.20) and now comes as the
+    /// option name: switching to the name is no status change, which would restart the alerts that wait for one.
+    /// </summary>
+    internal static bool SameStatus(string? stored, TopdeskAsset a) =>
+        stored == a.Status || (a.StatusOptionId is { } id && string.Equals(stored, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Stores the status; a status TopFeed wrote, kept as the option ID, becomes its name too.</summary>
+    internal static void SetStatus(DeviceEntity d, TopdeskAsset a)
+    {
+        if (a.StatusOptionId is { } id && a.Status is { } name && string.Equals(d.StatusSetByTopFeed, id, StringComparison.OrdinalIgnoreCase))
+            d.StatusSetByTopFeed = name;
+        d.TopdeskStatus = a.Status;
+    }
+
     internal static void Refresh(DeviceEntity d, TopdeskAsset a, TopdeskMappingConfig mapping, DateTimeOffset now)
     {
         var status = a.Status ?? d.TopdeskStatus;
-        if (d.TopdeskStatus != status || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
-        d.TopdeskStatus = status;
+        if (!SameStatus(d.TopdeskStatus, a with { Status = status }) || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
+        SetStatus(d, a with { Status = status });
         d.TopdeskArchived = a.Archived;
         d.TopdeskFieldsJson = Json.Write(a.Fields);
         d.TopdeskSerial = TopdeskSerial.Of(mapping, d.TemplateKey, a.Fields, (field, value) => OwnOption(a, field, value));
@@ -194,7 +209,7 @@ public static class TopdeskReader
                 d.Dirty = true;
                 if (d.TopdeskReadAt == null) restored.Add(d.Id);
                 d.DirtyReason = "TOPdesk asset changed";
-                if (d.TopdeskStatus != a.Status || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
+                if (!SameStatus(d.TopdeskStatus, a) || d.TopdeskArchived != a.Archived) d.TopdeskStatusChangedAt = now;
                 changed++;
                 assetChanged = true;
             }
@@ -212,7 +227,7 @@ public static class TopdeskReader
                 d.TopdeskName = a.Name;
                 d.TopdeskTemplateId = a.TemplateId;
                 d.TemplateKey = template?.Key;
-                d.TopdeskStatus = a.Status;
+                SetStatus(d, a);
                 d.TopdeskArchived = a.Archived;
                 d.TopdeskFieldsJson = Json.Write(a.Fields);
                 d.IgnoreDynamicSync = ignore;

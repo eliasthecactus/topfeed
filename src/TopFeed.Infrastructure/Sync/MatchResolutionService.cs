@@ -312,7 +312,7 @@ public sealed class MatchResolutionService(
         var mapping = await settings.MappingAsync(ct);
         var dryCfg = await settings.DryRunAsync(ct);
         var dry = dryCfg.ToSettings(configs.Where(c => c.DryRun).Select(c => c.Id));
-        var client = topdeskFactory.Create(tdCfg);
+        var client = topdeskFactory.Create(tdCfg.WithStatusField(mapping.StatusFieldId));
 
         if (mapping.Template(templateKey) is not { } template) return new(false, "This template is not on the TOPdesk mapping page.");
         var templateRef = template.Reference;

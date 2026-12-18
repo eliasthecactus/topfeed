@@ -15,6 +15,12 @@ public sealed record TopdeskAsset(
 {
     /// <summary>Dropdown fields: field ID → (option ID, option name) of the value, as TOPdesk returned it.</summary>
     public IReadOnlyDictionary<string, (string Id, string Name)> Options { get; init; } = new Dictionary<string, (string, string)>();
+
+    /// <summary>
+    /// The option ID behind <see cref="Status"/> when the status field is a dropdown (<see cref="Status"/> is then the
+    /// option name). Lets a status stored as an option ID by an earlier version be recognised as the same status.
+    /// </summary>
+    public string? StatusOptionId { get; init; }
 }
 
 public sealed record TopdeskTemplate(string Id, string Name, IReadOnlyList<TopdeskTemplateField> Fields);
