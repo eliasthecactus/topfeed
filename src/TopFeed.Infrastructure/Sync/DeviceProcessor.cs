@@ -485,10 +485,11 @@ public sealed class DeviceProcessor
     /// </summary>
     public async Task<GridCheckStats> CheckGridsAsync(TopFeedDbContext db, ProcessContext ctx, CancellationToken ct)
     {
-        string sourcesGrid = ctx.Mapping.SourcesGridFieldId, softwareGrid = ctx.Mapping.InstalledSoftwareGridFieldId, networkGrid = ctx.Mapping.NetworkGridFieldId, drivesGrid = ctx.Mapping.DrivesGridFieldId;
+        string sourcesGrid = ctx.Mapping.SourcesGridFieldId, softwareGrid = ctx.Mapping.InstalledSoftwareGridFieldId, networkGrid = ctx.Mapping.NetworkGridFieldId, drivesGrid = ctx.Mapping.DrivesGridFieldId,
+            accountsGrid = ctx.Mapping.AccountsGridFieldId;
         bool hasSources = !string.IsNullOrWhiteSpace(sourcesGrid), hasSoftware = !string.IsNullOrWhiteSpace(softwareGrid), hasNetwork = !string.IsNullOrWhiteSpace(networkGrid),
-            hasDrives = !string.IsNullOrWhiteSpace(drivesGrid);
-        if (!hasSources && !hasSoftware && !hasNetwork && !hasDrives) return new(0, 0, null);
+            hasDrives = !string.IsNullOrWhiteSpace(drivesGrid), hasAccounts = !string.IsNullOrWhiteSpace(accountsGrid);
+        if (!hasSources && !hasSoftware && !hasNetwork && !hasDrives && !hasAccounts) return new(0, 0, null);
         var limit = Math.Max(GridChecksPerRun, await db.Devices.CountAsync(d => d.TopdeskReadAt != null, ct) / 24 + 1);
         // A marked device is merged in this run anyway; its grids are compared once that is done.
         var due = await db.Devices.Where(d => !d.Dirty && d.TopdeskReadAt != null && !d.TopdeskArchived && !d.IgnoreDynamicSync
@@ -496,7 +497,8 @@ public sealed class DeviceProcessor
                 && ((hasSources && d.SourcesGridHash != null && d.SourcesGridHash != "")
                     || (hasSoftware && d.SoftwareGridHash != null && d.SoftwareGridHash != "")
                     || (hasNetwork && d.NetworkGridHash != null && d.NetworkGridHash != "")
-                    || (hasDrives && d.DrivesGridHash != null && d.DrivesGridHash != "")))
+                    || (hasDrives && d.DrivesGridHash != null && d.DrivesGridHash != "")
+                    || (hasAccounts && d.AccountsGridHash != null && d.AccountsGridHash != "")))
             .OrderBy(d => d.GridCheckAfter != null).ThenBy(d => d.GridCheckAfter).ThenBy(d => d.Id).Select(d => d.Id).Take(limit).ToListAsync(ct);
         int compared = 0, changed = 0, errors = 0;
         string? error = null;
@@ -534,6 +536,12 @@ public sealed class DeviceProcessor
                     var rows = DriveRows(recs);
                     if (await DiffersAsync(d, drivesGrid, d.DrivesGridHash, DrivesGrid.Hash(drivesGrid, rows), rows.Select(DrivesGrid.ToTopdesk).ToList(), DrivesGrid.RowKey))
                         d.DrivesGridHash = "";
+                }
+                if (hasAccounts)
+                {
+                    var rows = AccountRows(recs);
+                    if (await DiffersAsync(d, accountsGrid, d.AccountsGridHash, AccountsGrid.Hash(accountsGrid, rows), rows.Select(AccountsGrid.ToTopdesk).ToList(), AccountsGrid.RowKey))
+                        d.AccountsGridHash = "";
                 }
                 if (hasSoftware)
                 {
@@ -715,6 +723,7 @@ public sealed class DeviceProcessor
                 await ReconcileSourcesGridAsync(d, parsed, causing, ctx, ct);
                 await ReconcileNetworkGridAsync(d, parsed, causing, ctx, ct);
                 await ReconcileDrivesGridAsync(d, parsed, causing, ctx, ct);
+                await ReconcileAccountsGridAsync(d, parsed, causing, ctx, ct);
             }
             var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
             UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.Now);
@@ -871,6 +880,11 @@ public sealed class DeviceProcessor
     private static IReadOnlyList<DriveRow> DriveRows(List<(SourceRecordEntity Entity, SourceRecord Record)> recs) =>
         DrivesGrid.Rows(DriveList.Choose(recs.Where(r => r.Entity.SupersededBy is null).Select(r => (r.Record, r.Entity.LastSeenAt))));
 
+    /// <summary>The accounts of the newest push agent record that reported accounts and access.</summary>
+    private static IReadOnlyList<AccountRow> AccountRows(List<(SourceRecordEntity Entity, SourceRecord Record)> recs) =>
+        AccountsGrid.Rows(recs.Where(r => r.Entity.SupersededBy is null && r.Record.Access is not null)
+            .OrderByDescending(r => r.Entity.LastSeenAt).Select(r => r.Record.Access).FirstOrDefault());
+
     private static IReadOnlyList<InstalledSoftwareRow> SoftwareRows(IEnumerable<(DeviceSoftwareEntity Install, string Version, SoftwareProductEntity Product)> installed) =>
         InstalledSoftwareGrid.Order(installed.Where(x => !x.Product.Excluded).Select(x => new InstalledSoftwareRow(x.Product.DisplayName, x.Version, x.Product.Publisher,
             Enum.TryParse<SourceKind>(x.Install.Source, out var k) ? SourcesGridBuilder.DisplayName(k) : x.Install.Source, x.Install.MissingSince)));
@@ -996,6 +1010,35 @@ public sealed class DeviceProcessor
         if (!ok) return;
         d.DrivesGridHash = hash; // only when really written
         await SettleAsync(d, fieldId, before, gridRows, DrivesGrid.RowKey, ctx, ct);
+    }
+
+    /// <summary>
+    /// The grid on the asset that lists the local accounts of the device, from the push agent's accounts and access.
+    /// Written only when an account, its rights or its password settings change; the last logon is not in it.
+    /// </summary>
+    private static async Task ReconcileAccountsGridAsync(DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> recs,
+        IReadOnlyList<string> causing, ProcessContext ctx, CancellationToken ct)
+    {
+        var fieldId = ctx.Mapping.AccountsGridFieldId;
+        if (string.IsNullOrWhiteSpace(fieldId)) return;
+        var rows = AccountRows(recs);
+        var before = d.AccountsGridHash;
+        var gridRows = rows.Select(AccountsGrid.ToTopdesk).ToList();
+        var hash = AccountsGrid.Hash(fieldId, rows);
+        if (hash == d.AccountsGridHash || (rows.Count == 0 && d.AccountsGridHash is null)) return;
+        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+                WriteKind.TopdeskAccountsGrid, d.TopdeskAssetId,
+                $"Local accounts of {d.TopdeskName}: {rows.Count}",
+                null, Json.Write(rows), GridReason(d, fieldId, before, "the local accounts changed", ctx), d.Id, causing),
+            async () =>
+            {
+                await CheckTargetAsync(d, ctx, ct);
+                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, AccountsGrid.RowKey, ct);
+            },
+            PendingSlot.Device(d.Id, "accounts"), ct);
+        if (!ok) return;
+        d.AccountsGridHash = hash; // only when really written
+        await SettleAsync(d, fieldId, before, gridRows, AccountsGrid.RowKey, ctx, ct);
     }
 
     /// <summary>

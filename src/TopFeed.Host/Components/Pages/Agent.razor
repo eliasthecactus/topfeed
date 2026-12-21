@@ -139,7 +139,7 @@
         </p>
     </SectionCard>
 
-    <SectionCard Title="4. What TopFeed may do on the device" Description="Both are off by default. The device decides: the setting is part of its installation, and only running the install command on the device changes it.">
+    <SectionCard Title="4. What TopFeed may do on the device" Description="All three are off by default. The device decides: the setting is part of its installation, and only running the install command on the device changes it.">
         <div class="tf-switch-row">
             <FluentSwitch Label="Allow updates started by TopFeed" Value="_allowUpdate" ValueChanged="v => { _allowUpdate = v; UpdateCommands(); }" />
         </div>
@@ -153,6 +153,13 @@
         <p class="tf-help">
             @if (_allowExtensions) { <span>The agent runs the scripts from the <a href="extensions">Extensions</a> page as SYSTEM or root and sends the values they print. Whoever is an admin in TopFeed can then run code on these devices; the agent takes extensions only from answers signed with TopFeed's key.</span> }
             else { <span>Off: the agent runs only the scripts in its own custom.d folder.</span> }
+        </p>
+        <div class="tf-switch-row tf-mt-s">
+            <FluentSwitch Label="Collect accounts and access" Value="_collectAccess" ValueChanged="v => { _collectAccess = v; UpdateCommands(); }" />
+        </div>
+        <p class="tf-help">
+            @if (_collectAccess) { <span>The agent (1.8 and later) also sends the local accounts, the members of the administrator groups, the user profiles, the fingerprints of the SSH keys that may log on and how the device can be reached (Remote Desktop, SSH, WinRM, firewall). Only while TopFeed takes them: switch that on under "Accounts and access" on the tab Schedule and updates.</span> }
+            else { <span>Off: the agent sends no accounts and access.</span> }
         </p>
     </SectionCard>
 
@@ -294,6 +301,19 @@
         </dl>
     </SectionCard>
 
+    <SectionCard Title="Accounts and access" Description="Who can use the devices and how they can be reached, from agents installed with &quot;Collect accounts and access&quot;. Off by default.">
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Take accounts and access from the agents" Value="_takeAccess" ValueChanged="v => _takeAccess = v" Disabled="!IsAdmin" />
+        </div>
+        <p class="tf-help">
+            @if (_takeAccess) { <span>Agents whose device allows it send their accounts and access with each report. The device page shows them on the tab "Accounts and access"; Remote Desktop, SSH, WinRM, the firewall, the local administrators and the number of accounts and SSH keys are fields you can map to TOPdesk and filter in Explore.</span> }
+            else { <span>Off: the agents do not collect them, and what one sends anyway is dropped before it is stored. Switching it off does not remove what was stored: the next report of each device does.</span> }
+        </p>
+        <dl class="tf-props tf-mt-s">
+            <div><dt title="Approved agents from 1.8 installed with &quot;Collect accounts and access&quot;.">Agents that allow it</dt><dd>@_accessCount</dd></div>
+        </dl>
+    </SectionCard>
+
     <SectionCard Title="Signing key" Description="TopFeed signs the agent script and its check-in answers. Agents from 1.4 save this key when they are installed and then follow only what is signed with it, also where they skip the certificate check.">
         @if (_signingKey is { } sk)
         {
@@ -356,7 +376,7 @@
     ];
 
     private string _serverUrl = "";
-    private bool _selfSigned, _insecure, _allowUpdate, _allowExtensions;
+    private bool _selfSigned, _insecure, _allowUpdate, _allowExtensions, _collectAccess, _takeAccess;
     private (string Windows, string Unix) _oneLiners;
     private string _keyMode = "none";
     private string? _key, _keyName, _newKeyName, _pastedKey, _pasteError;
@@ -371,7 +391,7 @@
     private List<AgentAddress> _addresses = [];
     private string _snapshot = "";
     private string _mainUrl = "";
-    private int _agentCount, _latestCount, _olderCount, _noUpdateCount;
+    private int _agentCount, _latestCount, _olderCount, _noUpdateCount, _accessCount;
 
     // Signing key and how the approved agents can update themselves.
     private AgentSigningKeyInfo? _signingKey;
@@ -390,7 +410,7 @@
 
     private AgentConfig Build() => new()
     {
-        ReportIntervalHours = _hours, CheckMinutes = _checkMinutes, AutoUpdate = _autoUpdate,
+        ReportIntervalHours = _hours, CheckMinutes = _checkMinutes, AutoUpdate = _autoUpdate, CollectAccess = _takeAccess,
         Addresses = _addresses.Select(a => new AgentAddress { Name = a.Name.Trim(), Url = AgentAddress.Clean(a.Url), Fallback = a.Fallback }).ToList(),
     };
 
@@ -424,6 +444,7 @@
         _hours = cfg.ReportHours;
         _checkMinutes = cfg.CheckEvery;
         _autoUpdate = cfg.AutoUpdate;
+        _takeAccess = cfg.CollectAccess;
         _addresses = cfg.Addresses.Select(a => new AgentAddress { Name = a.Name, Url = a.Url, Fallback = a.Fallback }).ToList();
         _snapshot = Json.Write(Build());
         if (_serverUrl == "" || !AddressOptions.Any(o => o.Value == _serverUrl)) SetServer(_mainUrl);
@@ -453,6 +474,7 @@
         _signingKey = keys[^1];
         var known = keys.Select(k => k.Id).ToList();
         _noUpdateCount = approved.Count(a => a.AllowsUpdate == false);
+        _accessCount = approved.Count(a => a.CollectsAccess == true);
         _paths = approved.GroupBy(a => AgentTrust.Path(a, _signingKey.Id, known)).ToDictionary(g => g.Key, g => g.Count());
         _olderCount = versions.Count(v => AgentVersions.IsOlder(v, AgentScripts.Version));
         _latestCount = versions.Count(v => v == AgentScripts.Version);
@@ -462,7 +484,7 @@
     {
         try
         {
-            _oneLiners = Scripts.OneLiners(_serverUrl, _key, _insecure, _allowUpdate, _allowExtensions);
+            _oneLiners = Scripts.OneLiners(_serverUrl, _key, _insecure, _allowUpdate, _allowExtensions, _collectAccess);
         }
         catch (ArgumentException)
         {
@@ -472,8 +494,8 @@
 
     // The downloaded script already contains the server, the enrollment key and the certificate setting. The key is
     // not repeated here: on a command line it is visible to other local users while the agent runs.
-    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_insecure ? " -Insecure" : "")}{(action == "-Install" && _allowUpdate ? " -AllowUpdate" : "")}{(action == "-Install" && _allowExtensions ? " -AllowExtensions" : "")} {action}";
-    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_insecure ? " --insecure" : "")}{(action == "--install" && _allowUpdate ? " --allow-update" : "")}{(action == "--install" && _allowExtensions ? " --allow-extensions" : "")} {action}";
+    private string WinCommand(string action) => $".\\topfeed-agent.ps1 -Server {_serverUrl}{(_insecure ? " -Insecure" : "")}{(action == "-Install" && _allowUpdate ? " -AllowUpdate" : "")}{(action == "-Install" && _allowExtensions ? " -AllowExtensions" : "")}{(action == "-Install" && _collectAccess ? " -CollectAccess" : "")} {action}";
+    private string UnixCommand(string action) => $"sudo bash topfeed-agent.sh --server {_serverUrl}{(_insecure ? " --insecure" : "")}{(action == "--install" && _allowUpdate ? " --allow-update" : "")}{(action == "--install" && _allowExtensions ? " --allow-extensions" : "")}{(action == "--install" && _collectAccess ? " --collect-access" : "")} {action}";
 
     private void SetInsecure(bool value)
     {
@@ -548,7 +570,7 @@
             var embeddedKey = IsAdmin ? _key : null;
             var platform = AgentPackages.PlatformOf(package);
             var script = platform is { } pf
-                ? Scripts.Render(pf, _serverUrl, (await Signing.CurrentAsync()).PublicKey, embeddedKey, _insecure, _allowUpdate, _allowExtensions)
+                ? Scripts.Render(pf, _serverUrl, (await Signing.CurrentAsync()).PublicKey, embeddedKey, _insecure, _allowUpdate, _allowExtensions, _collectAccess)
                 : "";
             var name = AgentPackages.FileName(package);
             if (platform is not null && embeddedKey is not null)
@@ -571,7 +593,7 @@
         try
         {
             var embeddedKey = IsAdmin ? _key : null;
-            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, embeddedKey, _insecure, _allowUpdate, _allowExtensions);
+            var text = Scripts.Render(platform, _serverUrl, (await Signing.CurrentAsync()).PublicKey, embeddedKey, _insecure, _allowUpdate, _allowExtensions, _collectAccess);
             if (embeddedKey is not null)
             {
                 // A script with an embedded key is a credential: record who downloaded it.

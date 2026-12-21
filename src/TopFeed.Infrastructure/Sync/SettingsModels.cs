@@ -42,6 +42,48 @@ public static class SettingKeys
     public const string Agent = "agent";
     public const string AgentExtensions = "agent_extensions";
     public const string ReverseProxy = "reverse_proxy";
+    public const string Syslog = "syslog";
+}
+
+public enum SyslogProtocol { Udp, Tcp, Tls }
+
+/// <summary>Forwarding of audit entries, alerts and errors to a syslog server (RFC 5424). Off by default.</summary>
+public sealed record SyslogConfig
+{
+    /// <summary>local0.</summary>
+    public const int DefaultFacility = 16;
+    public bool Enabled { get; init; }
+    /// <summary>Name or IP address of the syslog server.</summary>
+    public string Host { get; init; } = "";
+    /// <summary>0: the standard port of the protocol, 514 or 6514 with TLS.</summary>
+    public int Port { get; init; }
+    public SyslogProtocol Protocol { get; init; } = SyslogProtocol.Udp;
+    /// <summary>0 to 23; the facilities local0 to local7 are 16 to 23.</summary>
+    public int Facility { get; init; } = DefaultFacility;
+    /// <summary>Every entry of the audit log: settings, decisions, sign-ins of the local administrator.</summary>
+    public bool SendAudit { get; init; } = true;
+    /// <summary>Alerts when they are raised (also again) and when they are resolved.</summary>
+    public bool SendAlerts { get; init; } = true;
+    /// <summary>Errors from TopFeed's log: failed sync runs, sources and TOPdesk that cannot be reached.</summary>
+    public bool SendLogs { get; init; } = true;
+    /// <summary>With <see cref="SendLogs"/>: also warnings.</summary>
+    public bool LogWarnings { get; init; }
+    /// <summary>HOSTNAME of the messages; empty: the name of the machine or container.</summary>
+    public string Hostname { get; init; } = "";
+
+    [JsonIgnore]
+    public int EffectivePort => Port is > 0 and <= 65535 ? Port : Protocol == SyslogProtocol.Tls ? 6514 : 514;
+
+    /// <summary>Why the settings cannot be saved, or null.</summary>
+    public string? Check()
+    {
+        if (Port is < 0 or > 65535) return "The port must be between 1 and 65535 (or empty for the standard port).";
+        if (Facility is < 0 or > 23) return "The facility must be between 0 and 23.";
+        if (Host.Length > 253 || Host.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '/' or '@')) return "Enter the name or IP address of the syslog server, without protocol or port.";
+        if (Enabled && Host.Trim().Length == 0) return "Enter the syslog server.";
+        if (Hostname.Length > 255) return "The server name in the messages may have at most 255 characters.";
+        return null;
+    }
 }
 
 /// <summary>Push agent schedule and server addresses (Agent deployment page).</summary>
@@ -60,6 +102,11 @@ public sealed record AgentConfig
     public bool AutoUpdate { get; init; }
     /// <summary>More addresses under which devices reach TopFeed, for example through a reverse proxy.</summary>
     public List<AgentAddress> Addresses { get; init; } = [];
+    /// <summary>
+    /// TopFeed takes accounts and access from agents whose device allows it (-CollectAccess). Off: the agents do not
+    /// collect them, and what one sends anyway is dropped before it is stored.
+    /// </summary>
+    public bool CollectAccess { get; init; }
 
     public int ReportHours => ReportHourChoices.Contains(ReportIntervalHours) ? ReportIntervalHours : DefaultReportHours;
     public int CheckEvery => CheckMinuteChoices.Contains(CheckMinutes) ? CheckMinutes : DefaultCheckMinutes;
@@ -303,6 +350,8 @@ public sealed record TopdeskMappingConfig
     public string NetworkGridFieldId { get; init; } = "";
     /// <summary>Grid field on hardware assets that lists the drives of the device. Empty: not written.</summary>
     public string DrivesGridFieldId { get; init; } = "";
+    /// <summary>Grid field on hardware assets that lists the local accounts of the device (push agent). Empty: not written.</summary>
+    public string AccountsGridFieldId { get; init; } = "";
     public string SoftwareUnusedStatus { get; init; } = "unused";
     /// <summary>
     /// A checkbox of the software template, for example "Delete if not in use". TopFeed ticks it on the software assets it
@@ -464,6 +513,7 @@ public sealed record NotificationConfig
         [AlertType.WrongTemplate] = new() { RecipientGroup = "asset_manager" },
         [AlertType.DuplicateSerial] = new() { RecipientGroup = "asset_manager" },
         [AlertType.ValueNotWritten] = new() { RecipientGroup = "admins" },
+        [AlertType.AgentErrors] = new() { RecipientGroup = "admins" },
     };
 
     public Dictionary<string, List<string>> RecipientGroups { get; init; } = new()

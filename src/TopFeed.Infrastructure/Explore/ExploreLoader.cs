@@ -41,6 +41,14 @@ public static class ExploreLoader
                 """).ToListAsync(ct))
             .ToLookup(r => r.DeviceId, r => (Record: new SourceRecord { Source = Enum.Parse<SourceKind>(r.Source), RecordId = r.RecordId, Drives = Json.TryRead<List<Drive>>(r.DrivesJson) }, r.LastSeenAt));
 
+        // Accounts and access: only from the push agent, the newest record of a device counting.
+        var access = (await db.Database.SqlQuery<AccessRecord>($"""
+                select device_id, last_seen_at, (normalized_json -> 'access')::text as access_json
+                from source_records where device_id is not null and not is_deleted and superseded_by is null and source = 'PushAgent'
+                  and jsonb_typeof(normalized_json -> 'access') = 'object'
+                """).ToListAsync(ct))
+            .GroupBy(r => r.DeviceId).ToDictionary(g => g.Key, g => AccessValues(Json.TryRead<AccessReport>(g.OrderByDescending(r => r.LastSeenAt).First().AccessJson)));
+
         // The TOPdesk fields: every field the assets have a value for, named as in TOPdesk (else as in the mapping).
         var parsed = rows.Select(r => (Row: r, Fields: Parse(r.TopdeskFieldsJson))).ToList();
         var mapped = mapping.HardwareTemplates.SelectMany(t => t.Fields).GroupBy(f => f.TopdeskFieldId, StringComparer.OrdinalIgnoreCase)
@@ -83,6 +91,7 @@ public static class ExploreLoader
                 LastSeen = p.Row.LastSeenAt, Activity = p.Row.ActivityState,
                 Sources = sources[p.Row.Id].Distinct().Order(StringComparer.OrdinalIgnoreCase).ToList(),
                 Drives = DriveList.Choose(drives[p.Row.Id])?.Drives ?? [],
+                Access = access.GetValueOrDefault(p.Row.Id) ?? new Dictionary<string, string>(),
                 Installs = installs[p.Row.Id].OrderBy(i => i.Product, StringComparer.OrdinalIgnoreCase).ToList(),
             };
         }).ToList();
@@ -94,6 +103,17 @@ public static class ExploreLoader
     }
 
     private sealed record DriveRecord(Guid DeviceId, string Source, string RecordId, DateTimeOffset? LastSeenAt, string? DrivesJson);
+    private sealed record AccessRecord(Guid DeviceId, DateTimeOffset? LastSeenAt, string? AccessJson);
+
+    /// <summary>The values Explore shows of an access report: true and false as yes and no, like the TOPdesk checkboxes.</summary>
+    private static Dictionary<string, string> AccessValues(AccessReport? report)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (report is null) return values;
+        foreach (var (key, value) in report.Fields()) values[key] = value switch { "true" => "yes", "false" => "no", _ => value };
+        if (report.Accounts.Count > 0) values[ExploreFields.AccessAccountNames] = string.Join(", ", report.Accounts.Select(a => a.Name).Order(StringComparer.OrdinalIgnoreCase));
+        return values;
+    }
 
     private static Dictionary<string, string?> Parse(string json)
     {

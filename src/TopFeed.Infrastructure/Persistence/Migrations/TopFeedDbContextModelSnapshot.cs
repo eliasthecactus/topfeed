@@ -54,6 +54,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("asset_created");
 
+                    b.Property<bool?>("CollectsAccess")
+                        .HasColumnType("boolean")
+                        .HasColumnName("collects_access");
+
                     b.Property<bool>("CreateAssetOnApproval")
                         .HasColumnType("boolean")
                         .HasColumnName("create_asset_on_approval");
@@ -109,6 +113,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.Property<string>("Model")
                         .HasColumnType("text")
                         .HasColumnName("model");
+
+                    b.Property<string>("NotesJson")
+                        .HasColumnType("text")
+                        .HasColumnName("notes_json");
 
                     b.Property<string>("OsName")
                         .HasColumnType("text")
@@ -406,6 +414,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<string>("AccountsGridHash")
+                        .HasColumnType("text")
+                        .HasColumnName("accounts_grid_hash");
 
                     b.Property<string>("ActivityState")
                         .IsRequired()

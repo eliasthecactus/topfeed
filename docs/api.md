@@ -88,7 +88,8 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
   "update_mode": "signed",
   "platform": "windows",
   "allow_update": false,
-  "allow_extensions": true
+  "allow_extensions": true,
+  "collect_access": false
 }
 ```
 
@@ -101,6 +102,7 @@ The installed agent (1.3 and later) asks every 10 minutes whether it should send
 | `platform` | `windows`, `linux` or `macos` (agent 1.5+) |
 | `allow_update` | The device allows updates started by TopFeed (agent 1.5+; TopFeed then offers updates only when it is `true`) |
 | `allow_extensions` | The device runs extensions from TopFeed (agent 1.5+) |
+| `collect_access` | The device was installed with "Collect accounts and access" (agent 1.8+) |
 
 Answer (200):
 
@@ -116,7 +118,8 @@ Answer (200):
   "agent_id": "e316a9fb-72b9-4b07-9bf6-9de62c5bb165",
   "nonce": "5f0c1e9a7d3b44c2a1e8b6d4f2a90c17",
   "signing_key": null,
-  "extensions": "risk:9f2c…e41a;bitlocker:07ad…9b3c"
+  "extensions": "risk:9f2c…e41a;bitlocker:07ad…9b3c",
+  "access": false
 }
 ```
 
@@ -132,6 +135,7 @@ Answer (200):
 | `agent_id`, `nonce` | Repeated from the request; the agent checks both |
 | `signing_key` | TopFeed's current public key (base64 SubjectPublicKeyInfo) when the agent sent another key ID or none; otherwise `null` |
 | `extensions` | For an approved agent that sent `allow_extensions: true`: the extensions for this device as `name:sha256` separated by `;` (empty when none apply). Otherwise `null`. |
+| `access` | `true` while TopFeed takes accounts and access (Agent deployment page). Agents collect them only then, and only when the device allows it. |
 
 The answer is signed: header `X-TopFeed-Signature` holds an RSA signature (PKCS#1 v1.5, SHA-256, base64) over the line `topfeed-agent-checkin-v1`, a line feed, and the exact bytes of the body. TopFeed signs with the key named in `key_id` while it still has that key, otherwise with its current key; `X-TopFeed-Key-Id` names the key used. See [Signed updates and answers](agent.md#signed-updates-and-answers).
 
@@ -225,7 +229,21 @@ No API key is needed or used.
   ],
   "custom_values": {
     "risk_score": "42"
-  }
+  },
+  "access": {
+    "accounts": [
+      { "name": "Administrator", "full_name": null, "enabled": false, "admin": true, "last_logon": null, "password_last_set": "2026-01-12T09:00:00Z", "password_never_expires": true, "id": "S-1-5-21-1000-1000-1000-500" }
+    ],
+    "groups": [ { "name": "Administrators", "admin": true, "members": ["PC-0042\\Administrator", "CORP\\Domain Admins"] } ],
+    "profiles": [ { "user": "CORP\\user042", "path": "C:\\Users\\user042", "last_used": "2026-05-04T07:55:00Z", "loaded": true } ],
+    "ssh_keys": [ { "user": "administrators", "file": "C:\\ProgramData\\ssh\\administrators_authorized_keys", "type": "ssh-ed25519", "bits": 256, "fingerprint": "SHA256:Xq3…m0E", "comment": "ops@example.test", "options": null } ],
+    "remote": { "rdp": true, "rdp_nla": true, "rdp_port": 3389, "ssh_server": false, "winrm": true, "firewall_enabled": true, "firewall_profiles_off": [] },
+    "complete": true,
+    "unread": []
+  },
+  "agent_notes": [
+    { "level": "error", "message": "Extension backup.ps1 ended with exit code 1", "first_at": "2026-05-04T06:10:02Z", "last_at": "2026-05-04T08:10:03Z", "count": 3 }
+  ]
 }
 ```
 
@@ -241,6 +259,8 @@ No API key is needed or used.
 | `network_adapters` | At most 32, each with at most 16 `ips`, 8 `gateways` and 8 `dns_servers`. `gateways`, `dns_servers` and `dhcp` are optional (agents before 1.6 do not send them). |
 | `software` | At most 5'000 |
 | `custom_values` | Optional. At most 50 entries; names of 1 to 40 lower-case letters, digits or underscores; values text, a number, true or false, at most 1'000 characters. Stored as custom fields (`custom_` plus the name), see [Custom fields](fields.md). |
+| `access` | Optional (agent 1.8 and later, only with "Collect accounts and access" on the device and in TopFeed). Lists `accounts`, `groups`, `profiles`, `ssh_keys`, the object `remote` (`rdp`, `rdp_nla`, `rdp_port`, `ssh_server`, `ssh_running`, `ssh_password_login`, `ssh_root_login`, `ssh_port`, `winrm`, `firewall_enabled`, `firewall_profiles_off`, `screen_sharing`, `remote_management`), `complete` and `unread`. Never refuses the inventory: a value of the wrong kind counts as unknown, an entry without a name is left out, lists are cut at 500 entries and 50 SSH keys per account. Dropped unless TopFeed takes accounts and access. See [Accounts and access](agent.md#accounts-and-access). |
+| `agent_notes` | Optional (agent 1.8 and later). The warnings and errors the agent logged since its last accepted report: `level` `warn` or `error`, `message`, `first_at`, `last_at`, `count`. Never refuses the inventory: TopFeed keeps the 20 newest, errors first, with messages cut to 500 characters, and leaves out empty ones. See [Warnings and errors in TopFeed](agent.md#warnings-and-errors-in-topfeed). |
 
 **Responses**
 

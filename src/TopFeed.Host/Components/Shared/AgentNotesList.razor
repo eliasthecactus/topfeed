@@ -1,0 +1,45 @@
+@* The warnings and errors a push agent logged since its report before, as it sent them with its last report (agent 1.8 and later). *@
+@if (Notes is null)
+{
+    <p class="tf-help">Agents from 1.8 send the warnings and errors they logged with each report. This one does not yet: update it to see them here.</p>
+}
+else if (Notes.Count == 0)
+{
+    <p class="tf-help">None since the report before.</p>
+}
+else
+{
+    <div class="tf-grid-scroll">
+        <table class="tf-table tf-table-compact">
+            <thead>
+                <tr>
+                    <th>Level</th>
+                    <th>Message</th>
+                    <th title="How often the agent logged the message since its report before (the same text, numbers aside)">Times</th>
+                    <th title="When the agent last logged it">Last</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var n in Notes)
+                {
+                    <tr>
+                        <td>
+                            <StatusBadge Text="@(n.IsError ? "Error" : "Warning")" Color="@(n.IsError ? BadgeColor.Danger : BadgeColor.Warning)"
+                                         Tip="@(n.IsError ? "Raises the alert \"Push agent reports errors\" while it is in the last report." : "Shown here only, no alert.")" />
+                        </td>
+                        <td class="tf-wrap">@n.Message</td>
+                        <td>@n.Count</td>
+                        <td class="tf-nowrap">@Fmt.Time(n.LastAt)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    /// <summary>The agent registration's <see cref="AgentEnrollmentEntity.NotesJson"/>.</summary>
+    [Parameter] public string? NotesJson { get; set; }
+
+    private IReadOnlyList<AgentNote>? Notes => NotesJson is null ? null : Json.TryRead<List<AgentNote>>(NotesJson) ?? [];
+}

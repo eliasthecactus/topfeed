@@ -28,7 +28,7 @@ Navigation:
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
 | Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Dry run |
-| System | API keys, Certificates, Audit log, Reset |
+| System | API keys, Certificates, Syslog, Audit log, Reset |
 
 Hold the mouse over a button, badge, number or column header, or move to it with the keyboard, to see what it means or does.
 
@@ -73,7 +73,7 @@ Columns: the asset name, the hostname, the asset ID, the type, the TOPdesk statu
 
 Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
 
-Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected, whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself or the device does not allow updates from TopFeed). "Updates from TopFeed" and "Extensions" show what the device allows (install options, agent 1.5). See [Schedule and check-in](agent.md#schedule-and-check-in).
+Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected, whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself or the device does not allow updates from TopFeed). "Updates from TopFeed" and "Extensions" show what the device allows (install options, agent 1.5), "Accounts and access" whether the agent sends them (agent 1.8). See [Schedule and check-in](agent.md#schedule-and-check-in).
 
 | Tab | Content |
 | --- | --- |
@@ -81,6 +81,7 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its values and the match evidence; where value rules changed a value, also the value "as sent". Admins can **unlink** a record or **link** another one. |
 | Network | Adapters with MAC and IP addresses, gateway, DNS servers, DHCP and the vCenter network, one row per MAC address with all sources that report it, and whether the address is used for matching. |
 | Drives | The built-in drives with model, type, size, used space and encryption, and how full each volume is. From one source: see [the Drives grid](configuration.md#the-drives-grid). |
+| Accounts and access | From the push agent when it collects them: how the device can be reached (Remote Desktop, SSH, WinRM, firewall, Screen Sharing), the local accounts with last logon and password settings, the groups that give rights, the user profiles and the SSH keys with their fingerprints. Notes say when a list was cut or something could not be read. See [Accounts and access](agent.md#accounts-and-access). |
 | Software | The effective software list with version, status (installed, or no longer reported and waiting to be removed) and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |
 | History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
@@ -192,7 +193,7 @@ Path `/notifications`. Three tabs: **Alert types** (on, channel, recipients, dig
 
 ## Agent deployment
 
-Path `/agent`. Two tabs. **Install**, step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), choose what TopFeed may do on the device (updates started by TopFeed, extensions; both off by default), then copy the install command or download the script for Windows or for Linux and macOS. "Roll out to many devices" offers ready-made files with step-by-step instructions: an install script for Intune and group policy, a detection and remediation pair for Intune Remediations, a shell script for macOS and an Ansible playbook (see [Roll out to many devices](agent.md#roll-out-to-many-devices)). **Schedule and updates**: "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
+Path `/agent`. Two tabs. **Install**, step by step: choose whether devices need approval or use an enrollment key, check the server address, decide whether the agents accept an untrusted server certificate (the switch is on while the server uses its self-signed certificate), choose what TopFeed may do on the device (updates started by TopFeed, extensions, collecting accounts and access; all off by default), then copy the install command or download the script for Windows or for Linux and macOS. "Roll out to many devices" offers ready-made files with step-by-step instructions: an install script for Intune and group policy, a detection and remediation pair for Intune Remediations, a shell script for macOS and an Ansible playbook (see [Roll out to many devices](agent.md#roll-out-to-many-devices)). **Schedule and updates**: "Report schedule" sets how often the agents send a full report and how often they check in, and whether older agents update themselves; it also shows the script version and how many agents run an older one. "Accounts and access" switches on whether TopFeed takes them from the agents and counts the agents whose device allows it (see [Accounts and access](agent.md#accounts-and-access)). "Signing key" shows the key TopFeed signs the agent script and its check-in answers with (ID, fingerprint, creation), how many agents trust it, an older key or a key TopFeed does not have, and lets admins create a new key after a confirmation (see [Signed updates and answers](agent.md#signed-updates-and-answers)). Under "Server address" you add further addresses (for example a reverse proxy) and choose the one the commands use. The install section also has the update commands. "Own values" explains how scripts in the agent's custom.d folder send further values. A banner shows how many devices wait for approval.
 
 ## API keys
 
@@ -225,6 +226,14 @@ Path `/account`, reached through the user name in the header.
 - **Change password** for the local administrator: current password, new password twice, at least 12 characters. The change ends all sessions of the account, including this one: the page goes to the sign-in form. Users signed in through Entra ID change their password there.
 - **Sign out.** For an Entra ID user this also signs out at Microsoft.
 
+## Syslog
+
+Path `/syslog`. Sends the audit log, alerts and errors to a syslog server, for example a SIEM. Off by default; changes apply at once and are in the audit log. See [Syslog](deployment.md#syslog).
+
+- **Syslog server**: on or off, server name or IP address, protocol (UDP, TCP, TLS), port (empty: 514, with TLS 6514), facility (local0 by default) and the server name the messages carry (empty: the name of the machine or container).
+- **What TopFeed sends**: audit log, alerts, errors, and optionally warnings.
+- **Test and status**: "Send test message" sends one message with the settings on the page, also before you save them; over UDP it cannot tell whether it arrived. Below: messages sent since the start, the last one, how many wait, how many were dropped, and the last error.
+
 ## Audit log
 
 Path `/audit`. Every settings change and every manual decision with time, user, area and a before and after comparison. Filters by area, user and text. Secrets are masked.
@@ -238,7 +247,7 @@ Path `/reset`, for admins (viewers only see what is stored). It starts TopFeed a
 | | |
 | --- | --- |
 | Cleared | Devices, source records and all links between them (also the ones you confirmed or removed by hand), software versions, alerts, sync runs, changes, history, waiting agent reports |
-| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator, saved views, the audit log |
+| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator, saved views, syslog forwarding, the audit log |
 | Afterwards | All integrations are off and dry run is on. Check the settings, switch the integrations on, start a sync, look at the planned changes, then go live. |
 
 TOPdesk assets are found again by serial number, MAC address and name as at the first sync, and existing software assets are [used again](software.md#software-assets-in-topdesk). Agents from version 1.3 send everything again at their next check-in, older ones with their next report.

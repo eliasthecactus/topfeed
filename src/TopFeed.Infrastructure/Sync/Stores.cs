@@ -114,6 +114,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     public Task<FieldsConfig> FieldsAsync(CancellationToken ct = default) => GetAsync<FieldsConfig>(SettingKeys.Fields, ct);
     public Task<NotificationConfig> NotificationsAsync(CancellationToken ct = default) => GetAsync<NotificationConfig>(SettingKeys.Notifications, ct);
     public Task<AgentConfig> AgentAsync(CancellationToken ct = default) => GetAsync<AgentConfig>(SettingKeys.Agent, ct);
+    public Task<SyslogConfig> SyslogAsync(CancellationToken ct = default) => GetAsync<SyslogConfig>(SettingKeys.Syslog, ct);
     public Task<AgentExtensionsConfig> ExtensionsAsync(CancellationToken ct = default) => GetAsync<AgentExtensionsConfig>(SettingKeys.AgentExtensions, ct);
 }
 
@@ -317,7 +318,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public int NotTried { get; private set; }
     private readonly HashSet<WriteKind> refusedGrids = [];
     private static bool IsGrid(WriteKind k) =>
-        k is WriteKind.TopdeskSourcesGrid or WriteKind.TopdeskInstalledSoftwareGrid or WriteKind.TopdeskNetworkGrid or WriteKind.TopdeskDrivesGrid or WriteKind.TopdeskSoftwareGrid;
+        k is WriteKind.TopdeskSourcesGrid or WriteKind.TopdeskInstalledSoftwareGrid or WriteKind.TopdeskNetworkGrid or WriteKind.TopdeskDrivesGrid or WriteKind.TopdeskAccountsGrid or WriteKind.TopdeskSoftwareGrid;
 
     private readonly HashSet<string> _covered = [];
     private readonly HashSet<string> _confirmed = [];

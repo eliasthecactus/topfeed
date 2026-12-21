@@ -96,8 +96,11 @@
             @Prop("Replaces itself", AgentTrust.Describe(path, ag.SigningKeyId), "Whether and how the agent installs a newer version of itself: checked with TopFeed's signature, over a verified connection only, or not at all.")
             @Prop("Updates from TopFeed", AgentCard.Updates(ag), "Whether the device allows updates that TopFeed starts. Set with the install options on the device.")
             @Prop("Extensions", AgentCard.Extensions(ag), "Whether the device runs the scripts from the Extensions page. Set with the install options on the device.")
+            @Prop("Accounts and access", AgentCard.Access(ag, _agentCfg), "Whether the agent sends local accounts, administrators, SSH keys and remote access. The device allows it with an install option, TopFeed takes it with the switch on the Agent deployment page.")
             @Prop("Reaches TopFeed at", ag.LastServerUrl ?? "-", "The server address the agent used at its last contact.")
         </dl>
+        <h3 class="tf-mt-s" title="What the agent wrote to its log on the device as a warning or error since the report before. Problems that solve themselves, such as a server that did not answer once, are left out.">Warnings and errors from the last report</h3>
+        <AgentNotesList NotesJson="@ag.NotesJson" />
         @if (ag.Status != "approved")
         {
             <p class="tf-help">This registration waits for approval on the <a href="agent-approvals">Agent approvals</a> page. Until then its inventory is held and nothing it reports reaches TOPdesk.</p>
@@ -328,6 +331,21 @@
                 <div class="tf-grid-footer"><span>Reported by @Display.Source(drives.Source.ToString())@(_otherDriveSources.Count == 0 ? "." : $". {string.Join(" and ", _otherDriveSources)} also {(_otherDriveSources.Count == 1 ? "reports" : "report")} drives of this device; only one list is used, so that no drive appears twice.")</span></div>
             }
         </div>
+    </FluentTab>
+
+    <FluentTab Header="Accounts and access" title="Local accounts, administrators, user profiles, SSH keys and how the device can be reached, from the push agent.">
+        <SectionCard>
+            @if (_access is { } access)
+            {
+                <AccessReportView Report="access.Report" ReportedAt="access.At" />
+            }
+            else
+            {
+                <EmptyState Title="Not collected" Text="@(_agent is null
+                    ? "Only the push agent reports accounts and access, and this device has none."
+                    : "The push agent sends them from version 1.8 when the device allows it (install option -CollectAccess / --collect-access) and TopFeed takes them (Agent deployment page, tab Schedule and updates).")" />
+            }
+        </SectionCard>
     </FluentTab>
 
     <FluentTab Header="@($"Software ({_software.Count})")" title="The software list of this device with version and the source that reported it.">
@@ -586,6 +604,7 @@
     private sealed record AdapterRow(string Sources, TopFeed.Core.Model.NetworkAdapter Adapter, string Index);
 
     private (IReadOnlyList<TopFeed.Core.Model.Drive> Drives, SourceKind Source)? _drives;
+    private (TopFeed.Core.Model.AccessReport Report, DateTimeOffset? At)? _access;
     private List<string> _otherDriveSources = [];
 
     private static string VolumeText(TopFeed.Core.Model.DriveVolume v) =>
@@ -746,6 +765,8 @@
 
         var withDrives = _records.Where(r => r.Record?.Drives is { Count: > 0 } && !r.Entity.IsDeleted && r.Entity.SupersededBy is null).ToList();
         _drives = TopFeed.Core.Model.DriveList.Choose(withDrives.Select(r => (r.Record!, r.Entity.LastSeenAt)));
+        _access = _records.Where(r => r.Record?.Access is not null && !r.Entity.IsDeleted && r.Entity.SupersededBy is null)
+            .OrderByDescending(r => r.Entity.LastSeenAt).Select(r => ((TopFeed.Core.Model.AccessReport, DateTimeOffset?)?)(r.Record!.Access!, r.Record.CollectedAt ?? r.Entity.LastSeenAt)).FirstOrDefault();
         _otherDriveSources = withDrives.Where(r => r.Record!.Source != _drives?.Source).Select(r => Display.Source(r.Entity.Source)).Distinct().Order().ToList();
 
         _software = await (from s in db.DeviceSoftware.AsNoTracking()

@@ -240,6 +240,29 @@ public static class AlertService
                 inUse.Select(r => r.DeviceId).FirstOrDefault()));
         }
 
+        // Errors the push agent logged on the device, as it sent them with its last report (agent 1.8 and later). Warnings
+        // only show on the device page: they include what solves itself or is known (certificate check off).
+        var reporting = await db.AgentEnrollments.AsNoTracking().Where(e => e.Status == "approved" && e.NotesJson != null && e.NotesJson.Contains("\"error\""))
+            .Select(e => new { e.Id, e.AgentId, e.Hostname, e.NotesJson }).ToListAsync(ct);
+        if (reporting.Count > 0)
+        {
+            var agentIds = reporting.Select(a => a.AgentId).ToList();
+            var deviceOf = (await db.SourceRecords.AsNoTracking()
+                    .Where(r => r.Source == nameof(SourceKind.PushAgent) && !r.IsDeleted && r.DeviceId != null && agentIds.Contains(r.RecordId))
+                    .Select(r => new { r.RecordId, r.DeviceId }).ToListAsync(ct))
+                .GroupBy(r => r.RecordId).ToDictionary(g => g.Key, g => g.First().DeviceId);
+            foreach (var a in reporting)
+            {
+                var errors = (Json.TryRead<List<AgentNote>>(a.NotesJson) ?? []).Where(n => n.IsError).ToList();
+                var device = deviceOf.GetValueOrDefault(a.AgentId);
+                if (errors.Count == 0 || device is { } id && muted.Contains(id)) continue;
+                candidates.Add(new AlertCandidate(AlertType.AgentErrors, $"agent_errors:{a.Id}",
+                    $"{a.Hostname ?? "A device"}: the push agent reports {(errors.Count == 1 ? "an error" : $"{errors.Count} errors")}",
+                    string.Join("\n", errors.Select(n => $"- {n.Message}" + (n.Count > 1 ? $" ({n.Count} times, last {n.LastAt?.UtcDateTime:yyyy-MM-dd HH:mm} UTC)" : n.LastAt is { } at ? $" ({at.UtcDateTime:yyyy-MM-dd HH:mm} UTC)" : "")))
+                    + "\nResolves with the next report that brings no error. The agent's log on the device has the lines around it.", device));
+            }
+        }
+
         // Sync failures
         var integrations = await db.Integrations.AsNoTracking().Where(i => i.Enabled).ToListAsync(ct);
         foreach (var i in integrations.Where(i => i.ConsecutiveFailures >= 3))

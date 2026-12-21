@@ -131,6 +131,20 @@ public static class Display
         [FieldKeys.AzureResourceGroup] = "Azure resource group",
         [FieldKeys.AzureSubscription] = "Azure subscription",
         [FieldKeys.AzureResourceId] = "Azure resource ID",
+        [FieldKeys.RdpEnabled] = "Remote Desktop on",
+        [FieldKeys.RdpNla] = "Remote Desktop with NLA",
+        [FieldKeys.RdpPort] = "Remote Desktop port",
+        [FieldKeys.SshServer] = "SSH server on",
+        [FieldKeys.SshPasswordLogin] = "SSH accepts passwords",
+        [FieldKeys.SshRootLogin] = "SSH root login",
+        [FieldKeys.SshPort] = "SSH port",
+        [FieldKeys.WinrmEnabled] = "WinRM on",
+        [FieldKeys.FirewallEnabled] = "Firewall on",
+        [FieldKeys.ScreenSharing] = "Screen Sharing on",
+        [FieldKeys.RemoteManagement] = "Remote Management on",
+        [FieldKeys.LocalAccounts] = "Local accounts that can log on",
+        [FieldKeys.LocalAdmins] = "Local administrators",
+        [FieldKeys.SshKeys] = "SSH keys",
     };
 
     /// <summary>All well-known field keys, sorted by display name.</summary>
@@ -305,6 +319,7 @@ public static class Display
         Core.Alerts.AlertType.WrongTemplate => "Wrong template",
         Core.Alerts.AlertType.DuplicateSerial => "Duplicate serial number in Splashtop",
         Core.Alerts.AlertType.ValueNotWritten => "Value not written to TOPdesk",
+        Core.Alerts.AlertType.AgentErrors => "Push agent reports errors",
         _ => t.ToString(),
     };
 
@@ -330,6 +345,7 @@ public static class Display
         Core.Alerts.AlertType.WrongTemplate => "A template routing rule on the TOPdesk mapping page says an asset belongs in another template than the one it is in.",
         Core.Alerts.AlertType.DuplicateSerial => "Splashtop lists several computers with the same serial number. TopFeed keeps using the same one.",
         Core.Alerts.AlertType.ValueNotWritten => "A value cannot be written to a TOPdesk field, mostly because the dropdown has no option for it. One alert per field and value, naming the devices.",
+        Core.Alerts.AlertType.AgentErrors => "The push agent on a device logged errors (a failed update, a refused report, a broken installation) and sent them with its last report. Agent 1.8 and later.",
         _ => "",
     };
 
@@ -378,6 +394,7 @@ public static class Display
         Core.DryRun.WriteKind.TopdeskInstalledSoftwareGrid => "Update the list of installed software on assets",
         Core.DryRun.WriteKind.TopdeskNetworkGrid => "Update the list of network adapters on assets",
         Core.DryRun.WriteKind.TopdeskDrivesGrid => "Update the list of drives on assets",
+        Core.DryRun.WriteKind.TopdeskAccountsGrid => "Update the list of local accounts on assets",
         Core.DryRun.WriteKind.TopdeskAssetStatus => "Set assets to in use or inactive",
         Core.DryRun.WriteKind.TopdeskIncident => "Create TOPdesk incidents",
         Core.DryRun.WriteKind.Email => "Send e-mails",
@@ -439,6 +456,8 @@ public static class Display
         "rules" => "Rules",
         "topdesk_mapping" => "TOPdesk mapping",
         "notifications" => "Notifications",
+        "syslog" => "Syslog",
+        "agent" => "Agent deployment",
         "data" => "Data",
         "everything" => "Everything",
         _ => k ?? "-",

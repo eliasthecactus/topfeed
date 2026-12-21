@@ -55,6 +55,8 @@ public sealed class DeviceEntity
     public string? NetworkGridHash { get; set; }
     /// <summary>Hash of the drives grid last written to TOPdesk.</summary>
     public string? DrivesGridHash { get; set; }
+    /// <summary>Hash of the local accounts grid last written to TOPdesk.</summary>
+    public string? AccountsGridHash { get; set; }
     /// <summary>
     /// When the grids of the asset are next compared with TOPdesk, where they can be changed by hand; null: as soon as
     /// possible. The hash of a grid that differed there is empty until it is written again.
@@ -493,4 +495,11 @@ public sealed class AgentEnrollmentEntity
     public bool? AllowsUpdate { get; set; }
     /// <summary>The device runs extensions from TopFeed (install option -AllowExtensions); null before agent 1.5.</summary>
     public bool? AllowsExtensions { get; set; }
+    /// <summary>
+    /// Warnings and errors the agent logged since its report before, as it sent them with its last report: JSON list of
+    /// <see cref="Sync.AgentNote"/>. Null for agents before 1.8, which send none; an empty list when there were none.
+    /// </summary>
+    public string? NotesJson { get; set; }
+    /// <summary>The device allows collecting accounts and access (install option -CollectAccess); null before agent 1.8.</summary>
+    public bool? CollectsAccess { get; set; }
 }

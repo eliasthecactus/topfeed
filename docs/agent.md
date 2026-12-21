@@ -24,6 +24,7 @@ There are two scripts:
 | User | Last logged-on user |
 | Network | Adapters with MAC address, type, bus, physical flag, description, IP addresses, default gateways, DNS servers and whether the address comes from DHCP |
 | Software | Installed software with name, version, publisher, scope, MSI upgrade code or package family name, architecture |
+| Accounts and access | Only when the device and TopFeed both allow it (agent 1.8): local accounts, administrators, user profiles, fingerprints of SSH keys, Remote Desktop, SSH, WinRM and the firewall. See [Accounts and access](#accounts-and-access). |
 
 Software collection can be switched off with `-NoSoftware` or `--no-software`. Anything else can be added with your own scripts, see [Own values](#own-values).
 
@@ -120,7 +121,8 @@ What `-Install` creates:
 | Folder | `%ProgramData%\TopFeed` |
 | Configuration | `%ProgramData%\TopFeed\config.json` |
 | Scheduled task | "TopFeed Agent", runs as SYSTEM every 10 minutes (random delay up to 2 minutes) and 5 minutes after boot, with `-Scheduled` |
-| Log | `%ProgramData%\TopFeed\agent.log` |
+| Log | `%ProgramData%\TopFeed\agent.log`, renamed to `agent.log.1` at 1 MB |
+| Warnings for TopFeed | `%ProgramData%\TopFeed\notes.json`, see [Warnings and errors in TopFeed](#warnings-and-errors-in-topfeed) |
 | Secret | `%ProgramData%\TopFeed\agent-secret`, protected with DPAPI (machine scope). Without administrator rights: `%LOCALAPPDATA%\TopFeed`, DPAPI user scope. |
 
 `%ProgramData%` lets every user create folders, so `-Install` never keeps a folder that is already there. It creates a new folder that only SYSTEM and Administrators can open from the moment it exists, copies into it what the earlier folder holds and SYSTEM and Administrators control alone (`config.json`, the agent ID and secret, the state, `custom.d`, `managed.d`, the log), then moves the earlier folder away, moves the new one into its place and deletes the earlier one. Before the scheduled task is registered it checks that `%ProgramData%\TopFeed` is the folder it created. So a folder another user prepared, or still holds open, is not taken over, whatever its owner and permissions look like.
@@ -190,7 +192,10 @@ What `--install` creates:
 | Configuration (mode 600) | `/etc/topfeed/agent.conf` | `/Library/Application Support/TopFeed/agent.conf` |
 | Schedule | systemd timer `topfeed-agent.timer` (5 minutes after boot, then every 10 minutes, random delay up to 2 minutes). Without systemd: `/etc/cron.d/topfeed-agent`, every 10 minutes. | LaunchDaemon `ch.topfeed.agent`, every 10 minutes |
 | Agent ID and secret | `/var/lib/topfeed/agent-id`, `/var/lib/topfeed/agent-secret` | `/Library/Application Support/TopFeed/agent-id`, `agent-secret` |
-| Log | `/var/log/topfeed-agent.log` | `/Library/Logs/topfeed-agent.log` |
+| Log | `/var/log/topfeed-agent.log`, also in the journal under systemd | `/Library/Logs/topfeed-agent.log` |
+| Warnings for TopFeed | `/var/lib/topfeed/notes` | `/Library/Application Support/TopFeed/notes` |
+
+From agent 1.8 the log is renamed to `topfeed-agent.log.1` when it reaches 1 MB, so it never holds more than about 2 MB. Agents before 1.8 did not rotate it on Linux and macOS, and on macOS they wrote every line of a scheduled run twice.
 
 Without root, the agent ID and secret are kept in the home directory (`~/.topfeed-agent-id`, `~/.topfeed-agent-secret`).
 
@@ -300,6 +305,7 @@ Both scripts read these variables. Note that `sudo` drops the environment unless
 | `TOPFEED_INSECURE=0` | Check the certificate, also when the script or the installation says otherwise |
 | `TOPFEED_ALLOW_UPDATE=1` / `0` | Allow (or not) updates started by TopFeed, same as `-AllowUpdate` / `--allow-update` |
 | `TOPFEED_ALLOW_EXTENSIONS=1` / `0` | Run (or not) extensions from TopFeed, same as `-AllowExtensions` / `--allow-extensions` |
+| `TOPFEED_COLLECT_ACCESS=1` / `0` | Collect (or not) accounts and access, same as `-CollectAccess` / `--collect-access` |
 | `TOPFEED_ACTION=install|run|uninstall` | Action for the Windows one-liner, where parameters cannot be passed |
 
 Order of precedence: parameter, then environment variable, then the installed configuration, then the configuration block inside the script.
@@ -364,6 +370,40 @@ To see the values quickly after a change, use "Report on every check-in for 2 ho
     Whoever is an admin in TopFeed can run scripts as SYSTEM or root on every device that allows extensions. That is why the option is off by default and lies with the device. Every change on the Extensions page is in the audit log with the full script. Approved devices can download the scripts that apply to them: put no passwords or keys into a script.
 
 Switching off: install the agent again without the option (`-AllowExtensions:$false` / `--no-allow-extensions` also works for an update by hand). The agent deletes `managed.d`.
+
+## Accounts and access
+
+From agent 1.8 the agent can report who can use the device and how it can be reached. It is off by default, and it takes two switches, because the data says much about a device:
+
+1. **The device** allows it with an option at install, kept until the install command runs again: `-CollectAccess` (or `TOPFEED_COLLECT_ACCESS=1`) on Windows, `--collect-access` on Linux and macOS. On the Agent deployment page, step 4, the switch "Collect accounts and access" adds it to the commands and downloads. `-CollectAccess:$false` / `--no-collect-access` switches it off with an update by hand.
+2. **TopFeed** takes the data only while "Take accounts and access from the agents" is on (Agent deployment page, tab "Schedule and updates", section "Accounts and access"). The check-in answer tells the agents, so they do not even collect it otherwise, and a report that brings it anyway is stripped before it is stored. Switching it off removes the data of each device with its next report.
+
+What the agent sends:
+
+| Part | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Local accounts | All local accounts: enabled, full name, last logon, password last set, password never expires, SID | Accounts with UID 0 and from `UID_MIN` to `UID_MAX` of `/etc/login.defs` (not `nobody`): can log on, full name, last logon, password last set and expiry, UID | Accounts with a UID from 500 (and root): can log on, full name, last logon, password last set, UID |
+| Groups that give rights | Administrators, Remote Desktop Users, Remote Management Users (found by their SID, in every language) | sudo, wheel, admin | admin, the groups that may use Remote Login and Screen Sharing |
+| User profiles | Profiles of domain and Entra ID users with folder, last used and whether signed in | Folders in `/home` with their owner and the last logon | Folders in `/Users` with their owner and the last logon |
+| SSH keys | `.ssh\authorized_keys` in each profile, `administrators_authorized_keys` | The files of `AuthorizedKeysFile` of each account | The files of `AuthorizedKeysFile` of each account |
+| Remote access | Remote Desktop on, with Network Level Authentication, port; OpenSSH server, its port and whether it takes passwords and root; WinRM; firewall per profile | SSH server running or enabled, port, passwords, root login; firewall (firewalld or ufw) | Remote Login (SSH) with the same settings, Screen Sharing, Remote Management, the application firewall |
+
+Of an SSH key the agent sends its type, size, SHA-256 fingerprint, comment and options (such as `from="..."`), never the key itself. No password or password hash leaves the device.
+
+Where TopFeed shows it:
+
+- The device page has the tab "Accounts and access" with all of it, and the "Push agent" section says whether the device collects it.
+- Remote Desktop, NLA and its port, SSH server, passwords, root login and port, WinRM, firewall, Screen Sharing, Remote Management, the number of local accounts that can log on, the local administrators and the number of SSH keys are [fields](fields.md): map them to TOPdesk and filter them in [Explore](explore.md) (group "Accounts and access"). A value the agent could not tell is no value, not "no".
+- Optionally a grid on the asset lists the local accounts (TOPdesk mapping page, special field "Local accounts"). It holds no last logon, so it is written only when an account, its rights or its password settings change.
+
+Limits and notes:
+
+- At most 500 entries per list and 50 SSH keys per account; a longer list is cut and the tab says so. Texts are cut at 255 characters.
+- What the agent cannot read is listed on the tab, the rest is sent anyway. Without root on Linux, `/etc/shadow` cannot be read: the password dates and expiry are missing.
+- A file of SSH keys is read only when it is a real file (no symlink or junction) of at most 1 MB.
+- Linux: the sudoers files are not read, only the groups above. Other firewalls than firewalld and ufw are not recognized (no value). The SSH settings come from `sshd -T` when the agent runs as root, else from `sshd_config` and its `Include` files.
+- macOS: the last logon comes from `last`, which keeps only some weeks. Password expiry is not known.
+- Windows: the OpenSSH server's settings come from `%ProgramData%\ssh\sshd_config`. A domain account in Administrators is listed under its domain name (`CORP\Domain Admins`); its members are not resolved.
 
 ## Schedule and check-in
 
@@ -507,8 +547,22 @@ These are two different things.
 | Network adapters | 32, each with at most 16 IP addresses, 8 gateways and 8 DNS servers |
 | Disks | 16 |
 | Own values (`custom_values`) | 50, names of at most 40 lower-case letters, digits or underscores, values of at most 1'000 characters |
+| Accounts and access (`access`) | 500 entries per list, 50 SSH keys per account; a value of the wrong kind is read as unknown, never refused |
 
 The full payload format is in the [API reference](api.md#post-apiv1ingestdevice).
+
+## Warnings and errors in TopFeed
+
+From agent 1.8 an installed agent keeps the warnings and errors it writes to its log and sends them with its next report. An accepted report clears them on the device, so each report brings what happened since the one before.
+
+- The device page shows them in the "Push agent" section, under "Warnings and errors from the last report", with how often each came and when last. A waiting registration shows them on the Agent approvals page.
+- An error raises the alert [Push agent reports errors](alerts.md) (administrators). It resolves with the next report that brings no error. Warnings only show on the device page.
+- The same message with other numbers counts as one (for example an exit code). The agent keeps at most 20, the newest, each cut to 500 characters. TopFeed keeps them only from the last report.
+- Left out: problems that solve themselves in the same run, such as a request that worked on the next attempt, and "Server not reachable", which TopFeed sees itself from the missing report.
+- Only the installed agent run as administrator or root keeps them. A run by hand without these rights writes to its log only.
+- An agent before 1.8 sends none: the device page says so.
+
+TopFeed's audit log records what admins do in TopFeed; it does not hold the agent's messages.
 
 ## Troubleshooting
 

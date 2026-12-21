@@ -273,6 +273,9 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
             "wifi" => new NetworkAdapter(m.Mac, AdapterType.Wifi, BusType.Pci, IsPhysical: true, Description: "Intel Wi-Fi 6E AX211"),
             _ => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "vmxnet3 Ethernet Adapter", IpAddresses: d.Ip is null ? null : [d.Ip]),
         }).ToList();
+        var access = Access(f, d, seen);
+        var fields = new FieldBag(seen);
+        foreach (var (key, value) in access?.Fields() ?? []) fields.Set(key, value);
         return new SourceRecord
         {
             Source = SourceKind.PushAgent,
@@ -292,7 +295,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 FalconAid = d.InFalcon ? d.FalconAid : null,
                 SplashtopId = d.InSplashtop ? d.SplashtopId : null,
             },
-            Fields = new FieldBag(seen)
+            Fields = fields
                 .Set(FieldKeys.Hostname, d.Hostname)
                 .Set(FieldKeys.Manufacturer, d.Manufacturer)
                 .Set(FieldKeys.Model, d.Model)
@@ -314,6 +317,55 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
             Adapters = adapters,
             Drives = Drives(d, isVm),
             Software = new SoftwareReport(d.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher)).ToList(), IsComplete: true),
+            Access = access,
         };
+    }
+
+    /// <summary>
+    /// Accounts and access as agent 1.8 reports them with -CollectAccess, on most devices with an agent (every seventh
+    /// sends none, as if installed without it). Made-up names and keys only.
+    /// </summary>
+    private static AccessReport? Access(FakeFleet f, FakeDevice d, DateTimeOffset seen)
+    {
+        if (d.Index % 7 == 3) return null;
+        var user = d.User?.Split('@')[0];
+        var key = $"SHA256:{Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("demo-key-" + d.Index % 4))).TrimEnd('=')}";
+        if (d.OsName.StartsWith("Ubuntu", StringComparison.Ordinal))
+        {
+            var passwords = d.Index % 5 == 0;
+            return new AccessReport(
+                [
+                    new LocalAccount("root", "root", true, true, null, f.Now.AddDays(-400), true, "0"),
+                    new LocalAccount("ubuntu", "Ubuntu", true, true, seen.AddHours(-3), f.Now.AddDays(-90), false, "1000"),
+                    new LocalAccount("deploy", "Deployment", true, d.Index % 3 == 0, seen.AddDays(-1), f.Now.AddDays(-30), false, "1001"),
+                    new LocalAccount("backup", null, false, false, null, null, null, "1002"),
+                ],
+                [new LocalGroup("sudo", true, d.Index % 3 == 0 ? ["deploy", "ubuntu"] : ["ubuntu"])],
+                [new UserProfile("ubuntu", "/home/ubuntu", seen.AddHours(-3), null), new UserProfile("deploy", "/home/deploy", seen.AddDays(-1), null)],
+                [
+                    new SshKey("ubuntu", "/home/ubuntu/.ssh/authorized_keys", "ssh-ed25519", 256, key, "ops@example.test", null),
+                    new SshKey("deploy", "/home/deploy/.ssh/authorized_keys", "ssh-rsa", 3072, "SHA256:" + new string('A', 20) + d.Index.ToString("000", System.Globalization.CultureInfo.InvariantCulture) + new string('b', 20), "deploy@example.test", "from=\"192.0.2.0/24\""),
+                ],
+                new RemoteAccess(SshServer: true, SshRunning: true, SshPasswordLogin: passwords, SshRootLogin: passwords ? "yes" : "prohibit-password", SshPort: 22, FirewallEnabled: d.Index % 4 != 0));
+        }
+        if (!d.OsName.StartsWith("Microsoft Windows", StringComparison.Ordinal)) return null;
+        var server = d.OsName.Contains("Server", StringComparison.Ordinal);
+        var name = d.Hostname.ToUpperInvariant();
+        List<LocalAccount> accounts =
+        [
+            new("Administrator", null, server, true, server ? seen.AddDays(-12) : null, f.Now.AddDays(-200), true, "S-1-5-21-1000-1000-1000-500"),
+            new("Guest", null, false, false, null, null, true, "S-1-5-21-1000-1000-1000-501"),
+            new("WDAGUtilityAccount", null, false, false, null, f.Now.AddDays(-300), false, "S-1-5-21-1000-1000-1000-504"),
+        ];
+        if (!server && d.Index % 6 == 1) accounts.Add(new("support", "Support account", true, true, seen.AddDays(-40), f.Now.AddDays(-500), true, "S-1-5-21-1000-1000-1000-1001"));
+        var admins = new List<string> { $"{name}\\Administrator", "CORP\\Domain Admins" };
+        if (accounts.Any(a => a.Name == "support")) admins.Add($"{name}\\support");
+        if (!server && user is not null && d.Index % 9 == 2) admins.Add($"CORP\\{user}");
+        return new AccessReport(accounts,
+            [new LocalGroup("Administrators", true, admins), new LocalGroup("Remote Desktop Users", false, server ? ["CORP\\Server Operators"] : [])],
+            user is null ? [] : [new UserProfile($"CORP\\{user}", $"C:\\Users\\{user}", seen.AddHours(-2), true)],
+            [],
+            new RemoteAccess(Rdp: server || d.Index % 8 == 5, RdpNla: !(d.Index % 16 == 5), RdpPort: 3389, SshServer: server && d.Index % 2 == 0, SshRunning: server && d.Index % 2 == 0,
+                Winrm: server, FirewallEnabled: d.Index % 10 != 4, FirewallProfilesOff: d.Index % 10 == 4 ? ["Domain"] : null));
     }
 }

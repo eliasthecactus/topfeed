@@ -45,6 +45,14 @@ public static class AgentCard
         null => BeforeSwitches(e) ? "Not supported (agent before 1.5)" : NotKnownYet,
     };
 
+    public static string Access(AgentEnrollmentEntity e, AgentConfig cfg) => e.CollectsAccess switch
+    {
+        true when cfg.CollectAccess => "Collected (Accounts and access tab)",
+        true => "Allowed by the device, but TopFeed does not take them (Agent deployment page, Schedule and updates)",
+        false => "Not allowed by the device (install option -CollectAccess / --collect-access)",
+        null => Version.TryParse(e.AgentVersion, out _) && !AgentVersions.HasAccess(e.AgentVersion) ? "Not supported (agent before 1.8)" : NotKnownYet,
+    };
+
     public static string Update(AgentEnrollmentEntity e) =>
         e.AllowsUpdate == false ? $"Requested {Fmt.Ago(e.UpdateRequestedAt)}, but the device does not allow updates from TopFeed"
         : e.Status != "approved" ? $"Requested {Fmt.Ago(e.UpdateRequestedAt)}, runs at the first check-in after approval"

@@ -23,6 +23,7 @@ public static class GridColumnWatch
             (mapping.InstalledSoftwareGridFieldId.Trim(), "software"),
             (mapping.NetworkGridFieldId.Trim(), "network"),
             (mapping.DrivesGridFieldId.Trim(), "drives"),
+            (mapping.AccountsGridFieldId.Trim(), "accounts"),
             (mapping.SoftwareGridFieldId.Trim(), "versions"),
         }.Where(g => g.FieldId.Length > 0).ToList();
         if (grids.Count == 0) return;
@@ -40,6 +41,7 @@ public static class GridColumnWatch
                 "sources" => devices.Where(d => d.SourcesGridHash != null),
                 "software" => devices.Where(d => d.SoftwareGridHash != null),
                 "drives" => devices.Where(d => d.DrivesGridHash != null),
+                "accounts" => devices.Where(d => d.AccountsGridHash != null),
                 _ => devices.Where(d => d.NetworkGridHash != null),
             }).OrderBy(d => d.Id).Select(d => d.TopdeskAssetId).FirstOrDefaultAsync(ct);
             if (sample is null) continue;
@@ -69,6 +71,8 @@ public static class GridColumnWatch
                     .SetProperty(d => d.SoftwareGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),
                 "drives" => await db.Devices.Where(d => d.DrivesGridHash != null).ExecuteUpdateAsync(s => s
                     .SetProperty(d => d.DrivesGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),
+                "accounts" => await db.Devices.Where(d => d.AccountsGridHash != null).ExecuteUpdateAsync(s => s
+                    .SetProperty(d => d.AccountsGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),
                 "versions" => await versions.ExecuteUpdateAsync(s => s.SetProperty(v => v.GridHash, ""), ct),
                 _ => await db.Devices.Where(d => d.NetworkGridHash != null).ExecuteUpdateAsync(s => s
                     .SetProperty(d => d.NetworkGridHash, (string?)null).SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, reason), ct),

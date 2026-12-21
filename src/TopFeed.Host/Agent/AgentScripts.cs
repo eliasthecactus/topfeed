@@ -25,6 +25,7 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
     public const string SigningKeyPlaceholder = "__TOPFEED_SIGNING_KEY__";
     public const string AllowUpdatePlaceholder = "__TOPFEED_ALLOW_UPDATE__";
     public const string AllowExtensionsPlaceholder = "__TOPFEED_ALLOW_EXTENSIONS__";
+    public const string CollectAccessPlaceholder = "__TOPFEED_COLLECT_ACCESS__";
 
     private static readonly Lazy<string> Windows = new(() => Load("topfeed-agent.ps1"));
     private static readonly Lazy<string> Unix = new(() => Load("topfeed-agent.sh"));
@@ -106,8 +107,9 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
     /// <param name="insecure">The script accepts a server certificate the device does not trust.</param>
     /// <param name="allowUpdate">An installation from this script allows updates started by TopFeed.</param>
     /// <param name="allowExtensions">An installation from this script runs extensions from TopFeed.</param>
+    /// <param name="collectAccess">An installation from this script collects accounts and access.</param>
     public string Render(AgentPlatform platform, string serverUrl, string? signingKey, string? apiKey = null, bool insecure = false,
-        bool allowUpdate = false, bool allowExtensions = false)
+        bool allowUpdate = false, bool allowExtensions = false, bool collectAccess = false)
     {
         if (serverUrl.Length > 0 && !SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
         if (apiKey is not null && !SafeKey().IsMatch(apiKey)) throw new ArgumentException("API key has an unexpected format.", nameof(apiKey));
@@ -115,7 +117,8 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
         var text = platform == AgentPlatform.Windows ? Windows.Value : Unix.Value;
         return text.Replace(ServerPlaceholder, serverUrl).Replace(ApiKeyPlaceholder, apiKey ?? "").Replace(InsecurePlaceholder, insecure ? "1" : "")
             .Replace(SigningKeyPlaceholder, signingKey ?? "")
-            .Replace(AllowUpdatePlaceholder, allowUpdate ? "1" : "").Replace(AllowExtensionsPlaceholder, allowExtensions ? "1" : "");
+            .Replace(AllowUpdatePlaceholder, allowUpdate ? "1" : "").Replace(AllowExtensionsPlaceholder, allowExtensions ? "1" : "")
+            .Replace(CollectAccessPlaceholder, collectAccess ? "1" : "");
     }
 
     /// <summary>The rendered script as UTF-8 bytes (no BOM): exactly what is served and signed.</summary>
@@ -134,6 +137,7 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
     /// </param>
     /// <param name="allowUpdate">The device allows updates started by TopFeed (-AllowUpdate / --allow-update).</param>
     /// <param name="allowExtensions">The device runs extensions from TopFeed (-AllowExtensions / --allow-extensions).</param>
+    /// <param name="collectAccess">The device collects accounts and access (-CollectAccess / --collect-access).</param>
     /// <summary>The certificate check that accepts every certificate, as the agent script defines it (topfeed-agent.ps1).</summary>
     private const string TrustAllType =
         "using System.Net.Security; using System.Security.Cryptography.X509Certificates; public static class TopFeedTrustAll { "
@@ -141,7 +145,7 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
         + "public static RemoteCertificateValidationCallback Callback { get { return new RemoteCertificateValidationCallback(Accept); } } }";
 
     public (string Windows, string Unix) OneLiners(string serverUrl, string? enrollmentKey = null, bool insecure = false,
-        bool allowUpdate = false, bool allowExtensions = false)
+        bool allowUpdate = false, bool allowExtensions = false, bool collectAccess = false)
     {
         if (!SafeUrl().IsMatch(serverUrl)) throw new ArgumentException("Server URL contains characters that are not allowed.", nameof(serverUrl));
         if (!string.IsNullOrEmpty(enrollmentKey) && !SafeKey().IsMatch(enrollmentKey)) throw new ArgumentException("API key has an unexpected format.", nameof(enrollmentKey));
@@ -151,6 +155,7 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
         // which matters when the download comes through a reverse proxy the server does not know about.
         var windows = $"$env:TOPFEED_SERVER='{serverUrl}'; " + (hasKey ? $"$env:TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'; " : "")
             + (allowUpdate ? "$env:TOPFEED_ALLOW_UPDATE='1'; " : "") + (allowExtensions ? "$env:TOPFEED_ALLOW_EXTENSIONS='1'; " : "")
+            + (collectAccess ? "$env:TOPFEED_COLLECT_ACCESS='1'; " : "")
             // Windows PowerShell 5.1 may still offer only TLS 1.0 for the download; the agent script turns on TLS 1.2 itself,
             // but only once it runs. 3072 is Tls12 (the name is missing on old .NET).
             + "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; "
@@ -164,7 +169,7 @@ public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment
         var download = $"curl -fsSL{(insecure ? "k" : "")} {serverUrl}/agent/unix";
         var unix = (hasKey ? $"(echo \"TOPFEED_ENROLLMENT_KEY='{enrollmentKey}'\"; {download})" : download)
             + $" | sudo bash -s -- --install --server {serverUrl}" + (insecure ? " --insecure" : "")
-            + (allowUpdate ? " --allow-update" : "") + (allowExtensions ? " --allow-extensions" : "");
+            + (allowUpdate ? " --allow-update" : "") + (allowExtensions ? " --allow-extensions" : "") + (collectAccess ? " --collect-access" : "");
         return (windows, unix);
     }
 

@@ -29,5 +29,29 @@ public sealed class AgentScriptSyntaxTests
         var bad = Regex.Matches(WindowsAgent(), @"\$argList\s*\+=\s*'-\w+:\$(true|false)'").Select(m => m.Value).ToList();
         Assert.Empty(bad);
         Assert.Contains("$env:TOPFEED_ALLOW_EXTENSIONS = if ($AllowExtensions)", WindowsAgent());
+        Assert.Contains("$env:TOPFEED_COLLECT_ACCESS = if ($CollectAccess)", WindowsAgent());
+    }
+
+    private static string UnixAgent()
+    {
+        using var stream = typeof(TopFeed.Host.Agent.AgentScripts).Assembly.GetManifestResourceStream("TopFeed.Agent.topfeed-agent.sh")!;
+        return new StreamReader(stream).ReadToEnd();
+    }
+
+    [Fact]
+    public void Both_agents_have_the_same_version_and_ask_before_they_collect_accounts()
+    {
+        var (ps, sh) = (WindowsAgent(), UnixAgent());
+        Assert.Equal(TopFeed.Host.Agent.AgentScripts.Version, Regex.Match(ps, @"\$AgentVersion = '([0-9.]+)'").Groups[1].Value);
+        Assert.Equal(TopFeed.Host.Agent.AgentScripts.Version, Regex.Match(sh, "AGENT_VERSION=\"([0-9.]+)\"").Groups[1].Value);
+        Assert.True(TopFeed.Infrastructure.Sync.AgentVersions.HasAccess(TopFeed.Host.Agent.AgentScripts.Version));
+        // Off unless the device allows it, and not while TopFeed's answer says no.
+        Assert.Contains("if ($CollectAccess -and $script:AccessWanted -ne $false) { $payload.access = Get-AccessInfo }", ps);
+        Assert.Contains("[ \"$COLLECT_ACCESS\" = 1 ] && [ \"$ACCESS_WANTED\" != false ] && ACCESS_JSON=\"$(access_json)\"", sh);
+        Assert.Contains("collect_access = [bool]$CollectAccess", ps);
+        Assert.Contains("\"collect_access\":%s", sh);
+        // Of an SSH key the agents compute the fingerprint (the Unix agent with ssh-keygen -l), it is all they send.
+        Assert.Contains("ssh-keygen -l -E sha256", sh);
+        Assert.Contains("SHA256:", ps);
     }
 }

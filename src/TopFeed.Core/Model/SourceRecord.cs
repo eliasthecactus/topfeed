@@ -125,6 +125,8 @@ public sealed record SourceRecord
     /// <summary>In <see cref="UnreadFields"/>: the addresses, gateways, DNS servers and DHCP of the network adapters.</summary>
     public const string UnreadAdapterDetails = "adapter_details";
     public SoftwareReport? Software { get; init; }
+    /// <summary>Accounts and access of the device (push agent 1.8 and later); null when not collected.</summary>
+    public AccessReport? Access { get; init; }
     public DisableSignal? Disabled { get; init; }
     public Ownership Ownership { get; init; } = Ownership.Unknown;
 

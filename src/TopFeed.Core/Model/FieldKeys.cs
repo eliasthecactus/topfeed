@@ -45,6 +45,26 @@ public static class FieldKeys
     public const string AzureResourceGroup = "azure_resource_group";
     public const string AzureSubscription = "azure_subscription";
     public const string AzureResourceId = "azure_resource_id";
+    // Accounts and access, from the push agent (1.8 and later) when the device and TopFeed allow it (AccessReport).
+    public const string RdpEnabled = "rdp_enabled";
+    /// <summary>Remote Desktop asks for Network Level Authentication. Only while Remote Desktop is on.</summary>
+    public const string RdpNla = "rdp_nla";
+    public const string RdpPort = "rdp_port";
+    /// <summary>An SSH server runs or starts with the device (Windows OpenSSH, sshd, Remote Login on macOS).</summary>
+    public const string SshServer = "ssh_server";
+    public const string SshPasswordLogin = "ssh_password_login";
+    public const string SshRootLogin = "ssh_root_login";
+    public const string SshPort = "ssh_port";
+    public const string WinrmEnabled = "winrm_enabled";
+    public const string FirewallEnabled = "firewall_enabled";
+    public const string ScreenSharing = "screen_sharing";
+    public const string RemoteManagement = "remote_management";
+    /// <summary>Number of local accounts that can log on.</summary>
+    public const string LocalAccounts = "local_accounts";
+    /// <summary>Members of the local groups that give administrator rights, comma-separated.</summary>
+    public const string LocalAdmins = "local_admins";
+    /// <summary>Number of public keys that may log on over SSH.</summary>
+    public const string SshKeys = "ssh_keys";
     /// <summary>Version of the push agent script that sent the inventory.</summary>
     public const string AgentVersion = "agent_version";
     /// <summary>

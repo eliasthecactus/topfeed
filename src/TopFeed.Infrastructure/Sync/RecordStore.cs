@@ -296,6 +296,8 @@ public static class RecordStore
         SeenDay = r.LastSeen?.UtcDateTime.Date,
         // Only what TOPdesk shows: used space counts in its steps. Left out without drives.
         Drives = r.Drives?.Select(d => string.Join('/', d.Name, d.Model, d.Type, d.SizeGb, string.Join('+', (d.Volumes ?? []).Select(v => v.Name)), d.UsedStep, d.Encryption)),
+        // What the local accounts grid shows (AccountsGrid): not the last logon, which changes all the time.
+        Accounts = r.Access?.Accounts.Select(a => string.Join('/', a.Name, a.FullName, a.Enabled, a.Admin, a.PasswordNeverExpires, a.PasswordLastSet?.UtcDateTime.Date)),
         // What TOPdesk shows of the network adapters. Left out when the source only knows their addresses.
         Net = r.Adapters.Where(a => a.IpAddresses is not null || a.Gateways is not null || a.DnsServers is not null || a.Dhcp is not null || a.Network is not null)
             .Select(a => string.Join('/', a.Mac, a.Description, string.Join('+', a.IpAddresses ?? []), string.Join('+', a.Gateways ?? []), string.Join('+', a.DnsServers ?? []), a.Dhcp, a.Network))

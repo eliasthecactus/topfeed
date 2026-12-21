@@ -98,6 +98,8 @@ public static class Endpoints
                     // An agent with an older key (or none) learns the current one; the signature with the key it trusts vouches for it.
                     signing_key = body.SafeKeyId == current.Id ? null : current.PublicKey,
                     extensions = a.Extensions,
+                    // Whether TopFeed takes accounts and access (agent 1.8 and later collect them only then, and only when the device allows it).
+                    access = a.Access,
                 }, AgentAnswerJson);
                 var (keyId, signature) = await signing.SignAsync(AgentSigning.CheckInContext, json, body.SafeKeyId, ct);
                 req.HttpContext.Response.Headers[AgentSigning.KeyIdHeader] = keyId;
@@ -123,7 +125,7 @@ public static class Endpoints
         // Push agent ingest (spec 8.2): authenticated with the agent's own credential (X-Agent-Id + X-Agent-Secret).
         // Approved: queued, processed in the sync cycle. Pending: kept on the request so the admin sees where it would go.
         api.MapPost("/ingest/device", async (HttpRequest req, AgentEnrollmentService enrollments, IDbContextFactory<TopFeedDbContext> dbf, AgentRateLimiter limits,
-                ILoggerFactory loggers, CancellationToken ct) =>
+                SettingsStore settings, ILoggerFactory loggers, CancellationToken ct) =>
             {
                 var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
                 switch (auth.Status)
@@ -159,6 +161,8 @@ public static class Endpoints
                     return await Refuse(Results.ValidationProblem(errors), string.Join("; ", errors.Select(kv => $"{kv.Key} {string.Join(", ", kv.Value)}")));
                 var now = DateTimeOffset.UtcNow;
                 if (PushIngest.ValidateTiming(payload, now) is { } timingError) return await Refuse(Results.Problem(timingError, statusCode: 400), timingError);
+                // Accounts and access are kept only while TopFeed takes them (Agent deployment page); otherwise not even queued.
+                if (payload.Access is not null && !(await settings.AgentAsync(ct)).CollectAccess) payload = payload with { Access = null };
 
                 // An approval covers one machine: a different serial number or UUID sends the agent back to approval.
                 if (auth.Status == AgentAuthStatus.Approved)
@@ -176,7 +180,7 @@ public static class Endpoints
                 if (auth.Status == AgentAuthStatus.Pending)
                 {
                     await enrollments.HoldPayloadAsync(auth.Enrollment.Id, payload, ct);
-                    await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname);
+                    await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname, AgentNotes.Clean(payload.AgentNotes));
                     return Results.Json(new { status = "pending_approval", message = "Received. The device waits for approval by an administrator." }, statusCode: 202);
                 }
 
@@ -195,7 +199,7 @@ public static class Endpoints
                 {
                     return Results.Accepted(value: new { status = "duplicate" });
                 }
-                await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname);
+                await enrollments.ReportedAsync(auth.Enrollment.Id, payload.AgentVersion, ct, payload.Hostname, AgentNotes.Clean(payload.AgentNotes));
                 return Results.Accepted(value: new { status = "accepted", ingest_id = entry.Id });
             })
             .DisableAntiforgery()

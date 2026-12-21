@@ -19,7 +19,7 @@
          Installs the agent as a scheduled task when run elevated, otherwise sends one report.
          Options as environment variables: TOPFEED_ENROLLMENT_KEY, TOPFEED_SERVER, TOPFEED_INTERVAL_HOURS,
          TOPFEED_DRY_RUN=1, TOPFEED_NO_SOFTWARE=1, TOPFEED_NON_PERSISTENT_VDI=1, TOPFEED_INSECURE=1,
-         TOPFEED_ALLOW_UPDATE=1, TOPFEED_ALLOW_EXTENSIONS=1, TOPFEED_ACTION=install|run|uninstall.
+         TOPFEED_ALLOW_UPDATE=1, TOPFEED_ALLOW_EXTENSIONS=1, TOPFEED_COLLECT_ACCESS=1, TOPFEED_ACTION=install|run|uninstall.
 
       2. One-liner with parameters:
            & ([scriptblock]::Create((irm https://topfeed.example.ch/agent/windows))) -Install -EnrollmentKey tf_xxx
@@ -72,6 +72,10 @@
                          only -Update on the device replaces the script. Remembered by -Install.
 .PARAMETER AllowExtensions  Run extensions from TopFeed: scripts an admin adds on TopFeed's Extensions page, run as SYSTEM
                          like the scripts in custom.d. Off by default. Remembered by -Install.
+.PARAMETER CollectAccess Collect accounts and access: local accounts, members of Administrators, Remote Desktop Users and
+                         Remote Management Users, user profiles, the SSH keys that may log on (fingerprints, never the
+                         keys), RDP, SSH, WinRM and the firewall. Only sent while TopFeed takes them as well. Off by
+                         default. Remembered by -Install.
 .PARAMETER Insecure      Accept a server certificate the device does not trust (self-signed). Alias -SkipCertificateCheck.
                          The connection is still encrypted, but the server is not verified. Remembered by -Install.
                          -Insecure:$false verifies the certificate again, also when the script or the installation has
@@ -91,6 +95,7 @@ param(
     [switch]$NonPersistentVdi,
     [switch]$AllowUpdate,
     [switch]$AllowExtensions,
+    [switch]$CollectAccess,
     [Alias('SkipCertificateCheck')][switch]$Insecure
 )
 
@@ -104,20 +109,25 @@ $ConfiguredInsecure = '__TOPFEED_INSECURE__'
 # TopFeed's signing key (filled in by the server). -Install saves it; afterwards the agent replaces itself and follows
 # TopFeed's check-in answers only when they are signed with it.
 $ConfiguredSigningKey = '__TOPFEED_SIGNING_KEY__'
-# Set to '1' to allow updates started by TopFeed (same as -AllowUpdate) and extensions from TopFeed (-AllowExtensions).
+# Set to '1' to allow updates started by TopFeed (same as -AllowUpdate) and extensions from TopFeed (-AllowExtensions),
+# and to collect accounts and access (-CollectAccess).
 $ConfiguredAllowUpdate = '__TOPFEED_ALLOW_UPDATE__'
 $ConfiguredAllowExtensions = '__TOPFEED_ALLOW_EXTENSIONS__'
+$ConfiguredCollectAccess = '__TOPFEED_COLLECT_ACCESS__'
 # ---------------------------------------------------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.7.0'
+$AgentVersion = '1.8.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
 $StatePath = Join-Path $InstallDir 'state.json'
 $LogPath = Join-Path $InstallDir 'agent.log'
+# Warnings and errors of the installed agent, kept until a report takes them to TopFeed (agent 1.8 and later).
+$NotesPath = Join-Path $InstallDir 'notes.json'
+$MaxNotes = 20
 $CustomDir = Join-Path $InstallDir 'custom.d'
 # Extensions from TopFeed (only with -AllowExtensions); managed by the agent, do not put own scripts here.
 $ManagedDir = Join-Path $InstallDir 'managed.d'
@@ -129,8 +139,10 @@ $CheckInMinutes = 10
 # Helpers
 # ---------------------------------------------------------------------------------------------------------------------
 
+# -Transient: a problem that solves itself (the server did not answer, a request is tried again). It goes to the log, but
+# not to TopFeed: TopFeed sees from the check-ins and reports when a device does not reach it.
 function Write-AgentLog {
-    param([string]$Message, [string]$Level = 'INFO')
+    param([string]$Message, [string]$Level = 'INFO', [switch]$Transient)
     $line = '{0} [{1}] {2}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Level, $Message
     if ($Level -eq 'ERROR') { Write-Warning $Message } else { Write-Host $line }
     try {
@@ -138,6 +150,60 @@ function Write-AgentLog {
             if ((Test-Path $LogPath) -and (Get-Item $LogPath).Length -gt 1MB) { Move-Item $LogPath "$LogPath.1" -Force }
             Add-Content -Path $LogPath -Value $line -Encoding UTF8
         }
+    } catch { }
+    if ($Level -in 'WARN', 'ERROR' -and -not $Transient) { Add-AgentNote $Level $Message }
+}
+
+# The notes kept for TopFeed: level, message, first and last time, how often. Only for the installed agent, whose
+# folder only SYSTEM and Administrators control; a run by hand without elevation keeps none.
+function Get-AgentNotes {
+    if (-not (Test-Path -LiteralPath $NotesPath) -or -not (Test-InstallItemTrusted $NotesPath)) { return @() }
+    $notes = Invoke-Safely { Get-Content -LiteralPath $NotesPath -Raw | ConvertFrom-Json }
+    # PowerShell 7 reads the times as dates; they are kept and compared as UTC text.
+    return @($notes | Where-Object { $_ -and $_.message -and $_.level } | ForEach-Object {
+        [pscustomobject]@{ level = [string]$_.level; message = [string]$_.message; first_at = (ConvertTo-NoteTime $_.first_at); last_at = (ConvertTo-NoteTime $_.last_at); count = [int]$_.count }
+    })
+}
+
+function ConvertTo-NoteTime($Value) {
+    if ($Value -is [DateTime]) { return $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    return [string]$Value
+}
+
+function Get-NoteKey([string]$Level, [string]$Message) { return $Level.ToLowerInvariant() + '|' + ($Message -replace '\d+', '#') }
+
+# The same message again (numbers aside: sizes, attempts, times) counts up instead of adding a note; at most $MaxNotes
+# are kept, the most recent ones.
+function Add-AgentNote([string]$Level, [string]$Message) {
+    try {
+        if (-not (Test-Admin) -or -not (Test-Path -LiteralPath $InstallDir) -or -not (Test-InstallItemTrusted $NotesPath)) { return }
+        $text = ($Message -replace '\s+', ' ').Trim()
+        if ($text.Length -gt 500) { $text = $text.Substring(0, 497) + '...' }
+        $level = $Level.ToLowerInvariant()
+        $key = Get-NoteKey $level $text
+        $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $notes = [System.Collections.ArrayList]@()
+        $found = $false
+        foreach ($n in (Get-AgentNotes)) {
+            if (-not $found -and (Get-NoteKey ([string]$n.level) ([string]$n.message)) -eq $key) {
+                $n = [pscustomobject]@{ level = $level; message = $text; first_at = [string]$n.first_at; last_at = $now; count = [int]$n.count + 1 }
+                $found = $true
+            }
+            [void]$notes.Add($n)
+        }
+        if (-not $found) { [void]$notes.Add([pscustomobject]@{ level = $level; message = $text; first_at = $now; last_at = $now; count = 1 }) }
+        $keep = @($notes | Sort-Object { [string]$_.last_at } -Descending | Select-Object -First $MaxNotes)
+        Set-Content -LiteralPath $NotesPath -Value (ConvertTo-Json -InputObject $keep -Depth 3 -Compress) -Encoding UTF8
+    } catch { }
+}
+
+# After TopFeed accepted a report: the notes it took along are dropped, newer ones stay for the next report.
+function Clear-AgentNotes([string]$Until) {
+    try {
+        if (-not $Until -or -not (Test-Path -LiteralPath $NotesPath) -or -not (Test-InstallItemTrusted $NotesPath)) { return }
+        $left = @(Get-AgentNotes | Where-Object { [string]$_.last_at -gt $Until })
+        if ($left.Count -eq 0) { Remove-Item -LiteralPath $NotesPath -Force }
+        else { Set-Content -LiteralPath $NotesPath -Value (ConvertTo-Json -InputObject $left -Depth 3 -Compress) -Encoding UTF8 }
     } catch { }
 }
 
@@ -890,6 +956,283 @@ function Get-CustomValues {
     return $values
 }
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Accounts and access (agent 1.8 and later): only with -CollectAccess, and not when TopFeed's check-in answer says it
+# does not take them. Of an SSH key only its type, size, fingerprint, comment and options go to TopFeed, never the key;
+# no password or hash is read. Each part is read on its own: what fails is named in "unread", the rest is sent.
+$MaxAccessItems = 500
+$MaxKeysPerUser = 50
+# Set from the check-in answer: $false when TopFeed does not take accounts and access.
+$script:AccessWanted = $null
+
+function ConvertTo-IsoTime($Value) {
+    if ($null -eq $Value -or "$Value" -eq '') { return $null }
+    try { $t = [DateTime]$Value } catch { return $null }
+    if ($t.Year -lt 1980) { return $null }
+    return $t.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+function Get-RegValue([string]$Path, [string]$Name) {
+    Invoke-Safely { (Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop).$Name }
+}
+
+function Get-AdsiValue($Entry, [string]$Name) {
+    Invoke-Safely { $v = $Entry.Properties[$Name]; if ($v -and $v.Count -gt 0) { $v[0] } }
+}
+
+function Get-SidName([string]$Sid) {
+    Invoke-Safely { (New-Object System.Security.Principal.SecurityIdentifier $Sid).Translate([System.Security.Principal.NTAccount]).Value }
+}
+
+# Local accounts: Get-LocalUser, else ADSI (32-bit PowerShell on 64-bit Windows has no LocalAccounts module).
+function Get-LocalAccountList {
+    $users = $null
+    try { $users = @(Get-LocalUser -ErrorAction Stop) } catch { }
+    if ($null -ne $users) {
+        foreach ($u in $users) {
+            [ordered]@{
+                name = [string]$u.Name; full_name = Limit-Text ([string]$u.FullName) 255; enabled = [bool]$u.Enabled; admin = $false
+                last_logon = ConvertTo-IsoTime $u.LastLogon; password_last_set = ConvertTo-IsoTime $u.PasswordLastSet
+                # Get-LocalUser has no expiry date for a password that never expires.
+                password_never_expires = ($null -eq $u.PasswordExpires); id = [string]$u.SID
+            }
+        }
+        return
+    }
+    $computer = [ADSI]"WinNT://$env:COMPUTERNAME,computer"
+    foreach ($u in $computer.Children) {
+        if ($u.SchemaClassName -ne 'User') { continue }
+        $flags = [int](Get-AdsiValue $u 'UserFlags')
+        $sidBytes = Get-AdsiValue $u 'objectSid'
+        $sid = if ($sidBytes) { Invoke-Safely { (New-Object System.Security.Principal.SecurityIdentifier ([byte[]]$sidBytes), 0).Value } } else { $null }
+        $age = Get-AdsiValue $u 'PasswordAge'
+        [ordered]@{
+            name = [string](Get-AdsiValue $u 'Name'); full_name = Limit-Text ([string](Get-AdsiValue $u 'FullName')) 255
+            enabled = -not ($flags -band 0x2); admin = $false
+            last_logon = ConvertTo-IsoTime (Get-AdsiValue $u 'LastLogin')
+            password_last_set = if ($null -ne $age) { ConvertTo-IsoTime ((Get-Date).AddSeconds(-[double]$age)) } else { $null }
+            password_never_expires = [bool]($flags -band 0x10000); id = $sid
+        }
+    }
+}
+
+# Members as Windows names them ("PC01\admin", "CONTOSO\Domain Admins"). Through ADSI also those Get-LocalGroupMember
+# fails on (a SID that no longer resolves, some Entra ID members): their SID or path is the name.
+function Get-AdsiGroupMembers([string]$Name) {
+    $group = [ADSI]"WinNT://./$Name,group"
+    foreach ($m in @($group.psbase.Invoke('Members'))) {
+        $path = [string]$m.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $m, $null)
+        $parts = @(($path -replace '^WinNT://', '') -split '/' | Where-Object { $_ })
+        if ($parts.Count -ge 2) { "$($parts[-2])\$($parts[-1])" } elseif ($parts.Count -eq 1) { $parts[0] }
+    }
+}
+
+# Administrators, Remote Desktop Users and Remote Management Users (WinRM), found by their SIDs: the names depend on
+# the language of Windows.
+function Get-LocalGroupList([System.Collections.ArrayList]$Unread) {
+    foreach ($g in @(@{ Sid = 'S-1-5-32-544'; Admin = $true }, @{ Sid = 'S-1-5-32-555'; Admin = $false }, @{ Sid = 'S-1-5-32-580'; Admin = $false })) {
+        $full = Get-SidName $g.Sid
+        if (-not $full) { continue }
+        $name = ($full -split '\\')[-1]
+        $members = $null
+        try { $members = @(Get-LocalGroupMember -SID $g.Sid -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { }
+        if ($null -eq $members) { try { $members = @(Get-AdsiGroupMembers $name) } catch { } }
+        if ($null -eq $members) { [void]$Unread.Add("members of $name"); continue }
+        [ordered]@{ name = $name; admin = $g.Admin; members = @($members | Select-Object -First ($MaxAccessItems + 1)) }
+    }
+}
+
+# The time a profile was last loaded or unloaded (Windows 10 1903 and later keep it in the profile list); LastUseTime
+# of Win32_UserProfile is changed by more than logons, so it only stands in.
+function Get-ProfileTime([string]$Sid) {
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$Sid"
+    $best = $null
+    foreach ($kind in 'Load', 'Unload') {
+        $high = Get-RegValue $key "LocalProfile$($kind)TimeHigh"
+        $low = Get-RegValue $key "LocalProfile$($kind)TimeLow"
+        if ($null -eq $high -or $null -eq $low) { continue }
+        $h = [int64]$high; if ($h -lt 0) { $h += 4294967296 }
+        $l = [int64]$low; if ($l -lt 0) { $l += 4294967296 }
+        $t = Invoke-Safely { [DateTime]::FromFileTimeUtc($h * 4294967296 + $l) }
+        if ($t -and (-not $best -or $t -gt $best)) { $best = $t }
+    }
+    return ConvertTo-IsoTime $best
+}
+
+# Profiles of local, domain and Entra ID users (S-1-5-21-..., S-1-12-1-...); service profiles are left out.
+function Get-UserProfileList {
+    foreach ($p in @(Get-Cim Win32_UserProfile)) {
+        if (-not $p -or $p.Special) { continue }
+        $sid = [string]$p.SID
+        if ($sid -notmatch '^S-1-(5-21|12-1)-') { continue }
+        $user = Get-SidName $sid
+        if (-not $user) { $user = Split-Path -Leaf ([string]$p.LocalPath) }
+        $last = Get-ProfileTime $sid
+        if (-not $last) { $last = ConvertTo-IsoTime $p.LastUseTime }
+        [ordered]@{ user = $user; path = [string]$p.LocalPath; last_used = $last; loaded = [bool]$p.Loaded }
+    }
+}
+
+# The size of an SSH key in bits, read from the key itself (RSA: the modulus, DSA: p).
+function Get-SshKeyBits([string]$Type, [byte[]]$Blob) {
+    if ($Type -match 'ed25519') { return 256 }
+    if ($Type -match 'nistp(256|384|521)') { return [int]$Matches[1] }
+    if ($Type -eq 'ssh-rsa') { $index = 2 } elseif ($Type -eq 'ssh-dss') { $index = 1 } else { return $null }
+    $pos = 0
+    for ($i = 0; $i -le $index; $i++) {
+        if ($pos + 4 -gt $Blob.Length) { return $null }
+        $len = ([int64]$Blob[$pos] -shl 24) + ([int64]$Blob[$pos + 1] -shl 16) + ([int64]$Blob[$pos + 2] -shl 8) + [int64]$Blob[$pos + 3]
+        $pos += 4
+        if ($pos + $len -gt $Blob.Length) { return $null }
+        if ($i -lt $index) { $pos += $len; continue }
+        while ($len -gt 0 -and $Blob[$pos] -eq 0) { $pos++; $len-- }
+        if ($len -eq 0) { return $null }
+        $bits = $len * 8
+        $top = [int]$Blob[$pos]
+        while ($top -lt 0x80) { $bits--; $top = $top * 2 }
+        return [int]$bits
+    }
+    return $null
+}
+
+# One line of an authorized_keys file: [options] type base64 [comment]. Null for comments, empty and other lines.
+function ConvertFrom-AuthorizedKeyLine([string]$Line) {
+    $l = $Line.Trim()
+    if (-not $l -or $l.StartsWith('#')) { return $null }
+    $m = [regex]::Match($l, '^(?:(?<opts>.*?)\s+)?(?<type>(?:sk-)?(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-nistp(?:256|384|521))(?:@openssh\.com)?)\s+(?<b64>AAAA[A-Za-z0-9+/]+={0,3})(?:\s+(?<comment>.*))?$')
+    if (-not $m.Success) { return $null }
+    try { [byte[]]$blob = [Convert]::FromBase64String($m.Groups['b64'].Value) } catch { return $null }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash($blob) } finally { $sha.Dispose() }
+    $type = $m.Groups['type'].Value
+    [ordered]@{
+        user = $null; file = $null; type = $type; bits = Get-SshKeyBits $type $blob
+        fingerprint = 'SHA256:' + [Convert]::ToBase64String($hash).TrimEnd('=')
+        comment = Limit-Text $m.Groups['comment'].Value 255; options = Limit-Text $m.Groups['opts'].Value 500
+    }
+}
+
+function Read-AuthorizedKeys([string]$User, [string]$Path) {
+    $file = Invoke-Safely { Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    # A link is not followed, and a file this large is no key list.
+    if (-not $file -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 1MB) { return }
+    $n = 0
+    foreach ($line in @(Invoke-Safely { [IO.File]::ReadAllLines($Path) })) {
+        $k = ConvertFrom-AuthorizedKeyLine ([string]$line)
+        if (-not $k) { continue }
+        if (++$n -gt $MaxKeysPerUser + 1) { break }
+        $k.user = $User; $k.file = $Path
+        $k
+    }
+}
+
+# What sshd_config sets before its first Match block: the first value of each keyword counts, as sshd reads it.
+function Read-SshdConfig([string]$Path) {
+    $values = @{}
+    foreach ($line in @(Invoke-Safely { [IO.File]::ReadAllLines($Path) })) {
+        $l = ([string]$line).Trim()
+        if (-not $l -or $l.StartsWith('#')) { continue }
+        $parts = $l -split '[\s=]+', 2
+        $keyword = $parts[0].ToLowerInvariant()
+        if ($keyword -eq 'match') { break }
+        if ($parts.Count -eq 2 -and -not $values.ContainsKey($keyword)) { $values[$keyword] = $parts[1].Trim().ToLowerInvariant() }
+    }
+    return $values
+}
+
+function Get-RemoteAccessInfo {
+    $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+    # A group policy wins over the local setting.
+    $deny = Get-RegValue $policy 'fDenyTSConnections'
+    if ($null -eq $deny) { $deny = Get-RegValue $ts 'fDenyTSConnections' }
+    $nla = Get-RegValue $policy 'UserAuthentication'
+    if ($null -eq $nla) { $nla = Get-RegValue "$ts\WinStations\RDP-Tcp" 'UserAuthentication' }
+    $rdpPort = Get-RegValue "$ts\WinStations\RDP-Tcp" 'PortNumber'
+
+    $sshd = Invoke-Safely { Get-Service -Name sshd -ErrorAction Stop }
+    $sshRunning = [bool]($sshd -and $sshd.Status -eq 'Running')
+    $sshAuto = [bool]($sshd -and (Invoke-Safely { [string]$sshd.StartType }) -match '^Automatic')
+    $sshPassword = $null; $sshPort = $null
+    if ($sshd) {
+        $cfg = Read-SshdConfig (Join-Path $env:ProgramData 'ssh\sshd_config')
+        # Windows OpenSSH asks for passwords only through PasswordAuthentication (no PAM).
+        $sshPassword = $cfg['passwordauthentication'] -ne 'no'
+        $sshPort = if ($cfg['port'] -match '^\d+$') { [int]$cfg['port'] } else { 22 }
+    }
+
+    $winrmService = Invoke-Safely { Get-Service -Name WinRM -ErrorAction Stop }
+    $listeners = Invoke-Safely { @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Listener' -ErrorAction Stop).Count }
+    $winrm = [bool]($winrmService -and $winrmService.Status -eq 'Running' -and $listeners -gt 0)
+
+    # The firewall as it applies now (group policy included); without the NetSecurity module from the registry.
+    $off = New-Object System.Collections.ArrayList
+    $known = 0
+    $profiles = $null
+    try { $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop) } catch { }
+    if ($profiles) {
+        foreach ($p in $profiles) { $known++; if ([string]$p.Enabled -ne 'True') { [void]$off.Add([string]$p.Name) } }
+    } else {
+        foreach ($p in @(@('Domain', 'DomainProfile'), @('Private', 'StandardProfile'), @('Public', 'PublicProfile'))) {
+            $on = Get-RegValue "HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\$($p[1])" 'EnableFirewall'
+            if ($null -eq $on) { $on = Get-RegValue "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$($p[1])" 'EnableFirewall' }
+            if ($null -eq $on) { continue }
+            $known++
+            if ([int]$on -eq 0) { [void]$off.Add($p[0]) }
+        }
+    }
+
+    [ordered]@{
+        rdp = if ($null -ne $deny) { [int]$deny -eq 0 } else { $null }
+        rdp_nla = if ($null -ne $nla) { [int]$nla -eq 1 } else { $null }
+        rdp_port = if ($null -ne $rdpPort) { [int]$rdpPort } else { $null }
+        ssh_server = $sshRunning -or $sshAuto
+        ssh_running = $sshRunning
+        ssh_password_login = $sshPassword
+        ssh_root_login = $null
+        ssh_port = $sshPort
+        winrm = $winrm
+        firewall_enabled = if ($known -gt 0) { $off.Count -eq 0 } else { $null }
+        firewall_profiles_off = @($off)
+        screen_sharing = $null
+        remote_management = $null
+    }
+}
+
+# Runs one part; what fails is named in $Unread and the part is left empty.
+function Get-AccessPart([string]$Name, [System.Collections.ArrayList]$Unread, [scriptblock]$Block) {
+    try { return , @(& $Block) } catch { [void]$Unread.Add("$($Name): $($_.Exception.Message)"); return , @() }
+}
+
+function Get-AccessInfo {
+    $unread = New-Object System.Collections.ArrayList
+    $accounts = Get-AccessPart 'local accounts' $unread { Get-LocalAccountList }
+    $groups = Get-AccessPart 'groups' $unread { Get-LocalGroupList $unread }
+    # Local accounts in Administrators are administrators (members of a domain group in it are not listed one by one).
+    $admins = @{}
+    foreach ($g in $groups) { if ($g.admin) { foreach ($m in $g.members) { $admins[([string]$m).ToLowerInvariant()] = $true } } }
+    foreach ($a in $accounts) { if ($admins.ContainsKey("$env:COMPUTERNAME\$($a.name)".ToLowerInvariant())) { $a.admin = $true } }
+    $profiles = Get-AccessPart 'user profiles' $unread { Get-UserProfileList }
+    $keys = Get-AccessPart 'SSH keys' $unread {
+        foreach ($p in $profiles) { if ($p.path) { Read-AuthorizedKeys ([string]$p.user) (Join-Path ([string]$p.path) '.ssh\authorized_keys') } }
+        # Keys for members of Administrators: Windows OpenSSH uses this file instead of their own.
+        Read-AuthorizedKeys 'administrators' (Join-Path $env:ProgramData 'ssh\administrators_authorized_keys')
+    }
+    $remote = $null
+    try { $remote = Get-RemoteAccessInfo } catch { [void]$unread.Add("remote access: $($_.Exception.Message)") }
+    # One more than TopFeed keeps, so it sees that a list was cut.
+    $max = $MaxAccessItems + 1
+    [ordered]@{
+        complete = $true
+        unread = @($unread | Select-Object -First 20)
+        accounts = @($accounts | Select-Object -First $max)
+        groups = @($groups | Select-Object -First $max)
+        profiles = @($profiles | Select-Object -First $max)
+        ssh_keys = @($keys | Select-Object -First $max)
+        remote = $remote
+    }
+}
+
 function Get-Inventory([bool]$WithSoftware) {
     $cs = Get-Cim Win32_ComputerSystem
     $csp = Get-Cim Win32_ComputerSystemProduct
@@ -937,13 +1280,19 @@ function Get-Inventory([bool]$WithSoftware) {
         all_user_profiles_enumerated = $false
         software       = $null
         custom_values  = Get-CustomValues
+        access         = $null
+        agent_notes    = $null
     }
+    if ($CollectAccess -and $script:AccessWanted -ne $false) { $payload.access = Get-AccessInfo }
     if ($WithSoftware) {
         $sw = Get-SoftwareInfo
         $payload.software = @($sw.items)
         $payload.software_inventory_complete = [bool]$sw.complete
         $payload.all_user_profiles_enumerated = [bool]$sw.all_profiles
     }
+    # Taken last, so the warnings of collecting this report come along as well.
+    $script:NotesTakenAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $payload.agent_notes = @(Get-AgentNotes)
     return $payload
 }
 
@@ -1093,7 +1442,7 @@ function Invoke-AgentRequest([string]$Uri, [string]$Json, [hashtable]$Headers) {
         }
         $wait = [math]::Min(300, [math]::Pow(2, $attempt) * 15) + (Get-Random -Maximum 30)
         $reason = if ($code) { "HTTP $code" } else { $err }
-        Write-AgentLog "Request to $Uri failed ($reason); attempt $attempt of 4" 'WARN'
+        Write-AgentLog "Request to $Uri failed ($reason); attempt $attempt of 4" 'WARN' -Transient
         if ($attempt -lt 4) { Start-Sleep -Seconds $wait }
     }
     return @{ Code = 0; Status = $null; Message = 'server not reachable'; Bytes = $body.Length }
@@ -1164,7 +1513,11 @@ function Send-Inventory([string]$BaseUrl, [string]$Key, [object]$Payload) {
         switch ($r.Code) {
             202 {
                 if ($r.Status -eq 'pending_approval') { Write-AgentLog "Inventory delivered ($([math]::Round($r.Bytes / 1KB)) KB). Waiting for approval by an administrator." }
-                else { Write-AgentLog "Sent inventory ($([math]::Round($r.Bytes / 1KB)) KB): accepted." }
+                else {
+                    Write-AgentLog "Sent inventory ($([math]::Round($r.Bytes / 1KB)) KB): accepted."
+                    # A held inventory is replaced by the next one, so the notes stay until one is accepted.
+                    Clear-AgentNotes $script:NotesTakenAt
+                }
                 return $true
             }
             401 {
@@ -1176,7 +1529,7 @@ function Send-Inventory([string]$BaseUrl, [string]$Key, [object]$Payload) {
                 continue
             }
             403 { Write-AgentLog 'This device was rejected by an administrator. No inventory is accepted.' 'ERROR'; return $false }
-            0 { Write-AgentLog 'Server not reachable; the next scheduled run tries again.' 'ERROR'; return $false }
+            0 { Write-AgentLog 'Server not reachable; the next scheduled run tries again.' 'ERROR' -Transient; return $false }
             default { Write-AgentLog "Server rejected the inventory (HTTP $($r.Code)): $($r.Message)" 'ERROR'; return $false }
         }
     }
@@ -1341,7 +1694,7 @@ function Invoke-CheckIn([string[]]$Servers, [string]$AgentId, [string]$Secret, [
         $nonce = ConvertTo-Hex ([guid]::NewGuid().ToByteArray())
         $json = [ordered]@{
             agent_version = $AgentVersion; server = $s; nonce = $nonce; key_id = (Get-KeyId $key); update_mode = (Get-UpdateMode $SkipCertificateCheck $s)
-            platform = 'windows'; allow_update = [bool]$AllowUpdate; allow_extensions = [bool]$AllowExtensions
+            platform = 'windows'; allow_update = [bool]$AllowUpdate; allow_extensions = [bool]$AllowExtensions; collect_access = [bool]$CollectAccess
         } | ConvertTo-Json -Compress
         $r = Invoke-AgentPost "$s/api/v1/agent/checkin" ([Text.Encoding]::UTF8.GetBytes($json)) $headers 30
         if ($r.Code -eq 200) {
@@ -1410,6 +1763,8 @@ function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]
                 # came over a verified HTTPS connection, never from one anybody on the way could have written.
                 if ($null -ne $a.servers -and ($c.Verified -or (Test-HttpsVerified $target $SkipCertificateCheck))) { Save-FallbackServers @($a.servers) }
                 if ($c.Verified -and $a.PSObject.Properties['extensions'] -and $null -ne $a.extensions) { Sync-Extensions $target (Get-AgentId) $secret ([string]$a.extensions) }
+                # An older TopFeed does not say: the device's own setting counts.
+                if ($a.PSObject.Properties['access'] -and $null -ne $a.access) { $script:AccessWanted = [bool]$a.access }
                 if ($a.update) {
                     if (-not $AllowUpdate) {
                         Write-AgentLog "TopFeed offers agent $($a.latest_version), but this device does not allow updates from TopFeed (-AllowUpdate). Run -Update on the device."
@@ -1531,9 +1886,11 @@ function Update-Agent([string]$BaseUrl, [bool]$Automatic = $false) {
     # "$false" after -File as text, which a switch does not take, and the new script stopped before its first line.
     if ($AllowUpdate) { $argList += '-AllowUpdate' }
     if ($AllowExtensions) { $argList += '-AllowExtensions' }
-    $savedEnv = @{ TOPFEED_ALLOW_UPDATE = $env:TOPFEED_ALLOW_UPDATE; TOPFEED_ALLOW_EXTENSIONS = $env:TOPFEED_ALLOW_EXTENSIONS }
+    if ($CollectAccess) { $argList += '-CollectAccess' }
+    $savedEnv = @{ TOPFEED_ALLOW_UPDATE = $env:TOPFEED_ALLOW_UPDATE; TOPFEED_ALLOW_EXTENSIONS = $env:TOPFEED_ALLOW_EXTENSIONS; TOPFEED_COLLECT_ACCESS = $env:TOPFEED_COLLECT_ACCESS }
     $env:TOPFEED_ALLOW_UPDATE = if ($AllowUpdate) { '1' } else { '0' }
     $env:TOPFEED_ALLOW_EXTENSIONS = if ($AllowExtensions) { '1' } else { '0' }
+    $env:TOPFEED_COLLECT_ACCESS = if ($CollectAccess) { '1' } else { '0' }
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     # The installation puts a new folder in place of this one. Windows refuses that while a process stands in the
     # folder, and PowerShell starts a program in its current location: so neither this process nor the new one does.
@@ -1810,6 +2167,7 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
         # Written in any case, so a later update can tell "off" from "installed before the switch existed".
         $cfg.allow_update = [bool]$AllowUpdate
         $cfg.allow_extensions = [bool]$AllowExtensions
+        $cfg.collect_access = [bool]$CollectAccess
         # Kept only until the first registration succeeds (removed by Clear-EnrollmentKey).
         if ($Key -and -not (Read-AgentSecret)) { $cfg.enrollment_key = Protect-Secret $Key }
         $cfg | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
@@ -1834,7 +2192,7 @@ function Install-Agent([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipC
     Write-AgentLog "Installed agent $AgentVersion to $InstallDir; scheduled task '$TaskName' checks in with TopFeed every $CheckInMinutes minutes as SYSTEM (own report interval if TopFeed cannot be asked: $Hours h)."
     if ($cfg.Contains('signing_key')) { Write-AgentLog "The agent trusts TopFeed's signing key $(Get-KeyId $cfg.signing_key)." }
     else { Write-AgentLog 'No TopFeed signing key in this script; the agent gets it at its first check-in over a verified HTTPS connection.' }
-    Write-AgentLog "Updates started by TopFeed: $(if ($AllowUpdate) { 'allowed' } else { 'not allowed (-AllowUpdate)' }). Extensions from TopFeed: $(if ($AllowExtensions) { 'allowed' } else { 'not allowed (-AllowExtensions)' })."
+    Write-AgentLog "Updates started by TopFeed: $(if ($AllowUpdate) { 'allowed' } else { 'not allowed (-AllowUpdate)' }). Extensions from TopFeed: $(if ($AllowExtensions) { 'allowed' } else { 'not allowed (-AllowExtensions)' }). Accounts and access: $(if ($CollectAccess) { 'collected while TopFeed takes them' } else { 'not collected (-CollectAccess)' })."
 }
 
 # Removes the scheduled task, the installation folder and what an interrupted installation left beside it. Links in
@@ -1895,7 +2253,7 @@ if (-not $PSBoundParameters.ContainsKey('Insecure')) {
         elseif ($action -ne 'install' -and $installed -and $installed.PSObject.Properties['insecure'] -and $installed.insecure) { $Insecure = [switch]$true }
     }
 }
-# -AllowUpdate / -AllowExtensions: an explicit switch (also :$false) wins, then TOPFEED_ALLOW_* (1 or 0), then the value
+# -AllowUpdate / -AllowExtensions / -CollectAccess: an explicit switch (also :$false) wins, then TOPFEED_ALLOW_* (1 or 0), then the value
 # written into the script, then the installed setting (not for -Install: a new installation decides again). One
 # exception: an update started by an agent before 1.5 (which does not pass the switch) keeps updates allowed, because
 # that agent allowed them.
@@ -1909,9 +2267,10 @@ function Resolve-Allow([string]$Name, [string]$EnvValue, [string]$Configured, [s
     return $false
 }
 $script:BoundSwitches = @{}
-foreach ($n in 'AllowUpdate', 'AllowExtensions') { if ($PSBoundParameters.ContainsKey($n)) { $script:BoundSwitches[$n] = [bool]$PSBoundParameters[$n] } }
+foreach ($n in 'AllowUpdate', 'AllowExtensions', 'CollectAccess') { if ($PSBoundParameters.ContainsKey($n)) { $script:BoundSwitches[$n] = [bool]$PSBoundParameters[$n] } }
 $AllowUpdate = [switch](Resolve-Allow 'AllowUpdate' $env:TOPFEED_ALLOW_UPDATE $ConfiguredAllowUpdate 'allow_update')
 $AllowExtensions = [switch](Resolve-Allow 'AllowExtensions' $env:TOPFEED_ALLOW_EXTENSIONS $ConfiguredAllowExtensions 'allow_extensions')
+$CollectAccess = [switch](Resolve-Allow 'CollectAccess' $env:TOPFEED_COLLECT_ACCESS $ConfiguredCollectAccess 'collect_access')
 
 # A scheduled run whose folder other users can change must not go on, and must not end without a trace: the agent
 # cannot write its log there, so the Application event log gets one entry.

@@ -1,0 +1,183 @@
+@using TopFeed.Core.Model
+@* Accounts and access of a device as the push agent reported them (agent 1.8 and later). *@
+
+<p class="tf-help">
+    Reported by the push agent @Fmt.Ago(ReportedAt) (@Fmt.Time(ReportedAt)). Of an SSH key TopFeed gets only its type, size,
+    fingerprint, comment and options, never the key; no password leaves the device.
+</p>
+@if (!Report.Complete)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not complete">A list was longer than TopFeed keeps (@AccessReport.MaxItems entries, @AccessReport.MaxKeysPerUser SSH keys per account) and was cut.</FluentMessageBar>
+}
+@if (Report.Unread is { Count: > 0 } unread)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not read on the device">@string.Join("; ", unread)</FluentMessageBar>
+}
+
+<h3 class="tf-h3">Remote access</h3>
+@if (RemoteRows().ToList() is { Count: > 0 } rows)
+{
+    <dl class="tf-props">
+        @foreach (var (label, value, help) in rows)
+        {
+            <div><dt title="@help">@label</dt><dd>@value</dd></div>
+        }
+    </dl>
+}
+else
+{
+    <p class="tf-help">The agent could not tell how the device can be reached.</p>
+}
+
+<h3 class="tf-h3">Local accounts (@Report.Accounts.Count)</h3>
+@if (Report.Accounts.Count == 0)
+{
+    <p class="tf-help">None reported.</p>
+}
+else
+{
+    <div class="tf-grid-scroll">
+        <table class="tf-table tf-table-compact">
+            <thead>
+                <tr>
+                    <th>Name</th><th>Full name</th>
+                    <th title="Whether the account can log on. Linux and macOS: not expired or disabled, and its shell is not nologin or false.">Can log on</th>
+                    <th title="Member of Administrators (Windows), of sudo, wheel or admin, or UID 0">Administrator</th>
+                    <th>Last logon</th><th>Password set</th>
+                    <th title="Unknown on macOS, and on Linux when the agent does not run as root">Password never expires</th>
+                    <th title="SID on Windows, UID on Linux and macOS">ID</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var a in Report.Accounts)
+                {
+                    <tr>
+                        <td class="tf-nowrap">@a.Name</td>
+                        <td>@a.FullName</td>
+                        <td>@YesNo(a.Enabled)</td>
+                        <td>@if (a.Admin) { <StatusBadge Text="Administrator" Color="@(a.Enabled == false ? BadgeColor.Subtle : BadgeColor.Warning)" Tip="@(a.Enabled == false ? "Has administrator rights, but cannot log on." : "Has administrator rights on the device.")" /> }</td>
+                        <td class="tf-nowrap">@Fmt.Time(a.LastLogon)</td>
+                        <td class="tf-nowrap">@Fmt.Date(a.PasswordLastSet)</td>
+                        <td>@YesNo(a.PasswordNeverExpires)</td>
+                        <td class="tf-mono tf-wrap tf-cell-long">@a.Id</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<h3 class="tf-h3">Groups</h3>
+@if (Report.Groups.Count == 0)
+{
+    <p class="tf-help">None reported.</p>
+}
+else
+{
+    <div class="tf-grid-scroll">
+        <table class="tf-table tf-table-compact">
+            <thead><tr><th>Group</th><th>Members</th></tr></thead>
+            <tbody>
+                @foreach (var g in Report.Groups)
+                {
+                    <tr>
+                        <td class="tf-nowrap"><span class="tf-badges">@g.Name @if (g.Admin) { <StatusBadge Text="Administrators" Color="BadgeColor.Warning" Tip="Its members have administrator rights on the device." /> }</span></td>
+                        <td class="tf-wrap tf-cell-long">@(g.Members.Count == 0 ? "None" : string.Join(", ", g.Members))</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<h3 class="tf-h3" title="Who logged on to the device: the user profiles on Windows, the home folders on Linux and macOS.">User profiles (@Report.Profiles.Count)</h3>
+@if (Report.Profiles.Count == 0)
+{
+    <p class="tf-help">None reported.</p>
+}
+else
+{
+    <div class="tf-grid-scroll">
+        <table class="tf-table tf-table-compact">
+            <thead><tr><th>User</th><th>Folder</th><th title="Windows: when the profile was last loaded or unloaded. Linux and macOS: the last logon the device recorded.">Last used</th><th title="Windows: signed in at the time of the report">Signed in</th></tr></thead>
+            <tbody>
+                @foreach (var p in Report.Profiles.OrderByDescending(p => p.LastUsed ?? DateTimeOffset.MinValue))
+                {
+                    <tr>
+                        <td class="tf-nowrap">@p.User</td>
+                        <td class="tf-mono tf-wrap tf-cell-long">@p.Path</td>
+                        <td class="tf-nowrap">@Fmt.Time(p.LastUsed)</td>
+                        <td>@(p.Loaded == true ? "Yes" : "")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<h3 class="tf-h3" title="Public keys that may log on over SSH, from the authorized_keys files of the accounts (on Windows also administrators_authorized_keys).">SSH keys (@Report.SshKeys.Count)</h3>
+@if (Report.SshKeys.Count == 0)
+{
+    <p class="tf-help">None found.</p>
+}
+else
+{
+    <div class="tf-grid-scroll">
+        <table class="tf-table tf-table-compact">
+            <thead><tr><th>Account</th><th>Type</th><th>Fingerprint</th><th>Comment</th><th title="What stands before the key in the file, for example from=&quot;...&quot; to limit where it may log on from">Options</th><th>File</th></tr></thead>
+            <tbody>
+                @foreach (var k in Report.SshKeys)
+                {
+                    <tr>
+                        <td class="tf-nowrap">@k.User</td>
+                        <td class="tf-nowrap">@KeyType(k)</td>
+                        <td class="tf-mono tf-wrap tf-cell-long">@k.Fingerprint</td>
+                        <td>@k.Comment</td>
+                        <td class="tf-mono tf-wrap tf-cell-long">@k.Options</td>
+                        <td class="tf-mono tf-wrap tf-cell-long">@k.File</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public AccessReport Report { get; set; } = null!;
+    [Parameter] public DateTimeOffset? ReportedAt { get; set; }
+
+    private static string YesNo(bool? v) => v switch { true => "Yes", false => "No", null => "-" };
+
+    private static string KeyType(SshKey k)
+    {
+        var name = k.Type switch
+        {
+            "ssh-ed25519" => "Ed25519", "ssh-rsa" => "RSA", "ssh-dss" => "DSA",
+            "sk-ssh-ed25519@openssh.com" => "Ed25519 (security key)", "sk-ecdsa-sha2-nistp256@openssh.com" => "ECDSA (security key)",
+            _ when k.Type.StartsWith("ecdsa-", StringComparison.Ordinal) => "ECDSA",
+            _ => k.Type,
+        };
+        return k.Bits is { } bits ? $"{name} {bits}" : name;
+    }
+
+    private IEnumerable<(string Label, string Value, string Help)> RemoteRows()
+    {
+        var r = Report.Remote;
+        if (r.Rdp is { } rdp)
+            yield return ("Remote Desktop", !rdp ? "Off" : string.Join(", ", new[] { "On", r.RdpNla switch { true => "with Network Level Authentication", false => "without Network Level Authentication", null => null }, r.RdpPort is { } p && p != 3389 ? $"port {p}" : null }.OfType<string>()),
+                "Whether the device accepts Remote Desktop connections. Without Network Level Authentication the logon screen is shown before the user is known.");
+        if (r.SshServer is { } ssh)
+            yield return ("SSH server", !ssh ? "Off" : string.Join(", ", new[] { r.SshRunning == true ? "On" : "Starts with the device, not running now", r.SshPort is { } p && p != 22 ? $"port {p}" : null }.OfType<string>()),
+                "An SSH server that runs or starts with the device (Remote Login on macOS).");
+        if (r.SshServer == true && r.SshPasswordLogin is { } pw)
+            yield return ("SSH passwords", pw ? "Accepted" : "Not accepted, keys only", "Whether the SSH server lets users log on with a password, also through keyboard-interactive with PAM.");
+        if (r.SshServer == true && r.SshRootLogin is { } root)
+            yield return ("SSH root login", root switch { "yes" => "Allowed, also with a password", "no" => "Not allowed", "prohibit-password" => "With a key only", "forced-commands-only" => "Only for forced commands", _ => root }, "PermitRootLogin as the SSH server applies it.");
+        if (r.Winrm is { } winrm) yield return ("WinRM", winrm ? "On" : "Off", "Windows Remote Management: the service runs and has a listener.");
+        if (r.FirewallEnabled is { } fw)
+            yield return ("Firewall", fw ? "On" : r.FirewallProfilesOff is { Count: > 0 } off ? $"Off in {string.Join(", ", off)}" : "Off",
+                "Windows: on in every profile. macOS: the application firewall. Linux: firewalld or ufw active.");
+        if (r.ScreenSharing is { } screen) yield return ("Screen Sharing", screen ? "On" : "Off", "macOS Screen Sharing.");
+        if (r.RemoteManagement is { } ard) yield return ("Remote Management", ard ? "On" : "Off", "macOS Remote Management (Apple Remote Desktop).");
+    }
+}

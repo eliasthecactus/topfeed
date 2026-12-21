@@ -28,6 +28,8 @@ The drives are TopFeed's own as well, under **Drives** in the list of fields:
 
 They need no grid in TOPdesk. Where they come from is described under [the Drives grid](configuration.md#the-drives-grid).
 
+From push agents that collect [accounts and access](agent.md#accounts-and-access), the group **Accounts and access** has Remote Desktop (on, with NLA, port), SSH server (on, accepts passwords, root login, port), WinRM, the firewall, Screen Sharing and Remote Management (macOS), the number of local accounts that can log on, the local administrators, the number of SSH keys and the names of the local accounts. "SSH accepts passwords is yes" or "Remote Desktop with NLA is no" finds the devices to look at. A device whose agent does not collect them has no value there, which is not the same as "no".
+
 ## Asking a question
 
 1. **Show**: what one row is.

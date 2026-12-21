@@ -19,6 +19,7 @@ public enum WriteKind
     TopdeskInstalledSoftwareGrid,
     TopdeskNetworkGrid,
     TopdeskDrivesGrid,
+    TopdeskAccountsGrid,
     /// <summary>The status of a hardware asset: in use or inactive, by what the sources show.</summary>
     TopdeskAssetStatus,
     TopdeskIncident,

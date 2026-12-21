@@ -33,7 +33,19 @@ public sealed record PushPayload
     [MaxLength(5000)] public List<PushSoftware>? Software { get; init; }
     /// <summary>Values of the admin's own scripts on the device (custom.d), stored as custom fields ("custom_" + key).</summary>
     public Dictionary<string, System.Text.Json.JsonElement>? CustomValues { get; init; }
+    /// <summary>
+    /// Warnings and errors the agent logged since its last accepted report (agent 1.8 and later). Not checked like the
+    /// rest: a note the agent wrote oddly is cut or left out, it never costs the inventory (<see cref="AgentNotes.Clean"/>).
+    /// </summary>
+    public List<PushNote?>? AgentNotes { get; init; }
+    /// <summary>
+    /// Accounts and access (agent 1.8 and later, when the device and TopFeed allow it). Read leniently by
+    /// <see cref="AccessPayload.Read"/>: what one device writes oddly is left out, it never costs the inventory.
+    /// </summary>
+    public System.Text.Json.JsonElement? Access { get; init; }
 }
+
+public sealed record PushNote(string? Level, string? Message, DateTimeOffset? FirstAt, DateTimeOffset? LastAt, int? Count);
 
 public sealed record PushOs([property: MaxLength(40)] string? Family, [property: MaxLength(200)] string? Name, [property: MaxLength(60)] string? Version, [property: MaxLength(60)] string? Build);
 /// <param name="Name">"Disk 0", "nvme0n1": agent 1.7 and later, as are the volumes.</param>
@@ -219,6 +231,8 @@ public static class PushIngest
         Put(FieldKeys.IpAddress, ip);
         foreach (var (key, value) in p.CustomValues ?? [])
             if (CustomFields.IsValidKey(key)) Put(CustomFields.Prefix + key, CustomText(value));
+        var access = AccessPayload.Read(p.Access);
+        foreach (var (key, value) in access?.Fields() ?? []) Put(key, value);
 
         return new SourceRecord
         {
@@ -247,6 +261,7 @@ public static class PushIngest
                     string.Equals(s.Scope, "user", StringComparison.OrdinalIgnoreCase) ? SoftwareScope.User : SoftwareScope.Machine,
                     s.UpgradeCode, s.PackageFamilyName, s.Architecture)).ToList(),
                 p.SoftwareInventoryComplete, p.AllUserProfilesEnumerated),
+            Access = access,
             Ownership = Ownership.Corporate,
         };
     }

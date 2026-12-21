@@ -210,6 +210,8 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-small { font-size: 12px; }
 .tf-nowrap { white-space: nowrap; }
 .tf-wrap { overflow-wrap: anywhere; }
+/* A long value without spaces (SID, fingerprint, path) in a table: wraps, but never to a column of single characters. */
+.tf-cell-long { min-width: 18ch; }
 .tf-danger { color: var(--colorStatusDangerForeground1, #b10e1c); }
 .tf-warning-text { color: var(--colorStatusWarningForeground1, #8a3707); }
 .tf-row-link { cursor: pointer; }

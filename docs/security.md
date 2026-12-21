@@ -175,6 +175,7 @@ Give each integration account read access only, with one exception:
 - Every settings change, every integration change and every manual decision (link, unlink, accept, dismiss, approve, reject, revoke, mute) is stored with user, time, old and new value.
 - Every write to the outside is stored as an action with its state: planned, executed or failed.
 - Field values keep a history per device.
+- Audit entries, alerts and errors can be forwarded to a syslog server or SIEM (Syslog page, RFC 5424 over UDP, TCP or TLS). See [Syslog](deployment.md#syslog).
 
 ## Not implemented
 

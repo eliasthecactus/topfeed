@@ -33,7 +33,7 @@ else
             <dt>Cleared</dt>
             <dd>@N(_counts.Devices, "device") with @N(_counts.Records, "source record") and all links between them, also the ones you confirmed or removed by hand; @N(_counts.SoftwareVersions, "software version"); @N(_counts.Alerts, "alert"); @N(_counts.Runs, "sync run") with @N(_counts.Changes, "change"); the history; @N(_counts.WaitingReports, "waiting agent report")</dd>
             <dt>Kept</dt>
-            <dd>Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator, saved views and the audit log</dd>
+            <dd>Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator, saved views, syslog forwarding and the audit log</dd>
             <dt>Afterwards</dt>
             <dd>All integrations are off and dry run is on. Check the settings, switch the integrations on and start a sync. TOPdesk assets are found again, software assets too, so nothing is created twice. Agents from version 1.3 send everything again at their next check-in; older ones with their next report.</dd>
         </dl>
@@ -60,7 +60,7 @@ else
     <SectionCard Title="Reset everything" Description="TopFeed is empty afterwards, as after the installation.">
         <dl class="tf-kv tf-kv-narrow">
             <dt>Cleared</dt>
-            <dd>All of the above and every setting: @N(_counts.Topdesk + _counts.Sources, "integration") with passwords, mapping, rules, fields, notifications, @N(_counts.Agents, "approved agent"), all keys, the certificates with the private key, the administrator and the audit log (@N(_counts.AuditEntries, "entry", "entries"))</dd>
+            <dd>All of the above and every setting: @N(_counts.Topdesk + _counts.Sources, "integration") with passwords, mapping, rules, fields, notifications, @N(_counts.Agents, "approved agent"), all keys, the certificates with the private key, the administrator, syslog forwarding and the audit log (@N(_counts.AuditEntries, "entry", "entries"))</dd>
             <dt>Kept</dt>
             <dd>Only what is outside the database: the settings in the compose file or .env, and the backup files</dd>
             <dt>Afterwards</dt>

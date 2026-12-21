@@ -76,7 +76,7 @@ public sealed class ResetService(IDbContextFactory<TopFeedDbContext> dbFactory, 
             else
             {
                 // Approved agents stay approved and send everything at their next check-in, as if they had never reported.
-                await db.AgentEnrollments.ExecuteUpdateAsync(s => s.SetProperty(e => e.LastReportAt, (DateTimeOffset?)null), ct);
+                await db.AgentEnrollments.ExecuteUpdateAsync(s => s.SetProperty(e => e.LastReportAt, (DateTimeOffset?)null).SetProperty(e => e.NotesJson, (string?)null), ct);
                 // The asset it named is no longer known. The agent's next report works it out again.
                 var unknown = Json.Write(new AgentPreview("review", null, null, null, "Not known after the reset: worked out again when the agent reports next. Let a sync read TOPdesk first."));
                 await db.AgentEnrollments.Where(e => e.PreviewJson != null).ExecuteUpdateAsync(s => s.SetProperty(e => e.PreviewJson, unknown), ct);

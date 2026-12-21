@@ -78,17 +78,23 @@ public sealed class AgentExtensionRulesTests
         var off = scripts.OneLiners("https://topfeed.example.ch");
         Assert.DoesNotContain("ALLOW", off.Windows);
         Assert.DoesNotContain("--allow", off.Unix);
-        var on = scripts.OneLiners("https://topfeed.example.ch", allowUpdate: true, allowExtensions: true);
+        Assert.DoesNotContain("COLLECT", off.Windows);
+        Assert.DoesNotContain("--collect", off.Unix);
+        var on = scripts.OneLiners("https://topfeed.example.ch", allowUpdate: true, allowExtensions: true, collectAccess: true);
         Assert.Contains("$env:TOPFEED_ALLOW_UPDATE='1'", on.Windows);
         Assert.Contains("$env:TOPFEED_ALLOW_EXTENSIONS='1'", on.Windows);
-        Assert.EndsWith("--allow-update --allow-extensions", on.Unix);
+        Assert.Contains("$env:TOPFEED_COLLECT_ACCESS='1'", on.Windows);
+        Assert.EndsWith("--allow-update --allow-extensions --collect-access", on.Unix);
 
         foreach (var platform in new[] { AgentPlatform.Windows, AgentPlatform.Unix })
         {
             var plain = scripts.Render(platform, "https://topfeed.example.ch", null);
             Assert.DoesNotContain(AgentScripts.AllowUpdatePlaceholder, plain);
             Assert.DoesNotContain(AgentScripts.AllowExtensionsPlaceholder, plain);
-            var allowed = scripts.Render(platform, "https://topfeed.example.ch", null, allowUpdate: true, allowExtensions: true);
+            Assert.DoesNotContain(AgentScripts.CollectAccessPlaceholder, plain);
+            Assert.Contains(platform == AgentPlatform.Windows ? "$ConfiguredCollectAccess = ''" : "CONFIGURED_COLLECT_ACCESS=''", plain);
+            var allowed = scripts.Render(platform, "https://topfeed.example.ch", null, allowUpdate: true, allowExtensions: true, collectAccess: true);
+            Assert.Contains(platform == AgentPlatform.Windows ? "$ConfiguredCollectAccess = '1'" : "CONFIGURED_COLLECT_ACCESS='1'", allowed);
             Assert.Contains(platform == AgentPlatform.Windows ? "$ConfiguredAllowUpdate = '1'" : "CONFIGURED_ALLOW_UPDATE='1'", allowed);
             Assert.Contains(platform == AgentPlatform.Windows ? "$ConfiguredAllowExtensions = '1'" : "CONFIGURED_ALLOW_EXTENSIONS='1'", allowed);
         }

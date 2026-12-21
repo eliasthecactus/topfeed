@@ -397,6 +397,7 @@ Routing is used in two places:
 | Installed software (data grid, optional) | empty: not written |
 | Network (data grid, optional) | empty: not written |
 | Drives (data grid, optional) | empty: not written |
+| Local accounts (data grid, optional) | empty: not written |
 | Software: product name | `product` |
 | Software: version | `version` |
 | Software: publisher | `publisher` |
@@ -483,6 +484,20 @@ The **Drives** grid lists the built-in drives of a device, one row per drive. It
 - **Volumes over several drives** (RAID, storage pools, LVM over several drives) are on none of the drives, and `used` stays empty there. On Linux `/boot` is left out: it is never encrypted.
 
 A row is known by its `drive`. Leave out the columns you do not want, but keep `drive`. The dry run switch is "Update the list of drives on assets". Nothing is written for archived or excluded assets.
+
+<a id="the-local-accounts-grid"></a>
+The **Local accounts** grid lists the local accounts of a device, administrators first. It comes from push agents that collect [accounts and access](agent.md#accounts-and-access) and is off until you choose a grid field. Columns:
+
+| Column ID | Content |
+| --- | --- |
+| `account` | Name of the account |
+| `full_name` | Full name, when the device has one |
+| `can_log_on` | `Yes` or `No`: Windows, the account is enabled; Linux and macOS, it is not disabled or expired and has a shell to log on with. Empty when unknown. |
+| `administrator` | `Yes` for members of Administrators (Windows), of sudo, wheel or admin, and UID 0 |
+| `password_never_expires` | `Yes`, `No`, or empty when unknown (macOS, Linux without root) |
+| `password_set` | Date the password was last set, `2026-11-11` |
+
+The last logon is not in the grid: it changes with every logon and the grid would be written each time. The device page shows it on the tab "Accounts and access". A row is known by its `account`. Leave out the columns you do not want, but keep `account`. The dry run switch is "Update the list of local accounts on assets". Nothing is written for archived or excluded assets.
 
 The **Installed on** grid is on the software template and lists the devices that have the version. Columns:
 

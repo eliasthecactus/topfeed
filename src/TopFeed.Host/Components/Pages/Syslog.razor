@@ -1,0 +1,143 @@
+@page "/syslog"
+@inherits AppPage
+@using TopFeed.Infrastructure.Syslog
+@inject SettingsStore Settings
+@inject SyslogForwarder Forwarder
+@inject SyslogQueue Queue
+<PageTitle>Syslog · TopFeed</PageTitle>
+
+<PageHeader Title="Syslog" Description="TopFeed can send its audit log, its alerts and its errors to a syslog server, for example a SIEM, in the format of RFC 5424. Off by default." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (!Loaded)
+{
+    <SectionCard><LoadingSkeleton Rows="5" /></SectionCard>
+}
+else
+{
+    <SectionCard Title="Syslog server" Description="Where the messages go. A change applies at once, without a restart.">
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Send to syslog" @bind-Value="_v.Enabled" Disabled="!IsAdmin" />
+        </div>
+        <div class="tf-form-grid tf-mt-s">
+            <FluentTextInput Label="Server" @bind-Value="_v.Host" ReadOnly="!IsAdmin" Immediate="true" Placeholder="siem.example.ch" title="Name or IP address of the syslog server, without protocol or port." />
+            <FluentSelect TOption="Opt" TValue="string" Label="Protocol" Items="ProtocolOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                          Value="@_v.Protocol.ToString()" ValueChanged="v => _v.Protocol = Enum.TryParse<SyslogProtocol>(v, out var p) ? p : SyslogProtocol.Udp" Disabled="!IsAdmin" Width="220px" />
+            <FluentNumberInput TValue="int?" Label="Port" @bind-Value="_v.Port" Min="1" Max="65535" ReadOnly="!IsAdmin" Immediate="true" Width="140px"
+                               title="Empty: the standard port, 514 or 6514 with TLS." Placeholder="@(_v.Protocol == SyslogProtocol.Tls ? "6514" : "514")" />
+            <FluentSelect TOption="Opt" TValue="string" Label="Facility" Items="FacilityOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                          Value="@_v.Facility.ToString()" ValueChanged="v => _v.Facility = int.TryParse(v, out var f) ? f : SyslogConfig.DefaultFacility" Disabled="!IsAdmin" Width="220px"
+                          title="Tells the syslog server where the messages come from. TopFeed uses local0 unless you choose another." />
+            <FluentTextInput Label="Server name in the messages" @bind-Value="_v.Hostname" ReadOnly="!IsAdmin" Immediate="true" Placeholder="@Environment.MachineName"
+                             title="The HOSTNAME field of the messages. Empty: the name of this machine or container, which changes when a container is created again." />
+        </div>
+        <p class="tf-help">
+            @(_v.Protocol switch
+            {
+                SyslogProtocol.Udp => "UDP: each message is one datagram of at most 2'048 bytes. Nothing tells TopFeed whether it arrived; when the network or the server drops it, it is lost.",
+                SyslogProtocol.Tcp => "TCP: messages of up to 8 KiB with octet counting (RFC 6587). TopFeed notices when the server cannot be reached and sends the waiting messages later. Not encrypted.",
+                _ => "TLS: like TCP, encrypted (RFC 5425). The certificate of the syslog server must be valid for the server name and trusted by the system or by a certificate authority on the Certificates page.",
+            })
+        </p>
+        @if (Problem is { } problem)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Class="tf-mt-s">@problem</FluentMessageBar>
+        }
+    </SectionCard>
+
+    <SectionCard Title="What TopFeed sends" Description="Each message names what it is about in its MSGID (audit, alert, log) and carries its details as structured data [topfeed@32473 ...].">
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Audit log" @bind-Value="_v.SendAudit" Disabled="!IsAdmin" />
+        </div>
+        <p class="tf-help">Every entry of the <a href="audit">audit log</a>, as soon as it is stored: changed settings and integrations, decisions on devices and alerts, approved and revoked agents, the local administrator. Severity notice. The old and new values are cut to fit the message.</p>
+        <div class="tf-switch-row tf-mt-s">
+            <FluentSwitch Label="Alerts" @bind-Value="_v.SendAlerts" Disabled="!IsAdmin" />
+        </div>
+        <p class="tf-help">An alert when it is raised or raised again (severity warning) and when it is resolved (informational), also while dry run is on. Not the alerts of the one-time report when an alert type is first checked, nor those held back because too many came at once.</p>
+        <div class="tf-switch-row tf-mt-s">
+            <FluentSwitch Label="Errors" @bind-Value="_v.SendLogs" Disabled="!IsAdmin" />
+            <FluentSwitch Label="Also warnings" @bind-Value="_v.LogWarnings" Disabled="@(!IsAdmin || !_v.SendLogs)" />
+        </div>
+        <p class="tf-help">Errors from TopFeed's log, for example a sync run that failed or a source or TOPdesk that could not be reached (severity error, critical for a crash). Warnings are many more.</p>
+    </SectionCard>
+
+    <SectionCard Title="Test and status">
+        <div class="tf-row">
+            <FluentButton IconStart="@(new Icons.Regular.Size20.Send())" Disabled="@(Busy || !IsAdmin || string.IsNullOrWhiteSpace(_v.Host))" OnClick="Test"
+                          Title="Sends one test message (MSGID test) with the settings above, also before you save them.">Send test message</FluentButton>
+        </div>
+        <dl class="tf-props tf-mt-s">
+            <div><dt>Sent since the start of TopFeed</dt><dd>@Forwarder.Sent</dd></div>
+            <div><dt>Last sent</dt><dd>@(Forwarder.LastSentAt is { } at ? $"{Fmt.Ago(at)} ({Fmt.Time(at)})" : "-")</dd></div>
+            <div><dt title="Messages that wait to be sent, for example while the server cannot be reached.">Waiting</dt><dd>@Queue.Count</dd></div>
+            <div><dt title="When more than 10'000 messages wait, the oldest are dropped.">Dropped</dt><dd>@Queue.Dropped</dd></div>
+            @if (Forwarder.LastError is { } error)
+            {
+                <div><dt>Last error</dt><dd>@error (@Fmt.Ago(Forwarder.LastErrorAt))</dd></div>
+            }
+        </dl>
+    </SectionCard>
+}
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="@(Problem is null)" OnSave="Save" OnDiscard="LoadAsync" SavedText="All changes saved. TopFeed uses them from the next message." />
+
+@code {
+    private Form _v = new();
+    private string _snapshot = "";
+
+    private static readonly List<Opt> ProtocolOptions = [new("Udp", "UDP"), new("Tcp", "TCP"), new("Tls", "TLS (encrypted)")];
+    private static readonly List<Opt> FacilityOptions =
+        [.. Enumerable.Range(16, 8).Select(f => new Opt(f.ToString(), $"local{f - 16} ({f})")), new("1", "user (1)"), new("4", "auth (4)"), new("10", "authpriv (10)"), new("13", "log audit (13)")];
+
+    /// <summary>The settings as the page edits them.</summary>
+    private sealed class Form
+    {
+        public bool Enabled { get; set; }
+        public string Host { get; set; } = "";
+        /// <summary>Null: the standard port of the protocol.</summary>
+        public int? Port { get; set; }
+        public SyslogProtocol Protocol { get; set; }
+        public int Facility { get; set; } = SyslogConfig.DefaultFacility;
+        public bool SendAudit { get; set; } = true;
+        public bool SendAlerts { get; set; } = true;
+        public bool SendLogs { get; set; } = true;
+        public bool LogWarnings { get; set; }
+        public string Hostname { get; set; } = "";
+    }
+
+    private SyslogConfig Build() => new()
+    {
+        Enabled = _v.Enabled, Host = (_v.Host ?? "").Trim(), Port = _v.Port ?? 0, Protocol = _v.Protocol, Facility = _v.Facility,
+        SendAudit = _v.SendAudit, SendAlerts = _v.SendAlerts, SendLogs = _v.SendLogs, LogWarnings = _v.LogWarnings, Hostname = (_v.Hostname ?? "").Trim(),
+    };
+
+    private string? Problem => Build().Check();
+    private bool IsDirty => Json.Write(Build()) != _snapshot;
+
+    protected override async Task LoadAsync()
+    {
+        var c = await Settings.SyslogAsync();
+        _v = new Form
+        {
+            Enabled = c.Enabled, Host = c.Host, Port = c.Port == 0 ? null : c.Port, Protocol = c.Protocol, Facility = c.Facility,
+            SendAudit = c.SendAudit, SendAlerts = c.SendAlerts, SendLogs = c.SendLogs, LogWarnings = c.LogWarnings, Hostname = c.Hostname,
+        };
+        _snapshot = Json.Write(Build());
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        var cfg = Build();
+        await Settings.SetAsync(SettingKeys.Syslog, cfg, UserName);
+        _snapshot = Json.Write(cfg);
+    }, "Syslog settings saved.");
+
+    private Task Test() => AdminAsync(async () =>
+    {
+        var cfg = Build();
+        var error = await Forwarder.TestAsync(cfg, UserName);
+        await Report(error is null, error is null
+            ? cfg.Protocol == SyslogProtocol.Udp ? $"Test message sent to {cfg.Host}:{cfg.EffectivePort}. UDP does not confirm that it arrived: look for it on the syslog server." : $"Test message delivered to {cfg.Host}:{cfg.EffectivePort}."
+            : $"Not sent: {error}");
+    });
+}

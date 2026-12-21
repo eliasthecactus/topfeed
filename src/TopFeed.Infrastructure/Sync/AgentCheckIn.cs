@@ -11,8 +11,9 @@ namespace TopFeed.Infrastructure.Sync;
 /// <param name="Platform">"windows", "linux" or "macos" (agent 1.5+).</param>
 /// <param name="AllowUpdate">The device allows updates started by TopFeed (agent 1.5+).</param>
 /// <param name="AllowExtensions">The device runs extensions from TopFeed (agent 1.5+).</param>
+/// <param name="CollectAccess">The device allows collecting accounts and access (agent 1.8+).</param>
 public sealed record CheckInRequest(string? AgentVersion, string? Server, string? Nonce = null, string? KeyId = null, string? UpdateMode = null,
-    string? Platform = null, bool? AllowUpdate = null, bool? AllowExtensions = null)
+    string? Platform = null, bool? AllowUpdate = null, bool? AllowExtensions = null, bool? CollectAccess = null)
 {
     public static readonly string[] UpdateModes = ["signed", "tls", "none"];
 
@@ -30,8 +31,9 @@ public sealed record CheckInRequest(string? AgentVersion, string? Server, string
 /// <param name="LatestVersion">Version of the script the server hands out.</param>
 /// <param name="Servers">Other addresses the agent may try when its own does not answer.</param>
 /// <param name="Extensions">"name:sha256;..." for an approved agent that allows extensions, otherwise null.</param>
+/// <param name="Access">TopFeed takes accounts and access (<see cref="AgentConfig.CollectAccess"/>).</param>
 public sealed record CheckInAnswer(bool Report, string Reason, int CheckMinutes, bool Update, string LatestVersion, IReadOnlyList<string> Servers,
-    string? Extensions = null);
+    string? Extensions = null, bool Access = false);
 
 /// <summary>Decides when an agent sends its full inventory. The agent asks often and cheaply; the server keeps the rhythm.</summary>
 public static class AgentSchedule
@@ -78,6 +80,9 @@ public static class AgentVersions
 
     /// <summary>Agents from 1.5 report whether the device allows updates and extensions from TopFeed.</summary>
     public static bool HasSwitches(string? version) => Version.TryParse(version, out var v) && v >= new Version(1, 5, 0);
+
+    /// <summary>Agents from 1.8 collect accounts and access, and say whether the device allows it.</summary>
+    public static bool HasAccess(string? version) => Version.TryParse(version, out var v) && v >= new Version(1, 8, 0);
 }
 
 public sealed partial class AgentEnrollmentService
@@ -104,6 +109,7 @@ public sealed partial class AgentEnrollmentService
         e.Platform = switches && AgentExtensions.AgentPlatforms.Contains(req.Platform) ? req.Platform : null;
         e.AllowsUpdate = switches ? req.AllowUpdate == true : null;
         e.AllowsExtensions = switches ? req.AllowExtensions == true : null;
+        e.CollectsAccess = AgentVersions.HasAccess(e.AgentVersion) ? req.CollectAccess == true : null;
         if (e.UpdateRequestedAt is not null && !AgentVersions.IsOlder(e.AgentVersion, latestVersion)) e.UpdateRequestedAt = null;
         if (e.FastUntil <= now) e.FastUntil = null;
         var (report, reason) = Decide(e, cfg, now);
@@ -115,7 +121,7 @@ public sealed partial class AgentEnrollmentService
         var extensions = e.Status == "approved" && e.AllowsExtensions == true
             ? AgentExtensions.Manifest((await settings.ExtensionsAsync(ct)).Extensions, e.Platform, e.Hostname)
             : null;
-        return new CheckInAnswer(report, update ? "update available, " + reason : reason, cfg.CheckEvery, update, latestVersion, servers, extensions);
+        return new CheckInAnswer(report, update ? "update available, " + reason : reason, cfg.CheckEvery, update, latestVersion, servers, extensions, cfg.CollectAccess);
     }
 
     /// <summary>
@@ -135,11 +141,14 @@ public sealed partial class AgentEnrollmentService
         e.Status == "approved" || e.Status == "pending" ? AgentSchedule.Decide(e, cfg, now) : (false, "not accepted");
 
     /// <summary>A full inventory arrived (processed, queued or held for approval).</summary>
-    public async Task ReportedAsync(Guid enrollmentId, string? agentVersion, CancellationToken ct = default, string? hostname = null)
+    /// <param name="notes">The warnings and errors it brought (<see cref="AgentNotes.Clean"/>); null from agents before 1.8.</param>
+    public async Task ReportedAsync(Guid enrollmentId, string? agentVersion, CancellationToken ct = default, string? hostname = null,
+        IReadOnlyList<AgentNote>? notes = null)
     {
         var now = DateTimeOffset.UtcNow;
         var version = Clip(agentVersion, 40);
         var host = Clip(hostname, 255);
+        var notesJson = notes is null ? null : Json.Write(notes);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.AgentEnrollments.Where(e => e.Id == enrollmentId).ExecuteUpdateAsync(s => s
             .SetProperty(e => e.LastReportAt, now)
@@ -149,7 +158,8 @@ public sealed partial class AgentEnrollmentService
             .SetProperty(e => e.LastRefusal, (string?)null)
             .SetProperty(e => e.LastRefusedAt, (DateTimeOffset?)null)
             .SetProperty(e => e.AgentVersion, e => version ?? e.AgentVersion)
-            .SetProperty(e => e.Hostname, e => host ?? e.Hostname), ct);
+            .SetProperty(e => e.Hostname, e => host ?? e.Hostname)
+            .SetProperty(e => e.NotesJson, notesJson), ct);
     }
 
     /// <summary>Keeps why an inventory of the agent was refused, for the Agent approvals page and the device page.</summary>

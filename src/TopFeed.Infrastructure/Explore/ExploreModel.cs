@@ -1,3 +1,4 @@
+using TopFeed.Core.Model;
 using System.Text.Json.Serialization;
 
 namespace TopFeed.Infrastructure.Explore;
@@ -82,6 +83,8 @@ public sealed class ExploreDevice
     public IReadOnlyList<string> Sources { get; init; } = [];
     public IReadOnlyList<ExploreInstall> Installs { get; init; } = [];
     public IReadOnlyList<Core.Model.Drive> Drives { get; init; } = [];
+    /// <summary>Accounts and access from the push agent, by the part after <see cref="ExploreFields.AccessPrefix"/>; empty without.</summary>
+    public IReadOnlyDictionary<string, string> Access { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>The data a query runs on: TopFeed's copy of TOPdesk at one moment.</summary>
@@ -123,6 +126,9 @@ public static class ExploreFields
     /// <summary>How full the fullest volume of the device is, in percent.</summary>
     public const string FullestVolume = "tf.fullestVolume";
     public const string DrivesEncrypted = "tf.drivesEncrypted";
+    /// <summary>Prefix of the accounts and access values: "tf.access." and the field key (rdp_enabled ...), or "accountNames".</summary>
+    public const string AccessPrefix = "tf.access.";
+    public const string AccessAccountNames = "accountNames";
     /// <summary>Prefix of a TOPdesk field of a template: "td." and the field ID.</summary>
     public const string TopdeskPrefix = "td.";
     /// <summary>The number of devices of a row of the Software view.</summary>
@@ -150,7 +156,25 @@ public static class ExploreFields
         new(DriveCount, "Number of drives", ExploreScope.Device, ExploreKind.Number, "Drives"),
         new(FullestVolume, "Fullest volume (% used)", ExploreScope.Device, ExploreKind.Number, "Drives"),
         new(DrivesEncrypted, "Drives encrypted", ExploreScope.Device, ExploreKind.Text, "Drives"),
+        .. Access(),
     ];
+
+    /// <summary>The accounts and access values of the push agent (AccessReport.Fields), and the names of the local accounts.</summary>
+    private static IEnumerable<ExploreField> Access()
+    {
+        (string Key, string Name, ExploreKind Kind)[] fields =
+        [
+            (FieldKeys.RdpEnabled, "Remote Desktop on", ExploreKind.Bool), (FieldKeys.RdpNla, "Remote Desktop with NLA", ExploreKind.Bool),
+            (FieldKeys.RdpPort, "Remote Desktop port", ExploreKind.Number), (FieldKeys.SshServer, "SSH server on", ExploreKind.Bool),
+            (FieldKeys.SshPasswordLogin, "SSH accepts passwords", ExploreKind.Bool), (FieldKeys.SshRootLogin, "SSH root login", ExploreKind.Text),
+            (FieldKeys.SshPort, "SSH port", ExploreKind.Number), (FieldKeys.WinrmEnabled, "WinRM on", ExploreKind.Bool),
+            (FieldKeys.FirewallEnabled, "Firewall on", ExploreKind.Bool), (FieldKeys.ScreenSharing, "Screen Sharing on", ExploreKind.Bool),
+            (FieldKeys.RemoteManagement, "Remote Management on", ExploreKind.Bool), (FieldKeys.LocalAccounts, "Local accounts that can log on", ExploreKind.Number),
+            (FieldKeys.LocalAdmins, "Local administrators", ExploreKind.Text), (FieldKeys.SshKeys, "SSH keys", ExploreKind.Number),
+            (AccessAccountNames, "Local account names", ExploreKind.Text),
+        ];
+        return fields.Select(f => new ExploreField(AccessPrefix + f.Key, f.Name, ExploreScope.Device, f.Kind, "Accounts and access"));
+    }
 
     public static bool IsSoftware(string key) => key.StartsWith("sw.", StringComparison.OrdinalIgnoreCase);
 }

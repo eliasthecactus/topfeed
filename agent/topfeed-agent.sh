@@ -38,6 +38,9 @@
 #                       only --update on the device replaces the script. Remembered by --install. --no-allow-update.
 #   --allow-extensions  Run extensions from TopFeed (scripts an admin adds on TopFeed's Extensions page, run as root
 #                       like the scripts in custom.d). Off by default. Remembered by --install. --no-allow-extensions.
+#   --collect-access    Collect accounts and access: local accounts, members of sudo, wheel and admin, home folders, the
+#                       SSH keys that may log on (fingerprints, never the keys), the SSH server and the firewall. Only
+#                       sent while TopFeed takes them as well. Off by default. Remembered by --install. --no-collect-access.
 #   --insecure          Accept a server certificate the device does not trust (self-signed). Alias -k.
 #                       The connection is still encrypted, but the server is not verified. Remembered by --install.
 #   --no-insecure       Verify the certificate again, also when the script or the installation has --insecure set.
@@ -51,8 +54,8 @@
 # them in /var/lib/topfeed/managed.d (macOS: /Library/Application Support/TopFeed/managed.d). Same rules as custom.d;
 # for the same name the value from custom.d wins.
 # Environment variables TOPFEED_SERVER, TOPFEED_ENROLLMENT_KEY, TOPFEED_INTERVAL_HOURS, TOPFEED_DRY_RUN=1,
-# TOPFEED_NO_SOFTWARE=1, TOPFEED_INSECURE=1 (or 0), TOPFEED_ALLOW_UPDATE=1 (or 0) and TOPFEED_ALLOW_EXTENSIONS=1 (or 0)
-# work as well (note: sudo drops the environment unless you use sudo -E).
+# TOPFEED_NO_SOFTWARE=1, TOPFEED_INSECURE=1 (or 0), TOPFEED_ALLOW_UPDATE=1 (or 0), TOPFEED_ALLOW_EXTENSIONS=1 (or 0) and
+# TOPFEED_COLLECT_ACCESS=1 (or 0) work as well (note: sudo drops the environment unless you use sudo -E).
 
 # -----------------------------------------------------------------------------------------------------------------------
 # Configuration. Write your server here to run the script without parameters. The enrollment key is optional:
@@ -64,15 +67,17 @@ CONFIGURED_INSECURE='__TOPFEED_INSECURE__'
 # TopFeed's signing key (filled in by the server). --install saves it; afterwards the agent replaces itself and follows
 # TopFeed's check-in answers only when they are signed with it (checked with openssl).
 CONFIGURED_SIGNING_KEY='__TOPFEED_SIGNING_KEY__'
-# Set to 1 to allow updates started by TopFeed (same as --allow-update) and extensions from TopFeed (--allow-extensions).
+# Set to 1 to allow updates started by TopFeed (same as --allow-update) and extensions from TopFeed (--allow-extensions),
+# and to collect accounts and access (--collect-access).
 CONFIGURED_ALLOW_UPDATE='__TOPFEED_ALLOW_UPDATE__'
 CONFIGURED_ALLOW_EXTENSIONS='__TOPFEED_ALLOW_EXTENSIONS__'
+CONFIGURED_COLLECT_ACCESS='__TOPFEED_COLLECT_ACCESS__'
 # -----------------------------------------------------------------------------------------------------------------------
 
 set -u
 umask 077
 
-AGENT_VERSION="1.7.0"
+AGENT_VERSION="1.8.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -94,6 +99,13 @@ AGENT_ID_FILE="$STATE_DIR/agent-id"
 SECRET_FILE="$STATE_DIR/agent-secret"
 # When the next check-in is due and when the last report went out (Unix seconds); used by scheduled runs.
 STATE_FILE="$STATE_DIR/state"
+# Warnings and errors of the installed agent, kept until a report takes them to TopFeed (agent 1.8 and later). One line
+# per message: level, first time, last time, count, message (tab separated).
+NOTES_FILE="$STATE_DIR/notes"
+MAX_NOTES=20
+NOTE_SKIP=0
+NOTES_TAKEN_AT=""
+LOG_MAX_BYTES=1048576
 # Without root the ID and secret are kept in the user's home so repeated runs report as the same agent.
 if [ "$(id -u)" != "0" ] && [ -n "${HOME:-}" ]; then
     AGENT_ID_FILE="$HOME/.topfeed-agent-id"
@@ -104,7 +116,9 @@ CHECKIN_MINUTES=10
 LAUNCHD_LABEL="ch.topfeed.agent"
 
 SERVER=""; ENROLL_KEY=""; ACTION="run"; DRY_RUN="${TOPFEED_DRY_RUN:-0}"; INTERVAL=""; WITH_SOFTWARE=1; INSECURE=""
-ALLOW_UPDATE=""; ALLOW_EXTENSIONS=""
+ALLOW_UPDATE=""; ALLOW_EXTENSIONS=""; COLLECT_ACCESS=""
+# From the check-in answer: "false" when TopFeed does not take accounts and access.
+ACCESS_WANTED=""
 [ "${TOPFEED_NO_SOFTWARE:-0}" = 1 ] && WITH_SOFTWARE=0
 
 # -----------------------------------------------------------------------------------------------------------------------
@@ -115,8 +129,67 @@ log() {
     local level="$1"; shift
     local line
     line="$(date '+%Y-%m-%d %H:%M:%S') [$level] $*"
-    echo "$line" >&2
-    if [ -w "$(dirname "$LOG_FILE")" ] && [ "$(id -u)" = "0" ]; then echo "$line" >> "$LOG_FILE" 2>/dev/null || true; fi
+    # A scheduled run on macOS: launchd writes the error stream into the log file itself (StandardErrorPath), so the line
+    # goes there once. Elsewhere the error stream is the terminal, or the journal under systemd.
+    if [ "$OS_KIND" != "Darwin" ] || [ "${ACTION:-}" != "scheduled" ]; then echo "$line" >&2; fi
+    if [ -w "$(dirname "$LOG_FILE")" ] && [ "$(id -u)" = "0" ]; then
+        rotate_log
+        echo "$line" >> "$LOG_FILE" 2>/dev/null || true
+    fi
+    case "$level" in WARN|ERROR) [ "$NOTE_SKIP" = 1 ] || add_note "$level" "$*" ;; esac
+}
+
+# A problem that solves itself (the server did not answer, a request is tried again): logged, but not taken to TopFeed,
+# which sees from the check-ins and reports when a device does not reach it.
+log_transient() { NOTE_SKIP=1; log "$@"; NOTE_SKIP=0; }
+
+# Above 1 MB the log becomes topfeed-agent.log.1 (the one before is dropped), as on Windows.
+rotate_log() {
+    local size
+    [ -f "$LOG_FILE" ] && [ ! -L "$LOG_FILE" ] || return 0
+    size="$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' ')"
+    case "$size" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$size" -gt "$LOG_MAX_BYTES" ]; then mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true; fi
+    return 0
+}
+
+# Keeps a warning or error for TopFeed. The same message again (numbers aside: sizes, attempts, times) counts up instead
+# of adding a line; at most $MAX_NOTES are kept, the most recent ones. Only as root, in the agent's own folder.
+add_note() {
+    local level msg now tmp
+    [ "$(id -u)" = "0" ] && [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] && [ ! -L "$NOTES_FILE" ] || return 0
+    level="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    msg="$(printf '%s' "$2" | tr '\t\r\n' '   ' | cut -c1-500)"
+    now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    tmp="$(mktemp "$STATE_DIR/.notes.XXXXXX" 2>/dev/null)" || return 0
+    # The message through the environment: awk -v would read backslashes in it as escapes.
+    { [ -f "$NOTES_FILE" ] && cat "$NOTES_FILE"; } | NOTE_MESSAGE="$msg" LC_ALL=C awk -F '\t' -v OFS='\t' -v lv="$level" -v now="$now" '
+        function key(l, t,   k) { k = t; gsub(/[0-9]+/, "#", k); return l "|" k }
+        BEGIN { m = ENVIRON["NOTE_MESSAGE"]; want = key(lv, m) }
+        NF >= 5 { if (!found && key($1, $5) == want) { $3 = now; $4 = $4 + 1; $5 = m; found = 1 } print }
+        END { if (!found) print lv, now, now, 1, m }' | sort -t "$(printf '\t')" -k3,3r | head -n "$MAX_NOTES" > "$tmp" \
+        && mv -f "$tmp" "$NOTES_FILE" || rm -f "$tmp"
+    return 0
+}
+
+# The kept notes as a JSON list, or null when there are none.
+notes_json() {
+    local out="" level first last count msg
+    [ -f "$NOTES_FILE" ] && [ ! -L "$NOTES_FILE" ] || { printf 'null'; return; }
+    while IFS="$(printf '\t')" read -r level first last count msg; do
+        [ -n "$msg" ] || continue
+        out="${out:+$out,}{\"level\":$(js "$level"),\"message\":$(js "$msg"),\"first_at\":$(js "$first"),\"last_at\":$(js "$last"),\"count\":$(jn "$count")}"
+    done < "$NOTES_FILE"
+    if [ -n "$out" ]; then printf '[%s]' "$out"; else printf 'null'; fi
+}
+
+# After TopFeed accepted a report: the notes it took along are dropped, newer ones stay for the next report.
+clear_notes() {
+    local tmp
+    [ -n "$NOTES_TAKEN_AT" ] && [ -f "$NOTES_FILE" ] && [ ! -L "$NOTES_FILE" ] || return 0
+    tmp="$(mktemp "$STATE_DIR/.notes.XXXXXX" 2>/dev/null)" || return 0
+    LC_ALL=C awk -F '\t' -v t="$NOTES_TAKEN_AT" '$3 > t' "$NOTES_FILE" > "$tmp"
+    if [ -s "$tmp" ]; then mv -f "$tmp" "$NOTES_FILE"; else rm -f "$tmp" "$NOTES_FILE"; fi
 }
 
 die() { log ERROR "$*"; exit 1; }
@@ -713,6 +786,388 @@ custom_values() {
     rm -f "$out"
 }
 
+# -----------------------------------------------------------------------------------------------------------------------
+# Accounts and access (agent 1.8 and later): only with --collect-access, and not when TopFeed's check-in answer says it
+# does not take them. Of an SSH key only its type, size, fingerprint, comment and options go to TopFeed, never the key;
+# no password or hash leaves the device. Each part is read on its own: what fails is named in "unread".
+# -----------------------------------------------------------------------------------------------------------------------
+MAX_ACCESS_ITEMS=500
+MAX_KEYS_PER_USER=50
+# Fields of the lists below are separated by this character: tab is whitespace for "read" and empty fields would vanish.
+US="$(printf '\037')"
+
+# ISO time (UTC) of Unix seconds $1; nothing for no number or a time before 1980.
+iso_epoch() {
+    case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$1" -ge 315532800 ] || return 0
+    if [ "$OS_KIND" = "Darwin" ]; then date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null; else date -u -d "@$1" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null; fi
+    return 0
+}
+
+# JSON objects (comma separated) of the lines on stdin, fields separated by $US. $1 names the fields with their kind:
+# "name:s admin:b bits:n members:l" (s text, null when empty; b true/false; n number; l texts separated by commas).
+# Fields after the named ones are left out.
+us_json() {
+    LC_ALL=C awk -F "$US" -v spec="$1" '
+        function esc(v,   out, i, c, len) {
+            if (v == "") return "null"
+            out = ""; len = length(v)
+            for (i = 1; i <= len; i++) {
+                c = substr(v, i, 1)
+                if (c == "\\") out = out "\\\\"
+                else if (c == "\"") out = out "\\\""
+                else if (c < " ") out = out " "
+                else out = out c
+            }
+            return "\"" out "\""
+        }
+        function val(v, kind,   parts, k, cnt, out) {
+            if (kind == "b") return v == "true" ? "true" : v == "false" ? "false" : "null"
+            if (kind == "n") return v ~ /^[0-9]+$/ ? v : "null"
+            if (kind == "l") {
+                cnt = split(v, parts, ","); out = ""
+                for (k = 1; k <= cnt && k <= 501; k++) if (parts[k] != "") out = out (out == "" ? "" : ",") esc(parts[k])
+                return "[" out "]"
+            }
+            return esc(v)
+        }
+        BEGIN { cols = split(spec, s, " "); for (i = 1; i <= cols; i++) { split(s[i], p, ":"); name[i] = p[1]; kind[i] = p[2] } }
+        NF {
+            line = ""
+            for (i = 1; i <= cols; i++) line = line (i > 1 ? "," : "") "\"" name[i] "\":" val($i, kind[i])
+            printf "%s{%s}", (count++ ? "," : ""), line
+        }'
+}
+
+# Last logon per user, newest first: lines "user<US>ISO time". Linux: lastlog, then wtmp (last); dates read with GNU date.
+linux_login_times() {
+    local u d
+    {
+        have lastlog && LC_ALL=C lastlog 2>/dev/null | LC_ALL=C awk 'NR > 1 && !/\*\*/ {
+            if (match($0, /[A-Z][a-z][a-z] [A-Z][a-z][a-z] +[0-9]+ [0-9:]+ [+-][0-9][0-9][0-9][0-9] [0-9][0-9][0-9][0-9]/)) print $1 "\t" substr($0, RSTART, RLENGTH) }'
+        have last && LC_ALL=C last -F -w 2>/dev/null | LC_ALL=C awk '$1 !~ /^(reboot|shutdown|wtmp|btmp|runlevel)$/ && NF {
+            if (match($0, /[A-Z][a-z][a-z] [A-Z][a-z][a-z] +[0-9]+ [0-9:]+ [0-9][0-9][0-9][0-9]/)) print $1 "\t" substr($0, RSTART, RLENGTH) }'
+    } | awk -F '\t' 'NF == 2 && !seen[$1]++' | head -n 2000 | while IFS="$(printf '\t')" read -r u d; do
+        d="$(date -u -d "$d" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" && [ -n "$d" ] && printf '%s%s%s\n' "$u" "$US" "$d"
+    done
+    return 0
+}
+
+# Members of the groups that give administrator rights, comma separated (from the lines of access_groups in $1).
+admin_members() { awk -F "$US" '$2 == "true" { print $3 }' "$1" | tr '\n' ',' | tr -s ','; }
+
+# Groups: name, admin, members (comma separated). Linux: sudo, wheel and admin. macOS: admin, and who may use Remote
+# Login and Screen Sharing when they are limited to some users.
+access_groups() {
+    local g line members
+    if [ "$OS_KIND" = "Darwin" ]; then
+        for g in admin com.apple.access_ssh com.apple.access_screensharing; do
+            dscl . -read "/Groups/$g" PrimaryGroupID >/dev/null 2>&1 || continue
+            members="$(dscl . -read "/Groups/$g" GroupMembership 2>/dev/null | sed -n 's/^GroupMembership: *//p' | tr -s ' ' ',')"
+            printf '%s%s%s%s%s\n' "$g" "$US" "$([ "$g" = admin ] && echo true || echo false)" "$US" "$members"
+        done
+    else
+        for g in sudo wheel admin; do
+            line="$(getent group "$g" 2>/dev/null || grep "^$g:" /etc/group 2>/dev/null)" || continue
+            [ -n "$line" ] || continue
+            printf '%s%strue%s%s\n' "$g" "$US" "$US" "$(printf '%s' "$line" | head -n 1 | cut -d: -f4)"
+        done
+    fi
+    return 0
+}
+
+# Local accounts that can be people: root, and Linux UID_MIN to UID_MAX (/etc/login.defs). Lines: name, full name,
+# enabled, admin, last logon, password last set, password never expires, UID, home. Needs root for the password dates.
+# $1: login times, $2: groups.
+linux_accounts() {
+    local uid_min uid_max
+    uid_min="$(awk '$1 == "UID_MIN" { print $2 }' /etc/login.defs 2>/dev/null)"; case "$uid_min" in ''|*[!0-9]*) uid_min=1000 ;; esac
+    uid_max="$(awk '$1 == "UID_MAX" { print $2 }' /etc/login.defs 2>/dev/null)"; case "$uid_max" in ''|*[!0-9]*) uid_max=60000 ;; esac
+    {
+        sed 's/^/L:/' "$1"
+        [ -r /etc/shadow ] && sed 's/^/S:/' /etc/shadow
+        sed 's/^/P:/' /etc/passwd
+    } | LC_ALL=C awk -v us="$US" -v min="$uid_min" -v max="$uid_max" -v today="$(( $(now_s) / 86400 ))" -v admins=",$(admin_members "$2")," '
+        # ISO date of a day count since 1970 (the dates in /etc/shadow).
+        function iso(days,   z, era, doe, yoe, y, doy, mp, d, m) {
+            z = days + 719468; era = int(z / 146097); doe = z - era * 146097
+            yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365)
+            y = yoe + era * 400; doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100)); mp = int((5 * doy + 2) / 153)
+            d = doy - int((153 * mp + 2) / 5) + 1; m = mp < 10 ? mp + 3 : mp - 9; if (m <= 2) y++
+            return sprintf("%04d-%02d-%02dT00:00:00Z", y, m, d)
+        }
+        { tag = substr($0, 1, 2); rest = substr($0, 3) }
+        tag == "L:" { split(rest, l, us); if (!(l[1] in login)) login[l[1]] = l[2]; next }
+        tag == "S:" { split(rest, s, ":"); shadowed[s[1]] = 1; lastchg[s[1]] = s[3]; maxdays[s[1]] = s[5]; expire[s[1]] = s[8]; next }
+        tag == "P:" {
+            split(rest, p, ":"); name = p[1]; uid = p[3]
+            if (name == "" || uid !~ /^[0-9]+$/) next
+            if (uid != 0 && (uid < min + 0 || uid > max + 0 || uid == 65534)) next
+            full = p[5]; sub(/,.*/, "", full)
+            enabled = (p[7] ~ /(nologin|false)$/) ? "false" : "true"
+            set = ""; never = ""
+            if (name in shadowed) {
+                if (expire[name] ~ /^[0-9]+$/ && expire[name] + 0 < today + 0) enabled = "false"
+                if (lastchg[name] ~ /^[0-9]+$/ && lastchg[name] + 0 > 0) set = iso(lastchg[name] + 0)
+                never = (maxdays[name] == "" || maxdays[name] + 0 >= 99999 || maxdays[name] + 0 < 0) ? "true" : "false"
+            }
+            admin = (uid == 0 || index(admins, "," name ",") > 0) ? "true" : "false"
+            print name us full us enabled us admin us login[name] us set us never us uid us p[6]
+        }' | head -n $((MAX_ACCESS_ITEMS + 1))
+    return 0
+}
+
+# macOS: root and the accounts from UID 500 without a leading "_" (the system's own). Same lines as linux_accounts.
+mac_accounts() {
+    local name uid admins admin info
+    admins=",$(admin_members "$2"),"
+    dscl . -list /Users UniqueID 2>/dev/null | awk '$1 !~ /^_/ && $2 ~ /^[0-9]+$/ && ($2 == 0 || $2 >= 500)' | head -n $((MAX_ACCESS_ITEMS + 1)) |
+    while read -r name uid; do
+        admin=false
+        { [ "$uid" = 0 ] || [ "${admins#*",$name,"}" != "$admins" ]; } && admin=true
+        info="$(dscl . -read "/Users/$name" RealName UserShell NFSHomeDirectory AuthenticationAuthority Password accountPolicyData 2>/dev/null)"
+        printf '%s\n' "$info" | LC_ALL=C awk -v us="$US" -v name="$name" -v uid="$uid" -v admin="$admin" '
+            /^RealName:/ { v = $0; sub(/^RealName: */, "", v); if (v != "") real = v; else want = "real"; next }
+            want == "real" { v = $0; sub(/^ +/, "", v); real = v; want = ""; next }
+            /^UserShell:/ { shell = $2 }
+            /^NFSHomeDirectory:/ { home = $2 }
+            /DisabledUser/ { disabled = 1 }
+            /^Password: \*$/ { disabled = 1 }
+            /<key>passwordLastSetTime<\/key>/ { want = "set"; next }
+            /<key>lastLoginTimestamp<\/key>/ { want = "login"; next }
+            want == "set" || want == "login" { v = $0; gsub(/<[^>]*>|[ \t]/, "", v); sub(/\..*/, "", v); t[want] = v; want = "" }
+            END {
+                enabled = (disabled || shell ~ /(false|nologin)$/) ? "false" : "true"
+                print name us real us enabled us admin us t["login"] us t["set"] us "" us uid us home
+            }'
+    done | while IFS="$US" read -r name real enabled admin login set never uid home; do
+        login="$(iso_epoch "$login")"
+        [ -n "$login" ] || login="$(awk -F "$US" -v u="$name" '$1 == u { print $2; exit }' "$1")"
+        printf '%s\n' "$name$US$real$US$enabled$US$admin$US$login$US$(iso_epoch "$set")$US$never$US$uid$US$home"
+    done
+    return 0
+}
+
+# macOS: last logon per user from "last", newest first ("user<US>ISO time"). It prints no year: a date ahead of today
+# belongs to the year before.
+mac_login_times() {
+    local u d t now year
+    have last || return 0
+    now="$(now_s)"; year="$(date '+%Y')"
+    LC_ALL=C last 2>/dev/null | LC_ALL=C awk '$1 !~ /^(reboot|shutdown|wtmp)$/ && NF {
+        if (match($0, /[A-Z][a-z][a-z] [A-Z][a-z][a-z] +[0-9]+ [0-9][0-9]:[0-9][0-9]/)) print $1 "\t" substr($0, RSTART, RLENGTH) }' |
+        awk -F '\t' 'NF == 2 && !seen[$1]++' | head -n 500 | while IFS="$(printf '\t')" read -r u d; do
+        t="$(LC_ALL=C date -j -f '%a %b %d %H:%M %Y' "$d $year" '+%s' 2>/dev/null)" || continue
+        [ "$t" -gt $((now + 86400)) ] && t="$(LC_ALL=C date -j -f '%a %b %d %H:%M %Y' "$d $((year - 1))" '+%s' 2>/dev/null)"
+        t="$(iso_epoch "$t")" && [ -n "$t" ] && printf '%s%s%s\n' "$u" "$US" "$t"
+    done
+    return 0
+}
+
+# Home folders under /home (macOS: /Users): who used the device. Lines: user (the owner), folder, last logon, loaded.
+access_profiles() {
+    local base d owner
+    base=/home; [ "$OS_KIND" = "Darwin" ] && base=/Users
+    for d in "$base"/*; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        case "${d##*/}" in Shared|Guest|.*|lost+found|"Deleted Users") continue ;; esac
+        if [ "$OS_KIND" = "Darwin" ]; then owner="$(stat -f %Su "$d" 2>/dev/null)"; else owner="$(stat -c %U "$d" 2>/dev/null)"; fi
+        case "$owner" in ''|UNKNOWN|*[!A-Za-z0-9._@\\-]*) owner="${d##*/}" ;; esac
+        printf '%s%s%s%s%s%s\n' "$owner" "$US" "$d" "$US" "$(awk -F "$US" -v u="$owner" '$1 == u { print $2; exit }' "$1")" "$US"
+    done | head -n $((MAX_ACCESS_ITEMS + 1))
+    return 0
+}
+
+# The SSH server's settings as it applies them: "keyword value" in lower case (paths keep their case). sshd -T where it
+# runs (root), else sshd_config with its Include files up to the first Match block, the first value of each counting.
+sshd_config_lines() {
+    local f="$1" depth="${2:-0}" line pat inc
+    [ -r "$f" ] && [ "$depth" -lt 4 ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="$(trim "$line")"
+        case "$line" in
+            [Ii][Nn][Cc][Ll][Uu][Dd][Ee][[:space:]]*)
+                for pat in ${line#*[[:space:]]}; do
+                    case "$pat" in /*) ;; *) pat="/etc/ssh/$pat" ;; esac
+                    for inc in $pat; do sshd_config_lines "$inc" $((depth + 1)); done
+                done ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$f"
+}
+sshd_settings() {
+    local bin out
+    bin="$(command -v sshd 2>/dev/null)"; [ -z "$bin" ] && [ -x /usr/sbin/sshd ] && bin=/usr/sbin/sshd
+    [ -n "$bin" ] || return 1
+    if [ "$(id -u)" = 0 ] && out="$("$bin" -T 2>/dev/null)" && [ -n "$out" ]; then :; else
+        out="$(sshd_config_lines /etc/ssh/sshd_config | awk '{ k = tolower($1) } k ~ /^#/ || k == "" { next } k == "match" { exit } { print }')"
+    fi
+    # "Keyword value" or "Keyword=value"; the first value of a keyword counts.
+    printf '%s\n' "$out" | awk '{
+        if (!match($0, /^[ \t]*[A-Za-z0-9]+/)) next
+        k = tolower(substr($0, RSTART, RLENGTH)); gsub(/[ \t]/, "", k)
+        v = substr($0, RSTART + RLENGTH); sub(/^[ \t]*=?[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+        if (v == "" || seen[k]++) next
+        if (k != "authorizedkeysfile") v = tolower(v)
+        print k " " v }'
+    return 0
+}
+
+# Fingerprint and size of a key ("type" "base64"): "bits<US>SHA256:..." from ssh-keygen, else computed with openssl
+# (the size then only where the type tells it).
+ssh_fingerprint() {
+    local tmp out fp bits=""
+    if have ssh-keygen; then
+        tmp="$(mktemp)" && printf '%s %s\n' "$1" "$2" > "$tmp"
+        out="$(ssh-keygen -l -E sha256 -f "$tmp" 2>/dev/null | head -n 1)"
+        rm -f "$tmp"
+        case "$out" in [0-9]*" SHA256:"*) printf '%s%s%s' "${out%% *}" "$US" "$(printf '%s' "$out" | awk '{ print $2 }')"; return 0 ;; esac
+    fi
+    have openssl || return 1
+    fp="$(printf '%s' "$2" | openssl base64 -d -A 2>/dev/null | openssl dgst -sha256 -binary 2>/dev/null | openssl base64 -A 2>/dev/null | tr -d '=')"
+    [ -n "$fp" ] || return 1
+    case "$1" in *ed25519*) bits=256 ;; *nistp256*) bits=256 ;; *nistp384*) bits=384 ;; *nistp521*) bits=521 ;; esac
+    printf '%s%sSHA256:%s' "$bits" "$US" "$fp"
+}
+
+# Keys of one authorized_keys file (no link, at most 1 MB): lines user, file, type, bits, fingerprint, comment, options.
+read_authorized_keys() {
+    local user="$1" file="$2" type b64 comment opts fp size
+    [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 0
+    size="$(wc -c < "$file" 2>/dev/null | tr -d ' ')"
+    case "$size" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$size" -le 1048576 ] || return 0
+    LC_ALL=C awk -v us="$US" '
+        { sub(/\r$/, ""); line = " " $0 }
+        $0 ~ /^[ \t]*#/ || NF == 0 { next }
+        match(line, /[ \t](sk-)?(ssh-(rsa|dss|ed25519)|ecdsa-sha2-nistp(256|384|521))(@openssh\.com)?[ \t]+AAAA[A-Za-z0-9+\/]+=*/) {
+            opts = substr(line, 2, RSTART - 1); key = substr(line, RSTART + 1, RLENGTH - 1); rest = substr(line, RSTART + RLENGTH)
+            sub(/^[ \t]+/, "", opts); sub(/[ \t]+$/, "", opts); split(key, kp, /[ \t]+/)
+            sub(/^[ \t]+/, "", rest); sub(/[ \t]+$/, "", rest); gsub(/[\t\037]/, " ", rest); gsub(/[\t\037]/, " ", opts)
+            print kp[1] us kp[2] us substr(rest, 1, 255) us substr(opts, 1, 500)
+        }' "$file" | head -n $((MAX_KEYS_PER_USER + 1)) | while IFS="$US" read -r type b64 comment opts; do
+        # A pipeline runs in a subshell: a file tells access_json that fingerprints could not be made.
+        fp="$(ssh_fingerprint "$type" "$b64")" || { : > "$ACCESS_DIR/no-fingerprint"; continue; }
+        printf '%s\n' "$user$US$file$US$type$US${fp%%"$US"*}$US${fp#*"$US"}$US$comment$US$opts"
+    done
+    return 0
+}
+
+# Keys of the accounts and home folders: user<US>home lines in $1, the AuthorizedKeysFile patterns of sshd in $2.
+access_keys() {
+    local user home pat path seen=""
+    while IFS="$US" read -r user home; do
+        [ -n "$user" ] && [ -n "$home" ] && [ -d "$home" ] || continue
+        case "$seen" in *"|$home|"*) continue ;; esac
+        seen="$seen|$home|"
+        for pat in $2; do
+            [ "$pat" = none ] && continue
+            path="$(printf '%s' "$pat" | sed -e "s|%h|$home|g" -e "s|%u|$user|g" -e 's|%%|%|g')"
+            case "$path" in /*) ;; *) path="$home/$path" ;; esac
+            read_authorized_keys "$user" "$path"
+        done
+    done < "$1"
+    return 0
+}
+
+linux_ssh_state() {   # "running enabled" (true/false)
+    local running=false enabled=false u
+    if have systemctl && [ -d /run/systemd/system ]; then
+        for u in ssh.service sshd.service ssh.socket sshd.socket; do
+            systemctl is-active --quiet "$u" 2>/dev/null && running=true
+            [ "$(systemctl is-enabled "$u" 2>/dev/null)" = enabled ] && enabled=true
+        done
+    fi
+    if [ "$running" = false ]; then
+        if have pgrep; then pgrep -x sshd >/dev/null 2>&1 && running=true
+        else ps -e -o comm= 2>/dev/null | grep -qx sshd && running=true; fi
+    fi
+    echo "$running $enabled"
+}
+
+# Linux: firewalld or ufw active. False when one of them is installed and neither runs; unknown without them (rules
+# set with nftables or iptables directly are not judged).
+linux_firewall() {
+    local state="" out
+    if have firewall-cmd; then
+        out="$(firewall-cmd --state 2>/dev/null)"
+        if [ "$out" = running ]; then echo true; return; fi
+        state=false
+    fi
+    if have ufw; then
+        out="$(LC_ALL=C ufw status 2>/dev/null | head -n 1)"
+        case "$out" in *"Status: active"*) echo true; return ;; *"Status: inactive"*) state=false ;; esac
+    fi
+    echo "$state"
+}
+
+# macOS: whether a launchd service of the system is switched on (Remote Login, Screen Sharing). Off when not listed.
+mac_service_on() {
+    case "$(launchctl print-disabled system 2>/dev/null | awk -v l="\"$1\"" '$1 == l { print $3 }' | head -n 1)" in
+        false|enabled) echo true ;;
+        *) echo false ;;
+    esac
+}
+
+access_json() {
+    local dir unread="" sshd ssh_running=false ssh_enabled=false password="" root="" port="" keyfiles fw="" screen="" ard=""
+    dir="$(mktemp -d)" || { printf 'null'; return 0; }
+    ACCESS_DIR="$dir"
+    if [ "$OS_KIND" = "Darwin" ]; then mac_login_times > "$dir/logins"; else linux_login_times > "$dir/logins"; fi
+    access_groups > "$dir/groups"
+    if [ "$OS_KIND" = "Darwin" ]; then mac_accounts "$dir/logins" "$dir/groups" > "$dir/accounts"
+    else
+        linux_accounts "$dir/logins" "$dir/groups" > "$dir/accounts"
+        [ -r /etc/shadow ] || unread="${unread:+$unread,}$(js "password dates and expiry: /etc/shadow needs root")"
+    fi
+    access_profiles "$dir/logins" > "$dir/profiles"
+
+    sshd="$(sshd_settings)" || sshd=""
+    keyfiles="$(printf '%s\n' "$sshd" | sed -n 's/^authorizedkeysfile //p')"
+    [ -n "$keyfiles" ] || keyfiles=".ssh/authorized_keys .ssh/authorized_keys2"
+    { awk -F "$US" '{ print $1 FS $9 }' "$dir/accounts"; awk -F "$US" '{ print $1 FS $2 }' "$dir/profiles"; } > "$dir/homes"
+    access_keys "$dir/homes" "$keyfiles" | head -n $((MAX_ACCESS_ITEMS + 1)) > "$dir/keys"
+    [ -e "$dir/no-fingerprint" ] && unread="${unread:+$unread,}$(js "SSH keys: no ssh-keygen or openssl for the fingerprints")"
+
+    if [ "$OS_KIND" = "Darwin" ]; then
+        ssh_enabled="$(mac_service_on com.openssh.sshd)"; ssh_running="$ssh_enabled"
+        screen="$(mac_service_on com.apple.screensharing)"
+        if pgrep -x ARDAgent >/dev/null 2>&1; then ard=true; else ard=false; fi
+        case "$(/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate 2>/dev/null)" in
+            *"State = 0"*|*disabled*) fw=false ;; *"State = "[12]*|*enabled*) fw=true ;;
+        esac
+    else
+        set -- $(linux_ssh_state); ssh_running="$1"; ssh_enabled="$2"
+        fw="$(linux_firewall)"
+    fi
+    if [ -n "$sshd" ]; then
+        local pw kbd pam
+        pw="$(printf '%s\n' "$sshd" | sed -n 's/^passwordauthentication //p')"
+        kbd="$(printf '%s\n' "$sshd" | sed -n 's/^kbdinteractiveauthentication //p;s/^challengeresponseauthentication //p' | head -n 1)"
+        pam="$(printf '%s\n' "$sshd" | sed -n 's/^usepam //p')"
+        # Passwords also come through keyboard-interactive when PAM asks for them. The defaults are sshd's own.
+        if [ "${pw:-yes}" = yes ] || { [ "${kbd:-yes}" = yes ] && [ "${pam:-no}" = yes ]; }; then password=true; else password=false; fi
+        root="$(printf '%s\n' "$sshd" | sed -n 's/^permitrootlogin //p')"; [ "$root" = without-password ] && root=prohibit-password
+        port="$(printf '%s\n' "$sshd" | sed -n 's/^port //p' | head -n 1)"
+        [ -n "$port" ] || port=22
+        root="${root:-prohibit-password}"
+    else
+        ssh_running=false; ssh_enabled=false
+    fi
+    local server=false
+    { [ "$ssh_running" = true ] || [ "$ssh_enabled" = true ]; } && server=true
+
+    printf '{"complete":true,"unread":[%s],' "$unread"
+    printf '"accounts":[%s],' "$(us_json "name:s full_name:s enabled:b admin:b last_logon:s password_last_set:s password_never_expires:b id:s" < "$dir/accounts")"
+    printf '"groups":[%s],' "$(us_json "name:s admin:b members:l" < "$dir/groups")"
+    printf '"profiles":[%s],' "$(us_json "user:s path:s last_used:s loaded:b" < "$dir/profiles")"
+    printf '"ssh_keys":[%s],' "$(us_json "user:s file:s type:s bits:n fingerprint:s comment:s options:s" < "$dir/keys")"
+    printf '"remote":{"rdp":null,"rdp_nla":null,"rdp_port":null,"ssh_server":%s,"ssh_running":%s,"ssh_password_login":%s,"ssh_root_login":%s,"ssh_port":%s,' \
+        "$server" "$(jb "$ssh_running")" "$(jb "$password")" "$(js "$root")" "$(jn "$port")"
+    printf '"winrm":null,"firewall_enabled":%s,"firewall_profiles_off":null,"screen_sharing":%s,"remote_management":%s}}' "$(jb "$fw")" "$(jb "$screen")" "$(jb "$ard")"
+    rm -rf "$dir"
+}
+
 build_payload() {
     if [ "$OS_KIND" = "Darwin" ]; then mac_collect; else linux_collect; fi
 
@@ -746,9 +1201,13 @@ build_payload() {
     fi
 
     custom_values
+    ACCESS_JSON=null
+    [ "$COLLECT_ACCESS" = 1 ] && [ "$ACCESS_WANTED" != false ] && ACCESS_JSON="$(access_json)"
 
     local now
     now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    # Taken last, so the warnings of collecting this report come along as well.
+    NOTES_TAKEN_AT="$now"
     cat <<JSON
 {"schema_version":"$SCHEMA_VERSION","agent_id":$(js "$(agent_id)"),"agent_version":"$AGENT_VERSION","collected_at":"$now",
 "hostname":$(js "$HOSTNAME_V"),"serial_number":$(js "$SERIAL"),"smbios_uuid":$(js "$UUID_V"),
@@ -759,7 +1218,7 @@ build_payload() {
 "identity":{"entra_device_id":null,"ad_object_guid":null,"intune_device_id":null,"falcon_aid":$(js "$FALCON_AID"),"splashtop_id":null,"domain":$(js "$DOMAIN"),"last_user_upn":$(js "$LAST_USER")},
 "network_adapters":[$ADAPTERS_JSON],
 "software_inventory_complete":$SW_COMPLETE,"all_user_profiles_enumerated":true,
-"software":$SOFTWARE_JSON,"custom_values":$CUSTOM_JSON}
+"software":$SOFTWARE_JSON,"custom_values":$CUSTOM_JSON,"access":$ACCESS_JSON,"agent_notes":$(notes_json)}
 JSON
 }
 
@@ -788,7 +1247,7 @@ post_json() {
         esac
         wait=$(( (1 << attempt) * 15 + RANDOM % 30 ))
         [ "$wait" -gt 300 ] && wait=300
-        log WARN "Request to $url failed (HTTP $code); attempt $attempt of 4"
+        log_transient WARN "Request to $url failed (HTTP $code); attempt $attempt of 4"
         [ "$attempt" -lt 4 ] && sleep "$wait"
     done
     echo "$code"
@@ -901,6 +1360,8 @@ send_payload() {
                     log INFO "Inventory delivered (${kb} KB). Waiting for approval by an administrator."
                 else
                     log INFO "Sent inventory (${kb} KB): accepted."
+                    # A held inventory is replaced by the next one, so the notes stay until one is accepted.
+                    clear_notes
                 fi
                 rm -f "$RESPONSE_FILE"; return 0 ;;
             401)
@@ -909,7 +1370,7 @@ send_payload() {
                 refused="TopFeed did not accept the saved credential (${RESP_STATUS:-HTTP 401})"
                 rm -f "$SECRET_FILE"; key="" ;;
             403) log ERROR "This device was rejected by an administrator. No inventory is accepted."; rm -f "$RESPONSE_FILE"; return 1 ;;
-            000) log ERROR "Server not reachable; the next scheduled run tries again."; rm -f "$RESPONSE_FILE"; return 1 ;;
+            000) log_transient ERROR "Server not reachable; the next scheduled run tries again."; rm -f "$RESPONSE_FILE"; return 1 ;;
             3??) log ERROR "The inventory was not sent: the server answered with a redirect (see above)."; rm -f "$RESPONSE_FILE"; return 1 ;;
             *) log ERROR "Server rejected the inventory (HTTP $code): $(head -c 500 "$RESPONSE_FILE" 2>/dev/null)"; rm -f "$RESPONSE_FILE"; return 1 ;;
         esac
@@ -1068,9 +1529,10 @@ check_in() {
     key="$(signing_key)"
     for s in $(server_list); do
         nonce="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-        printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s","platform":"%s","allow_update":%s,"allow_extensions":%s}' \
+        printf '{"agent_version":"%s","server":%s,"nonce":"%s","key_id":"%s","update_mode":"%s","platform":"%s","allow_update":%s,"allow_extensions":%s,"collect_access":%s}' \
             "$AGENT_VERSION" "$(js "$s")" "$nonce" "$(key_id "$key")" "$(update_mode "$s")" "$(platform_name)" \
-            "$([ "$ALLOW_UPDATE" = 1 ] && echo true || echo false)" "$([ "$ALLOW_EXTENSIONS" = 1 ] && echo true || echo false)" > "$req"
+            "$([ "$ALLOW_UPDATE" = 1 ] && echo true || echo false)" "$([ "$ALLOW_EXTENSIONS" = 1 ] && echo true || echo false)" \
+            "$([ "$COLLECT_ACCESS" = 1 ] && echo true || echo false)" > "$req"
         out="$(curl -sS $CURL_TLS -o "$RESPONSE_FILE" -D "$hdr" -w '%{http_code} %{redirect_url}' --max-time 30 -H 'Content-Type: application/json; charset=utf-8' \
             -H "X-Agent-Id: $agent" -H "X-Agent-Secret: $secret" --data-binary "@$req" "$s/api/v1/agent/checkin" 2>/dev/null)" || out="000 "
         CHECKIN_CODE="${out%% *}"
@@ -1136,6 +1598,8 @@ scheduled_decision() {
                 SERVER="$CHECKIN_SERVER"
             fi
             reason="$(json_str reason)"; latest="$(json_str latest_version)"
+            # An older TopFeed does not say: the device's own setting counts.
+            case "$(json_raw access)" in true|false) ACCESS_WANTED="$(json_raw access)" ;; esac
             if [ "$CHECKIN_VERIFIED" = 1 ] && [ "$ALLOW_EXTENSIONS" = 1 ] && [ "$(json_raw extensions)" != null ] && grep -q '"extensions"' "$RESPONSE_FILE"; then
                 sync_extensions "$agent" "$secret" "$(json_str extensions)"
             fi
@@ -1278,6 +1742,7 @@ update_agent() {
     [ "$INSTALLED_INSECURE" = 1 ] && args+=(--insecure)
     if [ "$ALLOW_UPDATE" = 1 ]; then args+=(--allow-update); else args+=(--no-allow-update); fi
     if [ "$ALLOW_EXTENSIONS" = 1 ]; then args+=(--allow-extensions); else args+=(--no-allow-extensions); fi
+    if [ "$COLLECT_ACCESS" = 1 ]; then args+=(--collect-access); else args+=(--no-collect-access); fi
     grep -q "^NO_SOFTWARE='1'" "$CONFIG_FILE" && args+=(--no-software)
     TOPFEED_IN_PLACE_UPDATE=1 /bin/bash "$new" "${args[@]}" || true
     rm -f "$new"
@@ -1355,10 +1820,11 @@ install_agent() {
         # Written in any case, so a later update can tell "off" from "installed before the switch existed".
         echo "ALLOW_UPDATE='$ALLOW_UPDATE'"
         echo "ALLOW_EXTENSIONS='$ALLOW_EXTENSIONS'"
+        echo "COLLECT_ACCESS='$COLLECT_ACCESS'"
     } > "$CONFIG_FILE"
     chmod 600 "$CONFIG_FILE"
     agent_id > /dev/null
-    log INFO "Updates started by TopFeed: $([ "$ALLOW_UPDATE" = 1 ] && echo allowed || echo 'not allowed (--allow-update)'). Extensions from TopFeed: $([ "$ALLOW_EXTENSIONS" = 1 ] && echo allowed || echo 'not allowed (--allow-extensions)')."
+    log INFO "Updates started by TopFeed: $([ "$ALLOW_UPDATE" = 1 ] && echo allowed || echo 'not allowed (--allow-update)'). Extensions from TopFeed: $([ "$ALLOW_EXTENSIONS" = 1 ] && echo allowed || echo 'not allowed (--allow-extensions)'). Accounts and access: $([ "$COLLECT_ACCESS" = 1 ] && echo 'collected while TopFeed takes them' || echo 'not collected (--collect-access)')."
     [ "$ALLOW_EXTENSIONS" = 1 ] || rm -rf "$MANAGED_DIR"
     if ! key_format_ok "$SIGNING_KEY"; then
         log INFO "No TopFeed signing key in this script; the agent gets it at its first check-in over a verified connection."
@@ -1456,7 +1922,8 @@ uninstall_agent() {
 # Main
 # -----------------------------------------------------------------------------------------------------------------------
 
-usage() { sed -n '2,30p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+# The comment block at the top of the script, without the leading "# ".
+usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 # An option that takes a value must have one ("shift 2" would otherwise fail and the loop never end).
 need_value() { [ $# -ge 2 ] || die "Option $1 needs a value (see --help)."; }
@@ -1479,6 +1946,8 @@ while [ $# -gt 0 ]; do
         --no-allow-update) ALLOW_UPDATE=0; shift ;;
         --allow-extensions) ALLOW_EXTENSIONS=1; shift ;;
         --no-allow-extensions) ALLOW_EXTENSIONS=0; shift ;;
+        --collect-access) COLLECT_ACCESS=1; shift ;;
+        --no-collect-access) COLLECT_ACCESS=0; shift ;;
         --insecure|-k) INSECURE=1; shift ;;
         --no-insecure) INSECURE=0; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -1496,7 +1965,9 @@ fi
 # Parameters win over environment variables, then the installed config, then the configuration block above.
 INSTALLED_SERVER=""; INSTALLED_KEY=""; INSTALLED_INTERVAL=""; INSTALLED_INSECURE=""; FALLBACK_SERVERS=""
 INSTALLED_ALLOW_UPDATE="-"; INSTALLED_ALLOW_EXTENSIONS="-"   # "-": not in the config (installed before agent 1.5)
+INSTALLED_COLLECT_ACCESS="-"   # not in the config: installed before agent 1.8
 if [ -r "$CONFIG_FILE" ]; then
+    grep -q '^COLLECT_ACCESS=' "$CONFIG_FILE" && INSTALLED_COLLECT_ACCESS="$(sed -n "s/^COLLECT_ACCESS='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     grep -q '^ALLOW_UPDATE=' "$CONFIG_FILE" && INSTALLED_ALLOW_UPDATE="$(sed -n "s/^ALLOW_UPDATE='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     grep -q '^ALLOW_EXTENSIONS=' "$CONFIG_FILE" && INSTALLED_ALLOW_EXTENSIONS="$(sed -n "s/^ALLOW_EXTENSIONS='\(.*\)'$/\1/p" "$CONFIG_FILE")"
     SIGNING_KEY="$(sed -n "s/^SIGNING_KEY='\(.*\)'$/\1/p" "$CONFIG_FILE")"
@@ -1520,7 +1991,7 @@ fi
 # The installed setting only counts for scheduled runs; a new --install without --insecure switches it off again.
 [ -n "$INSECURE" ] || [ "$ACTION" = install ] || [ "$INSTALLED_INSECURE" != 1 ] || INSECURE=1
 [ -n "$INSECURE" ] || INSECURE=0
-# --allow-update / --allow-extensions: an explicit option wins, then the environment, then the value written into the
+# --allow-update / --allow-extensions / --collect-access: an explicit option wins, then the environment, then the value written into the
 # script, then the installed setting (not for --install: a new installation decides again). One exception: an update
 # started by an agent before 1.5 (which does not pass the option) keeps updates allowed, because that agent allowed them.
 resolve_allow() {   # resolve_allow CURRENT ENV CONFIGURED INSTALLED
@@ -1540,6 +2011,7 @@ if [ "$ACTION" = install ] && [ -z "$ARG_ALLOW_UPDATE" ] && [ "$INSTALLED_ALLOW_
     ALLOW_UPDATE=1
 fi
 ALLOW_EXTENSIONS="$(resolve_allow "$ALLOW_EXTENSIONS" "${TOPFEED_ALLOW_EXTENSIONS:-}" "$CONFIGURED_ALLOW_EXTENSIONS" "$INSTALLED_ALLOW_EXTENSIONS")"
+COLLECT_ACCESS="$(resolve_allow "$COLLECT_ACCESS" "${TOPFEED_COLLECT_ACCESS:-}" "$CONFIGURED_COLLECT_ACCESS" "$INSTALLED_COLLECT_ACCESS")"
 CURL_TLS=""
 if [ "$INSECURE" = 1 ]; then
     CURL_TLS="-k"

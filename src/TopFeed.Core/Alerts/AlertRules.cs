@@ -28,6 +28,8 @@ public enum AlertType
     DuplicateSerial,
     /// <summary>A value TopFeed cannot write to TOPdesk (no dropdown option for it, or TOPdesk refuses it). One alert per field and value.</summary>
     ValueNotWritten,
+    /// <summary>The push agent logged errors on the device and sent them with its last report (agent 1.8 and later).</summary>
+    AgentErrors,
 }
 
 /// <summary>The three groups of TOPdesk statuses TopFeed checks. Other statuses (for example "in stock") are left alone.</summary>

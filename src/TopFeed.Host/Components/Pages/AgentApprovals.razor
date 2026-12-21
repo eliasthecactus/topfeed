@@ -90,6 +90,11 @@
             {
                 <FluentMessageBar Intent="MessageBarIntent.Error" Title="@($"Last inventory refused {Fmt.Ago(s.LastRefusedAt)}")">@s.LastRefusal</FluentMessageBar>
             }
+            @if (s.NotesJson is not null && s.NotesJson != "[]")
+            {
+                <h3>Warnings and errors from the last report</h3>
+                <AgentNotesList NotesJson="@s.NotesJson" />
+            }
             @if (s.Status == "pending")
             {
                 <h3>Where the inventory goes</h3>
@@ -165,7 +170,7 @@
     private readonly GridSort<Row> _sAddress = GridSort<Row>.ByAscending(r => r.RemoteIp);
     private sealed record Row(Guid Id, string AgentId, string Status, string? Hostname, string? Serial, string? SmbiosUuid, string? Manufacturer, string? Model,
         string? OsName, string? AgentVersion, string? RemoteIp, DateTimeOffset RequestedAt, DateTimeOffset? LastContactAt, DateTimeOffset? DecidedAt,
-        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview, string? LastRefusal, DateTimeOffset? LastRefusedAt, string? RegisterReason);
+        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview, string? LastRefusal, DateTimeOffset? LastRefusedAt, string? RegisterReason, string? NotesJson);
 
     private static readonly (string Status, string Label)[] _tabs = [("pending", "Waiting"), ("approved", "Approved"), ("rejected", "Rejected"), ("revoked", "Revoked")];
 
@@ -193,12 +198,12 @@
                 {
                     e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
                     e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning, e.PreviewJson,
-                    e.LastRefusal, e.LastRefusedAt, e.RegisterReason,
+                    e.LastRefusal, e.LastRefusedAt, e.RegisterReason, e.NotesJson,
                 }).ToListAsync();
             if (part.Count > MaxPerStatus) capped.Add(status);
             rows.AddRange(part.Take(MaxPerStatus).Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
                 e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
-                Json.TryRead<AgentPreview>(e.PreviewJson), e.LastRefusal, e.LastRefusedAt, e.RegisterReason)));
+                Json.TryRead<AgentPreview>(e.PreviewJson), e.LastRefusal, e.LastRefusedAt, e.RegisterReason, e.NotesJson)));
         }
         _rows = rows;
         _capped = capped;

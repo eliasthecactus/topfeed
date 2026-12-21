@@ -19,7 +19,8 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((ctx, cfg) => cfg.ReadFrom.Configuration(ctx.Configuration).Enrich.FromLogContext().WriteTo.Console());
+builder.Host.UseSerilog((ctx, services, cfg) => cfg.ReadFrom.Configuration(ctx.Configuration).Enrich.FromLogContext().WriteTo.Console()
+    .WriteTo.Sink(new SyslogLogSink(services.GetRequiredService<TopFeed.Infrastructure.Syslog.SyslogQueue>())));
 
 var connectionString = builder.Configuration.GetConnectionString("TopFeed")
                        ?? throw new InvalidOperationException("Connection string 'TopFeed' is missing.");
@@ -38,6 +39,7 @@ builder.Services.AddSingleton<LocalAdminService>();
 builder.Services.AddSingleton<ServerCertificateService>();
 builder.Services.AddHostedService<ServerCertificateRenewal>();
 builder.Services.AddHostedService<SchedulerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TopFeed.Infrastructure.Syslog.SyslogForwarder>());
 
 // Authentication. Production: the local administrator (created during the first-start setup window) signs in with a
 // cookie; Entra ID is an optional second way in. Development without Entra ID: every request is an admin.
