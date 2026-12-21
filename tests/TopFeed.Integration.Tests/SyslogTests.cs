@@ -214,11 +214,16 @@ public sealed class SyslogTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             using var client = await listener.AcceptTcpClientAsync(timeout.Token);
             await using var ssl = new SslStream(client.GetStream());
-            try { await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = server }, timeout.Token); }
-            catch (Exception) { return null; }
-            var buffer = new byte[4096];
-            var read = await ssl.ReadAsync(buffer, timeout.Token);
-            return Encoding.UTF8.GetString(buffer, 0, read);
+            // With TLS 1.3 the server side may finish the handshake before the client refuses the certificate: then the
+            // read fails or ends at once. Either way no message arrives.
+            try
+            {
+                await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = server }, timeout.Token);
+                var buffer = new byte[4096];
+                var read = await ssl.ReadAsync(buffer, timeout.Token);
+                return read == 0 ? null : Encoding.UTF8.GetString(buffer, 0, read);
+            }
+            catch (Exception) when (!timeout.IsCancellationRequested) { return null; }
         }
 
         var refused = ServeOnceAsync();
