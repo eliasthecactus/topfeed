@@ -169,7 +169,7 @@
         </div>
         <FluentMessageBar Intent="MessageBarIntent.Info">A status that is in none of the three lists (for example "in stock") is not checked. A status listed as both inactive and retired counts as retired.</FluentMessageBar>
 
-        <SectionCard Title="Set the status in TOPdesk" Description="TopFeed sets an asset that is in use to inactive when the sources show it as inactive (the days above, or reported as disabled), and back to in use when a source sees it again. It only changes back a status it set itself, and never touches retired, archived or excluded assets, or a status in none of the lists.">
+        <SectionCard Title="Set the status in TOPdesk" Description="TopFeed sets an asset that is in use to inactive when the sources show it as inactive (the days above, or reported as disabled), and back to in use when a source sees it again. It only changes back a status it set itself. An archived asset that a source still reports comes out of the archive, with the status for in use. Retired and excluded assets, and a status in none of the lists, are never touched.">
             <FluentSwitch @bind-Value="_v.SetTopdeskStatus" @bind-Value:after="Changed" Disabled="!IsAdmin" Label="Set the status in TOPdesk" title="On: TopFeed writes the statuses chosen below to TOPdesk, unless dry run holds them back." />
             @if (_v.SetTopdeskStatus)
             {

@@ -287,7 +287,7 @@ docker run --rm -v topfeed_dp-keys:/keys -v "$PWD/backups:/restore:ro" postgres:
 docker compose start topfeed
 ```
 
-`restore.sh` drops and recreates the target database, then runs `pg_restore --no-owner --exit-on-error`. After a restore the app applies any migrations newer than the dump at start.
+`restore.sh` restores the dump into a new database (`pg_restore --no-owner --exit-on-error`) and only then puts it in place of the target, in one transaction: a failed restore leaves the target as it was. It stops without changing anything while TopFeed is still connected to the target. After a restore the app applies any migrations newer than the dump at start.
 
 ## 9. Upgrade and rollback
 

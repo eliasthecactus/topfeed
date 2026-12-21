@@ -265,7 +265,8 @@ With **Set the status in TOPdesk** on, TopFeed keeps the status of hardware asse
 
 - An asset with an "in use" status that the sources show as **inactive** (not seen for longer than the days above, or reported as disabled) gets the status for inactive devices.
 - An asset that TopFeed set inactive gets the status for devices seen again as soon as a source reports it as active. A status that someone else set, even an inactive one, is left as it is; the alert "Inactive or retired device still seen" asks about it instead.
-- Never changed: retired and archived assets, assets excluded from sync, devices that no source knows any more ("Only in TOPdesk" stays an alert), and statuses in none of the three lists, for example "in stock".
+- An asset **archived** in TOPdesk that a source has reported within the days above comes out of the archive and gets the status for devices seen again: it is still in use. Being linked is not enough, a source must have reported the device. In dry run this is only planned, like the other status writes.
+- Never changed: retired assets that are not archived, assets excluded from sync, devices that no source knows any more ("Only in TOPdesk" stays an alert), and statuses in none of the three lists, for example "in stock".
 - Right before the write TopFeed reads the asset again. If its status changed in the meantime, nothing is written.
 - A device TopFeed sets inactive raises no "Inactive device" alert. In dry run the change is only planned, and the alert stays.
 - An asset someone sets back to in use while the sources still show it as inactive is set to inactive again in the next run. To keep an asset out, use the "Exclude from sync" field.

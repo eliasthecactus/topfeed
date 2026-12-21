@@ -477,7 +477,7 @@
 
     /// <summary>An Asset-ID pattern that cannot work, or null.</summary>
     private static string? PatternError(string? pattern, IReadOnlyCollection<string>? known = null) =>
-        AssetIdPattern.Validate(pattern, known, Display.AllFieldKeys);
+        AssetIdPattern.Validate(pattern, known, Display.AllFieldKeysWithCustom);
 
     private RenderFragment PatternSyntax => @<details class="tf-help tf-mt-s">
         <summary>How to write a pattern</summary>

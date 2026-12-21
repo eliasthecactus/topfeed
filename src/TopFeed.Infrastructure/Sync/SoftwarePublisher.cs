@@ -254,8 +254,8 @@ public static class SoftwarePublisher
                     v.Adopted = true;
                     v.GridHash = null;
                     v.LinksHash = null;
-                    // Archived with the checkbox ticked: TopFeed put it there, so it comes out again. Otherwise someone did by hand.
-                    v.Status = rules.SoftwareRemoval == SoftwareRemoval.Archive && inTopdesk?.GetValueOrDefault(same[0].Id) is { Archived: true, Marked: true } ? "archived" : "active";
+                    // An archived one comes out of the archive below while it is installed.
+                    v.Status = inTopdesk?.GetValueOrDefault(same[0].Id) is { Archived: true } ? "archived" : "active";
                     finder.Take(same[0].Id);
                     found++;
                 }
@@ -266,10 +266,12 @@ public static class SoftwarePublisher
             else if (v.TopdeskAssetId is null && rows.Count > 0 && listError is not null)
                 undecided = "The software assets in TOPdesk could not be listed, so it is not known whether this one exists already. It is tried again in the next run.";
 
-            // An asset TopFeed archived and someone took out of the archive by hand counts as unused again. One archived by
-            // hand stays as it is: TopFeed takes out of the archive only what it put there.
+            // The archive as TOPdesk has it. An asset TopFeed archived and someone took out of the archive by hand counts as
+            // unused again. One archived by hand counts as archived, whoever archived it: while it is installed it comes out
+            // of the archive again below, without installations it stays there and nothing is written to it.
             var listed = v.TopdeskAssetId is { } listedId ? inTopdesk?.GetValueOrDefault(listedId) : null;
             if (listed is { Archived: false } && v.Status == "archived") v.Status = "unused";
+            else if (listed is { Archived: true } && v.Status != "archived") v.Status = "archived";
 
             if (v.TopdeskAssetId is not null && !v.Adopted && markField.Length > 0 && v.RemovalMarkField != markField && v.Status != "archived")
                 await MarkAsync(v, name, causing);

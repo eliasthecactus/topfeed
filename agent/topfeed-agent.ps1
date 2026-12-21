@@ -119,7 +119,7 @@ $ConfiguredCollectAccess = '__TOPFEED_COLLECT_ACCESS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.8.0'
+$AgentVersion = '1.8.1'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -161,7 +161,8 @@ function Get-AgentNotes {
     $notes = Invoke-Safely { Get-Content -LiteralPath $NotesPath -Raw | ConvertFrom-Json }
     # PowerShell 7 reads the times as dates; they are kept and compared as UTC text.
     return @($notes | Where-Object { $_ -and $_.message -and $_.level } | ForEach-Object {
-        [pscustomobject]@{ level = [string]$_.level; message = [string]$_.message; first_at = (ConvertTo-NoteTime $_.first_at); last_at = (ConvertTo-NoteTime $_.last_at); count = [int]$_.count }
+        # A dictionary, not a [pscustomobject]: Repair-PlainValues turns any other object into its text ("@{level=...}").
+        [ordered]@{ level = [string]$_.level; message = [string]$_.message; first_at = (ConvertTo-NoteTime $_.first_at); last_at = (ConvertTo-NoteTime $_.last_at); count = [int]$_.count }
     })
 }
 
@@ -186,12 +187,12 @@ function Add-AgentNote([string]$Level, [string]$Message) {
         $found = $false
         foreach ($n in (Get-AgentNotes)) {
             if (-not $found -and (Get-NoteKey ([string]$n.level) ([string]$n.message)) -eq $key) {
-                $n = [pscustomobject]@{ level = $level; message = $text; first_at = [string]$n.first_at; last_at = $now; count = [int]$n.count + 1 }
+                $n = [ordered]@{ level = $level; message = $text; first_at = [string]$n.first_at; last_at = $now; count = [int]$n.count + 1 }
                 $found = $true
             }
             [void]$notes.Add($n)
         }
-        if (-not $found) { [void]$notes.Add([pscustomobject]@{ level = $level; message = $text; first_at = $now; last_at = $now; count = 1 }) }
+        if (-not $found) { [void]$notes.Add([ordered]@{ level = $level; message = $text; first_at = $now; last_at = $now; count = 1 }) }
         $keep = @($notes | Sort-Object { [string]$_.last_at } -Descending | Select-Object -First $MaxNotes)
         Set-Content -LiteralPath $NotesPath -Value (ConvertTo-Json -InputObject $keep -Depth 3 -Compress) -Encoding UTF8
     } catch { }
@@ -756,7 +757,31 @@ function Get-NetworkInfo {
     return @($result | Select-Object -First 32)
 }
 
-function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch) {
+# Windows Installer keeps GUIDs "packed" in the registry: each of the first three groups reversed, then every byte of the
+# rest with its two hex digits swapped. The same steps unpack them again.
+function Convert-PackedGuid([string]$Guid) {
+    $hex = $Guid -replace '[{}-]', ''
+    if ($hex -notmatch '^[0-9A-Fa-f]{32}$') { return $null }
+    $flip = { param([string]$t) -join $t.ToCharArray()[($t.Length - 1)..0] }
+    $rest = -join (0..7 | ForEach-Object { $pair = $hex.Substring(16 + 2 * $_, 2); "$($pair[1])$($pair[0])" })
+    return ((& $flip $hex.Substring(0, 8)) + (& $flip $hex.Substring(8, 4)) + (& $flip $hex.Substring(12, 4)) + $rest).ToUpperInvariant()
+}
+
+# The upgrade code of each installed MSI product, by its packed product code. The uninstall key is named after the
+# product code, which changes with every major version; the upgrade code stays the same for the product.
+function Get-MsiUpgradeCodes([string]$Root) {
+    $map = @{}
+    foreach ($k in @(Invoke-Safely { Get-ChildItem $Root -ErrorAction Stop })) {
+        if (-not $k) { continue }
+        $upgrade = Convert-PackedGuid $k.PSChildName
+        if (-not $upgrade) { continue }
+        $text = '{' + $upgrade.Substring(0, 8) + '-' + $upgrade.Substring(8, 4) + '-' + $upgrade.Substring(12, 4) + '-' + $upgrade.Substring(16, 4) + '-' + $upgrade.Substring(20) + '}'
+        foreach ($product in @($k.GetValueNames())) { if ($product -match '^[0-9A-Fa-f]{32}$') { $map[$product] = $text } }
+    }
+    return $map
+}
+
+function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch, [hashtable]$UpgradeCodes = @{}) {
     $items = @()
     $key = Invoke-Safely { Get-ChildItem $Root -ErrorAction Stop }
     foreach ($k in @($key)) {
@@ -765,7 +790,8 @@ function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch) {
         if (-not $p -or -not $p.DisplayName) { continue }
         if ($p.SystemComponent -eq 1 -or $p.ParentKeyName -or $p.ReleaseType -match 'Update|Hotfix') { continue }
         $upgrade = $null
-        if ($k.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$' -and $p.WindowsInstaller -eq 1) { $upgrade = $k.PSChildName }
+        # The upgrade code, not the product code the key is named after; none when Windows Installer does not list one.
+        if ($k.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$' -and $p.WindowsInstaller -eq 1) { $upgrade = $UpgradeCodes[(Convert-PackedGuid $k.PSChildName)] }
         $items += [ordered]@{
             name = ([string]$p.DisplayName).Trim()
             version = if ($p.DisplayVersion) { ([string]$p.DisplayVersion).Trim() } else { $null }
@@ -837,8 +863,9 @@ function Get-SoftwareInfo {
     $complete = $true
     $allProfiles = $true
     $software = @()
-    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x64'
-    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x86'
+    $machineCodes = Get-MsiUpgradeCodes 'HKLM:\SOFTWARE\Classes\Installer\UpgradeCodes'
+    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x64' $machineCodes
+    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x86' $machineCodes
 
     # Per-user installs: loaded hives (logged-on users). Profiles that are not loaded are not read (no hive loading).
     $profiles = @(Invoke-Safely { Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { -not $_.Special -and ($_.SID -like 'S-1-5-21-*' -or $_.SID -like 'S-1-12-1-*') } })
@@ -846,7 +873,9 @@ function Get-SoftwareInfo {
     foreach ($prof in $profiles) {
         $hive = "Registry::HKEY_USERS\$($prof.SID)"
         if (Test-Path $hive) {
-            $software += Get-UninstallEntry "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall" 'user' $null
+            $userCodes = Get-MsiUpgradeCodes "$hive\Software\Microsoft\Installer\UpgradeCodes"
+            foreach ($c in $machineCodes.GetEnumerator()) { if (-not $userCodes.ContainsKey($c.Key)) { $userCodes[$c.Key] = $c.Value } }
+            $software += Get-UninstallEntry "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall" 'user' $null $userCodes
         } else {
             $allProfiles = $false
         }

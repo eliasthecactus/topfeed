@@ -123,6 +123,29 @@ public sealed class SoftwareRemovalTests
     }
 
     [Fact]
+    public async Task Software_archived_by_hand_comes_out_of_the_archive_while_it_is_installed_and_stays_there_otherwise()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        var installed = await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking()
+            .Where(v => v.TopdeskAssetId != null && v.Status == "active" && db.DeviceSoftware.Any(i => i.VersionId == v.Id))
+            .OrderBy(v => v.Id).FirstAsync());
+        var (unused, unusedAsset) = await UnusedAsync(p, "Retired Tool", 1, ticked: null);
+        await p.Topdesk.ArchiveAssetAsync(installed.TopdeskAssetId!, null, None);
+        await p.Topdesk.ArchiveAssetAsync(unusedAsset, null, None);
+
+        await p.RunAsync();
+
+        // Still installed: out of the archive, and its device list is written again.
+        Assert.False((await p.Topdesk.GetAssetAsync(installed.TopdeskAssetId!, None))!.Archived);
+        Assert.Equal("active", (await VersionAsync(p, installed.Id))!.Status);
+        // Installed nowhere: it stays archived, and no status is written to it.
+        Assert.True((await p.Topdesk.GetAssetAsync(unusedAsset, None))!.Archived);
+        Assert.Equal("archived", (await VersionAsync(p, unused))!.Status);
+        Assert.DoesNotContain(p.Topdesk.Writes, w => w.Target == unusedAsset && w.Kind is not ("archive" or "create"));
+    }
+
+    [Fact]
     public async Task New_assets_are_ticked_and_assets_of_before_are_ticked_once()
     {
         await using var p = await Pipeline.CreateAsync(live: true);

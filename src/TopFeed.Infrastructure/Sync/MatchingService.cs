@@ -588,16 +588,33 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         }
 
         // Records without a serial number from sources that know a device only by name (AD, Splashtop) join the group with the same hostname. Two records
-        // with hardware identifiers are never joined by name alone, because names are reused.
+        // with hardware identifiers are never joined by name alone, because names are reused. A default name
+        // (DESKTOP-XXXXXXX, localhost) is nobody's name: it joins nothing.
         var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < recs.Count; i++)
             if ((SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Serial is not null) && facts[i].Hostname is { } h
-                && !HostnameNormalizer.IsBlocked(h, settings.HostnameBlocklist)) // a default name (DESKTOP-XXXXXXX) is nobody's name
+                && !HostnameNormalizer.IsBlocked(h, settings.HostnameBlocklist))
                 byName.TryAdd(h, i);
+        // A Splashtop computer joins by the same name only together with the same MAC address, as it links to a device.
+        var macsOf = new Dictionary<int, HashSet<string>>();
         for (var i = 0; i < recs.Count; i++)
         {
-            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Serial is not null || facts[i].Hostname is not { } h) continue;
-            if (byName.TryGetValue(h, out var j)) Union(i, j); else byName[h] = i;
+            if (!macsOf.TryGetValue(Find(i), out var set)) macsOf[Find(i)] = set = new(StringComparer.Ordinal);
+            set.UnionWith(facts[i].ReportedMacs);
+        }
+        for (var i = 0; i < recs.Count; i++)
+        {
+            if (SourceCapabilities.For(recs[i].Record.Source).HasHardwareIdentifiers || facts[i].Serial is not null || facts[i].Hostname is not { } h
+                || HostnameNormalizer.IsBlocked(h, settings.HostnameBlocklist)) continue;
+            if (!byName.TryGetValue(h, out var j)) { byName[h] = i; continue; }
+            if (SourceCapabilities.For(recs[i].Record.Source).NameNeedsMac || SourceCapabilities.For(recs[j].Record.Source).NameNeedsMac)
+            {
+                var theirs = macsOf.GetValueOrDefault(Find(j));
+                if (theirs is null || !facts[i].ReportedMacs.Any(theirs.Contains)) continue;
+            }
+            var (ri, rj) = (Find(i), Find(j));
+            Union(i, j); // rj joins ri, and so do its MAC addresses
+            if (ri != rj && macsOf.Remove(rj, out var moved)) macsOf[ri].UnionWith(moved);
         }
 
         var keysInUse = unlinked.Select(r => $"{r.IntegrationId}:{r.RecordId}").ToArray();

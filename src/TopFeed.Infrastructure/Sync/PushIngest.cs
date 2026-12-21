@@ -37,6 +37,7 @@ public sealed record PushPayload
     /// Warnings and errors the agent logged since its last accepted report (agent 1.8 and later). Not checked like the
     /// rest: a note the agent wrote oddly is cut or left out, it never costs the inventory (<see cref="AgentNotes.Clean"/>).
     /// </summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(AgentNotesConverter))]
     public List<PushNote?>? AgentNotes { get; init; }
     /// <summary>
     /// Accounts and access (agent 1.8 and later, when the device and TopFeed allow it). Read leniently by
@@ -105,6 +106,54 @@ public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConv
     }
 
     public override void Write(System.Text.Json.Utf8JsonWriter writer, string value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value);
+}
+
+/// <summary>
+/// Reads the agent notes so that no note can cost the inventory: an entry that is not a note is left out. Agent 1.8.0 on
+/// Windows sent each note as PowerShell's text of it ("@{level=warn; message=...; first_at=...; last_at=...; count=3}");
+/// those are read back as notes.
+/// </summary>
+public sealed partial class AgentNotesConverter : System.Text.Json.Serialization.JsonConverter<List<PushNote?>>
+{
+    public override List<PushNote?>? Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        using var doc = System.Text.Json.JsonDocument.ParseValue(ref reader);
+        if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Null ? null : [];
+        var notes = new List<PushNote?>();
+        foreach (var e in doc.RootElement.EnumerateArray())
+            notes.Add(e.ValueKind switch
+            {
+                System.Text.Json.JsonValueKind.Object => TryObject(e, options),
+                System.Text.Json.JsonValueKind.String => FromPowerShellText(e.GetString()),
+                _ => null,
+            });
+        return notes;
+    }
+
+    private static PushNote? TryObject(System.Text.Json.JsonElement e, System.Text.Json.JsonSerializerOptions options)
+    {
+        try { return System.Text.Json.JsonSerializer.Deserialize<PushNote>(e, options); }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or InvalidOperationException) { return null; }
+    }
+
+    internal static PushNote? FromPowerShellText(string? text)
+    {
+        if (text is null) return null;
+        var m = PowerShellNote().Match(text);
+        if (!m.Success) return null;
+        static DateTimeOffset? At(string s) => DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null;
+        return new PushNote(m.Groups["level"].Value, m.Groups["message"].Value, At(m.Groups["first"].Value), At(m.Groups["last"].Value),
+            int.TryParse(m.Groups["count"].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : null);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^@\{level=(?<level>[^;]*); message=(?<message>.*); first_at=(?<first>[^;]*); last_at=(?<last>[^;]*); count=(?<count>\d*)\}$",
+        System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex PowerShellNote();
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, List<PushNote?> value, System.Text.Json.JsonSerializerOptions options) =>
+        System.Text.Json.JsonSerializer.Serialize(writer, value, options);
 }
 
 public static class PushIngest

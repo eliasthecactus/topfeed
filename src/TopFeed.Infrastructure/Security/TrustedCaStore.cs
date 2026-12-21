@@ -325,7 +325,7 @@ public static class CertificateParsing
         var result = new List<X509Certificate2>();
         if (content.Length == 0) return result;
         // Files glued together without a line break between them ("-----END CERTIFICATE----------BEGIN ...") are common.
-        var text = LooksLikeText(content) ? System.Text.Encoding.ASCII.GetString(content).Replace("----------BEGIN", "-----\n-----BEGIN", StringComparison.Ordinal) : null;
+        var text = LooksLikeText(content) ? Text(content).Replace("----------BEGIN", "-----\n-----BEGIN", StringComparison.Ordinal) : null;
         if (text is not null && text.Contains(PemCertificateHeader, StringComparison.Ordinal))
         {
             var collection = new X509Certificate2Collection();
@@ -366,10 +366,23 @@ public static class CertificateParsing
         return result;
     }
 
+    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
+
+    /// <summary>
+    /// PEM text: no control characters but line breaks and tabs. Letters beyond ASCII are text too ("Zürich" in the
+    /// header openssl writes above a certificate), as is a UTF-8 byte order mark. DER and PKCS#12 have control bytes
+    /// right at the start.
+    /// </summary>
     public static bool LooksLikeText(byte[] content)
     {
-        foreach (var b in content.AsSpan(0, Math.Min(content.Length, 512)))
-            if (b is 0 or > 0x7E || (b < 0x20 && b is not ((byte)'\r' or (byte)'\n' or (byte)'\t'))) return false;
+        var span = content.AsSpan();
+        if (span.StartsWith(Utf8Bom)) span = span[Utf8Bom.Length..];
+        foreach (var b in span[..Math.Min(span.Length, 512)])
+            if (b is 0 or 0x7F || (b < 0x20 && b is not ((byte)'\r' or (byte)'\n' or (byte)'\t'))) return false;
         return true;
     }
+
+    /// <summary>The content as text, without a byte order mark.</summary>
+    public static string Text(byte[] content) =>
+        System.Text.Encoding.UTF8.GetString(content.AsSpan().StartsWith(Utf8Bom) ? content.AsSpan(Utf8Bom.Length) : content);
 }

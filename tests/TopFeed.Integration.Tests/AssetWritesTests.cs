@@ -197,6 +197,15 @@ public sealed class AssetWritesTests
             var device = await p.QueryAsync(db => db.Devices.SingleAsync(d => d.TopdeskAssetId == r.Target));
             Assert.Contains("TOPdesk refused", device.WriteNotesJson);
         }
+
+        // The next run has only the refused field left to write: TOPdesk refuses all of it, and the note stays.
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true)));
+        await p.Orchestrator.RunAsync("manual");
+        var second = await p.QueryAsync(db => db.PlannedActions.Where(a => a.Kind == "TopdeskFieldUpdate" && a.Status == "Failed" && a.Summary.EndsWith("(refused)"))
+            .Select(a => a.Target).ToListAsync());
+        Assert.NotEmpty(second);
+        foreach (var target in second)
+            Assert.Contains("TOPdesk refused", await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskAssetId == target).Select(d => d.WriteNotesJson).SingleAsync()));
     }
 
     [Fact]
@@ -253,6 +262,30 @@ public sealed class AssetWritesTests
         Assert.Equal(changed.Count, actions);
         await p.RunAsync();
         Assert.Equal(actions, await p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskAssetStatus")));
+    }
+
+    [Fact]
+    public async Task An_archived_asset_the_sources_still_report_comes_out_of_the_archive()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await SetStatusWritesAsync(p);
+        await p.RunAsync();
+        var recent = DateTimeOffset.UtcNow.AddDays(-7);
+        var device = await p.QueryAsync(db => db.Devices.AsNoTracking()
+            .Where(d => d.ActivityState == "active" && d.LastStrongSeenAt > recent && !d.TopdeskArchived && !d.IgnoreDynamicSync && d.TopdeskAssetId != "")
+            .OrderBy(d => d.TopdeskName).FirstAsync());
+        await p.Topdesk.ArchiveAssetAsync(device.TopdeskAssetId, null, default);
+
+        await p.RunAsync();
+
+        var asset = (await p.Topdesk.GetAssetAsync(device.TopdeskAssetId, default))!;
+        Assert.False(asset.Archived);
+        Assert.Equal("in use", asset.Status);
+        var after = await p.QueryAsync(db => db.Devices.AsNoTracking().SingleAsync(d => d.Id == device.Id));
+        Assert.False(after.TopdeskArchived);
+        Assert.Equal("in use", after.StatusSetByTopFeed);
+        var action = await p.QueryAsync(db => db.PlannedActions.SingleAsync(a => a.Kind == "TopdeskAssetStatus" && a.DeviceId == device.Id && a.Status == "Executed"));
+        Assert.StartsWith($"Take {device.TopdeskName} out of the archive", action.Summary);
     }
 
     [Fact]

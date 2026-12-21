@@ -24,8 +24,13 @@ public sealed class SyslogForwarder(SyslogQueue queue, SettingsStore settings, T
     private SyslogConfig _config = new();
     private volatile bool _reload = true;
     private Connection? _connection;
+    // Cancelled (never disposed: it holds no timer) when the syslog settings change, which ends a wait at once.
     private CancellationTokenSource _wake = new();
     private DateTimeOffset _lastWarning;
+    // After the settings could not be read (the database is down): not tried again before this. Reading them logs an
+    // error of its own, which the log sink queues, so without a pause every failure would start the next one at once.
+    private DateTimeOffset _reloadAfter;
+    private TimeSpan _reloadWait = FirstRetry;
 
     public DateTimeOffset? LastSentAt { get; private set; }
     public string? LastError { get; private set; }
@@ -37,6 +42,9 @@ public sealed class SyslogForwarder(SyslogQueue queue, SettingsStore settings, T
         settings.Changed += OnSettingChanged;
         try
         {
+            // The settings first: a change of them must be told to the server of before, also the first one after a
+            // start. Until they are read the queue keeps every message.
+            while (!await ReloadAsync(ct)) await WaitAsync(TimeSpan.FromTicks(Math.Max(0, (_reloadAfter - queue.Time.GetUtcNow()).Ticks)), ct);
             SyslogEvent? retry = null;
             var wait = FirstRetry;
             while (!ct.IsCancellationRequested)
@@ -47,13 +55,15 @@ public sealed class SyslogForwarder(SyslogQueue queue, SettingsStore settings, T
                 if (e.IsSyslogChange && !again)
                 {
                     // The new settings are stored when the entry is queued. Switching off or moving to another server
-                    // is still told to the server of before; the new server gets the entry below like any other.
-                    var before = _config;
+                    // is still told to the server of before; the new server gets the entry below like any other. The
+                    // settings of before are the old value of the entry: what the forwarder read last may already be the
+                    // new ones (read right after a start).
+                    var before = Json.TryRead<SyslogConfig>(e.Value("old")) ?? _config;
                     await ReloadAsync(ct);
                     if (SyslogQueue.Wants(before, SyslogKind.Audit) && !(SyslogQueue.Wants(_config, SyslogKind.Audit) && SameServer(before, _config)))
                         await TrySendOnceAsync(before, e, ct);
                 }
-                else if (_reload) await ReloadAsync(ct);
+                else if (_reload && queue.Time.GetUtcNow() >= _reloadAfter) await ReloadAsync(ct);
                 var cfg = _config;
                 if (!SyslogQueue.Wants(cfg, e.Kind, e.Severity)) continue;
                 try
@@ -66,10 +76,8 @@ public sealed class SyslogForwarder(SyslogQueue queue, SettingsStore settings, T
                     await CloseAsync();
                     Failed(cfg, ex);
                     retry = e;
-                    // A change of the settings ends the wait at once.
-                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _wake.Token);
-                    try { await Task.Delay(wait, linked.Token); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-                    wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, LastRetry.Ticks));
+                    await WaitAsync(wait, ct);
+                    wait = Next(wait);
                 }
             }
         }
@@ -106,26 +114,42 @@ public sealed class SyslogForwarder(SyslogQueue queue, SettingsStore settings, T
     {
         if (key != SettingKeys.Syslog) return;
         _reload = true;
-        var old = Interlocked.Exchange(ref _wake, new CancellationTokenSource());
-        old.Cancel();
-        old.Dispose();
+        _reloadAfter = default;
+        // Not disposed: the forwarder may be reading its token right now.
+        Interlocked.Exchange(ref _wake, new CancellationTokenSource()).Cancel();
     }
 
-    private async Task ReloadAsync(CancellationToken ct)
+    private static TimeSpan Next(TimeSpan wait) => TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, LastRetry.Ticks));
+
+    /// <summary>Waits, or less when the syslog settings change.</summary>
+    private async Task WaitAsync(TimeSpan wait, CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, Volatile.Read(ref _wake).Token);
+        try { await Task.Delay(wait, linked.Token); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+    }
+
+    /// <returns>False when the settings could not be read; the old ones stay, and the next try waits.</returns>
+    private async Task<bool> ReloadAsync(CancellationToken ct)
     {
         _reload = false;
         try
         {
             var cfg = await settings.SyslogAsync(ct);
-            if (cfg.Host != _config.Host || cfg.EffectivePort != _config.EffectivePort || cfg.Protocol != _config.Protocol) await CloseAsync();
+            // Switched off: the connection is not kept open either.
+            if (!cfg.Enabled || cfg.Host != _config.Host || cfg.EffectivePort != _config.EffectivePort || cfg.Protocol != _config.Protocol) await CloseAsync();
             _config = cfg;
             queue.Apply(cfg);
             if (!cfg.Enabled) { LastError = null; LastErrorAt = null; }
+            _reloadWait = FirstRetry;
+            return true;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _reload = true;
+            _reloadAfter = queue.Time.GetUtcNow() + _reloadWait;
+            _reloadWait = Next(_reloadWait);
             log.LogWarning("The syslog settings could not be read: {Error}", ex.Message);
+            return false;
         }
     }
 

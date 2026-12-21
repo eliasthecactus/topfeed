@@ -811,15 +811,16 @@ public sealed class DeviceProcessor
 
         // A value TOPdesk refuses (an option the dropdown does not have, say) must not hold back the other fields of the
         // asset: they are written without it, and the refused one is recorded as failed and shown on the device page.
+        // Also when it is the only field left to write, as it is from the second run on: its note must stay.
         var refused = new List<(string Field, string? Message)>();
         var ok = await ctx.Actions.RunAsync(plan, async () =>
         {
             try { await ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload, ct); }
-            catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).DistinctBy(e => e.Field).ToList() is { Count: > 0 } bad
-                                                 && bad.Count < payload.Count)
+            catch (TopdeskApiException ex) when (ex.FieldErrors().Where(e => payload.ContainsKey(e.Field)).DistinctBy(e => e.Field).ToList() is { Count: > 0 } bad)
             {
                 refused.AddRange(bad);
-                await ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, payload.Where(kv => bad.All(b => b.Field != kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value), ct);
+                var rest = payload.Where(kv => bad.All(b => b.Field != kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                if (rest.Count > 0) await ctx.Topdesk.UpdateAssetAsync(d.TopdeskAssetId, rest, ct);
             }
         }, slot, ct);
         if (!ok) return true;
@@ -834,7 +835,8 @@ public sealed class DeviceProcessor
             var refusedPayload = payload.Where(kv => refused.Any(r => r.Field == kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             await ctx.Actions.RecordFailureAsync(plan with
             {
-                Summary = $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Where(c => refusedPayload.ContainsKey(c.TopdeskFieldId)).Select(c => c.FieldKey))} (refused; the other fields were written)",
+                Summary = $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Where(c => refusedPayload.ContainsKey(c.TopdeskFieldId)).Select(c => c.FieldKey))}"
+                          + (refusedPayload.Count < payload.Count ? " (refused; the other fields were written)" : " (refused)"),
                 After = Json.Write(refusedPayload),
             }, string.Join("; ", texts));
         }

@@ -15,7 +15,9 @@ public sealed record AlertStats(int Open, int New, int Resolved, IReadOnlyList<A
 }
 
 /// <summary>A status TopFeed sets on a hardware asset because of what the sources show.</summary>
-public sealed record StatusChange(Guid DeviceId, string AssetId, string Name, string From, string To, bool ToInactive, string Reason, IReadOnlyList<string> Causing);
+/// <param name="FromArchive">The asset is archived in TOPdesk: it is taken out of the archive and gets <paramref name="To"/>.</param>
+public sealed record StatusChange(Guid DeviceId, string AssetId, string Name, string From, string To, bool ToInactive, string Reason, IReadOnlyList<string> Causing,
+    bool FromArchive = false);
 
 /// <summary>
 /// For <see cref="AlertService.EvaluateAsync"/>: the statuses TopFeed sets, and whether a change for a device with
@@ -115,6 +117,17 @@ public static class AlertService
                 statusChanges.Add(new StatusChange(d.Id, d.TopdeskAssetId, d.TopdeskName, d.TopdeskStatus!, to, seen == SeenState.Inactive, why, causing));
                 // Written in this run: the alerts see the asset as it will be.
                 if (statusPlan.IsWritten(causing)) activity = activity with { TopdeskStatus = to, TopdeskStatusChangedAt = now };
+            }
+            // Archived in TOPdesk, yet a source reported the device within its inactivity threshold: it is still in use, so
+            // it comes out of the archive with the status for in use. Being linked recently is not enough, a report is.
+            else if (statusPlan is not null && d.TopdeskArchived && !d.IgnoreDynamicSync && seen == SeenState.Active
+                     && activity.LastStrongSeen is { } strong && now - strong <= AlertRules.ThresholdFor(activity, inactivity))
+            {
+                var causing = recs.Select(r => r.IntegrationId).Distinct().ToList();
+                var reporters = string.Join(", ", activity.LastSeenBySource.Where(x => now - x.Value <= AlertRules.ThresholdFor(activity, inactivity)).Select(x => x.Key.ToString()).Order());
+                statusChanges.Add(new StatusChange(d.Id, d.TopdeskAssetId, d.TopdeskName, "archived", statusPlan.Writes.InUse, false,
+                    $"archived in TOPdesk, but {(reporters.Length > 0 ? reporters : "a source")} reported it on {strong.UtcDateTime:yyyy-MM-dd}", causing, FromArchive: true));
+                if (statusPlan.IsWritten(causing)) activity = activity with { TopdeskStatus = statusPlan.Writes.InUse, TopdeskStatusChangedAt = now };
             }
             candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity, LocalTime.Today(now)).Where(c => !(agentUnknown && c.Type == AlertType.AgentGap)));
             var state = seen switch { SeenState.NoSource => "orphan", SeenState.Inactive => "inactive", _ => "active" };

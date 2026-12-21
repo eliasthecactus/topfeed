@@ -426,7 +426,7 @@ docker compose exec db dropdb -U topfeed topfeed_restoretest
 
 ### Restore the live database
 
-The restore drops and recreates the target database. Stop the application first.
+The restore puts the dump into a new database and only then swaps it in for the target, so a failed restore changes nothing. Stop the application first: while it is connected, the restore stops before replacing anything.
 
 ```bash
 docker compose stop topfeed

@@ -377,7 +377,8 @@ public sealed class SyncOrchestrator(
             // Statuses in TOPdesk (in use / inactive): an empty plan still clears what an earlier run held back.
             var status = await AssetStatusWriter.ApplyAsync(db, topdesk, actions, alerts.StatusChanges, now, ct);
             if (alerts.StatusChanges.Count > 0)
-                summary.Add($"TOPdesk status: {status.Inactive} set to inactive, {status.InUse} set back to in use" + (status.Planned > 0 ? $", {status.Planned} planned (dry run)" : ""));
+                summary.Add($"TOPdesk status: {status.Inactive} set to inactive, {status.InUse} set back to in use"
+                            + (status.Unarchived > 0 ? $", {status.Unarchived} taken out of the archive" : "") + (status.Planned > 0 ? $", {status.Planned} planned (dry run)" : ""));
             summary.Add($"Alerts: {alerts.Open} open, {alerts.New} new, {alerts.Resolved} resolved" +
                         (alerts.SuppressedByCircuitBreaker.Count > 0 ? $", circuit breaker: {string.Join(",", alerts.SuppressedByCircuitBreaker)}" : ""));
             summary.Add($"Preview: {actions.Serials} serial replacements, {actions.Creates} creates, {actions.Removed} fewer installations");

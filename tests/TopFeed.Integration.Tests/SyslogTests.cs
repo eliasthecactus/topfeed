@@ -166,6 +166,33 @@ public sealed class SyslogTests
     }
 
     [Fact]
+    public async Task After_a_start_the_first_change_of_the_settings_is_still_told_to_the_server_of_before()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var queue = p.Services.GetRequiredService<SyslogQueue>();
+        var forwarder = p.Services.GetRequiredService<SyslogForwarder>();
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var config = new SyslogConfig { Enabled = true, Host = "127.0.0.1", Port = ((IPEndPoint)udp.Client.LocalEndPoint!).Port };
+        await settings.SetAsync(SettingKeys.Syslog, config, "admin");
+        // As after a restart: the settings are stored, nothing waits in the queue.
+        while (queue.Reader.TryRead(out _)) { }
+        await forwarder.StartAsync(default);
+        try
+        {
+            await settings.SetAsync(SettingKeys.Syslog, config with { Enabled = false }, "erin");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var text = Encoding.UTF8.GetString((await udp.ReceiveAsync(timeout.Token)).Buffer);
+            Assert.Contains("user=\"erin\" area=\"settings\" key=\"syslog\"", text);
+            Assert.Contains("\\\"enabled\\\":false", text);
+        }
+        finally
+        {
+            await forwarder.StopAsync(default);
+        }
+    }
+
+    [Fact]
     public async Task The_test_message_goes_out_with_unsaved_settings_and_says_why_it_could_not()
     {
         await using var p = await Pipeline.CreateAsync();

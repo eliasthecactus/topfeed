@@ -37,6 +37,30 @@ public sealed class SplashtopLinkTests
     });
 
     [Fact]
+    public async Task An_unknown_machine_gets_a_Splashtop_computer_of_the_same_name_only_with_the_same_MAC_address()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var now = DateTimeOffset.UtcNow;
+        const string mac = "3C:52:82:11:22:33";
+        var agent = new SourceRecord
+        {
+            Source = SourceKind.PushAgent, RecordId = Guid.NewGuid().ToString(), LastSeen = now,
+            Ids = new Identifiers { Hostname = "PC-NOT-IN-TOPDESK", Serial = "SER-NOT-IN-TOPDESK", Manufacturer = "HP" },
+            Adapters = [new NetworkAdapter(mac, AdapterType.Ethernet, BusType.Pci, true)],
+        };
+        await p.QueryAsync(async db => { var s = await RecordStore.UpsertAsync(db, PushIngest.IntegrationId, [agent], false, true, new MatchSettings(), now, default); await db.SaveChangesAsync(); return s; });
+        var byName = Computer("st-name", "PC-NOT-IN-TOPDESK", null, now);
+        var withMac = Computer("st-mac", "PC-NOT-IN-TOPDESK", null, now) with { Adapters = [new NetworkAdapter(mac)] };
+        var stored = await StoreAndRunAsync(p, now, byName, withMac);
+
+        var cluster = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(r => r.RecordId == agent.RecordId).Select(r => r.ClusterId).SingleAsync());
+        Assert.NotNull(cluster);
+        Assert.Equal(cluster, stored["st-mac"].ClusterId);
+        Assert.NotEqual(cluster, stored["st-name"].ClusterId);
+    }
+
+    [Fact]
     public async Task The_same_name_waits_for_a_decision_and_the_serial_number_links()
     {
         await using var p = await Pipeline.CreateAsync();

@@ -22,6 +22,19 @@ public sealed record RecordFacts
     public bool IsMobile { get; init; }
     public bool IsVdiNonPersistent { get; init; }
 
+    /// <summary>
+    /// The family a source names ("Windows", "Mac" from CrowdStrike), else the one of the OS name. A number or "Unknown"
+    /// names none: a wrong family vetoes a match by name.
+    /// </summary>
+    public static OsFamily OsFamilyOf(string? familyRaw, string? osName)
+    {
+        var raw = familyRaw?.Trim();
+        if (!string.IsNullOrEmpty(raw) && !raw.All(char.IsAsciiDigit) && Enum.TryParse<OsFamily>(raw, true, out var named)
+            && Enum.IsDefined(named) && named != OsFamily.Unknown) return named;
+        if (OsNormalizer.Family(raw) is var fromRaw and not (OsFamily.Unknown or OsFamily.Other)) return fromRaw;
+        return OsNormalizer.Family(osName ?? raw);
+    }
+
     public static RecordFacts From(SourceRecord r, MatchSettings settings)
     {
         var manufacturer = ManufacturerNormalizer.Normalize(r.Ids.Manufacturer ?? r.Field(FieldKeys.Manufacturer));
@@ -64,7 +77,7 @@ public sealed record RecordFacts
 
         var osName = r.Field(FieldKeys.OsName);
         var osFamilyRaw = r.Field(FieldKeys.OsFamily);
-        var osFamily = Enum.TryParse<OsFamily>(osFamilyRaw, true, out var f) ? f : OsNormalizer.Family(osName ?? osFamilyRaw);
+        var osFamily = OsFamilyOf(osFamilyRaw, osName);
         var deviceType = r.Field(FieldKeys.DeviceType)?.ToLowerInvariant();
 
         // An address counts as "recent" only with a time: without one, two records that never reported a last-seen

@@ -86,6 +86,9 @@ public static class RecordStore
         // The first record of an ID wins, as before.
         var distinct = incoming.Where(raw => seen.Add(raw.RecordId)).ToList();
         var guard = false;
+        // Records this call created or brought back: not part of what the source had before, so not part of the count
+        // the deletion guard compares with.
+        var arrived = new HashSet<string>(StringComparer.Ordinal);
         var batch = new Dictionary<string, SourceRecordEntity>();
         var reports = new List<SourceRecordSoftwareEntity>();
 
@@ -107,7 +110,7 @@ public static class RecordStore
                 // deleted and was not returned. Only what the decision needs is read, not the records themselves.
                 var active = await db.SourceRecords.AsNoTracking().Where(r => r.IntegrationId == integrationId && !r.IsDeleted)
                     .Select(r => new { r.Id, r.RecordId, r.DeviceId, r.MissingRuns }).ToListAsync(ct);
-                var activeBefore = active.Count;
+                var activeBefore = active.Count(x => !arrived.Contains(x.RecordId));
                 var missingRecords = active.Where(x => !seen.Contains(x.RecordId)).ToList();
                 missing = missingRecords.Count;
                 // Deletion guard: complete run and at most 5 % fewer records; otherwise wait for 2 consecutive confirmations.
@@ -191,6 +194,7 @@ public static class RecordStore
                 db.SourceRecords.Add(e);
                 existing[r.RecordId] = e;
                 created++;
+                arrived.Add(r.RecordId);
                 if (softwareJson is not null)
                 {
                     var report = new SourceRecordSoftwareEntity { Id = e.Id, SoftwareJson = softwareJson };
@@ -226,6 +230,7 @@ public static class RecordStore
                 }
                 if (e.IsDeleted)
                 {
+                    arrived.Add(e.RecordId);
                     e.IsDeleted = false;
                     e.NeedsMatch = true;
                     if (e.DeviceId is { } d) dirtyDevices.Add(d);

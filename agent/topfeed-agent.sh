@@ -77,7 +77,7 @@ CONFIGURED_COLLECT_ACCESS='__TOPFEED_COLLECT_ACCESS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.8.0"
+AGENT_VERSION="1.8.1"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then

@@ -16,6 +16,17 @@ public class MatchingTests
         Assert.Equal(MatchOutcome.WeakLinked, Matcher.Match(rec, index, Ctx(A) with { ExistingIsWeak = true }).Outcome);
     }
 
+    [Theory]
+    [InlineData("Mac", "Sonoma (14)", OsFamily.MacOs)] // CrowdStrike
+    [InlineData("Windows", "Windows 11", OsFamily.Windows)]
+    [InlineData("Unknown", "Ubuntu 24.04", OsFamily.Linux)]
+    [InlineData("99", "Windows 11", OsFamily.Windows)]
+    [InlineData(null, "macOS 15.2", OsFamily.MacOs)]
+    [InlineData("Linux", null, OsFamily.Linux)]
+    [InlineData(null, null, OsFamily.Unknown)]
+    public void The_OS_family_a_source_names_or_else_the_one_of_the_OS_name(string? family, string? osName, OsFamily expected) =>
+        Assert.Equal(expected, RecordFacts.OsFamilyOf(family, osName));
+
     [Fact]
     public void Software_grid_is_not_rewritten_for_a_newer_last_seen_date()
     {

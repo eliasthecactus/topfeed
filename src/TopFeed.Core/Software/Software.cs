@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 
 namespace TopFeed.Core.Software;
 
@@ -51,10 +52,10 @@ public static partial class SoftwareNormalizer
     public static bool IsExcluded(SoftwareItem item, SoftwareRules rules)
     {
         // A Store package is also checked by its package family name: the agent reports its readable name.
-        if (rules.Exclusions.Any(r => r.IsMatch(item.Name) || (item.PackageFamilyName is { Length: > 0 } pfn && r.IsMatch(pfn)))) return true;
+        if (rules.Exclusions.Any(r => SafeRegex.IsMatch(r, item.Name) || (item.PackageFamilyName is { Length: > 0 } pfn && SafeRegex.IsMatch(r, pfn)))) return true;
         if (rules.PublisherExclusions.Count == 0 || string.IsNullOrWhiteSpace(item.Publisher)) return false;
         var canonical = CanonicalPublisher(item.Publisher, rules);
-        return rules.PublisherExclusions.Any(r => r.IsMatch(item.Publisher) || (canonical is not null && r.IsMatch(canonical)));
+        return rules.PublisherExclusions.Any(r => SafeRegex.IsMatch(r, item.Publisher) || (canonical is not null && SafeRegex.IsMatch(r, canonical)));
     }
 
     public static string? CanonicalPublisher(string? publisher, SoftwareRules rules)

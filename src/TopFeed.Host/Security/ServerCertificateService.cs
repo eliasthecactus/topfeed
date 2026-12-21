@@ -351,8 +351,8 @@ public sealed class ServerCertificateService(IDbContextFactory<TopFeedDbContext>
         {
             if (certs.Count == 0) throw new InvalidOperationException(UnreadableCertificate);
 
-            var keyPem = keyFile is { Length: > 0 } ? System.Text.Encoding.ASCII.GetString(keyFile)
-                : CertificateParsing.LooksLikeText(certificateFile) && System.Text.Encoding.ASCII.GetString(certificateFile) is var t && t.Contains("PRIVATE KEY-----", StringComparison.Ordinal) ? t
+            var keyPem = keyFile is { Length: > 0 } ? CertificateParsing.Text(keyFile)
+                : CertificateParsing.LooksLikeText(certificateFile) && CertificateParsing.Text(certificateFile) is var t && t.Contains("PRIVATE KEY-----", StringComparison.Ordinal) ? t
                 : null;
 
             AsymmetricAlgorithm key;

@@ -22,10 +22,18 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
     public async Task<string> DispatchAsync(TopFeedDbContext db, ActionDispatcher actions, ITopdeskClient topdesk, NotificationConfig cfg,
         DateTimeOffset now, CancellationToken ct)
     {
+        // A password the data protection keys no longer open (keys lost or replaced, say after a restore) fails the
+        // e-mails with that reason; it does not stop the TOPdesk incidents or the run.
+        string? password = null, unreadable = null;
+        try { password = protector.Unprotect(cfg.SmtpPasswordProtected); }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            unreadable = "The SMTP password cannot be read with the current data protection keys. Enter it again on the Notifications page.";
+        }
         var smtp = new SmtpSettings
         {
             Host = cfg.SmtpHost, Port = cfg.SmtpPort, StartTls = cfg.SmtpStartTls, Username = cfg.SmtpUsername,
-            Password = protector.Unprotect(cfg.SmtpPasswordProtected), From = cfg.SmtpFrom,
+            Password = password, From = cfg.SmtpFrom,
         };
         var incidentOptions = new TopdeskIncidentOptions
         {
@@ -86,7 +94,7 @@ public sealed class NotificationDispatcher(IEmailSender email, NotificationRende
                     var failedBefore = actions.Failed;
                     var plannedBefore = actions.Planned;
                     var ok = await actions.RunAsync(new PlannedAction(WriteKind.Email, string.Join(", ", msg.Recipients), msg.Subject, null, msg.TextBody, target, CausingIntegrations: ids),
-                        () => email.SendAsync(msg, smtp, ct), ct: ct);
+                        () => unreadable is null ? email.SendAsync(msg, smtp, ct) : throw new InvalidOperationException(unreadable), ct: ct);
                     if (ok) delivered.Add(AlertChannel.Email);
                     failed |= actions.Failed > failedBefore;
                     dry |= actions.Planned > plannedBefore;

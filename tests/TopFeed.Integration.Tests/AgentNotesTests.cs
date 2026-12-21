@@ -42,6 +42,30 @@ public sealed class AgentNotesTests
     }
 
     [Fact]
+    public void Notes_agent_1_8_0_sent_as_text_are_read_back_and_broken_ones_are_left_out()
+    {
+        // Windows agent 1.8.0 wrote each note as PowerShell's text of it; the inventory was refused because of that.
+        var payload = JsonSerializer.Deserialize<PushPayload>($$"""
+            {"agent_id":"{{Guid.NewGuid()}}","hostname":"PC-NOTES","collected_at":"2026-12-21T12:00:00Z",
+             "agent_notes":["@{level=error; message=Download failed; retry later; first_at=2026-12-21T09:00:00Z; last_at=2026-12-21T09:30:00Z; count=4}",
+               "just text",42,{"level":"warn","message":"Bad count","count":"many"},{"level":"warn","message":"Fine","count":2}]}
+            """, AgentJson)!;
+        Assert.Empty(PushIngest.Validate(payload));
+
+        var notes = AgentNotes.Clean(payload.AgentNotes)!;
+        Assert.Equal(2, notes.Count);
+        Assert.True(notes[0].IsError);
+        Assert.Equal("Download failed; retry later", notes[0].Message);
+        Assert.Equal(4, notes[0].Count);
+        Assert.Equal(new DateTimeOffset(2026, 12, 21, 9, 30, 0, TimeSpan.Zero), notes[0].LastAt);
+        Assert.Equal("Fine", notes[1].Message);
+
+        // Something that is no list at all costs nothing either.
+        var odd = JsonSerializer.Deserialize<PushPayload>($$"""{"agent_id":"{{Guid.NewGuid()}}","agent_notes":"oops"}""", AgentJson)!;
+        Assert.Empty(AgentNotes.Clean(odd.AgentNotes)!);
+    }
+
+    [Fact]
     public async Task An_error_in_the_last_report_raises_an_alert_until_a_report_brings_none()
     {
         await using var p = await Pipeline.CreateAsync();

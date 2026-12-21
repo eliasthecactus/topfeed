@@ -76,7 +76,7 @@ public sealed class VCenterAdapter(IHttpClientFactory httpFactory, ILogger<VCent
             {
                 var id = vm.Str("vm");
                 if (id is null || !seen.Add(id)) continue;
-                if (s.ExcludeVmName is { } rx && vm.Str("name") is { } n && rx.IsMatch(n)) continue;
+                if (s.ExcludeVmName is { } rx && vm.Str("name") is { } n && TopFeed.Core.Normalization.SafeRegex.IsMatch(rx, n)) continue;
                 vms.Add((id, host));
             }
         }

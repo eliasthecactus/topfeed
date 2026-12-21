@@ -5,6 +5,16 @@ using TopFeed.Core.Model;
 
 namespace TopFeed.Core.Normalization;
 
+/// <summary>Patterns an admin enters run with a timeout: one that takes too long counts as not matching, it never stops a run.</summary>
+public static class SafeRegex
+{
+    public static bool IsMatch(Regex regex, string input)
+    {
+        try { return regex.IsMatch(input); }
+        catch (RegexMatchTimeoutException) { return false; }
+    }
+}
+
 public static partial class SerialNormalizer
 {
     /// <summary>Literal dummy values (compared after normalization). VM vendor serials are deliberately not blocked.</summary>
@@ -96,7 +106,7 @@ public static partial class HostnameNormalizer
     }
 
     public static bool IsBlocked(string normalized, IReadOnlyList<Regex>? blocklist = null) =>
-        (blocklist ?? DefaultBlocklist).Any(r => r.IsMatch(normalized));
+        (blocklist ?? DefaultBlocklist).Any(r => SafeRegex.IsMatch(r, normalized));
 
     /// <summary>Equal, or equal on the first 15 characters when one side is a NetBIOS-truncated name.</summary>
     public static bool AreEquivalent(string? a, string? b)

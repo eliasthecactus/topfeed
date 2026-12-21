@@ -253,7 +253,9 @@ public static partial class ExploreEngine
             case ExploreOp.StartsWith: return values.Count == 0 || values.Any(x => v.StartsWith(x, StringComparison.OrdinalIgnoreCase));
             case ExploreOp.OlderThanDays or ExploreOp.WithinDays:
             {
-                if (values.Count == 0 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var days)) return true;
+                // "NaN", "Infinity" or a number of days beyond any date would make the date itself fail.
+                if (values.Count == 0 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var days) || !double.IsFinite(days)) return true;
+                days = Math.Clamp(days, -36_500, 36_500);
                 var at = Date(v);
                 return f.Op == ExploreOp.OlderThanDays ? at is null || at < now.AddDays(-days) : at is not null && at >= now.AddDays(-days);
             }
@@ -274,7 +276,8 @@ public static partial class ExploreEngine
     private static bool Like(string value, string pattern)
     {
         if (!pattern.Contains('*')) return string.Equals(value, pattern, StringComparison.OrdinalIgnoreCase);
-        return Regex.IsMatch(value, "^" + Regex.Escape(pattern).Replace(@"\*", ".*") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+        try { return Regex.IsMatch(value, "^" + Regex.Escape(pattern).Replace(@"\*", ".*") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)); }
+        catch (RegexMatchTimeoutException) { return false; }
     }
 
     private static int Compare(string a, string b, ExploreKind kind)

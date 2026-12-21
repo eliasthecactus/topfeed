@@ -89,6 +89,11 @@ public sealed class ExploreEngineTests
     {
         Assert.Equal(["PC-3"], Names(ExploreEngine.Run(Data(), Q(F(ExploreFields.LastSeen, ExploreOp.OlderThanDays, "30")), Now)));
         Assert.Equal(4, ExploreEngine.Run(Data(), Q(F(ExploreFields.LastSeen, ExploreOp.WithinDays, "30")), Now).Rows.Count);
+        // A number no date can take is no filter, or as far as a date goes; it never fails the page.
+        foreach (var odd in new[] { "NaN", "Infinity", "-Infinity" })
+            Assert.Equal(5, ExploreEngine.Run(Data(), Q(F(ExploreFields.LastSeen, ExploreOp.OlderThanDays, odd)), Now).Rows.Count);
+        Assert.Empty(ExploreEngine.Run(Data(), Q(F(ExploreFields.LastSeen, ExploreOp.OlderThanDays, "9999999")), Now).Rows);
+        Assert.Equal(5, ExploreEngine.Run(Data(), Q(F(ExploreFields.LastSeen, ExploreOp.WithinDays, "1e300")), Now).Rows.Count);
     }
 
     [Fact]

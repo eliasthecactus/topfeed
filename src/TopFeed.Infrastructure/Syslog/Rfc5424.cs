@@ -17,7 +17,7 @@ public sealed record SyslogEvent(SyslogKind Kind, DateTimeOffset At, SyslogSever
     /// <summary>The audit entry of a change of the syslog settings themselves: it goes to the old and the new server.</summary>
     public bool IsSyslogChange => Kind == SyslogKind.Audit && Value("area") == "settings" && Value("key") == Sync.SettingKeys.Syslog;
 
-    private string? Value(string name) => Data.FirstOrDefault(d => d.Key == name).Value;
+    internal string? Value(string name) => Data.FirstOrDefault(d => d.Key == name).Value;
 }
 
 /// <summary>
