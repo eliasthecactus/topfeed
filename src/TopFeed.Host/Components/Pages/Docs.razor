@@ -1,0 +1,151 @@
+@page "/docs"
+@page "/docs/{*Path}"
+@using TopFeed.Host.Docs
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+@inject NavigationManager Nav
+<PageTitle>@(_page?.Title ?? "Documentation") · TopFeed</PageTitle>
+
+<div class="tf-docs">
+    <aside class="tf-docs-nav">
+        <FluentTextInput Value="@_query" ValueChanged="Search" Immediate="true" ImmediateDelay="200" Width="100%" Placeholder="Search the documentation" AriaLabel="Search the documentation">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+        @if (_hits is not null)
+        {
+            <div class="tf-docs-hits" role="region" aria-label="Search results" aria-live="polite">
+                @if (_hits.Count == 0)
+                {
+                    <p class="tf-help">Nothing found.</p>
+                }
+                @foreach (var hit in _hits)
+                {
+                    <a href="@(hit.Page.Url + (hit.Id.Length > 0 ? "#" + hit.Id : ""))" @onclick="ClearSearch">
+                        <strong>@(hit.Id.Length > 0 ? hit.Heading : hit.Page.Title)</strong>
+                        <small>@(hit.Id.Length > 0 ? $"{hit.Page.Section} › {hit.Page.Title}" : hit.Page.Section)</small>
+                        <span>@hit.Snippet</span>
+                    </a>
+                }
+            </div>
+        }
+        else
+        {
+            <nav class="tf-docs-pages" aria-label="Documentation">
+                @foreach (var section in DocsLibrary.Sections)
+                {
+                    <details @key="section" open="@(section.Title == _open)">
+                        <summary>@section.Title</summary>
+                        @foreach (var p in section.Pages)
+                        {
+                            <a href="@p.Url" aria-current="@(p == _page ? "page" : null)">@p.Title</a>
+                        }
+                    </details>
+                }
+            </nav>
+            <select class="tf-docs-select" aria-label="Page of the documentation" @onchange="Open">
+                @foreach (var section in DocsLibrary.Sections)
+                {
+                    <optgroup label="@section.Title">
+                        @foreach (var p in section.Pages)
+                        {
+                            <option value="@p.Url" selected="@(p == _page)">@p.Title</option>
+                        }
+                    </optgroup>
+                }
+            </select>
+        }
+    </aside>
+
+    <div class="tf-docs-main">
+        @if (_page is null)
+        {
+            <EmptyState Title="This page does not exist" Text="It may have moved. Search the documentation or start on its first page.">
+                <FluentAnchorButton Href="docs" Appearance="ButtonAppearance.Primary">To the documentation</FluentAnchorButton>
+            </EmptyState>
+        }
+        else
+        {
+            <p class="tf-docs-section">@_page.Section</p>
+            @* A new element per page: the script replaces the diagrams in it. *@
+            <article @key="_page" class="tf-docs-article" @ref="_article">@((MarkupString)_page.Html)</article>
+            <nav class="tf-docs-turn" aria-label="Previous and next page">
+                @if (_previous is not null)
+                {
+                    <a href="@_previous.Url"><small>Previous</small><strong>@_previous.Title</strong></a>
+                }
+                @if (_next is not null)
+                {
+                    <a href="@_next.Url" class="tf-docs-next"><small>Next</small><strong>@_next.Title</strong></a>
+                }
+            </nav>
+        }
+    </div>
+
+    @if (_page is { Headings.Count: > 1 })
+    {
+        <aside class="tf-docs-toc">
+            <nav aria-label="On this page">
+                <h2>On this page</h2>
+                @foreach (var h in _page.Headings)
+                {
+                    <a href="@($"{_page.Url}#{h.Id}")" class="@(h.Level == 3 ? "tf-docs-sub" : null)">@h.Text</a>
+                }
+            </nav>
+        </aside>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Path { get; set; }
+
+    private DocsPage? _page, _previous, _next;
+    private DocsPage? _shown;
+    private string? _open;
+    private string _query = "";
+    private IReadOnlyList<DocsHit>? _hits;
+    private ElementReference _article;
+    private IJSObjectReference? _script;
+
+    protected override void OnParametersSet()
+    {
+        _page = DocsLibrary.Find(Path);
+        _open = _page?.Section ?? DocsLibrary.Sections[0].Title;
+        var at = _page is null ? -1 : DocsLibrary.Pages.ToList().IndexOf(_page);
+        _previous = at > 0 ? DocsLibrary.Pages[at - 1] : null;
+        _next = at >= 0 && at < DocsLibrary.Pages.Count - 1 ? DocsLibrary.Pages[at + 1] : null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_page is null || ReferenceEquals(_page, _shown)) return;
+        var first = _shown is null;
+        _shown = _page;
+        try
+        {
+            _script ??= await Js.InvokeAsync<IJSObjectReference>("import", "./docs.js");
+            await _script.InvokeVoidAsync("show", _article, first);
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+    }
+
+    private void Search(string? query)
+    {
+        _query = query ?? "";
+        _hits = _query.Trim().Length > 1 ? DocsLibrary.Search(_query) : null;
+    }
+
+    private void ClearSearch() => Search("");
+
+    private void Open(ChangeEventArgs e) => Nav.NavigateTo((string)e.Value!);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_script is null) return;
+        try
+        {
+            await _script.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

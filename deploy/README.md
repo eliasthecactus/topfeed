@@ -1,6 +1,6 @@
 # Deploying TopFeed
 
-The full guide is on the documentation site: <https://eliasthecactus.github.io/topfeed/deployment/>. This file is the reference for the files in this directory.
+The full guide is on the documentation site: <https://eliasthecactus.github.io/topfeed/install/installation>. This file is the reference for the files in this directory.
 
 There are two images, both for `linux/amd64` and `linux/arm64`, both non-root (UID 1654), both serving HTTPS on 8443 and plain HTTP on 8080:
 

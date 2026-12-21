@@ -1,11 +1,13 @@
 name: Docs
 
+# Builds docs/ with VitePress and publishes it on GitHub Pages.
 on:
   push:
     branches: [main]
     paths:
       - "docs/**"
-      - "mkdocs.yml"
+      - "src/TopFeed.Host/wwwroot/favicon.svg"
+      - "src/TopFeed.Host/wwwroot/lib/mermaid/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -24,27 +26,34 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: docs/requirements.txt
+          fetch-depth: 0 # "Last updated" comes from the history
 
-      - name: Install MkDocs Material
-        run: pip install -r docs/requirements.txt
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install VitePress
+        working-directory: docs
+        run: npm ci
 
       - name: Configure GitHub Pages
+        id: pages
         uses: actions/configure-pages@v5
 
       - name: Build the site
-        run: mkdocs build --strict --site-dir _site
+        working-directory: docs
+        run: npm run build
+        env:
+          DOCS_BASE: ${{ steps.pages.outputs.base_path }}/
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
+          path: docs/.vitepress/dist
 
   deploy:
     needs: build

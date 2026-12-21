@@ -60,7 +60,7 @@ One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matche
 | Splashtop | Pull | Online state and hardware details of remote support clients |
 | TOPdesk | Target | Hardware assets, software assets, optional incidents for alerts |
 
-More connectors will follow. Details for each one are in [Sources](https://eliasthecactus.github.io/topfeed/sources/).
+More connectors will follow. Details for each one are in [Sources](https://eliasthecactus.github.io/topfeed/sources/overview).
 
 ## The push agent
 
@@ -182,7 +182,7 @@ docker run -d --name topfeed --restart unless-stopped \
 3. If TOPdesk or other internal systems use certificates from a company certificate authority, upload that authority on the same page.
 4. Add the TOPdesk integration and the sources. Everything starts in dry run.
 
-Entra ID sign-in can be added as a second way in. See [Deployment](https://eliasthecactus.github.io/topfeed/deployment/).
+Entra ID sign-in can be added as a second way in. See [Entra ID sign-in](https://eliasthecactus.github.io/topfeed/install/entra-id).
 
 ## Try it locally from source
 
@@ -199,17 +199,17 @@ Open <http://localhost:5080>. In Development the host applies the database migra
 
 ## Documentation
 
-The full reference is at **<https://eliasthecactus.github.io/topfeed/>**:
+The documentation is built into the web app (**Documentation** in the menu) and is also at **<https://eliasthecactus.github.io/topfeed/>**:
 
 | Topic | Page |
 |---|---|
-| The sync cycle, step by step | [Concepts](https://eliasthecactus.github.io/topfeed/concepts/) |
-| How records are matched to devices | [Matching](https://eliasthecactus.github.io/topfeed/matching/) |
-| Which source wins for which field | [Merging](https://eliasthecactus.github.io/topfeed/merging/) |
-| Agent install, registration and approval | [Push agent](https://eliasthecactus.github.io/topfeed/agent/), [Enrolment](https://eliasthecactus.github.io/topfeed/agent-enrolment/) |
-| Images, first start, certificates, sign-in, backups | [Deployment](https://eliasthecactus.github.io/topfeed/deployment/) |
-| Endpoints | [API reference](https://eliasthecactus.github.io/topfeed/api/) |
-| Worked scenarios, for example a wiped device | [FAQ](https://eliasthecactus.github.io/topfeed/faq/) |
+| The sync cycle, step by step | [Concepts](https://eliasthecactus.github.io/topfeed/guide/sync-cycle) |
+| How records are matched to devices | [Matching](https://eliasthecactus.github.io/topfeed/guide/matching) |
+| Which source wins for which field | [Merging](https://eliasthecactus.github.io/topfeed/guide/merging) |
+| Agent install, registration and approval | [Push agent](https://eliasthecactus.github.io/topfeed/agent/overview), [Enrolment](https://eliasthecactus.github.io/topfeed/agent/enrolment) |
+| Images, first start, certificates, sign-in, backups | [Installation](https://eliasthecactus.github.io/topfeed/install/installation) |
+| Endpoints | [API reference](https://eliasthecactus.github.io/topfeed/developers/api) |
+| Worked scenarios, for example a wiped device | [Worked scenarios](https://eliasthecactus.github.io/topfeed/guide/scenarios) |
 
 The design documents are in the repository: [spec.md](spec.md) and [plan.md](plan.md).
 
@@ -222,7 +222,7 @@ The design documents are in the repository: [spec.md](spec.md) and [plan.md](pla
 | `src/TopFeed.Host` | ASP.NET Core host: admin UI (Blazor Server with Fluent UI), ingest API, health, scheduler |
 | `agent/` | The push agent scripts |
 | `deploy/` | Compose files (separate PostgreSQL with backups, or all-in-one), the all-in-one entrypoint, an optional Caddy proxy |
-| `docs/` | Source of the documentation site |
+| `docs/` | The documentation: shown in the web app and on the website |
 | `tests/` | xUnit tests for the domain logic, the adapters, the TOPdesk client and the whole pipeline |
 
 ## Development

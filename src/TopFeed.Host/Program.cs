@@ -3,6 +3,7 @@ using TopFeed.Host.Agent;
 using TopFeed.Host.Api;
 using TopFeed.Host.Components;
 using TopFeed.Host.Jobs;
+using TopFeed.Host.Docs;
 using TopFeed.Host.Security;
 using TopFeed.Host.Startup;
 using TopFeed.Infrastructure;
@@ -310,6 +311,7 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapTopFeedApi();
 app.MapAgentScripts();
+app.MapDocsImages();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);
 // Target of UseExceptionHandler: a plain answer without details.
 // A request the server could not read (body over the size limit, broken chunking, ...) is the client's error: 4xx.

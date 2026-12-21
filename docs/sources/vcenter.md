@@ -1,0 +1,31 @@
+# vCenter
+
+| | |
+| --- | --- |
+| Connection | vCenter REST API (`/api/vcenter/...`) with user name and password. Certificate validation is on by default. |
+| What is read | Clusters, hosts and virtual machines. For each VM the details with the virtual disks, the guest identity (hostname, OS, IP) the guest's file systems with their used space, and the IP addresses, gateway, DNS servers and DHCP of each adapter (all only while VMware Tools run; VMware documents the network details from vCenter 7.0 U2). The names of the networks come from `/api/vcenter/network`. VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
+| Record ID | VM: the instance UUID. Host: the managed object reference. |
+| Identifiers for matching | VM: instance UUID, BIOS UUID, a serial of the form `VMware-<bytes>` derived from the BIOS UUID, MAC addresses of the virtual adapters, guest hostname. Host: serial number and hostname. |
+| Last seen | VM: now if powered on. Host: now if connected. |
+| Disabled | Not available. |
+| Extra fields | Cluster, hypervisor host and power state. These fields come from vCenter only. They drive the relation between a VM asset and its host or cluster asset. |
+
+If reading a single VM fails, the result is marked incomplete and no record is deleted in that run.
+
+**"refused the user name or password" (HTTP 401)**: the usual causes are a user name without its domain, a locked account, or a user of an external identity provider (AD FS, Entra ID, Okta), who cannot sign in with a password through the API. Use a local `vsphere.local` user then.
+
+**"accepted the user name and password, but refuses to show ..." (HTTP 401 or 403)**: the sign-in works, but the user most likely has no role in vCenter. Add it under **Administration > Access Control > Global Permissions** with the role **Read-only** and **Propagate to children**.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `baseUrl` | | vCenter address |
+| `username` | | Account with a read-only role |
+| `password` | | Secret |
+| `validateCertificate` | `true` | Check the TLS certificate |
+| `hostHardwareViaSoap` | `false` | Read ESXi serial, vendor and model through SOAP |
+| `excludeVmNameRegex` | `^vCLS` | VMs to skip |
+| `parallelism` | 4 | Parallel VM requests, 1 to 16 |
+
+Use an account with a read-only role, with its domain in the user name (`svc-topfeed@vsphere.local`).

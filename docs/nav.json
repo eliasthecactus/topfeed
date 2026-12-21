@@ -1,0 +1,103 @@
+[
+  {
+    "title": "Introduction",
+    "pages": [
+      "index",
+      "status"
+    ]
+  },
+  {
+    "title": "Install and operate",
+    "pages": [
+      "install/installation",
+      "install/first-sign-in",
+      "install/configuration",
+      "install/https",
+      "install/reverse-proxy",
+      "install/entra-id",
+      "install/key-ring",
+      "install/backup-and-restore",
+      "install/upgrading",
+      "install/monitoring",
+      "install/syslog",
+      "install/security",
+      "install/troubleshooting"
+    ]
+  },
+  {
+    "title": "Using TopFeed",
+    "pages": [
+      "guide/overview",
+      "guide/sync-cycle",
+      "guide/devices",
+      "guide/matching",
+      "guide/merging",
+      "guide/software",
+      "guide/explore",
+      "guide/alerts",
+      "guide/dry-run",
+      "guide/scenarios",
+      "guide/questions"
+    ]
+  },
+  {
+    "title": "Sources",
+    "pages": [
+      "sources/overview",
+      "sources/push-agent",
+      "sources/intune",
+      "sources/active-directory",
+      "sources/crowdstrike",
+      "sources/sentinelone",
+      "sources/tenable-ot",
+      "sources/splashtop",
+      "sources/vcenter",
+      "sources/azure",
+      "sources/topdesk"
+    ]
+  },
+  {
+    "title": "Push agent",
+    "pages": [
+      "agent/overview",
+      "agent/install-windows",
+      "agent/install-linux-macos",
+      "agent/roll-out",
+      "agent/enrolment",
+      "agent/schedule-and-check-in",
+      "agent/updates",
+      "agent/server-address",
+      "agent/environment-variables",
+      "agent/own-values",
+      "agent/extensions",
+      "agent/accounts-and-access",
+      "agent/troubleshooting"
+    ]
+  },
+  {
+    "title": "Administration",
+    "pages": [
+      "admin/integrations",
+      "admin/topdesk-mapping",
+      "admin/template-routing",
+      "admin/asset-ids",
+      "admin/special-fields",
+      "admin/topdesk-grids",
+      "admin/rules",
+      "admin/fields",
+      "admin/notifications",
+      "admin/api-keys",
+      "admin/certificates",
+      "admin/audit-log",
+      "admin/reset"
+    ]
+  },
+  {
+    "title": "Developers",
+    "pages": [
+      "developers/api",
+      "developers/development",
+      "developers/releases"
+    ]
+  }
+]

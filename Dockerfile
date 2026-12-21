@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# TopFeed images. Build context: repository root (the host embeds ../../agent/*.ps1|*.sh).
+# TopFeed images. Build context: repository root (the host embeds the agent scripts and docs/).
 #
 #   docker build -t topfeed:local .                       standard image: the app, bring your own PostgreSQL
 #   docker build -t topfeed-full:local --target full .    all-in-one image: the app and PostgreSQL in one container
@@ -25,6 +25,7 @@ RUN --mount=type=cache,id=topfeed-nuget,target=/root/.nuget/packages \
 
 COPY src/ src/
 COPY agent/ agent/
+COPY docs/ docs/
 RUN --mount=type=cache,id=topfeed-nuget,target=/root/.nuget/packages \
     dotnet publish src/TopFeed.Host/TopFeed.Host.csproj -c Release --no-restore -a "$TARGETARCH" \
         -o /app/publish /p:UseAppHost=false /p:Version="${VERSION}"

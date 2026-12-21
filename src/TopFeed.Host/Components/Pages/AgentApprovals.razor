@@ -4,7 +4,7 @@
 @inject AgentEnrollmentService Enrollments
 <PageTitle>Agent approvals · TopFeed</PageTitle>
 
-<PageHeader Title="Agent approvals" Description="Devices whose agent registered without an enrollment key wait here. Approve a device to accept its inventory; it then writes to the TOPdesk asset shown. Approved agents authenticate with their own secret, which you can revoke at any time.">
+<PageHeader Title="Agent approvals" Docs="agent/enrolment" Description="Devices whose agent registered without an enrollment key wait here. Approve a device to accept its inventory; it then writes to the TOPdesk asset shown. Approved agents authenticate with their own secret, which you can revoke at any time.">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the requests. Decides nothing.">Refresh</FluentButton>
     </Actions>

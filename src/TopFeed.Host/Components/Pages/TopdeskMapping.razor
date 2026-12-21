@@ -8,7 +8,7 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>TOPdesk mapping · TopFeed</PageTitle>
 
-<PageHeader Title="TOPdesk mapping" Description="Which TOPdesk asset templates TopFeed uses, which template a device is routed to, and which TOPdesk field receives each value.">
+<PageHeader Title="TOPdesk mapping" Docs="admin/topdesk-mapping" Description="Which TOPdesk asset templates TopFeed uses, which template a device is routed to, and which TOPdesk field receives each value.">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.CloudArrowDown())" Loading="_loadingTemplates" Disabled="_loadingTemplates" OnClick="() => LoadTemplates(true)" Title="Reads the templates and their fields from TOPdesk again, for the lists on this page. Changes nothing in TOPdesk.">Reload fields from TOPdesk</FluentButton>
     </Actions>

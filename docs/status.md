@@ -2,8 +2,10 @@
 
 This page says plainly what has been verified and what has not. Read it before you connect TopFeed to production systems.
 
-!!! danger "Almost nothing has been run against real systems"
-    TopFeed has only been exercised with its built-in demo data, with recorded sample responses in unit tests and with a local PostgreSQL database. The only known contacts with real systems are the connection test of a Splashtop On-Prem gateway and the sign-in to a vCenter (reading its hosts was refused there, most likely for a missing role). No full run with a real TOPdesk, Active Directory, Intune, CrowdStrike, Splashtop, vCenter or Azure is confirmed. Expect to find differences when you do. Keep dry run on until you have reviewed the planned changes.
+> [!CAUTION]
+> **Almost nothing has been run against real systems**
+>
+> TopFeed has only been exercised with its built-in demo data, with recorded sample responses in unit tests and with a local PostgreSQL database. The only known contacts with real systems are the connection test of a Splashtop On-Prem gateway and the sign-in to a vCenter (reading its hosts was refused there, most likely for a missing role). No full run with a real TOPdesk, Active Directory, Intune, CrowdStrike, Splashtop, vCenter or Azure is confirmed. Expect to find differences when you do. Keep dry run on until you have reviewed the planned changes.
 
 ## What was tested and how
 
@@ -66,7 +68,7 @@ These points come from reading the code. They are not bugs in the documentation.
 
 | Topic | What the code does |
 | --- | --- |
-| MAC matching | The MAC step only runs for records without a valid serial number. A record with a serial that matches no asset goes on to the hostname step, not to the MAC step. See [Matching](matching.md). |
+| MAC matching | The MAC step only runs for records without a valid serial number. A record with a serial that matches no asset goes on to the hostname step, not to the MAC step. See [Matching](./guide/matching.md). |
 | "Linked by name only" threshold | The default score needed for a name-only link from Active Directory or Splashtop is 0, so one unambiguous hostname hit without veto is enough. |
 | "Missing security agent" alert | The 7 day windows are fixed in code. There is no setting in the UI. |
 | Activity column | "Active", "Inactive" and "No source" on the Devices page are set by the alert step of a sync run, from the inactivity thresholds. A device that just became silent shows "Active" until the next run. |
@@ -77,7 +79,7 @@ These points come from reading the code. They are not bugs in the documentation.
 | Ingest rate limit | The per-agent limit counts only requests with a valid agent ID and secret, per enrolled agent. Requests without a valid credential are held only by the limit per client address (1'000 per hour by default), which devices behind one NAT address share. |
 | Manual run by API | `POST /api/v1/admin/run` needs an admin session. Outside Development that means a browser sign-in. There is no API key for it. |
 | Self-signed certificate and agents | Agents refuse the self-signed certificate unless they are started with `-Insecure` / `--insecure`. That option skips the check completely; there is no certificate pinning. It was run with the Unix script and with the Windows script under PowerShell 7 on macOS. The Windows PowerShell 5.1 path and the Windows one-liner were not run. |
-| First-start setup | Whoever reaches the port during the setup time of a fresh installation can create the administrator. See [Security](security.md#the-local-administrator). |
+| First-start setup | Whoever reaches the port during the setup time of a fresh installation can create the administrator. See [Security](./install/security.md#the-local-administrator). |
 | Certificate expiry alert | The alert is evaluated in sync runs, also in runs that fail (for example when TOPdesk cannot be read). It is not raised while no TOPdesk integration is enabled, because scheduled runs are skipped then. The TOPdesk incident channel cannot be used while TOPdesk is down; e-mail still works. In dry run the notification is planned, not sent. |
 | Sign-in lock | The counter for failed sign-ins is kept in memory per client address and is reset by a restart. Behind a reverse proxy the address is only right with `ForwardedHeaders__Enabled=true`; otherwise all users share the proxy's address and its lock. |
 | Scheduled runs on an empty installation | While no TOPdesk integration is enabled, scheduled runs are skipped without an error. A manual run still reports the missing integration. |
@@ -102,6 +104,6 @@ These items appear in the specification (`spec.md`) but are not in the code. Do 
 - Separate network listeners for the admin UI and the agent endpoints
 - Two database roles (owner and application)
 - A preview of the baseline before notifications start
-- Per-source software loss thresholds. The current [write review](dry-run.md#reviewing-automatic-writes) uses fleet-wide installation counts by version.
+- Per-source software loss thresholds. The current [write review](./guide/dry-run.md#reviewing-automatic-writes) uses fleet-wide installation counts by version.
 - Required sources per device class: an alert when a device is missing from a source it should be in (for example every Windows client must be in Intune and CrowdStrike). Today all sources are treated alike, except for the "Missing security agent" alert.
 - Changing the status of hardware assets automatically. TopFeed only alerts when the status does not fit.

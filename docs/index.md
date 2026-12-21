@@ -1,13 +1,42 @@
-# TopFeed
+# TopFeed documentation
 
-TopFeed is a middleware that keeps the hardware and software assets in TOPdesk in line with what your device sources actually report.
+TopFeed keeps the hardware and software assets in TOPdesk in line with what your device sources report. It collects inventory from several systems, works out which records describe the same device, merges the values field by field, writes the result to TOPdesk and raises an alert where a person should look. A new installation starts in **dry run**: TopFeed records what it would do and changes nothing.
 
-It collects inventory data from several places, works out which records describe the same physical or virtual device, merges the values field by field, and writes the result to the matching TOPdesk asset. On the way it raises alerts for things a human should look at, for example a device that reports data but has no asset, or a retired asset that is still online.
+![Dashboard with demo data](./assets/dashboard.png)
 
-Every write can run in **dry run**: TopFeed then records what it would do and changes nothing. A new installation starts in dry run.
+> [!WARNING]
+> **Read this first**
+>
+> TopFeed has hardly been used against real systems yet. Most connectors were tested with demo data and recorded sample responses only. See [Status and known limitations](./status.md) before you plan a rollout.
 
-!!! warning "Read this first"
-    TopFeed has not been run against real systems yet. All adapters were tested against built-in demo data and recorded sample responses. See [Status and known limitations](status.md) before you plan a rollout.
+## Where to start
+
+| You want to | Start here |
+| --- | --- |
+| Get TopFeed running | [Installation](./install/installation.md), then [First sign-in](./install/first-sign-in.md) and [HTTPS](./install/https.md) |
+| Connect your systems | [Sources at a glance](./sources/overview.md) and [Integrations](./admin/integrations.md) |
+| Decide what goes where in TOPdesk | [TOPdesk mapping](./admin/topdesk-mapping.md) and [Template routing](./admin/template-routing.md) |
+| Install the agent on devices | [How the push agent works](./agent/overview.md), then [Windows](./agent/install-windows.md) or [Linux and macOS](./agent/install-linux-macos.md) |
+| Find a page in the web app | [Finding your way around](./guide/overview.md) |
+| Know why a record was linked, or was not | [Matching](./guide/matching.md) |
+| Know why a field has a certain value | [Merging](./guide/merging.md) |
+| Understand an alert | [Alerts](./guide/alerts.md) |
+| Go live safely | [Dry run and changes](./guide/dry-run.md#going-live) |
+| Fix a problem | [Troubleshooting](./install/troubleshooting.md), [Push agent troubleshooting](./agent/troubleshooting.md), [Questions and answers](./guide/questions.md) |
+
+## The sections
+
+**Install and operate** is for whoever runs the container: installation, variables, certificates, reverse proxy, backups, upgrades and monitoring.
+
+**Using TopFeed** is for the people who work with it every day: devices, matching, merging, software, alerts and dry run.
+
+**Sources** has one page per system TopFeed reads: what it delivers, the rights it needs and its settings.
+
+**Push agent** covers the script on the devices: installing it, rolling it out, approving devices and updating it.
+
+**Administration** covers the settings pages of the web app: TOPdesk mapping, rules, fields, notifications, keys and certificates.
+
+**Developers** describes the HTTP API and how to work on TopFeed itself.
 
 ## The big picture
 
@@ -73,34 +102,7 @@ In one sentence per building block:
 | **Notifications** | Send alerts as e-mail or TOPdesk incident, either at once or as a daily digest. |
 | **Dry run** | A switch in front of every write. In dry run the planned change is stored and shown, nothing is sent. |
 
-## Technology
-
-- .NET 10, ASP.NET Core
-- Blazor Server admin UI with Fluent UI Blazor
-- EF Core with PostgreSQL 17
-- Shipped as two container images: the application alone, or the application and PostgreSQL in one container. Built-in HTTPS, a local administrator and optional Entra ID sign-in.
-
-## How to read these docs
-
-| If you want to | Read |
-| --- | --- |
-| Understand what happens in a sync run | [Concepts and the sync cycle](concepts.md) |
-| Know what each source delivers and what "disabled" means there | [Sources](sources.md) |
-| Understand why a record was or was not linked to an asset | [Matching](matching.md) |
-| Understand why a field has a certain value | [Merging](merging.md) |
-| Understand the software list of a device | [Software inventory](software.md) |
-| Know which alerts exist and who receives them | [Alerts and notifications](alerts.md) |
-| Go live safely | [Dry run](dry-run.md) |
-| Roll out the agent script | [Push agent](agent.md) and [Enrolment and approval](agent-enrolment.md) |
-| Find a button or a page | [Admin UI guide](ui.md) |
-| Install, back up and upgrade | [Deployment](deployment.md) |
-| Look up a setting | [Configuration reference](configuration.md) |
-| Call an HTTP endpoint | [API reference](api.md) |
-| Review the security model | [Security](security.md) |
-| Build and test the code | [Development](development.md) |
-| See worked examples | [FAQ and scenarios](faq.md) |
-
-## Terms used throughout
+## Terms
 
 | Term | Meaning |
 | --- | --- |
@@ -112,3 +114,14 @@ In one sentence per building block:
 | Unknown device | A group of records that clearly belong together but have no TOPdesk asset. |
 | Superseded record | An older record of the same integration on the same device. It is ignored. |
 | Run | One pass of the sync cycle. |
+
+## Technology
+
+- .NET 10, ASP.NET Core
+- Blazor Server admin UI with Fluent UI Blazor
+- EF Core with PostgreSQL 17
+- Shipped as two container images: the application alone, or the application and PostgreSQL in one container. Built-in HTTPS, a local administrator and optional Entra ID sign-in.
+
+## Where this documentation lives
+
+You can read it in two places with the same content: inside the web app under *Documentation*, and on the web at <https://eliasthecactus.github.io/topfeed/>. The copy in the web app always matches the version you are running and needs no internet access.

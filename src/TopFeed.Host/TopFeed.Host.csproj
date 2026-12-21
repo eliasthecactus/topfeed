@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="AspNetCore.HealthChecks.NpgSql" Version="9.0.0" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -28,6 +29,9 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\agent\topfeed-agent.ps1" LogicalName="TopFeed.Agent.topfeed-agent.ps1" />
     <EmbeddedResource Include="..\..\agent\topfeed-agent.sh" LogicalName="TopFeed.Agent.topfeed-agent.sh" />
+    <!-- The documentation, shown by Components/Pages/Docs.razor. docs/ is also the website. -->
+    <EmbeddedResource Include="..\..\docs\**\*.md;..\..\docs\**\*.png;..\..\docs\nav.json" Exclude="..\..\docs\node_modules\**;..\..\docs\.vitepress\**"
+                      LogicalName="TopFeed.Docs/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>
