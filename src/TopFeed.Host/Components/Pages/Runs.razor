@@ -4,7 +4,7 @@
 @inject SyncOrchestrator Orchestrator
 <PageTitle>Sync runs · TopFeed</PageTitle>
 
-<PageHeader Title="Sync runs" Description="Every scheduled and manual sync: how long it took, how many records the sources returned and what changed.">
+<PageHeader Title="Sync runs" Docs="guide/sync-cycle#the-sync-runs-page" Description="Every scheduled and manual sync: how long it took, how many records the sources returned and what changed.">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the list. Starts no sync.">Refresh</FluentButton>
         @if (IsAdmin)

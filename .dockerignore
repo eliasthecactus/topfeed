@@ -11,7 +11,8 @@
 .github/
 tests/
 reviews/
-docs/
+docs/.vitepress/
+docs/node_modules/
 deploy/*
 !deploy/full/
 *.md

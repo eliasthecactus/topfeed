@@ -1,0 +1,63 @@
+# Devices
+
+Path `/inventory`. Four tabs: **In TOPdesk** (one row per TOPdesk hardware asset, described here), and **Needs a decision**, **Not in TOPdesk** and **Out of scope** for the machines that are not linked to an asset (see [Machines not linked to an asset](#machines-not-linked-to-an-asset)).
+
+Filters:
+
+| Filter | Use |
+| --- | --- |
+| Search | Name, hostname, serial number |
+| Type | Computer, Server, Phone, Tablet |
+| Template | One of the hardware templates, or "In the wrong template" for assets a flagging routing rule puts in another template. Shown when there is more than one template. |
+| Class | Physical, virtual, server, mobile |
+| Activity | Active, Inactive (no fresh data within the inactivity threshold, or a source reports the device as disabled), No source. Set by the alert step of each sync run, see [limitations](../status.md#behaviour-you-might-not-expect). |
+| Reported by | Devices that a chosen source knows |
+| Not reported by | Devices that a chosen source does not know, for example "not reported by CrowdStrike" |
+| Coverage | "With sources" or "Only in TOPdesk" |
+| Server type, Server role | For servers |
+
+"Not reported by" is the quickest way to find gaps, for example computers without a push agent.
+
+Columns: the asset name, the hostname, the asset ID, the type, the TOPdesk status, the activity, when the device was last seen and the sources that report it.
+
+- **Hostname** is the merged value of the sources. If no source reports one, the hostname in TOPdesk is shown in grey.
+- **Columns** (top right) hides columns and adds any merged value, for example the serial number, the model or the primary user. The choice is kept per user and applies in every browser; "Reset to default" brings back the standard columns.
+- Click a column title to sort. Numbers sort by size, and devices without a value come last.
+
+## Device page
+
+Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
+
+Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected, whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself or the device does not allow updates from TopFeed). "Updates from TopFeed" and "Extensions" show what the device allows (install options, agent 1.5), "Accounts and access" whether the agent sends them (agent 1.8). See [Schedule and check-in](../agent/schedule-and-check-in.md).
+
+| Tab | Content |
+| --- | --- |
+| Properties | Every merged field with its value, the source that supplied it and the [reason](./merging.md#the-reason-column). |
+| Sources | The linked records. Per record: integration, last seen, how it was linked, confidence, whether it is weak or superseded. Opening a record shows its values and the match evidence; where value rules changed a value, also the value "as sent". Admins can **unlink** a record or **link** another one. |
+| Network | Adapters with MAC and IP addresses, gateway, DNS servers, DHCP and the vCenter network, one row per MAC address with all sources that report it, and whether the address is used for matching. |
+| Drives | The built-in drives with model, type, size, used space and encryption, and how full each volume is. From one source: see [the Drives grid](../admin/topdesk-grids.md#the-drives-grid). |
+| Accounts and access | From the push agent when it collects them: how the device can be reached (Remote Desktop, SSH, WinRM, firewall, Screen Sharing), the local accounts with last logon and password settings, the groups that give rights, the user profiles and the SSH keys with their fingerprints. Notes say when a list was cut or something could not be read. See [Accounts and access](../agent/accounts-and-access.md). |
+| Software | The effective software list with version, status (installed, or no longer reported and waiting to be removed) and reporting source. |
+| Relations | Host or cluster of a virtual machine, VMs of a host. |
+| History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
+| Alerts | Alerts of this device. |
+
+## Machines not linked to an asset
+
+The other tabs of the Devices page (path `/inventory/review`) list machines that a source reports but that TopFeed could not link to a TOPdesk asset on its own. Records that belong to the same machine are grouped into one row.
+
+| Tab | Meaning |
+| --- | --- |
+| Needs a decision | A likely asset in TOPdesk that needs confirmation (for example a hostname match without supporting evidence), or identifiers that point to more than one asset (a conflict). The column "State" tells which. |
+| Not in TOPdesk | No asset matches. Support usually creates it, and the records link by themselves in the next sync. |
+| Out of scope | Records TopFeed leaves out on purpose, for example personal phones. Nothing to do. |
+
+Opening a machine shows its values, its records, its software (already in the software catalog, see [Software](./software.md)) and, for a likely asset or a conflict, the assets with the evidence and points. Actions:
+
+- **Link to this asset** for one of the proposed assets: all records of the machine are linked to it
+- **Link all records** to an asset you search for, or **Link** a single record
+- **Create asset** in TOPdesk with the template [template routing](../admin/template-routing.md) chooses (respects dry run). The template can be changed; values typed for fields that the other template also has are kept. Dropdown fields offer the known options of the TOPdesk field; a value without a matching option is shown as a note and left empty.
+- **None of these assets**: closes the decision and leaves the records unlinked
+- **Ignore this serial number**, when the group only exists because of a meaningless serial
+
+The old addresses `/review`, `/unknown-devices` and `/mappings` open these tabs. See [Matching](./matching.md#candidates-and-conflicts).

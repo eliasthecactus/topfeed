@@ -1,0 +1,13 @@
+/* Seven sections: the names stay on one line until the menu button takes over. */
+.VPNavBarMenuLink { padding: 0 9px !important; white-space: nowrap; }
+@media (max-width: 1279px) { .VPNavBarMenu { display: none !important; } }
+
+.diagram { margin: 16px 0; overflow-x: auto; }
+.diagram button { display: block; width: 100%; cursor: zoom-in; }
+.diagram dialog { margin: auto; max-width: 96vw; max-height: 94vh; padding: 20px; overflow: auto; border: 1px solid var(--vp-c-divider); border-radius: 8px; background: var(--vp-c-bg); cursor: zoom-out; }
+.diagram dialog::backdrop { background: rgba(0, 0, 0, .5); }
+.diagram dialog svg { max-width: none; }
+.diagram svg { display: block; margin: 0 auto; }
+
+/* Tables without column titles. */
+.vp-doc thead:not(:has(th:not(:empty))) { display: none; }

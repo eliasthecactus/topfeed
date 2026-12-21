@@ -200,6 +200,6 @@ jobs:
             echo "docker pull ghcr.io/${owner}/topfeed-full:${version}   # the app and PostgreSQL in one container"
             echo '```'
             echo
-            echo "See the [deployment guide](https://${owner}.github.io/topfeed/deployment/)."
+            echo "See the [deployment guide](https://${owner}.github.io/topfeed/install/installation)."
           } > notes.md
           gh release create "$GITHUB_REF_NAME" --title "TopFeed ${version}" --notes-file notes.md --generate-notes $prerelease

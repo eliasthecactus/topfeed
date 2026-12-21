@@ -10,7 +10,7 @@
 @inject IWebHostEnvironment Env
 <PageTitle>Integrations · TopFeed</PageTitle>
 
-<PageHeader Title="Integrations" Description="The systems TopFeed reads devices from, and the TOPdesk instance it writes to. Credentials are stored encrypted and are never shown again.">
+<PageHeader Title="Integrations" Docs="admin/integrations" Description="The systems TopFeed reads devices from, and the TOPdesk instance it writes to. Credentials are stored encrypted and are never shown again.">
     <Actions>
         @if (IsAdmin)
         {
@@ -128,6 +128,7 @@
             </div>
             <p class="tf-help tf-mt-s">@Display.IntegrationHelp(_type)</p>
             <IntegrationSetupGuide Type="_type" Open="_isNew" />
+            <p class="tf-help"><a href="docs/@TopFeed.Host.Docs.DocsLibrary.PageOf(_type)" target="_blank">What this integration reads, and its settings</a> (documentation, opens in a new tab)</p>
             <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_form.Enabled" Disabled="!IsAdmin" title="Off: sync runs skip this integration. Required settings are only checked when it is on." /></div>
             @if (HasOwnDryRun(_type.ToString()))
             {

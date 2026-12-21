@@ -5,7 +5,7 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>API keys · TopFeed</PageTitle>
 
-<PageHeader Title="API keys" Description="Keys let push agents register without approval and let monitoring tools read detailed health. Only a hash is stored: a key is shown once, right after it is created." />
+<PageHeader Title="API keys" Docs="admin/api-keys" Description="Keys let push agents register without approval and let monitoring tools read detailed health. Only a hash is stored: a key is shown once, right after it is created." />
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 @if (IsAdmin)

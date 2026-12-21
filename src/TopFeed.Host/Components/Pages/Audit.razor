@@ -3,7 +3,7 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>Audit log · TopFeed</PageTitle>
 
-<PageHeader Title="Audit log" Description="Every configuration change and manual decision: who did what and when. Passwords and secrets are masked." />
+<PageHeader Title="Audit log" Docs="admin/audit-log" Description="Every configuration change and manual decision: who did what and when. Passwords and secrets are masked." />
 
 <CommandBar>
     <FluentSelect TOption="Opt" TValue="string" Label="Area" Items="_areaOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"

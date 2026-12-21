@@ -9,6 +9,8 @@ appsettings.*.local.json
 .keys/
 .DS_Store
 
-# Documentation build output
+# Documentation website: packages and build output
+node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
 site/
-.venv/

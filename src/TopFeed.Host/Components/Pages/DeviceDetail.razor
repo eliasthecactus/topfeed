@@ -26,7 +26,7 @@
     return;
 }
 
-<PageHeader Title="@_d.TopdeskName" Description="@($"{_templateName} · {KindText}")">
+<PageHeader Title="@_d.TopdeskName" Docs="guide/devices#device-page" Description="@($"{_templateName} · {KindText}")">
     <Breadcrumb><a href="inventory">Devices</a> <span aria-hidden="true">›</span> @_d.TopdeskName</Breadcrumb>
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads this device from TopFeed's database. It does not read the sources or TOPdesk.">Refresh</FluentButton>

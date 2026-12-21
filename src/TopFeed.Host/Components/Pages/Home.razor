@@ -5,7 +5,7 @@
 @inject SyncOrchestrator Orchestrator
 <PageTitle>Dashboard · TopFeed</PageTitle>
 
-<PageHeader Title="Dashboard" Description="Overview of devices, open work and the health of all connected systems.">
+<PageHeader Title="Dashboard" Docs="guide/overview#dashboard" Description="Overview of devices, open work and the health of all connected systems.">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the figures on this page. Starts no sync.">Refresh</FluentButton>
         @if (IsAdmin)
