@@ -55,7 +55,7 @@ The run needs an enabled TOPdesk integration. Without one the run fails at this 
 
 ### 2. Pull sources
 
-Each pull source (Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure) has its own interval. In a scheduled run, TopFeed reads only the sources whose interval has elapsed since their last attempt (with one minute of tolerance). A manual run reads all enabled sources, or only the one you chose.
+Each pull source (Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure, SentinelOne, Tenable OT Security) has its own interval. In a scheduled run, TopFeed reads only the sources whose interval has elapsed since their last attempt (with one minute of tolerance). A manual run reads all enabled sources, or only the one you chose.
 
 A source that fails does not stop the run. The failure is counted on the integration, the run ends as "partial", and the records of that source stay as they were. See [outage handling](merging.md#source-outage).
 
@@ -132,7 +132,7 @@ The scheduler tick and the source intervals are two different things:
 | Integration interval | Integrations page, per integration (5 to 10'080 minutes) | How often that source is read. A source with 240 minutes is read in every 16th run at a 15 minute tick. |
 
 !!! example
-    With the demo defaults, TOPdesk is read every 15 minutes, Intune, CrowdStrike, vCenter and Azure every 60 minutes, Active Directory and Splashtop every 240 minutes. Push data is processed every 15 minutes.
+    With the demo defaults, TOPdesk is read every 15 minutes, Intune, CrowdStrike, SentinelOne, vCenter and Azure every 60 minutes, Active Directory, Splashtop and Tenable OT Security every 240 minutes. Push data is processed every 15 minutes.
 
 ## Run lock
 

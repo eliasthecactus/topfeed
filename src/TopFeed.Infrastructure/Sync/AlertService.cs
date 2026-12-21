@@ -95,7 +95,7 @@ public static class AlertService
                 LastSeenBySource = trusted.Where(r => r.LastSeenAt is not null)
                     .GroupBy(r => Enum.Parse<SourceKind>(r.Source))
                     .ToDictionary(g => g.Key, g => g.Max(r => r.LastSeenAt!.Value)),
-                // Only CrowdStrike, vCenter, Azure and the push agent report an OS family; AD and Intune report the OS name.
+                // Only CrowdStrike, SentinelOne, vCenter, Azure and the push agent report an OS family; AD and Intune report the OS name.
                 IsWindows = merged.GetValueOrDefault(FieldKeys.OsFamily)?.Value?.Contains("windows", StringComparison.OrdinalIgnoreCase) == true
                             || Core.Normalization.OsNormalizer.Family(merged.GetValueOrDefault(FieldKeys.OsName)?.Value) == OsFamily.Windows,
                 KnownSince = d.CreatedAt,
@@ -103,9 +103,9 @@ public static class AlertService
                 FirstLinkedAt = recs.Count == 0 ? null : recs.Min(r => r.FirstSeenAt),
                 LastSourceContact = lastContact.TryGetValue(d.Id, out var lc) ? lc : null,
             };
-            // A push agent or CrowdStrike record in an open conflict: the device may well have its agent, nobody knows
+            // A push agent or security sensor record in an open conflict: the device may well have its agent, nobody knows
             // until the decision is made. No agent gap is reported meanwhile.
-            var agentUnknown = recs.Any(r => r.InConflict && r.Source is nameof(SourceKind.PushAgent) or nameof(SourceKind.CrowdStrike));
+            var agentUnknown = recs.Any(r => r.InConflict && r.Source is nameof(SourceKind.PushAgent) or nameof(SourceKind.CrowdStrike) or nameof(SourceKind.SentinelOne));
             var seen = AlertRules.Seen(activity, now, inactivity);
             if (statusPlan is not null && !d.TopdeskArchived
                 && AlertRules.StatusToSet(seen, d.TopdeskStatus, d.TopdeskArchived, d.IgnoreDynamicSync, d.StatusSetByTopFeed, inactivity, statusPlan.Writes) is { } to)

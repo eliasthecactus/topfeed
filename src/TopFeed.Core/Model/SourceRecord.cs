@@ -11,6 +11,8 @@ public enum SourceKind
     VCenter,
     Topdesk,
     Azure,
+    SentinelOne,
+    TenableOt,
 }
 
 public enum Ownership { Unknown, Corporate, Personal }

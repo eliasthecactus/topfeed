@@ -212,13 +212,14 @@ public static class AlertRules
         }
 
         // 10.2 case C: agent gap. A Windows computer or server that another source (Intune, AD, vCenter, Azure, Splashtop) saw
-        // in the last 7 days, but neither the CrowdStrike sensor nor the push agent for longer than the grace period.
-        // Mobile and non-persistent VDI are excluded.
-        if (inUse && disable.Signal is null && d.IsWindows && !d.IsMobile)
+        // in the last 7 days, but neither a security sensor (CrowdStrike, SentinelOne) nor the push agent for longer than the grace
+        // period. Mobile devices, non-persistent VDI and OT, network and IoT devices, which run no such sensor, are excluded.
+        if (inUse && disable.Signal is null && d.IsWindows && !d.IsMobile
+            && d.Type is not (DeviceType.Ot or DeviceType.Network or DeviceType.Iot))
         {
-            var alive = d.LastSeenBySource.Where(x => x.Key is not (SourceKind.CrowdStrike or SourceKind.PushAgent or SourceKind.Topdesk)
+            var alive = d.LastSeenBySource.Where(x => x.Key is not (SourceKind.CrowdStrike or SourceKind.SentinelOne or SourceKind.PushAgent or SourceKind.Topdesk)
                                                       && now - x.Value <= TimeSpan.FromDays(7)).ToList();
-            var protectedSeen = new[] { SourceKind.CrowdStrike, SourceKind.PushAgent }
+            var protectedSeen = new[] { SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.PushAgent }
                 .Select(k => d.LastSeenBySource.TryGetValue(k, out var t) ? t : (DateTimeOffset?)null).Max();
             var gapSince = protectedSeen ?? d.KnownSince;
             if (alive.Count > 0 && gapSince is { } g && now - g > s.AgentGapAfter)
@@ -226,10 +227,10 @@ public static class AlertRules
                 var m = alive.Max(x => x.Value);
                 var by = string.Join(", ", alive.Select(x => x.Key).Order());
                 yield return new AlertCandidate(AlertType.AgentGap, $"agent_gap:{d.DeviceId}",
-                    $"{d.Name}: no CrowdStrike sensor or push agent",
+                    $"{d.Name}: no security sensor or push agent",
                     protectedSeen is null
-                        ? $"Active in {by} (last {m:yyyy-MM-dd}) but never reported by CrowdStrike or the push agent. Install the sensor or agent."
-                        : $"Active in {by} (last {m:yyyy-MM-dd}) but CrowdStrike and the push agent last reported on {protectedSeen:yyyy-MM-dd}.",
+                        ? $"Active in {by} (last {m:yyyy-MM-dd}) but never reported by CrowdStrike, SentinelOne or the push agent. Install the sensor or agent."
+                        : $"Active in {by} (last {m:yyyy-MM-dd}) but the security sensor or the push agent last reported on {protectedSeen:yyyy-MM-dd}.",
                     d.DeviceId);
             }
         }
@@ -257,7 +258,7 @@ public static class AlertRules
         else if (inUse && disable.Signal?.Since is { } since && now - since >= s.GhostDisableHeld)
         {
             // Disabled in a source for a while, but a remote tool still sees the device.
-            var tools = new[] { SourceKind.Splashtop, SourceKind.CrowdStrike }
+            var tools = new[] { SourceKind.Splashtop, SourceKind.CrowdStrike, SourceKind.SentinelOne }
                 .Where(t => d.LastSeenBySource.TryGetValue(t, out var at) && now - at <= TimeSpan.FromDays(7) && at - since >= s.GhostActivityAfterDisable)
                 .ToList();
             if (tools.Count > 0)

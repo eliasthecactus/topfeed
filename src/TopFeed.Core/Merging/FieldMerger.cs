@@ -20,7 +20,7 @@ public sealed record FieldPolicy(IReadOnlyList<SourceKind> Priority, MasteringMo
 public sealed record MergePolicy
 {
     public static readonly IReadOnlyList<SourceKind> DefaultPriority =
-        [SourceKind.VCenter, SourceKind.Azure, SourceKind.PushAgent, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.ActiveDirectory, SourceKind.Splashtop];
+        [SourceKind.VCenter, SourceKind.Azure, SourceKind.PushAgent, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.ActiveDirectory, SourceKind.Splashtop, SourceKind.TenableOt];
 
     public IReadOnlyList<SourceKind> Default { get; init; } = DefaultPriority;
     public IReadOnlyDictionary<string, FieldPolicy> Fields { get; init; } = DefaultFields();
@@ -29,10 +29,12 @@ public sealed record MergePolicy
         [SourceKind.PushAgent] = TimeSpan.FromDays(14),
         [SourceKind.Intune] = TimeSpan.FromDays(14),
         [SourceKind.CrowdStrike] = TimeSpan.FromDays(14),
+        [SourceKind.SentinelOne] = TimeSpan.FromDays(14),
         [SourceKind.VCenter] = TimeSpan.FromDays(14),
         [SourceKind.Azure] = TimeSpan.FromDays(14),
         [SourceKind.ActiveDirectory] = TimeSpan.FromDays(45),
         [SourceKind.Splashtop] = TimeSpan.FromDays(30),
+        [SourceKind.TenableOt] = TimeSpan.FromDays(14),
     };
 
     /// <summary>Values treated as null (sentinels) per field, compared case-insensitively. "*" applies to all fields.</summary>
@@ -87,9 +89,9 @@ public sealed record MergePolicy
         var vol = MasteringMode.Freshest;
         return new()
         {
-            [FieldKeys.Hostname] = new([SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.CrowdStrike, SourceKind.Splashtop]),
-            [FieldKeys.Model] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop]),
-            [FieldKeys.Manufacturer] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop]),
+            [FieldKeys.Hostname] = new([SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.Splashtop, SourceKind.TenableOt]),
+            [FieldKeys.Model] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.Splashtop, SourceKind.TenableOt]),
+            [FieldKeys.Manufacturer] = new([SourceKind.PushAgent, SourceKind.VCenter, SourceKind.Azure, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.Splashtop, SourceKind.TenableOt]),
             [FieldKeys.PrimaryUser] = new([SourceKind.Intune, SourceKind.PushAgent]),
             [FieldKeys.ComplianceState] = new([SourceKind.Intune]),
             [FieldKeys.Description] = new([SourceKind.Intune, SourceKind.ActiveDirectory]),

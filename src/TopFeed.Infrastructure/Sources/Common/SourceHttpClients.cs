@@ -10,4 +10,6 @@ public static class SourceHttpClients
     public const string Azure = "sources.azure";
     public const string CrowdStrike = "sources.crowdstrike";
     public const string Splashtop = "sources.splashtop";
+    public const string SentinelOne = "sources.sentinelone";
+    public const string TenableOt = "sources.tenableot";
 }

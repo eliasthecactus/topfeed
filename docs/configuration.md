@@ -99,7 +99,7 @@ Edited on the **Integrations** page. Common properties of every integration:
 | --- | --- |
 | ID | Lower-case letters, digits and dashes. Cannot be changed later. Examples: `topdesk`, `intune`, `vcenter-1`. The push agent always has the ID `push-agent`. |
 | Name | Display name |
-| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure. TOPdesk and the push agent exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
+| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure, SentinelOne, Tenable OT Security. TOPdesk and the push agent exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
 | On | Disabled integrations are not read. Their existing records stay. |
 | Dry run | Holds back every write caused by data from this integration, software included. Not for TOPdesk: use the global or per-kind switches on the Dry run page. See [Dry run](dry-run.md). |
 | Demo data | Uses the built-in demo fleet instead of the real system. Cannot be switched on in Production. |
@@ -158,6 +158,24 @@ Type-specific settings:
     | `includeSoftware` | off | Read Falcon Discover applications |
     | `softwareFilter` | | Optional filter for applications |
 
+=== "SentinelOne"
+
+    | Setting | Default | Meaning |
+    | --- | --- | --- |
+    | `baseUrl` | | Address of the management console |
+    | `apiToken` | | API token of a service user |
+    | `decommissioned` | `keep` | `leave_out` ignores decommissioned agents |
+    | `includeSoftware` | off | Read installed applications (one request per agent) |
+
+=== "Tenable OT Security"
+
+    | Setting | Default | Meaning |
+    | --- | --- | --- |
+    | `baseUrl` | | Address of the web console |
+    | `apiKey` | | API key of a read-only user |
+    | `assets` | `all` | `ot` reads only controllers and IoT |
+    | `includeModules` | off | Read the modules of a rack as devices of their own |
+
 === "Splashtop"
 
     | Setting | Default | Meaning |
@@ -208,7 +226,7 @@ Edited on the **Rules** page.
 
 | Setting | Default |
 | --- | --- |
-| Default source order | vCenter, Azure, Push agent, Intune, CrowdStrike, Active Directory, Splashtop |
+| Default source order | vCenter, Azure, Push agent, Intune, CrowdStrike, SentinelOne, Active Directory, Splashtop, Tenable OT Security |
 | Per field: mode | "By priority" or "Freshest wins" |
 | Per field: own order, or the default order | See [Merging](merging.md#two-kinds-of-fields) |
 | Staleness timeout per source | 14 days, Active Directory 45, Splashtop 30 |
@@ -318,7 +336,7 @@ There are hardware templates and one software template.
 
 **Software template.** By default `Software`. Leave it empty to write no software.
 
-**What a device is** (computer, server, phone or tablet) TopFeed takes from its data, whatever template the asset is in: the operating system, the form factor, vCenter (a VM or a host) and the device type Intune reports. It decides the [inactivity threshold](#inactivity) and whether server type and server role are set, and routing can test it as "Type (TopFeed)". The Devices page filters by it. A physical server whose data look like a desktop (a Linux tower without a server form factor, say) counts as a computer.
+**What a device is** (computer, server, phone, tablet, OT device, network device or IoT device) TopFeed takes from its data, whatever template the asset is in: the operating system, the form factor, vCenter (a VM or a host) and the device type Intune reports. The last three come only from [Tenable OT Security](sources.md#tenable-ot-security). It decides the [inactivity threshold](#inactivity) and whether server type and server role are set, and routing can test it as "Type (TopFeed)". The Devices page filters by it. A physical server whose data look like a desktop (a Linux tower without a server form factor, say) counts as a computer.
 
 Earlier mappings are converted on first read, and where assets go does not change: up to 0.12 every template had a type and a device without a matching rule went in the first template of its type. That becomes routing ("Type (TopFeed) is server: Server"), after your own rules and without flagging, and the first computer template becomes the fallback template. A mapping of 0.2 (one template per type) is converted the same way.
 
@@ -366,7 +384,7 @@ A condition tests one value of the device:
 
 | Value | Examples |
 | --- | --- |
-| Type (TopFeed) | computer, server, phone, tablet: what TopFeed derives from the data |
+| Type (TopFeed) | computer, server, phone, tablet, OT device, network device, IoT device: what TopFeed derives from the data |
 | Form factor (chassis type) | notebook, desktop, tablet, server, virtual |
 | Model, Manufacturer, Operating system | `ThinkPad`, `Lenovo`, `Windows 11` |
 | Virtual | yes or no |
@@ -415,14 +433,14 @@ The **Sources** grid lists the systems a device is in, one row per linked record
 
 | Column ID | Content |
 | --- | --- |
-| `source` | Push agent, Intune, CrowdStrike Falcon, vCenter, Azure, Active Directory or Splashtop |
+| `source` | Push agent, Intune, CrowdStrike Falcon, SentinelOne, vCenter, Azure, Active Directory, Splashtop or Tenable OT Security |
 | `integration` | Name of the integration in TopFeed |
 | `record_id` | ID of the record in that system |
 | `name` | Name of the device as that system reports it |
 | `link` | `by identifier` or `by name` (a link by name only) |
 | `since` | Date TopFeed first received the record |
 | `details` | Active Directory: domain and OU. vCenter: VM name, host and cluster. Azure: VM name, subscription, resource group and region. Intune: join type and management state. Also a disable reason, if any. |
-| `url` | Intune: the device page. CrowdStrike: the host page of the console for your API region. vCenter: the vSphere client. Azure: the VM in the Azure portal. Empty for the others. |
+| `url` | Intune: the device page. CrowdStrike: the host page of the console for your API region. vCenter: the vSphere client. Azure: the VM in the Azure portal. SentinelOne and Tenable OT Security: the console. Empty for the others. |
 
 The grid is written only when its rows change. The last-seen date is left out on purpose, because it would cause one write per device per day. The grid has its own dry run switch, "Update the list of sources on assets". For assets that are archived or excluded from sync, nothing is written.
 
@@ -433,7 +451,7 @@ The **Installed software** grid lists the software of a device on its asset, as 
 | `product` | Product name, as in the software catalog |
 | `version` | Version, with the version detail of the product |
 | `publisher` | Publisher |
-| `source` | Source of the version: Push agent, Intune, CrowdStrike Falcon or vCenter |
+| `source` | Source of the version: Push agent, Intune, CrowdStrike Falcon, SentinelOne or vCenter |
 | `status` | `Installed`, or `Not reported since 2026-11-03` while the newest reports no longer list the software and it waits to be removed (see [When a product disappears](software.md#when-a-product-disappears)) |
 
 As for the sources grid, dates are left out, and the grid is written only when a title, version, publisher, source or status changes. A row is known by its title and source, so a browser update changes that one row on each device that has the browser; "Version detail" on the Software catalog page (major version, say) keeps this down. Its dry run switch is "Update the list of installed software on assets". Nothing is written for archived or excluded assets.
@@ -452,7 +470,7 @@ The **Network** grid lists the network adapters of a device: one row per adapter
 | `dhcp` | `Yes` when the adapter takes its address from DHCP, `No` for a fixed address, empty when the source does not say |
 | `network` | Network (port group) a virtual adapter is connected to, from vCenter |
 
-When several sources report an adapter, each value comes from the best source that has it: push agent, vCenter, Azure, CrowdStrike, Splashtop, Intune, in this order. A source last seen more than 7 days before the newest one only fills what the others leave empty. Values of two sources are never mixed in one column.
+When several sources report an adapter, each value comes from the best source that has it: push agent, vCenter, Azure, CrowdStrike, SentinelOne, Splashtop, Intune, Tenable OT Security, in this order. A source last seen more than 7 days before the newest one only fills what the others leave empty. Values of two sources are never mixed in one column.
 
 | Source | What it knows about an adapter |
 | --- | --- |
@@ -460,6 +478,8 @@ When several sources report an adapter, each value comes from the best source th
 | vCenter | Name and type of the virtual adapter and its network. IP addresses, gateway, DNS servers and DHCP only while VMware Tools run; the values read last stay while the VM is off. |
 | Azure | IP addresses |
 | CrowdStrike Falcon | IP address and gateway of its one adapter |
+| SentinelOne | Name, IP addresses and gateway |
+| Tenable OT Security | IP addresses |
 | Intune | The Wi-Fi adapter, without addresses |
 | Splashtop | MAC addresses only. It lists the IP addresses without saying which adapter has which, so they are filled in only when there is a single adapter. |
 

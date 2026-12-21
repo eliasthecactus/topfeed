@@ -70,6 +70,7 @@ public static class MatchText
         nameof(AnchorType.DirectoryId) => "directory ID",
         nameof(AnchorType.IntuneDeviceId) => "Intune ID",
         nameof(AnchorType.FalconAid) => "CrowdStrike ID",
+        nameof(AnchorType.SentinelOneId) => "SentinelOne ID",
         nameof(AnchorType.SplashtopId) => "Splashtop ID",
         nameof(AnchorType.VCenterInstanceUuid) => "vCenter ID",
         nameof(AnchorType.SmbiosUuid) => "hardware UUID",

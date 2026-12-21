@@ -68,6 +68,30 @@
                     <ul><li>That API base URL over HTTPS (port 443).</li></ul>
                     break;
 
+                case IntegrationType.SentinelOne:
+                    <ol>
+                        <li>In the SentinelOne console: <strong>Settings &gt; Users &gt; Service Users</strong>, then <strong>Actions &gt; Create New Service User</strong>. Name: for example <code>TopFeed</code>, with an expiration date.</li>
+                        <li>Scope: the account or the sites whose devices TopFeed should see. Role: <strong>Viewer</strong>, or a role of your own that may only view endpoints (and applications, if you import them). TopFeed sends no write requests.</li>
+                        <li>Copy the API token (shown only once) below. Note the expiration date: after it, reading fails with HTTP 401 until you enter a new token.</li>
+                        <li>"Console URL": the address you open the console with, for example <code>https://example.sentinelone.net</code>.</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul><li>The console over HTTPS (port 443), path <code>/web/api/v2.1/</code>.</li></ul>
+                    break;
+
+                case IntegrationType.TenableOt:
+                    <ol>
+                        <li>In Tenable OT Security: create a local user for TopFeed with the role <strong>Read Only</strong>, sign in as that user and generate an API key under <strong>Local Settings &gt; System Configuration &gt; API Keys</strong>. The key has the rights of the user who creates it and is valid for at most 365 days.</li>
+                        <li>Copy the key (shown only once) below. "Tenable OT Security URL": the address of the web console. With an Enterprise Manager, use its address to read all sites at once.</li>
+                        <li><strong>Before you create assets from it:</strong> controllers, network devices and IoT devices are types of their own. Add a template and a routing rule "Type (TopFeed) is OT device" (also "Network device", "IoT device") under <a href="topdesk-mapping">TOPdesk mapping</a>. Without a rule, TopFeed suggests the fallback template for them.</li>
+                    </ol>
+                    <h4>TopFeed must reach</h4>
+                    <ul>
+                        <li>The console over HTTPS, path <code>/graphql</code>. TopFeed sends queries only, never a change.</li>
+                        <li>If its certificate is self-signed or from your company CA, upload the root certificate under <a href="certificates">Certificates</a>.</li>
+                    </ul>
+                    break;
+
                 case IntegrationType.Splashtop:
                     <p>Choose under "Splashtop" whether you use the cloud or your own On-Prem gateway.</p>
                     <h4>On-Prem gateway</h4>

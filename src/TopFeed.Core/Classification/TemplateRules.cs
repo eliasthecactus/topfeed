@@ -31,7 +31,7 @@ public static class RuleFields
 {
     /// <summary>The sources that report the device (PushAgent, Intune, ...).</summary>
     public const string Source = "source";
-    /// <summary>The type TopFeed derives from the data: computer, server, phone or tablet.</summary>
+    /// <summary>The type TopFeed derives from the data: computer, server, phone, tablet, ot, network or iot.</summary>
     public const string Type = "topfeed_type";
 }
 

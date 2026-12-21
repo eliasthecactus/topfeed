@@ -164,11 +164,11 @@ public sealed record SoftwareInput(SourceKind Source, DateTimeOffset? LastSeen, 
 
 public static class EffectiveSoftwareCalculator
 {
-    private static readonly SourceKind[] TieBreak = [SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.Intune, SourceKind.VCenter];
+    private static readonly SourceKind[] TieBreak = [SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.Intune, SourceKind.VCenter];
 
     /// <summary>
     /// Union over non-stale sources per product; the version per product is the freshest report
-    /// (tie: push agent > Falcon > Intune). Spec 11.3.
+    /// (tie: push agent > Falcon > SentinelOne > Intune). Spec 11.3.
     /// </summary>
     public static IReadOnlyList<EffectiveInstall> Calculate(IEnumerable<SoftwareInput> inputs, SoftwareRules rules)
     {

@@ -6,7 +6,9 @@ using TopFeed.Infrastructure.Sources.AzureVms;
 using TopFeed.Infrastructure.Sources.Common;
 using TopFeed.Infrastructure.Sources.CrowdStrike;
 using TopFeed.Infrastructure.Sources.Intune;
+using TopFeed.Infrastructure.Sources.SentinelOne;
 using TopFeed.Infrastructure.Sources.Splashtop;
+using TopFeed.Infrastructure.Sources.TenableOt;
 using TopFeed.Infrastructure.Sources.VCenter;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -46,6 +48,9 @@ public static class SourcesServiceCollectionExtensions
         services.AddHttpClient(SourceHttpClients.CrowdStrike, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
         services.AddHttpClient(SourceHttpClients.Splashtop, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureShortWithRetryAfter).SelectPipelineByAuthority();
 
+        services.AddHttpClient(SourceHttpClients.SentinelOne, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+        services.AddHttpClient(SourceHttpClients.TenableOt, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, VCenterAdapter>());
@@ -54,6 +59,8 @@ public static class SourcesServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, CrowdStrikeAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, ActiveDirectoryAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, SplashtopAdapter>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, SentinelOneAdapter>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, TenableOtAdapter>());
         services.TryAddSingleton<ISourceAdapterFactory, SourceAdapterFactory>();
         return services;
     }
@@ -77,7 +84,7 @@ public static class SourcesServiceCollectionExtensions
         o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(100);
         o.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(5);
         o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(200);
-        // POST is retried too: the sources use POST only for reads (Falcon device details, Graph report jobs).
+        // POST is retried too: the sources use POST only for reads (Falcon device details, Graph report jobs, Tenable OT queries).
     }
 
     /// <summary>429 is handled by <see cref="HttpSend.WithRetryAfterAsync"/>; exclude 429 from Polly retry and circuit breaker to prevent double retries.</summary>

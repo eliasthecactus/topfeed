@@ -71,6 +71,7 @@ A record is **out of scope** and never linked when
 | Directory ID (Entra device ID and Active Directory object GUID share one ID space) | Intune, Active Directory, push agent |
 | Intune device ID | Intune, push agent |
 | Falcon agent ID | CrowdStrike, push agent |
+| SentinelOne agent ID | SentinelOne |
 | Splashtop ID | Splashtop, push agent |
 | vCenter instance UUID | vCenter |
 | Agent ID | Push agent |
@@ -200,7 +201,7 @@ Records that match no asset are grouped. Two records land in the same group when
 For an unknown device you can:
 
 - **link all its records** to an existing asset
-- **create an asset** in TOPdesk from the best record (push agent first, then vCenter or Azure, Intune, CrowdStrike). The template comes from [template routing](configuration.md#template-routing), otherwise it is the fallback template. Creation goes through the dry run gate.
+- **create an asset** in TOPdesk from the best record (push agent first, then vCenter or Azure, Intune, CrowdStrike or SentinelOne). The template comes from [template routing](configuration.md#template-routing), otherwise it is the fallback template. Creation goes through the dry run gate.
 - **ignore the serial number**, if the group exists only because several machines report the same meaningless serial
 
 An unknown device that is still active after the grace period (3 days by default) raises an "Unknown device" alert. Once all records of a group are linked, the unknown device is closed.

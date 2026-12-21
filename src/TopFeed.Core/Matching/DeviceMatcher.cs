@@ -304,7 +304,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
 
         // The same name and MAC address. Azure and vCenter assign a network interface to one VM. CrowdStrike and Intune report its MAC without a type, so
         // it does not seed the MAC index, but together with the same name it is the same machine.
-        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter or SourceKind.Splashtop && f.ReportedMacs.FirstOrDefault(b.Macs.Contains) is { } mac)
+        if (f.Record.Source is SourceKind.Azure or SourceKind.VCenter or SourceKind.Splashtop or SourceKind.TenableOt && f.ReportedMacs.FirstOrDefault(b.Macs.Contains) is { } mac)
             Add("vm_mac", mac, mac, h.SameVmMac);
 
         if (d.LastStrongSeen is { } seen && ctx.Now - seen <= h.ContinuityWindow

@@ -9,7 +9,16 @@ namespace TopFeed.Core.Classification;
 /// servers are handled, and template routing can test it ("Type (TopFeed) is server"). The TOPdesk template an asset
 /// is in does not change it.
 /// </summary>
-public enum DeviceType { Computer, Server, Phone, Tablet }
+public enum DeviceType
+{
+    Computer, Server, Phone, Tablet,
+    /// <summary>Controllers, field devices, panels and other equipment of an industrial network.</summary>
+    Ot,
+    /// <summary>Switches, routers, firewalls, access points.</summary>
+    Network,
+    /// <summary>Printers, cameras, UPS and other connected devices.</summary>
+    Iot,
+}
 
 public sealed record Classification(DeviceType Type, ServerType ServerType, ServerRole ServerRole, string Reason);
 
@@ -21,6 +30,7 @@ public static class DeviceClassifier
         r.Field(FieldKeys.OsName),
         r.Field(FieldKeys.ChassisType),
         r.Field(FieldKeys.DeviceType),
+        deviceTypeFromOt: r.Source == SourceKind.TenableOt,
         ManufacturerNormalizer.Normalize(r.Ids.Manufacturer ?? r.Field(FieldKeys.Manufacturer)),
         r.Field(FieldKeys.IsVirtual),
         r.Field(FieldKeys.ServerRole),
@@ -32,19 +42,31 @@ public static class DeviceClassifier
         d.Fields.TryGetValue(FieldKeys.ServerRole, out var role) ? role.Source : SourceKind.PushAgent,
         d.Get(FieldKeys.OsName),
         d.Get(FieldKeys.ChassisType),
-        d.Get(FieldKeys.DeviceType),
+        SeenOnNetworkOnly(d) ? d.Get(FieldKeys.DeviceType) : null,
+        deviceTypeFromOt: d.Fields.TryGetValue(FieldKeys.DeviceType, out var type) && type.Source == SourceKind.TenableOt,
         ManufacturerNormalizer.Normalize(d.Get(FieldKeys.Manufacturer)),
         d.Get(FieldKeys.IsVirtual),
         d.Get(FieldKeys.ServerRole),
         isVCenterVm: d.Get(FieldKeys.HypervisorHost) is not null,
         isVCenterHost: string.Equals(d.Get(FieldKeys.ServerRole), "hypervisor", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Tenable OT Security guesses the type from network traffic. Its word counts only while no source that runs on the
+    /// device or manages it reports an operating system: a computer with an agent never becomes a controller.
+    /// </summary>
+    private static bool SeenOnNetworkOnly(MergedDevice d) =>
+        !d.Fields.TryGetValue(FieldKeys.DeviceType, out var type) || type.Source != SourceKind.TenableOt
+        || !d.Fields.TryGetValue(FieldKeys.OsName, out var os) || os.Source == SourceKind.TenableOt;
+
     private static Classification Classify(
-        SourceKind source, string? osName, string? chassis, string? deviceType, string? manufacturer,
+        SourceKind source, string? osName, string? chassis, string? deviceType, bool deviceTypeFromOt, string? manufacturer,
         string? isVirtual, string? serverRole, bool isVCenterVm, bool isVCenterHost)
     {
         var dt = deviceType?.ToLowerInvariant();
         var fam = OsNormalizer.Family(osName);
+        // Before the operating system: "IOS 15.2" is a Cisco switch here, not a phone.
+        if (deviceTypeFromOt && dt is "ot" or "network" or "iot")
+            return new(dt switch { "ot" => DeviceType.Ot, "network" => DeviceType.Network, _ => DeviceType.Iot }, ServerType.Unknown, ServerRole.Unknown, "Tenable OT Security");
         if (dt is "phone" or "smartphone" || fam == OsFamily.Android && dt is not "tablet") return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
         if (dt is "tablet" or "ipad" || osName?.Contains("iPadOS", StringComparison.OrdinalIgnoreCase) == true) return new(DeviceType.Tablet, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
         if (fam == OsFamily.Ios) return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "iOS");
@@ -56,7 +78,7 @@ public static class DeviceClassifier
         var hypervisor = isVCenterHost || fam == OsFamily.Esxi
                          || string.Equals(serverRole, "hypervisor", StringComparison.OrdinalIgnoreCase);
 
-        var isServer = hypervisor || isVCenterVm || OsNormalizer.IsServerOs(osName)
+        var isServer = hypervisor || isVCenterVm || deviceTypeFromOt && dt == "server" || OsNormalizer.IsServerOs(osName)
                        || chassis?.Contains("server", StringComparison.OrdinalIgnoreCase) == true
                        || chassis?.Contains("rack", StringComparison.OrdinalIgnoreCase) == true
                        || (virt && fam == OsFamily.Linux);

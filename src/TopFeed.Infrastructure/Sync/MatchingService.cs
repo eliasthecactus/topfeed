@@ -233,12 +233,12 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         c.CandidatesJson = Json.Write(new { r.ConflictingDevices, r.Candidates, r.Hints });
     }
 
-    /// <summary>How much longer a second Splashtop computer of the same device must be seen before it takes over.</summary>
+    /// <summary>How much longer a second Splashtop computer or Tenable OT asset of the same device must be seen before it takes over.</summary>
     internal static readonly TimeSpan DuplicateTakeover = TimeSpan.FromDays(7);
 
     /// <summary>
     /// Newer records of the same integration linked to the same device supersede older ones (reimage, re-enrolment).
-    /// Splashtop computers go online and offline all day, so there the one in use stays until another one has been seen
+    /// Splashtop computers go online and offline all day, and Tenable OT hears two assets of one device in turn, so there the one in use stays until another one has been seen
     /// for a week longer. Otherwise the values of the device would flip between the two.
     /// </summary>
     private static async Task MarkSupersededAsync(TopFeedDbContext db, CancellationToken ct)
@@ -252,7 +252,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         foreach (var g in linked.GroupBy(r => (r.DeviceId, r.IntegrationId)))
         {
             var ordered = g.OrderByDescending(r => r.LastSeenAt ?? DateTimeOffset.MinValue).ThenByDescending(r => r.FirstSeenAt).ToList();
-            if (ordered.Count > 1 && ordered[0].Source == nameof(SourceKind.Splashtop)
+            if (ordered.Count > 1 && ordered[0].Source is nameof(SourceKind.Splashtop) or nameof(SourceKind.TenableOt)
                 && ordered.Where(r => r.SupersededBy == null).MinBy(r => r.BoundAt ?? DateTimeOffset.MaxValue) is { } inUse
                 && (ordered[0].LastSeenAt ?? DateTimeOffset.MinValue) - (inUse.LastSeenAt ?? DateTimeOffset.MinValue) <= DuplicateTakeover)
             {
@@ -640,7 +640,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             if (!members.Any(m => SourceCapabilities.For(m.Record.Source).CanCreateCluster)) continue;
             var best = members.OrderBy(m => m.Record.Source switch
             {
-                SourceKind.PushAgent => 0, SourceKind.VCenter or SourceKind.Azure => 1, SourceKind.Intune => 2, SourceKind.CrowdStrike => 3, _ => 9,
+                SourceKind.PushAgent => 0, SourceKind.VCenter or SourceKind.Azure => 1, SourceKind.Intune => 2, SourceKind.CrowdStrike or SourceKind.SentinelOne => 3, _ => 9,
             }).First();
             var key = members.Select(m => $"{m.Entity.IntegrationId}:{m.Entity.RecordId}").Order(StringComparer.Ordinal).First();
             var existing = members.Select(m => byId.GetValueOrDefault(m.Entity.ClusterId ?? Guid.Empty))

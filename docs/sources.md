@@ -14,6 +14,8 @@ A source is an integration that delivers records. This page describes each sourc
 | CrowdStrike Falcon | Pull | Yes | Yes | Yes | Yes | No |
 | vCenter | Pull | Yes | Yes | Yes | Yes | No |
 | Azure | Pull | Yes | Yes | Yes | Yes | No |
+| SentinelOne | Pull | Yes | Yes | Yes | Yes | No |
+| Tenable OT Security | Pull | Serial number, where it could read one | Yes | Yes | Yes | No, confirmed by hand |
 | Active Directory | Pull | No | Yes | Yes | Yes | Yes |
 | Splashtop | Pull | Serial number, if the gateway sends it | Yes | Yes | Yes | No, confirmed by hand |
 
@@ -53,6 +55,8 @@ Each integration has an interval in minutes (minimum 5, maximum 10'080). The dem
 | `splashtop` | Splashtop | 240 |
 | `vcenter-1` | vCenter | 60 |
 | `azure` | Azure | 60 |
+| `sentinelone` | SentinelOne | 60 |
+| `tenable-ot` | Tenable OT Security | 240 |
 
 You can add several integrations of the same type, for example a second vCenter with the ID `vcenter-2`.
 
@@ -126,6 +130,51 @@ Settings: `tenantId`, `clientId`, `certificatePath`, `certificateThumbprint`, `c
 | Software | Optional (`includeSoftware`), through Falcon Discover applications, with an optional filter (`softwareFilter`). With a filter the list counts as a part of what is installed: applications are added and updated, but nothing is removed from a device because the filter leaves it out. Without a filter the list counts as complete. |
 
 Settings: `baseUrl`, `clientId`, `clientSecret`, `includeSoftware`, `softwareFilter`.
+
+## SentinelOne
+
+| | |
+| --- | --- |
+| Connection | Management API 2.1 of your console (`https://<console>/web/api/v2.1/`) with the API token of a service user. Only GET requests are sent. |
+| Permissions | The role **Viewer** on the account or sites to read. The token expires on the date chosen when it was created: reading then fails with HTTP 401 and the "Sync failure" alert follows. |
+| What is read | All agents, in pages of 500: computer name, serial number, model, operating system, domain, processor, memory, network interfaces with MAC and IP addresses, agent version, site, last active date. The model often arrives as "Vendor - Model"; the vendor is split off only if TopFeed knows it. |
+| Record ID | The agent ID. A reinstalled agent has a new one and is linked again by its serial number. |
+| Identifiers for matching | Agent ID, serial number, hostname. The type of a network interface is unknown, so its MAC address alone never links. |
+| Last seen | The agent's last active date. |
+| Disabled | Not used. SentinelOne can decommission agents by itself when they are offline for a while, so this says no more than the last active date. Decommissioned agents keep their record, marked in the sources grid; "Decommissioned agents: Leave out" drops them. They are queried separately. If that query fails, the result is marked incomplete, so no record is deleted in that run. Uninstalled agents are left out. |
+| Software | Optional (`includeSoftware`), one request per agent in every run, 4 at a time. After 5 failed requests the rest is skipped with a warning, and the last known software stays. |
+
+The last logged-on user is not taken over: SentinelOne reports it without its domain, and the value in TOPdesk would change between two spellings.
+
+Settings: `baseUrl`, `apiToken`, `decommissioned` (`keep`, the default, or `leave_out`), `includeSoftware`.
+
+!!! warning "Not tested against a real console"
+    Requests and field names follow public integrations with SentinelOne, because its API reference is only available in the console. Use "Test connection" and check the first records on the Devices page.
+
+## Tenable OT Security
+
+Formerly Tenable.ot. Tenable Vulnerability Management and Security Center are not supported.
+
+| | |
+| --- | --- |
+| Connection | GraphQL API of the console (`https://<console>/graphql`) with an API key, on the Industrial Core Platform or the Enterprise Manager. Only queries are sent. |
+| Permissions | An API key of a user with the role **Read Only**. A key is valid for at most 365 days. |
+| What is read | All assets that are not hidden, in pages of 200: name, type, vendor, model, serial number, operating system, firmware version, description, location, Purdue level, criticality, network interfaces with MAC and IP addresses, last seen. Not findings, risk scores or events. |
+| Left out | Modules in a rack (backplane, power supply, I/O, communication) unless `includeModules` is on. With `assets` set to `ot`, everything Tenable files under network assets: computers, servers and network devices. |
+| Record ID | The asset ID in Tenable OT Security. |
+| Identifiers for matching | Serial number, or the same name together with the same MAC address. The same name alone is only a suggestion that waits on the Devices page (tab Needs a decision), as for Splashtop: names here are often labels. An asset listed under its IP address has no name. |
+| Last seen | When Tenable last saw the asset on the network. |
+| Disabled | Not available. |
+| Extra fields | `firmware_version`, `ot_asset_type`, `purdue_level` (0 to 4), `criticality` and `location`. |
+
+**What a device is.** Tenable's asset type decides between three types of their own, **OT device** (controllers, HMIs, field devices), **Network device** and **IoT device** (printers, cameras, UPS), and the usual computer, server, phone and tablet. Tenable derives it from network traffic, so it counts only while no other source reports an operating system for the device: a computer with an agent is never turned into a controller.
+
+**Add a template first.** The default routing knows no rule for the three types, so TopFeed would suggest the fallback template (Computer) for a controller. Add a template and rules such as "Type (TopFeed) is OT device" under [template routing](configuration.md#template-routing) before you create assets.
+
+Settings: `baseUrl`, `apiKey`, `assets` (`all`, the default, or `ot`), `includeModules`. If the console has a certificate of your own CA, upload the root under Certificates.
+
+!!! warning "Not tested against a real console"
+    The query follows Tenable's published API schema. An older version that does not know a field refuses the whole query, and "Test connection" does not ask for every field: check the first run too.
 
 ## Splashtop
 

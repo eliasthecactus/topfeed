@@ -62,6 +62,7 @@ public sealed record RecordFacts
             case SourceKind.ActiveDirectory: AddId(AnchorType.DirectoryId, r.RecordId); break;
             case SourceKind.Intune: AddId(AnchorType.IntuneDeviceId, r.RecordId); break;
             case SourceKind.CrowdStrike: AddId(AnchorType.FalconAid, r.RecordId); break;
+            case SourceKind.SentinelOne: AddId(AnchorType.SentinelOneId, r.RecordId); break;
             case SourceKind.Splashtop: AddId(AnchorType.SplashtopId, r.RecordId); break;
             case SourceKind.VCenter when r.ParentRecordId is not null:
                 // VM records: RecordId is the instance UUID. ESXi host records use their MoRef, which is no anchor.

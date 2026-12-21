@@ -31,6 +31,8 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
         IntegrationType.CrowdStrike => fleet.Devices.Where(d => d.InFalcon).Select(d => Falcon(fleet, d, integrationId)).ToList(),
         IntegrationType.Splashtop => fleet.Devices.Where(d => d.InSplashtop).Select(d => Splashtop(fleet, d, integrationId)).ToList(),
         IntegrationType.VCenter => VCenter(fleet, integrationId),
+        IntegrationType.SentinelOne => fleet.Devices.Where(InSentinelOne).Select(d => SentinelOne(fleet, d, integrationId)).ToList(),
+        IntegrationType.TenableOt => TenableOt(fleet, integrationId),
         IntegrationType.Azure => fleet.Devices.Where(d => d.InAzure).Select(d => Azure(fleet, d, integrationId)).ToList(),
         IntegrationType.PushAgent => PushRecords(fleet),
         _ => [],
@@ -244,6 +246,78 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
             Adapters = d.Macs.Select(m => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: "Azure network interface",
                 IpAddresses: d.Ip is null ? null : [d.Ip])).ToList(),
         };
+    }
+
+    /// <summary>As if a move from CrowdStrike to SentinelOne had begun: every fourth device with a Falcon sensor has both.</summary>
+    private static bool InSentinelOne(FakeDevice d) => d.InFalcon && d.Index % 4 == 0;
+
+    private static SourceRecord SentinelOne(FakeFleet f, FakeDevice d, string integrationId)
+    {
+        var seen = LastSeen(f, d);
+        return new SourceRecord
+        {
+            Source = SourceKind.SentinelOne,
+            IntegrationId = integrationId,
+            RecordId = $"18{d.Index:D17}",
+            LastSeen = seen,
+            Ids = new Identifiers { Serial = d.Serial, Manufacturer = d.Manufacturer, Hostname = d.Hostname },
+            Fields = new FieldBag(seen)
+                .Set(FieldKeys.Hostname, d.Hostname)
+                .Set(FieldKeys.Serial, d.Serial)
+                .Set(FieldKeys.Manufacturer, d.Manufacturer)
+                .Set(FieldKeys.Model, d.Model)
+                .Set(FieldKeys.OsName, d.OsName)
+                .Set(FieldKeys.RamMb, d.RamMb)
+                .Set(FieldKeys.Domain, d.Domain)
+                .Set(FieldKeys.IpAddress, d.Ip)
+                .Set("s1_site", "Default site")
+                .Build(),
+            Adapters = d.Macs.Select(m => new NetworkAdapter(m.Mac, Description: m.Type == "wifi" ? "Wi-Fi" : "Ethernet")).ToList(),
+        };
+    }
+
+    /// <summary>An invented hydropower station: devices TOPdesk does not know, plus one server of the fleet seen on the network.</summary>
+    private static List<SourceRecord> TenableOt(FakeFleet f, string integrationId)
+    {
+        SourceRecord Asset(int n, string name, string vendor, string model, string? serial, string type, string deviceType, string level, string? firmware, string? os = null, string? mac = null, string? ip = null)
+        {
+            var seen = f.Now.AddHours(-n);
+            return new SourceRecord
+            {
+                Source = SourceKind.TenableOt,
+                IntegrationId = integrationId,
+                RecordId = $"00000000-0000-0000-0007-{n:D12}",
+                LastSeen = seen,
+                Ids = new Identifiers { Serial = serial, Manufacturer = vendor, Hostname = name },
+                Fields = new FieldBag(seen)
+                    .Set(FieldKeys.Hostname, name)
+                    .Set(FieldKeys.Serial, serial)
+                    .Set(FieldKeys.Manufacturer, vendor)
+                    .Set(FieldKeys.Model, model)
+                    .Set(FieldKeys.OsName, os)
+                    .Set(FieldKeys.FirmwareVersion, firmware)
+                    .Set(FieldKeys.IpAddress, ip ?? $"10.90.1.{10 + n}")
+                    .Set(FieldKeys.DeviceType, deviceType)
+                    .Set(FieldKeys.OtAssetType, type)
+                    .Set(FieldKeys.PurdueLevel, level)
+                    .Set(FieldKeys.Criticality, level == "1" ? "high" : "medium")
+                    .Set(FieldKeys.Location, "Power station 1")
+                    .Build(),
+                Adapters = [new NetworkAdapter(mac ?? $"28:63:36:00:01:{n:X2}", IpAddresses: [ip ?? $"10.90.1.{10 + n}"])],
+            };
+        }
+        List<SourceRecord> result =
+        [
+            Asset(1, "PLC-TURBINE-1", "Siemens", "SIMATIC S7-1500 CPU 1516-3", "S C-N4DU10012021", "Plc", "ot", "1", "2.9.4"),
+            Asset(2, "PLC-TURBINE-2", "Siemens", "SIMATIC S7-1500 CPU 1516-3", "S C-N4DU10022021", "Plc", "ot", "1", "2.9.4"),
+            Asset(3, "RTU-GATE-1", "ABB", "RTU560", "ABB0560113377", "Rtu", "ot", "1", "13.2.1"),
+            Asset(4, "HMI-CONTROL-1", "Siemens", "SIMATIC HMI TP1500 Comfort", "S LBK8307125", "Hmi", "ot", "2", "17.0.0"),
+            Asset(5, "SW-OT-01", "Cisco", "IE-3400-8T2S", "FOC2517X0AB", "IndustrialSwitch", "network", "2", "17.9.4"),
+            Asset(6, "UPS-CONTROL-1", "APC", "Smart-UPS SRT 3000", "AS2114290077", "Ups", "iot", "2", "15.0"),
+        ];
+        if (f.Devices.FirstOrDefault(d => d.Kind == FakeKind.VirtualServer && d.DaysSinceSeen == 0 && d.Macs.Count > 0) is { } server)
+            result.Add(Asset(7, server.Hostname, server.Manufacturer, server.Model, null, "Server", "server", "3", null, server.OsName, server.Macs[0].Mac, server.Ip));
+        return result;
     }
 
     /// <summary>Every third computer has a second drive that is not encrypted; every seventh is nearly full.</summary>

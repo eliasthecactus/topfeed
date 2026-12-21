@@ -28,9 +28,11 @@ public static class AdapterList
         SourceKind.VCenter => 1,
         SourceKind.Azure => 2,
         SourceKind.CrowdStrike => 3,
-        SourceKind.Splashtop => 4,
-        SourceKind.Intune => 5,
-        _ => 6,
+        SourceKind.SentinelOne => 4,
+        SourceKind.Splashtop => 5,
+        SourceKind.Intune => 6,
+        SourceKind.TenableOt => 7,
+        _ => 8,
     };
 
     public static IReadOnlyList<MergedAdapter> Merge(IEnumerable<ReportedAdapter> reported)

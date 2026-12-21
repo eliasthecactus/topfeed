@@ -22,10 +22,14 @@ public sealed record SourceCapabilities(
         SourceKind.PushAgent => new(true, true, true, true, false),
         SourceKind.Intune => new(true, true, true, true, false),
         SourceKind.CrowdStrike => new(true, true, true, true, false),
+        SourceKind.SentinelOne => new(true, true, true, true, false),
         SourceKind.VCenter => new(true, true, true, true, false),
         SourceKind.Azure => new(true, true, true, true, false),
         SourceKind.ActiveDirectory => new(false, true, true, true, true),
         SourceKind.Splashtop => new(false, true, true, true, true) { NameNeedsMac = true },
+        // Names in Tenable OT Security are often labels ("PLC #12"), and it hears devices on the network instead of asking
+        // them: a serial number links, otherwise only the name together with the MAC address.
+        SourceKind.TenableOt => new(false, true, true, true, false) { NameNeedsMac = true },
         SourceKind.Topdesk => new(true, false, false, false, false),
         _ => new(false, false, false, false, true),
     };

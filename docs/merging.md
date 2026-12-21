@@ -28,6 +28,8 @@ A value with an older date of its own counts by that date. Splashtop can see a c
 | Push agent | 14 days |
 | Intune | 14 days |
 | CrowdStrike | 14 days |
+| SentinelOne | 14 days |
+| Tenable OT Security | 14 days |
 | vCenter | 14 days |
 | Azure | 14 days |
 | Active Directory | 45 days |
@@ -57,7 +59,9 @@ For a priority field, the sources are tried in a fixed order. The first source t
 
 The default order for any field without its own list is:
 
-**vCenter, Azure, Push agent, Intune, CrowdStrike, Active Directory, Splashtop**
+**vCenter, Azure, Push agent, Intune, CrowdStrike, SentinelOne, Active Directory, Splashtop, Tenable OT Security**
+
+An order saved before a source existed does not list it. That source then comes last until you move it.
 
 Fields with their own order:
 

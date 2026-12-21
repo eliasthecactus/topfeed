@@ -200,7 +200,8 @@ public sealed class TemplateRoutingTests
         Assert.Equal(["server", "phone", "tablet"], m.TemplateRules.Select(r => r.Template));
         Assert.All(m.TemplateRules, r => Assert.False(r.Flag));
         foreach (var t in Enum.GetValues<DeviceType>())
-            Assert.Equal(t.ToString().ToLowerInvariant(), m.Choose(None, Is(t)).Template!.Key);
+            // OT, network and IoT devices have no template of their own until the admin adds one.
+            Assert.Equal(t is DeviceType.Ot or DeviceType.Network or DeviceType.Iot ? "computer" : t.ToString().ToLowerInvariant(), m.Choose(None, Is(t)).Template!.Key);
     }
 
     [Fact]

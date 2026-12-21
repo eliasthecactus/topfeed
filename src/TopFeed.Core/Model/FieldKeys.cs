@@ -40,6 +40,14 @@ public static class FieldKeys
     public const string DeviceType = "device_type";
     /// <summary>Name of the virtual machine in vCenter or Azure, which can differ from its hostname.</summary>
     public const string VmName = "vm_name";
+    /// <summary>Firmware of a device without an operating system of its own, such as a controller or a switch.</summary>
+    public const string FirmwareVersion = "firmware_version";
+    public const string Location = "location";
+    /// <summary>What Tenable OT Security takes the device for, for example Plc, Hmi or IndustrialSwitch.</summary>
+    public const string OtAssetType = "ot_asset_type";
+    /// <summary>Level in the Purdue model, 0 to 4.</summary>
+    public const string PurdueLevel = "purdue_level";
+    public const string Criticality = "criticality";
     public const string AzureVmSize = "azure_vm_size";
     public const string AzureRegion = "azure_region";
     public const string AzureResourceGroup = "azure_resource_group";

@@ -147,7 +147,7 @@
                                     <td style="width:24%">
                                         <FluentSelect TOption="string" TValue="string" Items="_ruleFields" OptionText="k => RuleFieldText(k)" @bind-Value="c.Field" @bind-Value:after="Changed"
                                                       Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test"
-                                                      title="@(c.Field switch { RuleFields.Type => "What TopFeed derives from the data: computer, server, phone or tablet, whatever template the asset is in.", RuleFields.Source => "A source that reports the device, for example Intune.", FieldKeys.ChassisType => "The form factor reported by the push agent, CrowdStrike or Intune: notebook, desktop, tablet, phone, server or virtual.", FieldKeys.DeviceType => "The device type Intune reports.", FieldKeys.ServerType => "For servers: virtual or bare metal.", FieldKeys.ServerRole => "For servers: os or hypervisor.", _ => null })" />
+                                                      title="@(c.Field switch { RuleFields.Type => "What TopFeed derives from the data: computer, server, phone, tablet, OT device, network device or IoT device, whatever template the asset is in.", RuleFields.Source => "A source that reports the device, for example Intune.", FieldKeys.ChassisType => "The form factor reported by the push agent, CrowdStrike or Intune: notebook, desktop, tablet, phone, server or virtual.", FieldKeys.DeviceType => "The device type Intune or Tenable OT Security reports.", FieldKeys.ServerType => "For servers: virtual or bare metal.", FieldKeys.ServerRole => "For servers: os or hypervisor.", _ => null })" />
                                     </td>
                                     <td style="width:20%">
                                         <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed"
@@ -901,7 +901,8 @@
         _ => o.ToString(),
     };
 
-    private static readonly List<Opt> _typeOptions = [new("computer", "Computer"), new("server", "Server"), new("phone", "Phone"), new("tablet", "Tablet")];
+    private static readonly List<Opt> _typeOptions = [new("computer", "Computer"), new("server", "Server"), new("phone", "Phone"), new("tablet", "Tablet"),
+        new("ot", "OT device"), new("network", "Network device"), new("iot", "IoT device")];
     private static readonly List<Opt> _sourceValueOptions = Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s))).ToList();
     private static readonly List<Opt> _chassisOptions = [new("notebook", "Notebook"), new("desktop", "Desktop"), new("tablet", "Tablet"), new("server", "Server"), new("virtual", "Virtual machine")];
     private static readonly List<Opt> _boolOptions = [new("true", "Yes"), new("false", "No")];

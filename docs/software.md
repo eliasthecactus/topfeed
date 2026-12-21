@@ -9,8 +9,9 @@ TopFeed builds one **effective software list** per device from all sources that 
 | Push agent | Windows: uninstall entries of the machine and of logged-on users, plus Store apps. Linux: the package manager (dpkg, rpm, pacman or apk), plus snap and flatpak. macOS: application bundles, without the ones from the OS vendor. | The most complete list. At most 5'000 entries per report. |
 | Intune | Report export of discovered apps | Optional, switch `includeSoftware` on the integration. |
 | CrowdStrike | Falcon Discover applications | Optional, switch `includeSoftware` on the integration. |
+| SentinelOne | Installed applications of each agent | Optional, switch `includeSoftware` on the integration. One request per agent. |
 
-Active Directory, Splashtop and the vCenter adapter report no software. vCenter appears in the tie order below only because the order covers all sources with hardware data.
+Active Directory, Splashtop, Tenable OT Security and the vCenter adapter report no software. vCenter appears in the tie order below only because the order covers all sources with hardware data.
 
 ## From raw entries to products
 
@@ -44,7 +45,7 @@ The push agent (Windows, from 1.5.4) reports a Store app with the name and publi
 Software has **no source priority**. The rules are:
 
 1. For each product on a device, the **newest report** wins. That report sets the version.
-2. If two reports have the same time, the order is push agent, CrowdStrike, Intune, vCenter.
+2. If two reports have the same time, the order is push agent, CrowdStrike, SentinelOne, Intune, vCenter.
 3. If a report has no version, the version is "unknown".
 
 A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software. A source that is not being read (an outage) is never stale either, as for fields: its report cannot get newer while it is down.

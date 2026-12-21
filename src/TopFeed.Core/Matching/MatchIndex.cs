@@ -13,6 +13,7 @@ public enum AnchorType
     VCenterInstanceUuid,
     AgentId,
     SmbiosUuid,
+    SentinelOneId,
 }
 
 /// <summary>Attributes of a device used for hostname corroboration.</summary>

@@ -15,7 +15,7 @@
         <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Name, asset ID, hostname or serial">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
-        @Select("Type", _templateOptions, _template, v => _template = v, "What the device is by its data: computer, server, phone or tablet. Not the TOPdesk template it is in.")
+        @Select("Type", _templateOptions, _template, v => _template = v, "What the device is by its data: computer, server, phone, tablet, OT, network or IoT device. Not the TOPdesk template it is in.")
         @if (_assetTemplateOptions.Count > 2)
         {
             @Select("Template", _assetTemplateOptions, _assetTemplate, v => _assetTemplate = v, "The TOPdesk hardware template the asset is in. \"In the wrong template\": assets a template routing rule puts in another template.")

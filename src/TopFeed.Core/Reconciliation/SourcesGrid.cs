@@ -19,6 +19,7 @@ public static class SourcesGridBuilder
         SourceKind.ActiveDirectory => "Active Directory",
         SourceKind.CrowdStrike => "CrowdStrike Falcon",
         SourceKind.VCenter => "vCenter",
+        SourceKind.TenableOt => "Tenable OT Security",
         _ => kind.ToString(),
     };
 
@@ -36,6 +37,8 @@ public static class SourcesGridBuilder
             SourceKind.Azure => [Part("VM", r.Field(FieldKeys.VmName)), Part("Subscription", r.Field(FieldKeys.AzureSubscription)), Part("Resource group", r.Field(FieldKeys.AzureResourceGroup)), Part("Region", r.Field(FieldKeys.AzureRegion))],
             SourceKind.Intune => [Part("Join type", r.Field("join_type")), Part("Management", r.Field("management_state"))],
             SourceKind.CrowdStrike => [Part("Type", r.Field("product_type"))],
+            SourceKind.SentinelOne => [Part("Site", r.Field("s1_site")), Part("State", r.Field("s1_state"))],
+            SourceKind.TenableOt => [Part("Type", r.Field(FieldKeys.OtAssetType)), Part("Purdue level", r.Field(FieldKeys.PurdueLevel))],
             _ => [],
         };
         var text = string.Join(", ", parts.Where(p => p is not null));
@@ -46,13 +49,15 @@ public static class SourcesGridBuilder
     /// <summary>
     /// Link to the record in its system, where one can be built from what TopFeed knows. Intune: the device page.
     /// CrowdStrike: the host page of the console that belongs to the API region. vCenter: the vSphere client (a link
-    /// to the VM itself would need the vCenter instance ID). Azure: the VM in the portal.
+    /// to the VM itself would need the vCenter instance ID). Azure: the VM in the portal. SentinelOne and Tenable OT Security:
+    /// the console, because their links to one device are not documented.
     /// </summary>
     private static string? Url(SourceRecord r, string? baseUrl) => r.Source switch
     {
         SourceKind.Intune => "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/" + Uri.EscapeDataString(r.RecordId),
         SourceKind.CrowdStrike => FalconConsole(baseUrl) + "/hosts/hosts/host/" + Uri.EscapeDataString(r.RecordId),
         SourceKind.VCenter when Uri.TryCreate(baseUrl, UriKind.Absolute, out var u) => $"https://{u.Authority}/ui/",
+        SourceKind.SentinelOne or SourceKind.TenableOt when Uri.TryCreate(baseUrl, UriKind.Absolute, out var c) => $"https://{c.Authority}/",
         SourceKind.Azure when r.Field(FieldKeys.AzureResourceId) is { } id && id.StartsWith('/') => "https://portal.azure.com/#resource" + id,
         _ => null,
     };

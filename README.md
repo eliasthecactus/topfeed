@@ -52,6 +52,8 @@ One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matche
 | Push agent (Windows, Linux, macOS) | Push | Hardware, operating system, installed software, security state |
 | Microsoft Intune | Pull | Managed devices, primary user, compliance, installed apps |
 | CrowdStrike Falcon | Pull | Sensor inventory, hardware identifiers, installed applications |
+| SentinelOne | Pull | Agents with hardware identifiers, installed applications |
+| Tenable OT Security | Pull | Controllers, network devices and other equipment of industrial networks |
 | VMware vCenter | Pull | Virtual machines and hosts, and which VM runs on which host |
 | Microsoft Azure | Pull | Virtual machines with size, region, subscription, tags and power state |
 | Active Directory | Pull | Computer accounts, hostname, last logon, disabled state |

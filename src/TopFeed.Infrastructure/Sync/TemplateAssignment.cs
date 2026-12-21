@@ -61,7 +61,7 @@ public static class TemplateAssignment
                 .OrderBy(r => r.Source switch
                 {
                     Core.Model.SourceKind.PushAgent => 0, Core.Model.SourceKind.VCenter or Core.Model.SourceKind.Azure => 1,
-                    Core.Model.SourceKind.Intune => 2, Core.Model.SourceKind.CrowdStrike => 3, _ => 9,
+                    Core.Model.SourceKind.Intune => 2, Core.Model.SourceKind.CrowdStrike or Core.Model.SourceKind.SentinelOne => 3, _ => 9,
                 }).ToList();
             var cls = DeviceClassifier.Classify(recs[0]);
             IReadOnlyList<string> Values(string field) => field == RuleFields.Source

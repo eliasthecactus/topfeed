@@ -28,6 +28,8 @@ public static class Display
         SourceKind.Splashtop => "Splashtop",
         SourceKind.VCenter => "vCenter",
         SourceKind.Azure => "Azure",
+        SourceKind.SentinelOne => "SentinelOne",
+        SourceKind.TenableOt => "Tenable OT Security",
         SourceKind.Topdesk => "TOPdesk",
         _ => s.ToString(),
     };
@@ -49,13 +51,15 @@ public static class Display
         SourceKind.Splashtop => "Remote access agent. Shows when a device was last online; hardware data from its inventory can be old.",
         SourceKind.VCenter => "VMware vCenter. Authoritative for virtual machines and hypervisor hosts.",
         SourceKind.Azure => "Virtual machines in Microsoft Azure: size, region, subscription and power state.",
+        SourceKind.SentinelOne => "Endpoint protection agent. Good activity, hardware and OS data.",
+        SourceKind.TenableOt => "Controllers, network devices and computers seen on the industrial network: vendor, model, firmware and Purdue level.",
         SourceKind.Topdesk => "The asset register itself.",
         _ => "",
     };
 
     /// <summary>Sources that deliver device data (TOPdesk is the target, not a source for mastering).</summary>
     public static IReadOnlyList<SourceKind> DataSources { get; } =
-        [SourceKind.PushAgent, SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop, SourceKind.VCenter, SourceKind.Azure];
+        [SourceKind.PushAgent, SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop, SourceKind.VCenter, SourceKind.Azure, SourceKind.SentinelOne, SourceKind.TenableOt];
 
     public static string Integration(IntegrationType t) => t switch
     {
@@ -66,6 +70,8 @@ public static class Display
         IntegrationType.Splashtop => "Splashtop",
         IntegrationType.VCenter => "vCenter",
         IntegrationType.Azure => "Azure",
+        IntegrationType.SentinelOne => "SentinelOne",
+        IntegrationType.TenableOt => "Tenable OT Security",
         IntegrationType.Topdesk => "TOPdesk",
         _ => t.ToString(),
     };
@@ -82,6 +88,8 @@ public static class Display
         IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers and hardware.",
         IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
         IntegrationType.Azure => "Reads virtual machines from Microsoft Azure. Add one per tenant.",
+        IntegrationType.SentinelOne => "Reads agents from the SentinelOne management console.",
+        IntegrationType.TenableOt => "Reads assets of the industrial network from Tenable OT Security (formerly Tenable.ot).",
         IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
         _ => "",
     };
@@ -126,6 +134,11 @@ public static class Display
         [FieldKeys.HypervisorHost] = "Hypervisor host",
         [FieldKeys.DeviceType] = "Device type",
         [FieldKeys.VmName] = "VM name",
+        [FieldKeys.FirmwareVersion] = "Firmware version",
+        [FieldKeys.Location] = "Location",
+        [FieldKeys.OtAssetType] = "OT asset type",
+        [FieldKeys.PurdueLevel] = "Purdue level",
+        [FieldKeys.Criticality] = "Criticality",
         [FieldKeys.AzureVmSize] = "Azure VM size",
         [FieldKeys.AzureRegion] = "Azure region",
         [FieldKeys.AzureResourceGroup] = "Azure resource group",
@@ -206,6 +219,9 @@ public static class Display
         DeviceType.Server => "Server",
         DeviceType.Phone => "Phone",
         DeviceType.Tablet => "Tablet",
+        DeviceType.Ot => "OT device",
+        DeviceType.Network => "Network device",
+        DeviceType.Iot => "IoT device",
         _ => t.ToString(),
     };
 
@@ -335,7 +351,7 @@ public static class Display
         Core.Alerts.AlertType.DeviceInactive => "An asset marked as in use has not been seen for longer than its inactivity threshold.",
         Core.Alerts.AlertType.TopdeskOnly => "An asset is in use in TOPdesk but no source has reported it for a long time.",
         Core.Alerts.AlertType.GhostDevice => "An asset is retired or disabled, but the device is still active somewhere.",
-        Core.Alerts.AlertType.AgentGap => "A Windows device is active but has no CrowdStrike sensor or push agent.",
+        Core.Alerts.AlertType.AgentGap => "A Windows device is active but has no security sensor (CrowdStrike, SentinelOne) or push agent.",
         Core.Alerts.AlertType.SecurityPostureMismatch => "Sources disagree about encryption, Secure Boot or TPM.",
         Core.Alerts.AlertType.SyncFailure => "An integration failed several times in a row or returned far fewer records.",
         Core.Alerts.AlertType.Anomaly => "One run produced unusually many alerts of one type, so they were held back.",

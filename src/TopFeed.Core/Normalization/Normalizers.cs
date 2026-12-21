@@ -77,6 +77,9 @@ public static class ManufacturerNormalizer
         return compact;
     }
 
+    /// <summary>The start of the name is one of the vendors listed above.</summary>
+    public static bool IsKnown(string? raw) => Normalize(raw) is { } n && Aliases.Any(a => a.Canonical == n);
+
     public static bool IsHypervisorVendor(string? normalized) =>
         normalized is "VMWARE" or "QEMU" or "VIRTUALBOX" or "XEN";
 }

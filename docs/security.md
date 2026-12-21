@@ -140,7 +140,7 @@ A container does not see the certificate store of its host. If an internal syste
 
 | | |
 | --- | --- |
-| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, CrowdStrike, Splashtop, LDAPS to Active Directory, SMTP |
+| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, CrowdStrike, SentinelOne, Tenable OT Security, Splashtop, LDAPS to Active Directory, SMTP |
 | Not used for | The PostgreSQL connection and the certificate named in `DataProtection__CertificateThumbprint`. These use the system store (`SSL_CERT_DIR`). |
 | How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. That second check also requires the certificate to be meant for servers (extended key usage "server authentication", or none at all): a client or user certificate from the same PKI is refused. |
 | Still checked | The host name. An uploaded authority never makes a certificate for another name acceptable. There is no "trust everything" switch. |
@@ -164,6 +164,8 @@ Give each integration account read access only, with one exception:
 | --- | --- |
 | Active Directory | Read computer objects below the base DN |
 | Intune | App registration with the Graph application permission `DeviceManagementManagedDevices.Read.All`. Only if software is read: `DeviceManagementConfiguration.ReadWrite.All`, which Microsoft lists as the narrowest permission for report exports (there is no read-only one); TopFeed only starts the "Discovered apps" export with it. |
+| SentinelOne | API token of a service user with the role Viewer |
+| Tenable OT Security | API key of a user with the role Read Only |
 | CrowdStrike | API client with read access to hosts (and Discover, if software is read) |
 | Splashtop | On-Prem gateway: an API client with the narrowest scope that reads computers and the inventory. Cloud: an API token with "Read only". |
 | vCenter | Read-only role |
