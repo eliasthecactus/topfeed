@@ -256,9 +256,12 @@ public sealed class SyslogForwarder(SyslogQueue queue, SettingsStore settings, T
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(ConnectTimeout);
-            // Octet counting: the length, a space, the message.
-            await _stream!.WriteAsync(Encoding.ASCII.GetBytes($"{message.Length} "), timeout.Token);
-            await _stream.WriteAsync(message, timeout.Token);
+            // Octet counting: the length, a space, the message. One write, so a frame is one TLS record and never half sent.
+            var prefix = Encoding.ASCII.GetBytes($"{message.Length} ");
+            var frame = new byte[prefix.Length + message.Length];
+            prefix.CopyTo(frame, 0);
+            message.CopyTo(frame, prefix.Length);
+            await _stream!.WriteAsync(frame, timeout.Token);
             await _stream.FlushAsync(timeout.Token);
         }
 

@@ -219,9 +219,18 @@ public sealed class SyslogTests
             try
             {
                 await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = server }, timeout.Token);
-                var buffer = new byte[4096];
-                var read = await ssl.ReadAsync(buffer, timeout.Token);
-                return read == 0 ? null : Encoding.UTF8.GetString(buffer, 0, read);
+                // A whole frame, "length message", as a syslog server reads it: it may come in more than one read.
+                var buffer = new byte[8192];
+                var total = 0;
+                while (true)
+                {
+                    var read = await ssl.ReadAsync(buffer.AsMemory(total), timeout.Token);
+                    if (read == 0) return total == 0 ? null : Encoding.UTF8.GetString(buffer, 0, total);
+                    total += read;
+                    var space = Array.IndexOf(buffer, (byte)' ', 0, total);
+                    if (space > 0 && int.TryParse(Encoding.ASCII.GetString(buffer, 0, space), out var length) && total >= space + 1 + length)
+                        return Encoding.UTF8.GetString(buffer, 0, total);
+                }
             }
             catch (Exception) when (!timeout.IsCancellationRequested) { return null; }
         }
