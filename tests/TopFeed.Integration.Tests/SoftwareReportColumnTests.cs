@@ -78,6 +78,30 @@ public sealed class SoftwareReportColumnTests
     }
 
     [Fact]
+    public async Task Nul_characters_in_a_report_do_not_stop_the_source()
+    {
+        // PostgreSQL stores no NUL in jsonb; version resources of Windows files can end with some.
+        await using var p = await Pipeline.CreateAsync();
+        await using var db = await p.DbFactory.CreateDbContextAsync();
+        var record = new SourceRecord
+        {
+            Source = SourceKind.CrowdStrike, RecordId = "aid-nul",
+            Software = new SoftwareReport([new SoftwareItem("Tool\0", "1.2.3\0\0", @"C:\u0000 Vendor")], IsComplete: true),
+        };
+        await RecordStore.UpsertAsync(db, "crowdstrike", [record], isFullSnapshot: false, isComplete: true, new MatchSettings(), DateTimeOffset.UtcNow, default);
+        var item = Assert.Single(Json.Read<SoftwareReport>((await RowsAsync(p)).Single().Software!).Items);
+        Assert.Equal(("Tool", "1.2.3", @"C:\u0000 Vendor"), (item.Name, item.Version, item.Publisher));
+    }
+
+    [Fact]
+    public void A_failed_save_names_the_reason_of_the_database()
+    {
+        var pg = new Npgsql.PostgresException("unsupported Unicode escape sequence", "ERROR", "ERROR", "22P05");
+        Assert.Equal("Saving to the database failed: unsupported Unicode escape sequence (22P05)", SyncOrchestrator.Reason(new DbUpdateException("See the inner exception for details.", pg)));
+        Assert.Equal("HTTP 500", SyncOrchestrator.Reason(new InvalidOperationException("HTTP 500")));
+    }
+
+    [Fact]
     public async Task The_migration_moves_the_reports_of_stored_records_and_back()
     {
         await using var p = await Pipeline.CreateAsync();

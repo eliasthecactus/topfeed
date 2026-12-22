@@ -15,7 +15,8 @@ internal static class Json
         if (v is null) return null;
         var s = v.Value.ValueKind switch
         {
-            JsonValueKind.String => v.Value.GetString(),
+            // Windows version resources can carry NUL characters, which no database column takes.
+            JsonValueKind.String => v.Value.GetString()?.Replace("\0", ""),
             JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => v.Value.GetRawText(),
             _ => null,
         };

@@ -237,8 +237,9 @@ public sealed class SyncOrchestrator(
                 {
                     partial = true;
                     log.LogWarning(ex, "Integration {Integration} failed", cfg.Name);
-                    await MarkIntegrationAsync(db, cfg.Id, ex.Message, null, now, ct);
-                    summary.Add($"{cfg.Name}: FAILED ({ex.Message})");
+                    var reason = Reason(ex);
+                    await MarkIntegrationAsync(db, cfg.Id, reason, null, now, ct);
+                    summary.Add($"{cfg.Name}: FAILED ({reason})");
                 }
             }
 
@@ -403,7 +404,7 @@ public sealed class SyncOrchestrator(
         {
             log.LogError(ex, "Sync run failed");
             run.Status = "failed";
-            run.Error = ex.Message;
+            run.Error = Reason(ex);
             await AfterFailureAsync();
             run.FinishedAt = DateTimeOffset.UtcNow;
             run.Summary = string.Join("\n", summary);
@@ -601,6 +602,11 @@ public sealed class SyncOrchestrator(
         await db.SaveChangesAsync(ct);
         return count;
     }
+
+    /// <summary>What went wrong, for the pages. A failed save only says "see the inner exception": the database's own message is shown then.</summary>
+    internal static string Reason(Exception ex) => ex is DbUpdateException { InnerException: { } inner }
+        ? "Saving to the database failed: " + (inner is Npgsql.PostgresException pg ? $"{pg.MessageText} ({pg.SqlState})" : inner.Message)
+        : ex.Message;
 
     private static async Task MarkIntegrationAsync(TopFeedDbContext db, string id, string? error, int? count, DateTimeOffset now, CancellationToken ct)
     {

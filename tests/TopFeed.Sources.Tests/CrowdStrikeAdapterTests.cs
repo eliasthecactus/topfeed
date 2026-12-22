@@ -104,7 +104,7 @@ public class CrowdStrikeAdapterTests
                 """)
             .Json("GET", "/discover/combined/applications/v1?limit=1000&facet=host_info&after=next-1", """
                 { "meta": { "pagination": {} }, "resources": [
-                  { "id": "b", "name": "7-Zip", "version": "24.08", "vendor": "Igor Pavlov", "host": { "aid": "aid1" } } ] }
+                  { "id": "b", "name": "7-Zip", "version": "24.08\u0000\u0000", "vendor": "Igor Pavlov", "host": { "aid": "aid1" } } ] }
                 """);
         var adapter = new CrowdStrikeAdapter(new FakeHttpClientFactory(handler), new FalconTokenCache(), NullLogger<CrowdStrikeAdapter>.Instance);
 
@@ -113,6 +113,7 @@ public class CrowdStrikeAdapterTests
         var sw = result.Records.Single(r => r.RecordId == "aid1").Software!;
         Assert.True(sw.IsComplete);
         Assert.Equal(["Google Chrome", "7-Zip"], sw.Items.Select(i => i.Name));
+        Assert.Equal(["131.0", "24.08"], sw.Items.Select(i => i.Version)); // NUL characters after the version are left out
         Assert.Null(result.Records.Single(r => r.RecordId == "aid2").Software);
     }
 
