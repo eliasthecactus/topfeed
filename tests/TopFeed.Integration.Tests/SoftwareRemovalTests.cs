@@ -7,6 +7,7 @@ using TopFeed.Infrastructure.Topdesk;
 namespace TopFeed.Integration.Tests;
 
 /// <summary>Software assets no device has any more: the unused status at once, and archiving or deleting them.</summary>
+[Collection("pipeline")]
 public sealed class SoftwareRemovalTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
@@ -113,7 +114,7 @@ public sealed class SoftwareRemovalTests
             var inUse = (await p.Services.GetRequiredService<SettingsStore>().RulesAsync()).InUseStatuses;
             var device = (await db.Devices.Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived && !d.IgnoreDynamicSync).ToListAsync())
                 .First(d => d.TopdeskStatus is null || inUse.Contains(d.TopdeskStatus, StringComparer.OrdinalIgnoreCase));
-            db.DeviceSoftware.Add(new DeviceSoftwareEntity { DeviceId = device.Id, VersionId = version, Source = "Intune", LastSeenAt = DateTimeOffset.UtcNow });
+            db.DeviceSoftware.Add(new DeviceSoftwareEntity { DeviceId = device.Id, VersionId = version, Source = "PushAgent", LastSeenAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
         }
         await p.RunAsync();

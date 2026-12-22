@@ -62,15 +62,23 @@ internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Cr
         var within = prior.Key == key && preview.Serials <= prior.Serials && preview.Creates <= prior.Creates &&
             preview.Removed <= prior.Removed && preview.Removals <= prior.SoftwareRemovals;
         if (within)
-            return prior.ApprovedUntil > now ? new WriteReview() : prior with { ApprovedUntil = null };
-        var summary = $"{preview.Serials} serial replacements, {preview.Creates} creates, " +
-            $"{preview.Removed} fewer installations out of {preview.Previous}." +
+        {
+            if (prior.ApprovedUntil > now) return new WriteReview();
+            // Creates are counted anew in every run, so an open review shows how many there still are. It stays open, and
+            // the other figures stay as reviewed: a held run already took them over locally.
+            return prior.Creates != preview.Creates && prior is { Removed: 0, SoftwareRemovals: 0 } && sources.Count == 0
+                ? prior with { ApprovedUntil = null, Creates = preview.Creates, Summary = Figures(prior.Serials, preview.Creates, 0, preview.Previous) }
+                : prior with { ApprovedUntil = null };
+        }
+        var summary = Figures(preview.Serials, preview.Creates, preview.Removed, preview.Previous) +
             (preview.Removals > 0 ? $" {preview.Removals} software assets would be archived or deleted in TOPdesk." : "");
         // The figures above do not show what an empty source costs: its records are still there while its result is
         // refused, and after the approval they go two runs later (deletion guard), when no review is open any more.
         if (sources.Count > 0)
             summary += $" Empty sources include {string.Join(", ", sources.Select(Named))}: approving accepts their empty result" +
                 (emptyImpact is null ? "." : " and removes these records, with what the devices have from them.");
+        static string Figures(int serials, int creates, long removed, long previous) =>
+            $"{serials} serial replacements, {creates} creates, {removed} fewer installations out of {previous}.";
         string Named(string id) => emptyImpact is null || !emptyImpact.TryGetValue(id, out var hit) ? id
             : $"{id} ({hit.Records} records, {hit.Devices} linked devices)";
         return new WriteReview(key, summary, null, preview.Serials, preview.Creates, preview.Removed, string.Join(',', sources), preview.Removals);

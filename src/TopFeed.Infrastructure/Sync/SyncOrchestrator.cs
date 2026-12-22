@@ -1,3 +1,4 @@
+using TopFeed.Infrastructure.Sources.Common;
 using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Model;
@@ -290,6 +291,15 @@ public sealed class SyncOrchestrator(
                     d => retry.Contains(d.Id) && !d.Dirty, "pending change can be written", ct);
                 summary.Add($"Pending changes: {retry.Count} device(s) to write");
             }
+            // Software import switched off: the devices that still have software from there are merged in this run.
+            var softwareOff = configs.Where(c => adapters.SettingsFor(c.Type).Any(s => s.Key == "includeSoftware") && !c.Flag("includeSoftware", false)).ToList();
+            var softwareOffIds = softwareOff.Select(c => c.Id).ToHashSet();
+            var offSources = softwareOff.Select(c => c.SourceKind.ToString()).Distinct()
+                .Where(s => configs.Where(c => c.SourceKind.ToString() == s).All(c => softwareOffIds.Contains(c.Id))).ToList();
+            var leftover = offSources.Count == 0 ? [] : await db.DeviceSoftware.Where(s => offSources.Contains(s.Source)).Select(s => s.DeviceId).Distinct().ToHashSetAsync(ct);
+            if (leftover.Count > 0)
+                await DeviceDirty.MarkAsync(db, db.Devices.Where(d => leftover.Contains(d.Id) && !d.Dirty),
+                    d => leftover.Contains(d.Id) && !d.Dirty, "software import switched off", ct);
             // Per integration: with two vCenters, one being down must not freeze the data of the other.
             var outage = configs.Where(c => c.Enabled && c.Type != IntegrationType.Topdesk)
                 .Where(c => IsInOutage(db, c, now)).Select(c => c.Id).ToHashSet();
@@ -297,6 +307,7 @@ public sealed class SyncOrchestrator(
             {
                 Integrations = configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
                 DropdownOptions = await TopdeskReader.OptionsAsync(db, ct),
+                SoftwareImportOff = softwareOffIds,
                 Progress = Progress,
             };
             var bySource = configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())

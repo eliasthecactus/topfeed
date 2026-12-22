@@ -421,6 +421,9 @@ public sealed record ProcessContext(
     /// <summary>Name and base URL per integration ID, for the sources grid.</summary>
     public IReadOnlyDictionary<string, (string Name, string? BaseUrl)> Integrations { get; init; } = new Dictionary<string, (string, string?)>();
 
+    /// <summary>Integrations that could import software and have that switched off: what they reported before does not stay.</summary>
+    public IReadOnlySet<string> SoftwareImportOff { get; init; } = new HashSet<string>();
+
     /// <summary>Known options of TOPdesk dropdown fields, per field ID.</summary>
     public IReadOnlyDictionary<string, List<(string Id, string Name)>> DropdownOptions { get; init; } = new Dictionary<string, List<(string, string)>>();
 
@@ -726,7 +729,7 @@ public sealed class DeviceProcessor
                 await ReconcileAccountsGridAsync(d, parsed, causing, ctx, ct);
             }
             var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
-            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.Now);
+            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.SoftwareImportOff, ctx.Now);
             if (writable) await ReconcileInstalledSoftwareGridAsync(d, currentSw, versionById, productById, causing, ctx, ct);
             d.Dirty = false;
             d.DirtyReason = null;
@@ -1112,7 +1115,7 @@ public sealed class DeviceProcessor
         Dictionary<Guid, Guid> productByVersionId,
         Dictionary<Guid, SoftwareVersionEntity> versionById,
         Dictionary<Guid, SoftwareProductEntity> productById,
-        MergePolicy policy, SoftwareRules rules, IReadOnlySet<string> integrationsInOutage, DateTimeOffset now)
+        MergePolicy policy, SoftwareRules rules, IReadOnlySet<string> integrationsInOutage, IReadOnlySet<string> softwareImportOff, DateTimeOffset now)
     {
         // Installations of a source that has no record on the device any more (unlinked, moved to another device, or
         // removed because the source no longer lists the machine) go at once: nobody reports them now. The hysteresis
@@ -1122,6 +1125,18 @@ public sealed class DeviceProcessor
         {
             db.DeviceSoftware.Remove(orphan);
             current.Remove(orphan);
+        }
+        // The same for a source whose software import is switched off: no list will come from it again. A list that only
+        // could not be read this time looks the same on the record, so the setting decides, not the missing list.
+        var switchedOff = parsed.GroupBy(p => p.Record.Source.ToString())
+            .Where(g => g.All(p => p.Record.Software is null && softwareImportOff.Contains(p.Entity.IntegrationId))).Select(g => g.Key).ToHashSet();
+        foreach (var dropped in current.Where(c => switchedOff.Contains(c.Source)).ToList())
+        {
+            db.DeviceSoftware.Remove(dropped);
+            current.Remove(dropped);
+            // What never got to TOPdesk is no loss there: without this the write review would count it as one.
+            if (versionById.TryGetValue(dropped.VersionId, out var known) && known is { TopdeskAssetId: null, InstallCount: > 0 })
+                db.Tracked(known).InstallCount--;
         }
         var withSw = parsed.Where(p => p.Record.Software is not null && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
         if (withSw.Count == 0 && parsed.Count > 0) return; // the sources left send no software list: keep what they reported
