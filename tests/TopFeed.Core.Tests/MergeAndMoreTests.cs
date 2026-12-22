@@ -236,6 +236,14 @@ public class SoftwareTests
         Assert.Equal("8", SoftwareNormalizer.NormalizeVersion("8.0.4310.11", VersionGranularity.Major));
     }
 
+    [Theory]
+    [InlineData("5:29.10.2-1~ubuntu.24.04~noble", VersionGranularity.Full, "29.10.2")]
+    [InlineData("5:29.10.2-1~ubuntu.24.04~noble", VersionGranularity.Major, "29")]
+    [InlineData("1:9.6p1-3ubuntu13.5", VersionGranularity.Full, "9.6")]
+    [InlineData("5.8.1-1~ubuntu.24.04~noble", VersionGranularity.Full, "5.8.1")]
+    public void Epoch_of_a_linux_package_is_not_its_version(string raw, VersionGranularity g, string expected) =>
+        Assert.Equal(expected, SoftwareNormalizer.NormalizeVersion(raw, g));
+
     [Fact]
     public void Grid_contains_only_active_not_ignored_devices()
     {

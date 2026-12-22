@@ -121,7 +121,8 @@ public static partial class SoftwareNormalizer
     public static string? NormalizeVersion(string? version, VersionGranularity g)
     {
         if (string.IsNullOrWhiteSpace(version)) return null;
-        var v = version.Trim();
+        // Linux packages put an epoch before the version ("5:29.10.2-1~ubuntu.24.04~noble"): it only orders the packages.
+        var v = EpochRegex().Replace(version.Trim(), "");
         var m = VersionRegex().Match(v);
         if (!m.Success) return v;
         var parts = m.Value.Split('.');
@@ -152,6 +153,8 @@ public static partial class SoftwareNormalizer
     private static partial Regex UpdateNRegex();
     [GeneratedRegex(@"\s{2,}")]
     private static partial Regex MultiSpaceRegex();
+    [GeneratedRegex(@"^\d+:(?=\S)")]
+    private static partial Regex EpochRegex();
     [GeneratedRegex(@"\d+(\.\d+){0,3}")]
     private static partial Regex VersionRegex();
 }

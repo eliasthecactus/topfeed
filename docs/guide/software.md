@@ -40,6 +40,8 @@ The push agent (Windows, from 1.5.4) reports a Store app with the name and publi
 >
 > Two sources count as reporting the **same product** if their product keys are equal (same MSI upgrade code, same package family name) or their cleaned name and publisher are. If Intune calls a product "Contoso Reader" by "Contoso" and the push agent reports "Contoso Reader DC" by "Contoso Inc.", these are two products until you unify the names on the Software catalog page.
 
+**Linux packages.** Debian and Ubuntu packages can carry an epoch, a number and a colon before the version, and a package revision after it. Neither is part of the version: `5:29.10.2-1~ubuntu.24.04~noble` becomes 29.10.2.
+
 **Version granularity.** Per product you choose how exact the version is tracked: full version, major and minor, or major only. With "major only", 126.0.1 and 126.0.3 are the same entry.
 
 ## Which source wins
