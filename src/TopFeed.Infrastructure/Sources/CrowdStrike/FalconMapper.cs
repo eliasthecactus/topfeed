@@ -35,7 +35,7 @@ public static class FalconMapper
             .Set(FieldKeys.OsBuild, d.Str("os_build"))
             .Set(FieldKeys.OsFamily, d.Str("platform_name"))
             .Set(FieldKeys.Domain, d.Str("machine_domain"))
-            .Set(FieldKeys.OuPath, ou.Count == 0 ? null : string.Join(',', ou.Select(o => "ou=" + o)).ToLowerInvariant())
+            .Set(FieldKeys.OuPath, OuPath(ou, d.Str("machine_domain")))
             .Set(FieldKeys.IpAddress, ip)
             .Set(FieldKeys.ChassisType, ChassisNormalizer.Normalize(d.Str("chassis_type_desc")))
             .Set("product_type", d.Str("product_type_desc"));
@@ -57,6 +57,19 @@ public static class FalconMapper
             Adapters = adapters,
             Disabled = hidden ? new DisableSignal(HiddenReason, d.Date("modified_timestamp")) : null,
         };
+    }
+
+    /// <summary>
+    /// The OU as Active Directory gives it ("ou=clients,dc=corp,dc=example,dc=ch"). Falcon names only the OUs; the domain
+    /// part comes from the machine's DNS domain. Without one (a NetBIOS name or none) the OUs stand alone.
+    /// </summary>
+    private static string? OuPath(IReadOnlyList<string> ous, string? domain)
+    {
+        if (ous.Count == 0) return null;
+        var parts = ous.Select(o => "ou=" + o);
+        if (domain?.Trim().Trim('.') is { } dns && dns.Contains('.'))
+            parts = parts.Concat(dns.Split('.', StringSplitOptions.RemoveEmptyEntries).Select(l => "dc=" + l));
+        return string.Join(',', parts).ToLowerInvariant();
     }
 
     /// <summary>Discover application row → (aid, item). The AID sits in <c>host.aid</c> (fallback <c>host.id</c>).</summary>

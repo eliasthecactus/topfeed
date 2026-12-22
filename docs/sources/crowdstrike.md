@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Connection | Falcon API with OAuth2 client credentials. Base URL `https://api.crowdstrike.com` unless set otherwise. |
-| What is read | All hosts (scroll query for IDs, then host details): hostname, serial number, manufacturer, model, OS version and build, MAC and IP addresses, last logged-on user, last seen. |
+| What is read | All hosts (scroll query for IDs, then host details): hostname, serial number, manufacturer, model, OS version and build, MAC and IP addresses, last logged-on user, OU, last seen. Falcon names the OUs without the domain; TopFeed adds it from the machine's DNS domain, so the OU reads as in Active Directory (`ou=clients,dc=corp,dc=example,dc=ch`). |
 | Record ID | The Falcon agent ID (AID). |
 | Identifiers for matching | AID, serial number, hostname. |
 | Last seen | The sensor's last-seen time. |

@@ -41,6 +41,16 @@ public class CrowdStrikeAdapterTests
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
         });
 
+    [Theory]
+    [InlineData("Clients.example.ch", "ou=notebook,ou=office,dc=clients,dc=example,dc=ch")]
+    [InlineData("CORP", "ou=notebook,ou=office")] // a NetBIOS name says nothing about the DNS domain
+    [InlineData("", "ou=notebook,ou=office")]
+    public void Ou_is_completed_with_the_dns_domain_as_active_directory_gives_it(string domain, string expected)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse($$"""{ "device_id": "a", "ou": ["Notebook", "Office"], "machine_domain": "{{domain}}" }""");
+        Assert.Equal(expected, FalconMapper.Map("cs", doc.RootElement, hidden: false)!.Field(FieldKeys.OuPath));
+    }
+
     [Fact]
     public async Task Fetch_scrolls_maps_and_flags_hidden_hosts()
     {
@@ -62,7 +72,7 @@ public class CrowdStrikeAdapterTests
         Assert.Equal("NB-1001", nb.Ids.Hostname);
         Assert.Equal("Windows 11", nb.Field(FieldKeys.OsName));
         Assert.Equal("corp.example.ch", nb.Field(FieldKeys.Domain));
-        Assert.Equal("ou=clients,ou=zurich", nb.Field(FieldKeys.OuPath));
+        Assert.Equal("ou=clients,ou=zurich,dc=corp,dc=example,dc=ch", nb.Field(FieldKeys.OuPath));
         Assert.Equal("10.20.0.10", nb.Field(FieldKeys.IpAddress));
         var mac = Assert.Single(nb.Adapters);
         Assert.Equal(AdapterType.Unknown, mac.Type);
