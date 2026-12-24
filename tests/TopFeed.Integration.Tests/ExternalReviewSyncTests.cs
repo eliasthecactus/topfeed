@@ -239,7 +239,9 @@ public sealed class ExternalReviewSyncTests
         await using var p = await Pipeline.CreateAsync();
         await p.RunAsync();
         // A device with a push agent report and a strongly linked Intune record. The demo Intune reports no software,
-        // so its record is given a complete report with one title of its own.
+        // so its import is switched on and its record is given a complete report with one title of its own.
+        var importOn = Json.Write(new Dictionary<string, string> { ["includeSoftware"] = "true" });
+        await p.QueryAsync(db => db.Integrations.Where(i => i.Id == "intune").ExecuteUpdateAsync(s => s.SetProperty(i => i.SettingsJson, importOn)));
         var pair = await p.QueryAsync(db => (from i in db.SourceRecords.AsNoTracking()
             join a in db.SourceRecords.AsNoTracking() on i.DeviceId equals a.DeviceId
             where i.Source == "Intune" && a.Source == "PushAgent" && i.DeviceId != null && !i.IsDeleted && !a.IsDeleted

@@ -58,6 +58,19 @@ public class CodeReviewFixTests
     public void OsNormalizer_build_extracts_major_windows_build_for_two_part_and_four_part_strings(string raw, string expected) =>
         Assert.Equal(expected, OsNormalizer.Build(raw));
 
+    [Theory]
+    [InlineData("10.0.26100.2605", "26100.2605")] // Intune, Azure
+    [InlineData("10.0.26100", "26100")]
+    [InlineData("10.0 (26100)", "26100")]         // Active Directory
+    [InlineData("6.3 (9600)", "9600")]
+    [InlineData("26100.2605", "26100.2605")]      // push agent
+    [InlineData("18.2", "18.2")]
+    [InlineData("10.0.1", "10.0.1")]              // not Windows
+    [InlineData("8.0.3", "8.0.3")]
+    [InlineData("24H2", "24H2")]
+    public void OsNormalizer_gives_a_windows_version_one_spelling(string raw, string expected) =>
+        Assert.Equal(expected, OsNormalizer.WindowsVersion(raw));
+
     [Fact]
     public void DropdownValue_resolve_is_case_insensitive_even_with_ordinal_dictionary()
     {

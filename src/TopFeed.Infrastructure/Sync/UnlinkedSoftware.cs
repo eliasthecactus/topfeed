@@ -12,7 +12,8 @@ namespace TopFeed.Infrastructure.Sync;
 /// </summary>
 public static class UnlinkedSoftware
 {
-    public static async Task<int> RebuildAsync(TopFeedDbContext db, RulesConfig rules, CancellationToken ct)
+    /// <param name="importOff">Integrations whose software import is switched off: a list still stored from them does not count.</param>
+    public static async Task<int> RebuildAsync(TopFeedDbContext db, RulesConfig rules, IReadOnlySet<string> importOff, CancellationToken ct)
     {
         // Products and versions created while merging must be stored first: they are looked up by key below.
         await db.SaveChangesAsync(ct);
@@ -22,9 +23,9 @@ public static class UnlinkedSoftware
         var clusterIds = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved).Select(c => c.Id).ToListAsync(ct);
         var records = clusterIds.Count == 0 ? [] : await db.SourceRecords.AsNoTracking()
             .Where(r => r.ClusterId != null && clusterIds.Contains(r.ClusterId.Value) && r.DeviceId == null && !r.IsDeleted && r.SupersededBy == null)
-            .Select(r => new { r.Id, ClusterId = r.ClusterId!.Value, r.NormalizedJson })
+            .Select(r => new { r.Id, ClusterId = r.ClusterId!.Value, r.IntegrationId, r.NormalizedJson })
             .ToListAsync(ct);
-        var software = await SourceRecordJson.SoftwareOfAsync(db, records.Select(r => r.Id).ToList(), ct);
+        var software = await SourceRecordJson.SoftwareOfAsync(db, records.Where(r => !importOff.Contains(r.IntegrationId)).Select(r => r.Id).ToList(), ct);
 
         // The catalog and the stored rows are read without tracking: only what changes is tracked and saved.
         var products = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));

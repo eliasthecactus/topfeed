@@ -278,11 +278,32 @@ public static partial class OsNormalizer
         return parts.Length == 1 && parts[0].All(char.IsDigit) ? parts[0] : null;
     }
 
+    /// <summary>
+    /// One spelling for a Windows version: the build, with its patch level where the source knows it, as the push agent
+    /// reports it. "10.0.26100.2605" (Intune, Azure) → "26100.2605", "10.0 (26100)" (Active Directory) → "26100".
+    /// Any other text stays as it is.
+    /// </summary>
+    public static string WindowsVersion(string version) =>
+        WindowsVersionRegex().Match(version) is { Success: true } m ? m.Groups["build"].Value : version;
+
+    /// <summary>True when both name the same Windows build and only <paramref name="other"/> has the patch level ("26100" and "26100.2605").</summary>
+    public static bool AddsPatchLevel(string version, string other)
+    {
+        var build = WindowsVersion(version.Trim());
+        return build.Length is 4 or 5 && build.All(char.IsAsciiDigit)
+            && WindowsVersion(other.Trim()) is { } o && o.Length > build.Length + 1 && o.StartsWith(build + ".", StringComparison.Ordinal)
+            && o[(build.Length + 1)..].All(char.IsAsciiDigit);
+    }
+
     public static bool IsServerOs(string? osName) =>
         osName is not null && (osName.Contains("Server", StringComparison.OrdinalIgnoreCase) || Family(osName) == OsFamily.Esxi);
 
     [GeneratedRegex(@"\((\d{4,6})\)")]
     private static partial Regex BuildRegex();
+
+    // Windows 10 and later have builds of five digits, Windows Vista to 8.1 (6.0 to 6.3) of four.
+    [GeneratedRegex(@"^\s*(?:10\.0(?:\.|\s*\()(?<build>[0-9]{5}(?:\.[0-9]+)?)|6\.[0-3](?:\.|\s*\()(?<build>[0-9]{4}(?:\.[0-9]+)?))\)?\s*$")]
+    private static partial Regex WindowsVersionRegex();
 
     [GeneratedRegex(@"\bios\b")]
     private static partial Regex IosWordRegex();

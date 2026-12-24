@@ -1,4 +1,5 @@
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 
 namespace TopFeed.Core.Merging;
 
@@ -183,11 +184,20 @@ public sealed class FieldMerger(MergePolicy policy)
             }
             else if (fp.Mode == MasteringMode.Freshest)
             {
-                winner = fresh
+                var newestFirst = fresh
                     .OrderByDescending(c => c.Value!.SourceUpdatedAt ?? c.Record.LastSeen ?? DateTimeOffset.MinValue)
                     .ThenBy(c => fp.Rank(c.Record.Source))
-                    .First();
+                    .ToList();
+                winner = newestFirst[0];
                 reason = "freshest";
+                // CrowdStrike and others give only the Windows build. Seen last, they say nothing against the patch level
+                // another source knows for that build; without this the value would change with whoever reported last.
+                if (key is FieldKeys.OsVersion or FieldKeys.OsBuild)
+                {
+                    var newest = winner.Value!.Value!;
+                    var exact = newestFirst.FirstOrDefault(c => OsNormalizer.AddsPatchLevel(newest, c.Value!.Value!));
+                    if (exact.Record is not null) (winner, reason) = (exact, "freshest with the patch level");
+                }
             }
             else
             {
@@ -198,7 +208,7 @@ public sealed class FieldMerger(MergePolicy policy)
                     : $"fallback ({bestOverall.Record.Source} stale)";
             }
 
-            var value = winner.Value!.Value!.Trim();
+            var value = Spelled(key, winner.Value!.Value!.Trim());
             if (key == Model.FieldKeys.Hostname)
             {
                 var shaped = policy.ShapeHostname(value);
@@ -232,7 +242,7 @@ public sealed class FieldMerger(MergePolicy policy)
                 .OrderBy(c => fp.Rank(c.Record.Source))
                 .FirstOrDefault();
             if (best.Record is null) continue;
-            result[key] = new MergedField(best.Value!.Value!.Trim(), best.Record.Source, best.Record.RecordId,
+            result[key] = new MergedField(Spelled(key, best.Value!.Value!.Trim()), best.Record.Source, best.Record.RecordId,
                 best.Value.SourceUpdatedAt ?? best.Record.LastSeen, "only source (linked by name)", ByName: true);
         }
 
@@ -243,4 +253,11 @@ public sealed class FieldMerger(MergePolicy policy)
 
         return new MergedDevice(result, lastSeen);
     }
+
+    /// <summary>
+    /// The sources write the same Windows version differently ("10.0.26100.2605", "26100.2605"). It gets one spelling, or
+    /// TOPdesk would be written again each time another source reported last.
+    /// </summary>
+    private static string Spelled(string key, string value) =>
+        key is FieldKeys.OsVersion or FieldKeys.OsBuild ? OsNormalizer.WindowsVersion(value) : value;
 }

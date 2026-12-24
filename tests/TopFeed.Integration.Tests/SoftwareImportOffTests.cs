@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 
@@ -57,5 +58,47 @@ public sealed class SoftwareImportOffTests
         Assert.NotNull(review.Key); // still for a person to close, with the figures of now
         Assert.Contains(" 0 creates, 0 fewer installations", review.Summary);
         Assert.True(await p.QueryAsync(db => db.DeviceSoftware.AnyAsync(s => s.Source == "PushAgent")));
+    }
+
+    [Theory]
+    [InlineData(false)] // the integration is disabled
+    [InlineData(true)]  // it is read, and that fails
+    public async Task Switching_the_import_off_works_while_the_source_is_not_read(bool enabled)
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        await EnableAsync(p, false);
+        await ImportAsync(p, on: true);
+        // The last list the source sent, as it stays on its record.
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            var record = await db.SourceRecords.Where(r => r.IntegrationId == "crowdstrike" && r.DeviceId != null && !r.IsDeleted && !r.IsWeakLink && r.SupersededBy == null)
+                .OrderBy(r => r.Id).FirstAsync();
+            db.SourceRecordSoftware.Add(new SourceRecordSoftwareEntity
+            {
+                Id = record.Id, SoftwareJson = Json.Write(new SoftwareReport([new SoftwareItem("Falcon Tool", "1.0", "Example")], IsComplete: true)),
+            });
+            (await db.Devices.SingleAsync(d => d.Id == record.DeviceId)).Dirty = true;
+            await db.SaveChangesAsync();
+        }
+        await p.Orchestrator.RunAsync("manual");
+        Assert.Equal(1, await LeftAsync(p));
+
+        await ImportAsync(p, on: false);
+        await EnableAsync(p, enabled);
+        if (enabled) p.EmptySources.Add("crowdstrike"); // refused, so the source counts as not read
+        await p.Orchestrator.RunAsync("manual");
+        Assert.Equal(0, await LeftAsync(p));
+
+        // The devices are not merged again and again for it.
+        var next = await p.Orchestrator.RunAsync("manual");
+        Assert.Contains("Devices merged: 0", next.Summary);
+    }
+
+    private static async Task EnableAsync(Pipeline p, bool on)
+    {
+        await using var db = await p.DbFactory.CreateDbContextAsync();
+        (await db.Integrations.SingleAsync(i => i.Id == "crowdstrike")).Enabled = on;
+        await db.SaveChangesAsync();
     }
 }

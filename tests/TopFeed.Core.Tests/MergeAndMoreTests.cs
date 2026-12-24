@@ -78,6 +78,37 @@ public class MergeTests
         Assert.Equal("10.0.0.2", m.Get(FieldKeys.IpAddress));
     }
 
+    [Theory]
+    [InlineData("10.0.26100.2605", "26100.2605", "26100.2605")] // Intune last, then the agent
+    [InlineData("26100.2605", "10.0.26100.2605", "26100.2605")]
+    [InlineData("10.0 (26100)", "26100.2605", "26100.2605")]    // the same build without its patch level
+    [InlineData("26100", "26100.2605", "26100.2605")]
+    [InlineData("26200", "26100.2605", "26200")]                 // another build: the newest one counts
+    [InlineData("10.0.26100.3000", "26100.2605", "26100.3000")]
+    [InlineData("26100.2605", "26100.3000", "26100.2605")]       // two patch levels: the newest report counts
+    [InlineData("24.04", "22.04", "24.04")]
+    public void Windows_version_does_not_change_with_who_reported_last(string newest, string older, string expected)
+    {
+        foreach (var key in new[] { FieldKeys.OsVersion, FieldKeys.OsBuild })
+        {
+            var m = Merger.Merge([
+                new(Rec(SourceKind.PushAgent, "p", b => b.F(key, older, Now.AddHours(-10)))),
+                new(Rec(SourceKind.Intune, "i", b => b.F(key, newest, Now.AddMinutes(-5)))),
+            ], Now);
+            Assert.Equal(expected, m.Get(key));
+        }
+    }
+
+    [Fact]
+    public void A_patch_level_from_a_stale_source_does_not_count()
+    {
+        var m = Merger.Merge([
+            new(Rec(SourceKind.PushAgent, "p", b => b.F(FieldKeys.OsBuild, "26100.1742").Seen(Now.AddDays(-30)))),
+            new(Rec(SourceKind.CrowdStrike, "c", b => b.F(FieldKeys.OsBuild, "26100"))),
+        ], Now);
+        Assert.Equal("26100", m.Get(FieldKeys.OsBuild));
+    }
+
     [Fact]
     public void Superseded_weak_and_unstable_records_do_not_master()
     {

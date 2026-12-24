@@ -36,7 +36,7 @@ Where to look for a behaviour:
 
 - .NET 10 SDK
 - Docker, for the PostgreSQL container
-- Python 3, only for building these docs
+- Node.js 20 or later, only for building the documentation website
 
 ## Run locally with demo data
 

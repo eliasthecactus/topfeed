@@ -110,6 +110,8 @@ Some values change often and the newest observation is the best one, whoever mad
 | `bitlocker` | Push agent, Intune |
 | `is_encrypted` | Intune, Push agent |
 
+The sources write the same Windows version differently. `os_version` and `os_build` therefore get one spelling, the build with its patch level: `10.0.26100.2605` from Intune becomes `26100.2605`, `10.0 (26100)` from Active Directory becomes `26100`. If the newest source gives only the build (`26100`) and another non-stale source gives the same build with its patch level, the value with the patch level is taken.
+
 You can change every order under **Rules > Source priority**.
 
 ## Values that do not count
@@ -130,6 +132,7 @@ Every merged field stores why it has its value:
 | `priority` | The best-ranked source supplied the value. |
 | `fallback (X stale)` | A better-ranked source X was skipped because it is stale. |
 | `freshest` | Freshest-wins field: the newest non-stale source supplied the value. |
+| `freshest with the patch level` | The newest non-stale source gave only the Windows build. The value comes from the newest source that also knows the patch level of that build. |
 | `kept (no current value)` | No eligible source has a usable value for this field at the moment. The previous value is kept. |
 | `frozen (all sources stale)` | All sources that could supply this field are stale. The previous value is kept and not replaced by old data. |
 | `all sources stale, best priority` | All sources are stale and there is no previous value. The best-ranked source is used so that the field is not empty. |
