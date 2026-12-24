@@ -431,7 +431,12 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         _ => "This credential is no longer valid. Enrol again.",
     };
 
-    private static string? Clip(string? v, int max) => string.IsNullOrWhiteSpace(v) ? null : v.Trim().Length > max ? v.Trim()[..max] : v.Trim();
+    /// <summary>A text as it is stored: trimmed, cut to the column, without NUL characters (PostgreSQL refuses them); null when nothing is left.</summary>
+    private static string? Clip(string? v, int max)
+    {
+        var text = v?.Replace("\0", "", StringComparison.Ordinal).Trim();
+        return string.IsNullOrEmpty(text) ? null : text.Length > max ? text[..max] : text;
+    }
 
     private static void Audit(TopFeedDbContext db, string user, string key, string? oldValue, string? newValue, DateTimeOffset at) =>
         db.ConfigAudit.Add(new ConfigAuditEntity { At = at, User = user, Area = AuditArea, Key = key, OldValue = oldValue, NewValue = newValue });

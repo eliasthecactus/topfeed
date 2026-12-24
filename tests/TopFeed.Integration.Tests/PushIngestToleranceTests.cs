@@ -70,6 +70,35 @@ public sealed class PushIngestToleranceTests
     }
 
     [Fact]
+    public async Task NUL_characters_in_agent_texts_are_left_out()
+    {
+        // As the endpoints read a body. Firmware pads some texts with NULs, which PostgreSQL does not take.
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive = true,
+            Converters = { new AgentTextConverter() },
+        };
+        var agentId = Guid.NewGuid();
+        var secret = new string('s', 40);
+        var enrol = System.Text.Json.JsonSerializer.Deserialize<EnrollRequest>($$"""
+            {"agent_id":"{{agentId}}","secret":"{{secret}}","hostname":"PC-NUL\u0000","serial_number":"SERNUL01\u0000\u0000","model":{"value":"Box\u0000 9"} }
+            """, options)!;
+        var payload = System.Text.Json.JsonSerializer.Deserialize<PushPayload>($$"""
+            {"agent_id":"{{agentId}}","collected_at":"{{DateTimeOffset.UtcNow:O}}","hostname":"PC-NUL\u0000","serial_number":"SERNUL01\u0000\u0000","model":"Box\u0000 9","os":{"name":"Windows 11 Pro\u0000"} }
+            """, options)!;
+        await using var p = await Pipeline.CreateAsync();
+        var svc = p.Services.GetRequiredService<AgentEnrollmentService>();
+        Assert.Equal("pending", (await svc.EnrollAsync(enrol, null, "192.0.2.1")).Status);
+        var id = await p.QueryAsync(db => db.AgentEnrollments.Where(e => e.Hostname == "PC-NUL").Select(e => e.Id).SingleAsync());
+        await svc.HoldPayloadAsync(id, payload);
+        await svc.RefusedAsync(id, "CustomValues.a\0b: the name is not valid"); // names the agent chose are quoted as they are
+
+        var kept = await p.QueryAsync(db => db.AgentEnrollments.AsNoTracking().SingleAsync(e => e.Id == id));
+        Assert.Equal(("SERNUL01", "Box 9", "Windows 11 Pro"), (kept.Serial, kept.Model, kept.OsName));
+        Assert.Equal("CustomValues.ab: the name is not valid", kept.LastRefusal);
+    }
+
+    [Fact]
     public void Null_lists_count_as_empty_and_null_entries_are_skipped()
     {
         var agent = Guid.NewGuid();

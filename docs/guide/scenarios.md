@@ -6,12 +6,12 @@ Typical situations, step by step, with example devices. Short answers are under 
 
 **Situation.** `NB-1013` is linked to four records. Today is 05.11.2026.
 
-| Source | Last seen | `model` | `os_build` | `hostname` |
+| Source | Last seen | `model` | `os_version` | `hostname` |
 | --- | --- | --- | --- | --- |
 | Push agent | 10.10.2026 | ThinkPad T14 Gen 4 | 26100.1742 | NB-1013 |
-| Intune | 05.11.2026 | 21HD | 26100.2033 | NB-1013 |
-| CrowdStrike | 04.11.2026 | ThinkPad T14 Gen 4 | 26100.2033 | nb-1013 |
-| Active Directory | 01.10.2026 | (none) | (none) | NB-1013 |
+| Intune | 05.11.2026 | 21HD | 10.0.26100.2033 | NB-1013 |
+| CrowdStrike | 04.11.2026 | ThinkPad T14 Gen 4 | (none) | nb-1013 |
+| Active Directory | 01.10.2026 | (none) | 10.0 (26100) | NB-1013 |
 
 **Step 1: one record per source.** Each source has one record here. If Intune had two objects for this laptop, only the fresher one would count and the other would be superseded.
 
@@ -29,7 +29,7 @@ Typical situations, step by step, with example devices. Short answers are under 
 | Field | Kind | Order | Result | Reason shown |
 | --- | --- | --- | --- | --- |
 | `model` | Priority | Push agent, vCenter, Intune, CrowdStrike | `21HD` from Intune | fallback (Push agent stale) |
-| `os_build` | Freshest wins | newest non-stale source | `26100.2033` from Intune | freshest |
+| `os_version` | Freshest wins | newest non-stale source | `26100.2033` from Intune, in the [one spelling](./merging.md#freshest-wins-fields) all sources get | freshest |
 | `hostname` | Priority | Active Directory, Intune, Push agent, vCenter, CrowdStrike | `NB-1013` from Active Directory | priority |
 
 The agent stopped reporting 26 days ago while other sources kept seeing the device. Its values are no longer trusted, and `model` falls back to Intune, although the agent's value looks better to a human. That is the price of not trusting old data. Fix the agent and the value returns.

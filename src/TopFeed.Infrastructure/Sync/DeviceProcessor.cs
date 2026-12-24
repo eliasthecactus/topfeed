@@ -1126,10 +1126,11 @@ public sealed class DeviceProcessor
             db.DeviceSoftware.Remove(orphan);
             current.Remove(orphan);
         }
-        // The same for a source whose software import is switched off: no list will come from it again. A list that only
-        // could not be read this time looks the same on the record, so the setting decides, not the missing list.
+        // The same for a source whose software import is switched off: no list will come from it again. The setting decides,
+        // not whether the record has a list: a list that could not be read this time is missing as well, and the last one
+        // stays on the record while the source is not read (integration disabled, or its reads fail).
         var switchedOff = parsed.GroupBy(p => p.Record.Source.ToString())
-            .Where(g => g.All(p => p.Record.Software is null && softwareImportOff.Contains(p.Entity.IntegrationId))).Select(g => g.Key).ToHashSet();
+            .Where(g => g.All(p => softwareImportOff.Contains(p.Entity.IntegrationId))).Select(g => g.Key).ToHashSet();
         foreach (var dropped in current.Where(c => switchedOff.Contains(c.Source)).ToList())
         {
             db.DeviceSoftware.Remove(dropped);
@@ -1138,7 +1139,8 @@ public sealed class DeviceProcessor
             if (versionById.TryGetValue(dropped.VersionId, out var known) && known is { TopdeskAssetId: null, InstallCount: > 0 })
                 db.Tracked(known).InstallCount--;
         }
-        var withSw = parsed.Where(p => p.Record.Software is not null && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
+        var withSw = parsed.Where(p => p.Record.Software is not null && !softwareImportOff.Contains(p.Entity.IntegrationId)
+            && p.Entity.SupersededBy is null && !p.Entity.IsWeakLink && !p.Entity.IdentityUnstable).ToList();
         if (withSw.Count == 0 && parsed.Count > 0) return; // the sources left send no software list: keep what they reported
         var freshest = withSw.Select(p => p.Record.LastSeen).Max();
         // As for the fields: an outage never makes a report stale. The source is not read, so its report cannot be

@@ -328,7 +328,7 @@ public sealed class SyncOrchestrator(
                 var preview = new ActionDispatcher(simulation, dry with { Global = true }, run.Id, dry);
                 await CreateAssetsForApprovedAgentsAsync(simulation, preview, now, ct);
                 await new DeviceProcessor().ProcessDirtyAsync(simulation, ctx with { Actions = preview, Progress = null }, ct);
-                await UnlinkedSoftware.RebuildAsync(simulation, rules, ct);
+                await UnlinkedSoftware.RebuildAsync(simulation, rules, softwareOffIds, ct);
                 await SoftwarePublisher.PublishAsync(simulation, topdesk, preview, mapping, rules, softwareTemplateId, bySource, now, ct);
                 var fleet = await simulation.Devices.CountAsync(x => x.TopdeskReadAt != null && !x.TopdeskArchived, ct);
                 await tx.RollbackAsync(ct);
@@ -360,7 +360,7 @@ public sealed class SyncOrchestrator(
 
             Progress.Step(SyncProgress.SoftwareStep, "Updating software");
             // 5. Software (first that of devices not in TOPdesk yet: it goes into the catalog, not into TOPdesk)
-            var unlinked = await UnlinkedSoftware.RebuildAsync(db, rules, ct);
+            var unlinked = await UnlinkedSoftware.RebuildAsync(db, rules, softwareOffIds, ct);
             if (unlinked > 0) summary.Add($"Software of devices not in TOPdesk: {unlinked} device(s)");
             actions.Cover(PendingSlot.SoftwareScope);
             var sw = await SoftwarePublisher.PublishAsync(db, topdesk, actions, mapping, rules, softwareTemplateId, bySource, now, ct, Progress);

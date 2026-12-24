@@ -466,7 +466,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             asset.Fields["model"] = d.Model;
             asset.Fields["manufacturer"] = d.Manufacturer;
             asset.Fields["os"] = d.OsName;
-            asset.Fields["os_version"] = d.OsVersion;
+            asset.Fields["os_version"] = TopFeed.Core.Normalization.OsNormalizer.WindowsVersion(d.OsVersion);
             asset.Fields["primary_user"] = d.User;
             asset.Fields["ignore_dynamic_sync"] = "false";
             asset.Fields["suppress_alerts_until"] = null;

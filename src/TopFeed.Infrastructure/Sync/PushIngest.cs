@@ -69,7 +69,8 @@ public sealed record PushSoftware([property: MaxLength(300)] string Name, [prope
 /// registry with <c>Select-Object -ExpandProperty</c> keeps the key's PSPath, PSChildName ... and <c>ConvertTo-Json</c> writes
 /// <c>{"value": "...", "PSPath": ...}</c> (agent 1.5.5 and older, intune_device_id). Numbers and true/false are read as
 /// their text. Any other object or a list where a text is expected is read as no value: one field PowerShell wrote
-/// oddly must not cost the whole inventory. Writes plain strings.
+/// oddly must not cost the whole inventory. NUL characters, which firmware and version texts can carry, are left out:
+/// PostgreSQL takes none in a text, neither to store nor to look something up. Writes plain strings.
 /// </summary>
 public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConverter<string>
 {
@@ -79,7 +80,7 @@ public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConv
     {
         switch (reader.TokenType)
         {
-            case System.Text.Json.JsonTokenType.String: return reader.GetString();
+            case System.Text.Json.JsonTokenType.String: return WithoutNul(reader.GetString());
             case System.Text.Json.JsonTokenType.Number:
             case System.Text.Json.JsonTokenType.True:
             case System.Text.Json.JsonTokenType.False:
@@ -91,7 +92,7 @@ public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConv
                         if (string.Equals(p.Name, "value", StringComparison.OrdinalIgnoreCase))
                             return p.Value.ValueKind switch
                             {
-                                System.Text.Json.JsonValueKind.String => p.Value.GetString(),
+                                System.Text.Json.JsonValueKind.String => WithoutNul(p.Value.GetString()),
                                 System.Text.Json.JsonValueKind.Null => null,
                                 System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => p.Value.GetRawText(),
                                 _ => null,
@@ -104,6 +105,8 @@ public sealed class AgentTextConverter : System.Text.Json.Serialization.JsonConv
             default: throw new System.Text.Json.JsonException($"expected text, got {reader.TokenType}");
         }
     }
+
+    private static string? WithoutNul(string? text) => text?.Replace("\0", "", StringComparison.Ordinal);
 
     public override void Write(System.Text.Json.Utf8JsonWriter writer, string value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value);
 }
