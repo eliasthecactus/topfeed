@@ -7,11 +7,15 @@ namespace TopFeed.Host.Security;
 
 /// <summary>
 /// API keys. Scope "ingest": enrollment key, a push agent that presents it at enrolment is approved without an admin
-/// (mass rollout via Intune/GPO). Scope "monitoring": details of /api/v1/health. Format: tf_&lt;prefix&gt;_&lt;secret&gt;.
+/// (mass rollout via Intune/GPO). Scope "monitoring": details of /api/v1/health.
+/// Scope "reporting": the read-only feed for Excel and Power BI. Format: tf_&lt;prefix&gt;_&lt;secret&gt;.
 /// Only a SHA-256 hash is stored. Agents send inventory with their own per-device credential, never with these keys.
 /// </summary>
 public sealed class ApiKeyService(IDbContextFactory<TopFeedDbContext> dbFactory)
 {
+    /// <summary>Purpose of the keys that open the feed for Excel and Power BI, and nothing else.</summary>
+    public const string Reporting = "reporting";
+
     public async Task<string> CreateAsync(string name, string scope, CancellationToken ct = default)
     {
         var prefix = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();

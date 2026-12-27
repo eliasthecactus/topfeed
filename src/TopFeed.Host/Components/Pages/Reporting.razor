@@ -1,0 +1,237 @@
+@page "/reporting"
+@inherits AppPage
+@using TopFeed.Host.Reporting
+@using TopFeed.Host.Security
+@using TopFeed.Infrastructure.Reporting
+@inject ReportingService Feed
+@inject ApiKeyService Keys
+@inject ServerCertificateService Certificates
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+<PageTitle>Excel and Power BI · TopFeed</PageTitle>
+
+<PageHeader Title="Excel and Power BI" Docs="guide/excel-and-power-bi" Description="Use TopFeed's data in your own reports and refresh it there. Read-only: nothing here can change TopFeed or TOPdesk." />
+
+@if (_feed is null)
+{
+    <LoadingSkeleton Rows="8" />
+}
+else
+{
+    <SectionCard Title="1. Address" Description="The same address for Excel and Power BI.">
+        <CopyField Value="@Address" />
+        @if (Certificates.Enabled && Certificates.Info is { IsSelfSigned: true })
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Self-signed certificate" Class="tf-mt-s">
+                Excel and Power BI refuse an address with a certificate they do not trust. <a href="certificates">Install a trusted certificate</a> first, or open TopFeed through a reverse proxy that has one and copy the address there.
+            </FluentMessageBar>
+        }
+    </SectionCard>
+
+    <SectionCard Title="2. Access key" Description="Excel and Power BI sign in with a key, not with your user. One key opens all tables below, so give it only to people who may see all of this data. One key per report or person makes it easy to take one back.">
+        @if (IsAdmin)
+        {
+            <div class="tf-row">
+                <FluentTextInput Label="Name" @bind-Value="_keyName" Immediate="true" Width="min(300px, 100%)" Placeholder="e.g. Monthly report" />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Key())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_keyName))" OnClick="CreateKey" Title="Creates a key that can only read these tables, and shows it once. TopFeed keeps only a hash of it.">Create key</FluentButton>
+            </div>
+            @if (_newKey is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Success" Title="@System.Net.WebUtility.HtmlEncode($"Key \"{_newKeyName}\" created")" Class="tf-mt-s">
+                    Copy it now and keep it in a safe place. It cannot be shown again.
+                </FluentMessageBar>
+                <CopyField Label="New key" Value="@_newKey" />
+            }
+            @if (_keys.Count > 0)
+            {
+                <table class="tf-table tf-table-compact tf-mt-s">
+                    <thead><tr><th>Name</th><th>Starts with</th><th>Created</th><th title="When the key was last used. Updated at most every 5 minutes.">Last used</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var k in _keys)
+                        {
+                            <tr @key="k.Id">
+                                <td><strong>@k.Name</strong></td>
+                                <td><code>tf_@(k.Prefix)_…</code></td>
+                                <td title="@Fmt.Time(k.CreatedAt)">@Fmt.Date(k.CreatedAt)</td>
+                                <td>@if (k.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(k.LastUsedAt)">@Fmt.Ago(k.LastUsedAt)</span> }</td>
+                                <td><FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(k)" Title="Stops this key from working. Reports that use it can no longer be refreshed.">Revoke</FluentButton></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        }
+        else
+        {
+            <p class="tf-help">Ask an admin for a key. Only admins can create and revoke them.</p>
+        }
+    </SectionCard>
+
+    <SectionCard Title="3. Connect">
+        <div class="tf-row">
+            <FluentButton Appearance="@(_powerBi ? ButtonAppearance.Outline : ButtonAppearance.Primary)" OnClick="() => _powerBi = false" Title="The steps for Excel on Windows and Mac">Excel</FluentButton>
+            <FluentButton Appearance="@(_powerBi ? ButtonAppearance.Primary : ButtonAppearance.Outline)" OnClick="() => _powerBi = true" Title="The steps for Power BI Desktop">Power BI</FluentButton>
+        </div>
+        @if (_powerBi)
+        {
+            <ol class="tf-steps tf-mt-s">
+                <li>Download the connection file and open it with Power BI Desktop, or choose <strong>Get data &gt; OData feed</strong> there and paste the address.</li>
+                <li>Choose <strong>Basic</strong> on the left. User name: <code>topfeed</code>. Password: the key.</li>
+                <li>Tick the tables you need and choose <strong>Load</strong>.</li>
+                <li>In the model view, connect the tables by <code>DeviceId</code> and <code>SoftwareId</code>. <strong>Refresh</strong> loads the current data.</li>
+            </ol>
+            <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.ArrowDownload())" OnClick="DownloadConnection" Title="Downloads a small file with the address in it. It holds no key.">Connection file (.pbids)</FluentButton>
+            <p class="tf-help tf-mt-s">A refresh on a schedule in the Power BI service needs Microsoft's on-premises data gateway, because of the sign-in with a key.</p>
+        }
+        else
+        {
+            <ol class="tf-steps tf-mt-s">
+                <li>Windows: <strong>Data &gt; Get Data &gt; From Other Sources &gt; From OData Feed</strong>. Mac: <strong>Data &gt; Get Data (Power Query) &gt; OData</strong>.</li>
+                <li>Paste the address.</li>
+                <li>Choose <strong>Basic</strong>. User name: <code>topfeed</code>. Password: the key.</li>
+                <li>Tick the tables you need and choose <strong>Load</strong>. Later, <strong>Data &gt; Refresh All</strong> loads the current data.</li>
+            </ol>
+        }
+    </SectionCard>
+
+    <SectionCard Title="4. Tables" Description="@($"The TOPdesk assets as TopFeed last read them ({Fmt.Time(_feed.Data.TopdeskReadAt)}) and what TopFeed knows about them. Saved views of the Explore page are tables too.")">
+        <Actions>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.TableSimple())" Class="tf-nowrap" OnClick="OpenFields" Title="@(IsAdmin ? "Choose which TOPdesk fields and which data of the push agent are in the tables." : "See which TOPdesk fields are in the tables.")">@(IsAdmin ? "Choose fields" : "Fields")</FluentButton>
+        </Actions>
+        <ChildContent>
+            <div class="tf-grid-scroll">
+                <table class="tf-table">
+                    <thead><tr><th>Table</th><th>What is in it</th><th class="tf-num">Rows</th><th class="tf-num">Columns</th></tr></thead>
+                    <tbody>
+                        @foreach (var t in _feed.Tables)
+                        {
+                            <tr @key="t.Name">
+                                <td><code>@t.Name</code></td>
+                                <td>@t.Description</td>
+                                <td class="tf-num">@(_rows.TryGetValue(t.Name, out var n) ? Fmt.Number(n) : "…")</td>
+                                <td class="tf-num" title="@string.Join(", ", t.Columns.Select(c => c.Name))">@t.Columns.Count</td>
+                            </tr>
+                        }
+                        @foreach (var (name, missing) in _left)
+                        {
+                            <tr @key="@("left:" + name)">
+                                <td class="tf-muted">@(_feed.Config.Views.GetValueOrDefault(name) ?? name)</td>
+                                <td colspan="3" class="tf-warning-text">Left out: the saved view "@name" filters or groups by @string.Join(" and ", missing), which is not in the tables.</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_rows.TryGetValue("Installations", out var installs) && installs > ExcelRows)
+            {
+                <p class="tf-warning-text tf-mt-s">An Excel sheet holds @Fmt.Number(ExcelRows) rows, so Installations does not fit. Filter it before loading (Transform data), or use Software or a saved view.</p>
+            }
+        </ChildContent>
+    </SectionCard>
+}
+
+<SidePanel @bind-Open="_fieldsOpen" Title="Fields in the tables" Subtitle="For everyone who uses a key" Width="520px">
+    <ChildContent>
+        <p class="tf-help">A field that is off is in no table: not in Devices, not in Changes, Trends or saved views. Reports that use it stop refreshing until you switch it on again or take it out of the report.</p>
+        <h3 class="tf-h3 tf-mt">From the push agent</h3>
+        <FluentCheckbox Label="Local accounts and remote access" Value="@_access" ValueChanged="on => _access = on" Disabled="!IsAdmin" />
+        <p class="tf-help">Names of local accounts, who is administrator, and whether SSH, RDP and similar are on. Off by default, because this helps an attacker.</p>
+        <h3 class="tf-h3 tf-mt">TOPdesk fields</h3>
+        <FluentTextInput @bind-Value="_fieldSearch" Immediate="true" ImmediateDelay="150" Placeholder="Search fields" Width="100%" AriaLabel="Search fields" />
+        @if (_feed is { Config.Fields.Count: 0 }) { <p class="tf-help">No fields yet. They appear once TopFeed has read assets and field names from TOPdesk.</p> }
+        @foreach (var f in (_feed?.Config.Fields ?? []).Where(f => string.IsNullOrWhiteSpace(_fieldSearch) || f.Name.Contains(_fieldSearch, StringComparison.OrdinalIgnoreCase) || f.Column.Contains(_fieldSearch, StringComparison.OrdinalIgnoreCase)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            <div @key="f.Id"><FluentCheckbox Label="@($"{f.Name} ({f.Column})")" Value="@(!_off.Contains(f.Id))" ValueChanged="on => Toggle(f.Id, on)" Disabled="!IsAdmin" /></div>
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="SaveFields" Title="Applies the choice from the next load on. The change is recorded in the audit log.">Save</FluentButton>
+        }
+        <FluentButton OnClick="() => _fieldsOpen = false">@(IsAdmin ? "Cancel" : "Close")</FluentButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    /// <summary>Rows of data in an Excel sheet, below the titles.</summary>
+    private const int ExcelRows = 1_048_575;
+
+    private ReportingService.Contents? _feed;
+    private readonly Dictionary<string, int> _rows = [];
+    private List<(string Name, IReadOnlyList<string> Missing)> _left = [];
+    private List<ApiKeyEntity> _keys = [];
+    private string? _keyName, _newKey, _newKeyName, _fieldSearch;
+    private bool _powerBi, _fieldsOpen, _access;
+    private HashSet<string> _off = [];
+
+    private string Address => Nav.BaseUri.TrimEnd('/') + ReportingEndpoints.Path + "/";
+
+    protected override async Task LoadAsync()
+    {
+        _feed = await Feed.GetAsync();
+        _left = _feed.Views.Select(v => (v.Name, Missing: ReportingTables.MissingFields(_feed.Data, _feed.Config, v.Query))).Where(v => v.Missing.Count > 0).ToList();
+        _rows.Clear();
+        foreach (var t in _feed.Tables) _rows[t.Name] = await t.CountAsync(default);
+        if (IsAdmin) await LoadKeysAsync();
+    }
+
+    private async Task LoadKeysAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _keys = await db.ApiKeys.AsNoTracking().Where(k => k.Scope == ApiKeyService.Reporting && !k.Revoked).OrderByDescending(k => k.CreatedAt)
+            .Select(k => new ApiKeyEntity { Id = k.Id, Name = k.Name, Scope = k.Scope, Prefix = k.Prefix, CreatedAt = k.CreatedAt, LastUsedAt = k.LastUsedAt }).ToListAsync();
+    }
+
+    private Task CreateKey() => AdminAsync(async () =>
+    {
+        var name = _keyName!.Trim();
+        _newKey = await Keys.CreateAsync(name, ApiKeyService.Reporting);
+        _newKeyName = name;
+        await Create<AdminActionsService>().AuditAsync("api_key", name, null, $"created (scope {ApiKeyService.Reporting}, prefix {_newKey.Split('_')[1]})", UserName);
+        _keyName = null;
+        await LoadKeysAsync();
+    }, "Key created. Copy it now.");
+
+    private async Task Revoke(ApiKeyEntity k)
+    {
+        if (!await ConfirmAsync("Revoke key", $"Revoke \"{k.Name}\"? This cannot be undone. Reports that use it can no longer be refreshed; the data already in them stays.", "Revoke", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Keys.RevokeAsync(k.Id);
+            await Create<AdminActionsService>().AuditAsync("api_key", k.Name, "active", $"revoked (prefix {k.Prefix})", UserName);
+            await LoadKeysAsync();
+        }, "Key revoked.");
+    }
+
+    private async Task DownloadConnection()
+    {
+        var file = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            version = "0.1",
+            connections = new[] { new { details = new { protocol = "odata", address = new { url = Address } }, options = new { }, mode = "Import" } },
+        });
+        await JS.InvokeVoidAsync("topFeed.download", "TopFeed.pbids", file, "application/json");
+    }
+
+    private void OpenFields()
+    {
+        _off = _feed!.Config.Fields.Where(f => f.Off).Select(f => f.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _access = _feed.Config.IncludeAccess;
+        _fieldSearch = null;
+        _fieldsOpen = true;
+    }
+
+    private void Toggle(string id, bool on)
+    {
+        if (on) _off.Remove(id); else _off.Add(id);
+    }
+
+    private Task SaveFields() => AdminAsync(async () =>
+    {
+        await Feed.ChangeAsync(c => c with { IncludeAccess = _access, Fields = c.Fields.Select(f => f with { Off = _off.Contains(f.Id) }).ToList() }, UserName);
+        _fieldsOpen = false;
+        await LoadAsync();
+    }, "Saved. It applies from the next load on.");
+}

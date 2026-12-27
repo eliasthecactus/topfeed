@@ -34,7 +34,9 @@ public enum ExploreKind { Text, Number, Date, Version, Bool, SoftwareList }
 public enum ExploreScope { Device, Software }
 
 /// <summary>A field that can be filtered, shown, grouped and sorted.</summary>
-public sealed record ExploreField(string Key, string Name, ExploreScope Scope, ExploreKind Kind, string Group);
+/// <param name="TopdeskKind">What TOPdesk itself says a field of a template is (text when it names no type); null while
+/// TOPdesk was not asked yet, where <paramref name="Kind"/> is only a guess from the values.</param>
+public sealed record ExploreField(string Key, string Name, ExploreScope Scope, ExploreKind Kind, string Group, ExploreKind? TopdeskKind = null);
 
 /// <summary>One filter: all filters must hold; the values of one filter are alternatives.</summary>
 public sealed record ExploreFilter(string Field, ExploreOp Op, List<string> Values);
@@ -65,7 +67,7 @@ public sealed record ExploreQuery
 public sealed record ExploreSavedView(string Name, ExploreQuery Query, string By, DateTimeOffset At);
 
 /// <summary>An installed software version on a device, as in the TOPdesk software lists.</summary>
-public sealed record ExploreInstall(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, DateTimeOffset? MissingSince = null);
+public sealed record ExploreInstall(string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, DateTimeOffset? MissingSince = null, Guid VersionId = default);
 
 /// <summary>A TOPdesk asset as TopFeed last read it, with its installed software.</summary>
 public sealed class ExploreDevice
@@ -78,6 +80,8 @@ public sealed class ExploreDevice
     public bool Archived { get; init; }
     /// <summary>TOPdesk field values by field ID; dropdown options as their names.</summary>
     public Dictionary<string, string?> Fields { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The values of the date fields before they became text in <see cref="Fields"/>, by field ID.</summary>
+    public Dictionary<string, DateTimeOffset> Dates { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public DateTimeOffset? LastSeen { get; init; }
     public string Activity { get; init; } = "";
     public IReadOnlyList<string> Sources { get; init; } = [];
@@ -99,6 +103,10 @@ public sealed class ExploreSnapshot
     [JsonIgnore]
     public IReadOnlyDictionary<string, ExploreField> FieldsByKey => _byKey ??= Fields.ToDictionary(f => f.Key, StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, ExploreField>? _byKey;
+
+    [JsonIgnore]
+    public IReadOnlyDictionary<Guid, ExploreDevice> DevicesById => _byId ??= Devices.ToDictionary(d => d.Id);
+    private Dictionary<Guid, ExploreDevice>? _byId;
 }
 
 /// <summary>The keys of the fields that are not TOPdesk fields of a template.</summary>
@@ -133,6 +141,9 @@ public static class ExploreFields
     public const string TopdeskPrefix = "td.";
     /// <summary>The number of devices of a row of the Software view.</summary>
     public const string Devices = "sw.devices";
+
+    /// <summary>The activity of a device in the words of the Devices page, not as it is stored.</summary>
+    public static string? ActivityText(string? state) => state switch { "active" => "Active", "inactive" => "Inactive", "orphan" => "No source", _ => state };
 
     public static IReadOnlyList<ExploreField> BuiltIn { get; } =
     [

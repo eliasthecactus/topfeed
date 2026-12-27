@@ -74,6 +74,21 @@ public sealed class SyncOrchestrator(
         finally { Progress.Stop(); Gate.Release(); }
     }
 
+    /// <summary>Numbers for reports over time. They never fail or delay a sync: without them only a day is missing.</summary>
+    private async Task RecordTrendsAsync(TopdeskMappingConfig mapping, DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            // An own context: a failure must not leave anything behind in that of the run.
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await Reporting.TrendRecorder.RecordAsync(db, mapping, now, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "The numbers for reports over time could not be stored for this run");
+        }
+    }
+
     /// <summary>
     /// Does something that must not happen during a sync (a reset): waits for the running one, at most
     /// <paramref name="wait"/>, and lets no other start until it is done.
@@ -397,6 +412,7 @@ public sealed class SyncOrchestrator(
             var sent = await notifier.DispatchAsync(db, actions, topdesk, notifications, now, ct);
             summary.Add($"Notifications: {sent}");
             alertsDone = true;
+            await RecordTrendsAsync(mapping, now, ct);
             await KeepStepSecondsAsync(db, Progress.Complete(), now, ct);
             if (trigger == "scheduled" && !dry.Global && !run.DryRun && safety.HistoryDays > 0)
             {

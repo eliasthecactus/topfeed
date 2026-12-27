@@ -28,6 +28,8 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<IngestQueueEntity> IngestQueue => Set<IngestQueueEntity>();
     public DbSet<ConfigAuditEntity> ConfigAudit => Set<ConfigAuditEntity>();
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
+    public DbSet<TrendCountEntity> TrendCounts => Set<TrendCountEntity>();
+    public DbSet<SoftwareTrendEntity> SoftwareTrends => Set<SoftwareTrendEntity>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) =>
         // SourceRecordSoftwareEntity shares the row of its record and has one nullable column. That a record without a
@@ -210,6 +212,8 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.Property(x => x.PayloadJson).HasColumnType("jsonb");
         });
         b.Entity<ConfigAuditEntity>(e => e.HasKey(x => x.Id));
+        b.Entity<TrendCountEntity>(e => e.HasKey(x => new { x.Day, x.Measure, x.Value }));
+        b.Entity<SoftwareTrendEntity>(e => e.HasKey(x => new { x.Week, x.VersionId }));
         b.Entity<ApiKeyEntity>(e =>
         {
             e.HasKey(x => x.Id);

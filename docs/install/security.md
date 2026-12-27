@@ -15,6 +15,7 @@ flowchart LR
     subgraph Internal["Admin network"]
         AD["Admins and viewers"]
         MON["Monitoring"]
+        BI["Excel and Power BI"]
     end
     PX["HTTPS: the application itself,<br/>or a reverse proxy in front"]
     subgraph Stack["TopFeed stack"]
@@ -25,6 +26,7 @@ flowchart LR
     AG -->|"/api/v1/ingest/*, /api/v1/agent/*, /agent/*"| PX
     AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
+    BI -->|"/odata/*"| PX
     PX --> APP
     APP --> DB
     APP --- KEY
@@ -39,6 +41,7 @@ flowchart LR
 | Push agent, reporting | `X-Agent-Id` and `X-Agent-Secret`, one credential per device | `POST /api/v1/ingest/device` |
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
 | Monitoring | API key with purpose `monitoring` | Details of `GET /api/v1/health` |
+| Excel and Power BI | API key with purpose `reporting`, as the password of a Basic sign-in or in `X-API-Key` | `GET /odata/v1/*` |
 | Anyone | None | `/health/live`, `/health/ready`, the state field of `/api/v1/health`, the agent script downloads, the sign-in page, and the setup page while no administrator exists |
 
 ### Admin UI
@@ -88,6 +91,16 @@ flowchart LR
 - Anyone with the key can register devices that are approved without review. Keep the key out of public scripts and repositories, use a separate key per rollout, and revoke it when the rollout is done.
 - The agent removes the key from its configuration after the first successful registration.
 - The anonymous script downloads (`/agent/windows`, `/agent/unix`) never contain a key.
+
+### Keys for Excel and Power BI
+
+- Same form and storage as enrollment keys: `tf_<prefix>_<secret>`, only a SHA-256 hash is stored, shown once.
+- A key can read the tables of the [Excel and Power BI](../guide/excel-and-power-bi.md) feed and nothing else. The feed cannot change anything. Other keys do not open it.
+- **One key reads the whole feed**, including personal data such as the user of a device. There is no restriction per department. Use one key per report or person, and revoke it when it is no longer needed.
+- An admin can take single TOPdesk fields out of the feed. Local accounts and remote access details from the push agent are out until an admin adds them.
+- The feed is only served over HTTPS (except in Development). Without a key for it, it gives nothing.
+- Creating and revoking a key and every change of the fields is in the audit log. Single requests are not; the list of keys shows when a key was last used.
+- What was loaded into a file stays there after a key is revoked. Protect the reports like the data itself.
 
 ## What a hostile sender can and cannot do
 

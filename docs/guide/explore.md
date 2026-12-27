@@ -15,7 +15,7 @@ Limits:
 
 - Assets of templates that are not on the mapping page are not included.
 - A change made in TOPdesk shows after the next sync run.
-- Explore shows the present state. There is no history ("how many devices had 7-Zip 24.08 in March").
+- Explore shows the present state. For numbers over time, use the trend tables in [Excel and Power BI](./excel-and-power-bi.md#trends).
 
 A few columns are not TOPdesk's but TopFeed's own and say so in their name: **Last seen (TopFeed)**, **Sources (TopFeed)** and **Activity (TopFeed)**.
 
@@ -70,6 +70,8 @@ All filters must hold. The values of one filter are alternatives: "Operating sys
 **Copy link** copies a link to exactly this view: the address of the page holds the whole question, so a link in an e-mail or a ticket opens the same filters, columns and grouping for anyone who can sign in.
 
 **Save this view** (admins) keeps the question under a name, shown as a button at the top for everyone. Saving under an existing name replaces it. The data is always the current one; a saved view keeps the question, not the answer.
+
+Every saved view is also a table for [Excel and Power BI](./excel-and-power-bi.md#saved-views), with a refresh button instead of a new export. Hover the button of a view to see the name of its table.
 
 ## Examples
 

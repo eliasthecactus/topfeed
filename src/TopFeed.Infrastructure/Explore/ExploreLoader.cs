@@ -31,8 +31,8 @@ public static class ExploreLoader
                                join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id
                                join p in db.SoftwareProducts.AsNoTracking() on v.ProductId equals p.Id
                                where !p.Excluded
-                               select new { s.DeviceId, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, s.MissingSince }).ToListAsync(ct))
-            .ToLookup(i => i.DeviceId, i => new ExploreInstall(i.DisplayName, i.Version, i.Publisher, sourceName(i.Source), i.LastSeenAt, i.MissingSince));
+                               select new { s.DeviceId, s.VersionId, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, s.MissingSince }).ToListAsync(ct))
+            .ToLookup(i => i.DeviceId, i => new ExploreInstall(i.DisplayName, i.Version, i.Publisher, sourceName(i.Source), i.LastSeenAt, i.MissingSince, i.VersionId));
 
         // Only the drives out of the records, which hold much more.
         var drives = (await db.Database.SqlQuery<DriveRecord>($"""
@@ -62,7 +62,8 @@ public static class ExploreLoader
             var kind = known && meta.Type.Length > 0 ? KindOf(meta.Type) : Infer(parsed.Select(p => p.Fields.GetValueOrDefault(id)));
             kinds[id] = kind;
             var name = known && meta.Name.Length > 0 ? meta.Name : mapped.TryGetValue(id, out var key) ? $"{key} ({id})" : id;
-            fields.Add(new ExploreField(ExploreFields.TopdeskPrefix + id, name, ExploreScope.Device, kind, "TOPdesk fields"));
+            fields.Add(new ExploreField(ExploreFields.TopdeskPrefix + id, name, ExploreScope.Device, kind, "TOPdesk fields",
+                topdeskFields.Count == 0 ? null : known && meta.Type.Length > 0 ? kind : ExploreKind.Text));
         }
         // Two TOPdesk fields with the same name are told apart by their ID.
         foreach (var same in fields.GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).SelectMany(g => g.Skip(1)).ToList())
@@ -71,6 +72,7 @@ public static class ExploreLoader
         var devices = parsed.Select(p =>
         {
             var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            var dates = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
             foreach (var (id, raw) in p.Fields)
             {
                 var v = raw;
@@ -82,12 +84,13 @@ public static class ExploreLoader
                     _ => v,
                 };
                 values[id] = v;
+                if (kinds.GetValueOrDefault(id) == ExploreKind.Date && Reporting.ReportValue.Time(raw) is { } date) dates[id] = date;
             }
             return new ExploreDevice
             {
                 Id = p.Row.Id, AssetId = p.Row.TopdeskAssetId, Name = p.Row.TopdeskName,
                 Template = mapping.Template(p.Row.TemplateKey)?.Name ?? p.Row.TemplateKey,
-                Status = p.Row.TopdeskStatus, Archived = p.Row.TopdeskArchived, Fields = values,
+                Status = p.Row.TopdeskStatus, Archived = p.Row.TopdeskArchived, Fields = values, Dates = dates,
                 LastSeen = p.Row.LastSeenAt, Activity = p.Row.ActivityState,
                 Sources = sources[p.Row.Id].Distinct().Order(StringComparer.OrdinalIgnoreCase).ToList(),
                 Drives = DriveList.Choose(drives[p.Row.Id])?.Drives ?? [],

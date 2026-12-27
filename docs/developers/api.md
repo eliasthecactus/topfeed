@@ -15,6 +15,7 @@ Base URL in the examples: `https://topfeed.example.com`.
 | `GET /health/live` | Liveness | None |
 | `GET /health/ready` | Readiness | None |
 | `GET /api/v1/health` | Health summary, details with a monitoring key | None, or a monitoring key |
+| `GET /odata/v1/` | Tables for Excel and Power BI (OData v4, read-only) | A key for Excel and Power BI |
 | `POST /api/v1/admin/run` | Start a sync run | Signed-in admin |
 
 General rules:
@@ -22,7 +23,7 @@ General rules:
 - JSON field names are in `snake_case` for the agent endpoints.
 - Request bodies may be compressed (`Content-Encoding: gzip`).
 - The maximum body size is 10 MB. The maximum JSON depth for an inventory is 16.
-- API keys have the form `tf_<prefix>_<secret>`. There are two purposes: `ingest` (enrollment key) and `monitoring`.
+- API keys have the form `tf_<prefix>_<secret>`. There are three purposes: `ingest` (enrollment key), `monitoring` and `reporting` (Excel and Power BI).
 
 ## POST /api/v1/agent/enroll
 
@@ -354,6 +355,37 @@ curl -sS https://topfeed.example.com/api/v1/health -H "X-API-Key: $MONITORING_KE
 | `dirtyDevices` | Devices waiting to be merged |
 | `openMatchCandidates` | Open candidates and conflicts |
 | `openAlerts` | Open alerts |
+
+## GET /odata/v1/
+
+A read-only [OData v4](https://www.odata.org/) feed. Excel and Power BI use it, and any other OData client or script can. The tables, their meaning and the limits are described under [Excel and Power BI](../guide/excel-and-power-bi.md).
+
+| Address | Answer |
+| --- | --- |
+| `/odata/v1/` | List of the tables |
+| `/odata/v1/$metadata` | Columns, types and keys of all tables (XML) |
+| `/odata/v1/<table>` | Rows of a table (JSON) |
+| `/odata/v1/<table>/$count` | Number of rows |
+
+**Sign-in:** a key with purpose `reporting`, as the password of HTTP Basic (any user name) or in the header `X-API-Key`. Over plain HTTP the feed answers 403, except in Development.
+
+**Options:** `$select`, `$filter`, `$orderby`, `$top`, `$skip` and `$count=true`. An answer holds up to 5'000 rows; when there are more, `@odata.nextLink` is the address of the next ones. Follow it as it is.
+
+```bash
+curl -sS -G https://topfeed.example.com/odata/v1/Devices -H "X-API-Key: $REPORTING_KEY" \
+  --data-urlencode '$select=AssetId,Template,LastSeen' \
+  --data-urlencode "\$filter=Archived eq false and contains(tolower(AssetId),'nb-')"
+```
+
+| Code | Meaning |
+| --- | --- |
+| 200 | The rows |
+| 400 | An option is not valid, for example a column that does not exist |
+| 401 | No key, a revoked key, or a key for another purpose |
+| 403 | Plain HTTP |
+| 404 | No such table |
+| 429 | More than 1'200 requests per client address and minute (`Reporting__RequestsPerAddressPerMinute`) |
+| 501 | Not supported: `$expand`, `$apply`, `$search`, single rows, functions and batches |
 
 ## POST /api/v1/admin/run
 

@@ -6,8 +6,11 @@ namespace TopFeed.Infrastructure.Explore;
 /// <summary>A column of the result.</summary>
 public sealed record ExploreColumn(string Key, string Name, ExploreKind Kind);
 
-/// <summary>One row: the values of the columns, and the device it is about (none for a Software row).</summary>
-public sealed record ExploreRow(Guid? DeviceId, IReadOnlyList<string> Cells);
+/// <summary>
+/// One row: the values of the columns, the device it is about (none for a Software row) and the installation (none for a
+/// Devices row).
+/// </summary>
+public sealed record ExploreRow(Guid? DeviceId, IReadOnlyList<string> Cells, ExploreInstall? Install = null);
 
 /// <summary>One group: its values (one per grouped field) and the number of distinct devices in it.</summary>
 public sealed record ExploreGroup(IReadOnlyList<string> Keys, int Devices);
@@ -71,7 +74,7 @@ public static partial class ExploreEngine
         var totals = groupColumns.Count > 1 ? Groups(rows.Select(r => r.Item), groupColumns.Take(1).ToList()) : groups;
 
         var devices = rows.SelectMany(r => r.Item.Device is { } d ? [d.Id] : r.Item.Devices.Select(x => x.Id)).Distinct().Count();
-        return new ExploreResult(columns, rows.Select(r => new ExploreRow(r.Item.Device?.Id, r.Cells)).ToList(), devices, groupColumns, groups, totals, problems);
+        return new ExploreResult(columns, rows.Select(r => new ExploreRow(r.Item.Device?.Id, r.Cells, r.Item.Version)).ToList(), devices, groupColumns, groups, totals, problems);
     }
 
     /// <summary>
@@ -209,7 +212,7 @@ public static partial class ExploreEngine
         ExploreFields.SoftwareCount => d.Installs.Count.ToString(CultureInfo.InvariantCulture),
         ExploreFields.LastSeen => d.LastSeen is { } t ? FormatDate(t) : null,
         ExploreFields.Sources => string.Join(", ", d.Sources),
-        ExploreFields.Activity => d.Activity,
+        ExploreFields.Activity => ExploreFields.ActivityText(d.Activity),
         ExploreFields.Drives => string.Join(", ", d.Drives.Select(x => string.Join(" ", new[] { x.Model ?? x.Name, x.Type, Core.Reconciliation.DrivesGrid.SizeText(x.SizeGb) }.Where(t => t is not null)))),
         ExploreFields.DriveCount => d.Drives.Count == 0 ? null : d.Drives.Count.ToString(CultureInfo.InvariantCulture),
         ExploreFields.FullestVolume => d.Drives.SelectMany(x => x.Volumes ?? []).Max(v => v.UsedPercent)?.ToString(CultureInfo.InvariantCulture),
@@ -237,6 +240,8 @@ public static partial class ExploreEngine
     {
         var values = f.Values.Select(v => v.Trim()).Where(v => v.Length > 0).ToList();
         var v = value?.Trim() ?? "";
+        // Saved views and links from before 0.16 ask for the stored word.
+        if (field.Key == ExploreFields.Activity) values = values.Select(x => ExploreFields.ActivityText(x)!).ToList();
         if (field.Kind == ExploreKind.SoftwareList && f.Op is ExploreOp.Includes or ExploreOp.Excludes or ExploreOp.Is or ExploreOp.IsNot)
         {
             var has = values.Count == 0 ? d.Installs.Count > 0 : d.Installs.Any(i => values.Any(x => Like(i.Product, x)));

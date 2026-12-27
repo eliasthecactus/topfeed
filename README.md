@@ -20,6 +20,7 @@ TopFeed is a middleware between your device sources and TOPdesk asset management
 - **Tracks software** as one TOPdesk asset per product and version, with the list of devices that have it installed.
 - **Raises alerts** for unknown devices, matching conflicts, hardware changes, failing integrations and more, by e-mail or as TOPdesk incidents. It compares the TOPdesk status (in use, inactive, retired) with what the sources show and reports every mismatch, without changing the status itself.
 - **Shows where a device lives.** An optional grid on each hardware asset lists the systems the device is in, with details and links.
+- **Feeds your reports.** Excel and Power BI load the inventory, alerts and trends over a read-only address and refresh them with one click.
 - **Runs dry by default.** In dry run nothing is written and nothing is sent. Every change it would make is recorded so you can review it first.
 - **Explains itself.** For every value and every link you can see which source it came from, when, and why.
 

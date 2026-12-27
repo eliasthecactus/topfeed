@@ -15,7 +15,7 @@ public sealed class ExploreEngineTests
     {
         Id = Guid.NewGuid(), AssetId = name, Name = name, Template = template, Status = "Operational", Archived = name.StartsWith("OLD"),
         Fields = new(StringComparer.OrdinalIgnoreCase) { ["os"] = os, ["ram"] = name == "PC-1" ? "8192" : "16384" },
-        LastSeen = name == "PC-3" ? Now.AddDays(-45) : Now.AddDays(-1),
+        LastSeen = name == "PC-3" ? Now.AddDays(-45) : Now.AddDays(-1), Activity = name switch { "PC-3" => "inactive", "SRV-1" => "orphan", _ => "active" },
         Installs = installs.Select(i => new ExploreInstall(i.Product, i.Version, "Vendor", "Intune", Now)).ToList(),
     };
 
@@ -74,6 +74,17 @@ public sealed class ExploreEngineTests
         // A version below 20 of any product and a product 7-Zip: the same installation must be both.
         var mixed = ExploreEngine.Run(Data(), Q(F(ExploreFields.Product, ExploreOp.Is, "Google Chrome"), F(ExploreFields.Version, ExploreOp.Less, "20")), Now);
         Assert.Empty(mixed.Rows);
+    }
+
+    /// <summary>Views saved before 0.16 and links in e-mails hold the stored word.</summary>
+    [Fact]
+    public void Activity_is_shown_in_the_words_of_the_devices_page_and_filters_with_the_old_words_still_work()
+    {
+        Assert.Equal(["Active", "Inactive", "No source"], ExploreEngine.Suggestions(Data(), Q(), ExploreFields.Activity, null, Now).Select(s => s.Value));
+        List<string> Found(string activity) => Names(ExploreEngine.Run(Data(), Q(F(ExploreFields.Activity, ExploreOp.Is, activity)), Now));
+        foreach (var word in new[] { "active", "Active" }) Assert.Equal(["PC-1", "PC-2", "PC-10"], Found(word));
+        foreach (var word in new[] { "inactive", "Inactive" }) Assert.Equal(["PC-3"], Found(word));
+        foreach (var word in new[] { "orphan", "No source" }) Assert.Equal(["SRV-1"], Found(word));
     }
 
     [Fact]

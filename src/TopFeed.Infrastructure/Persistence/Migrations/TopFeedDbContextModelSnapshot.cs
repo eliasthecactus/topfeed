@@ -1157,6 +1157,36 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.ToTable("software_products", (string)null);
                 });
 
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SoftwareTrendEntity", b =>
+                {
+                    b.Property<DateOnly>("Week")
+                        .HasColumnType("date")
+                        .HasColumnName("week");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.Property<int>("Devices")
+                        .HasColumnType("integer")
+                        .HasColumnName("devices");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("product");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("version");
+
+                    b.HasKey("Week", "VersionId")
+                        .HasName("pk_software_trends");
+
+                    b.ToTable("software_trends", (string)null);
+                });
+
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SoftwareVersionEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1561,6 +1591,30 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasName("pk_pushed_state");
 
                     b.ToTable("pushed_state", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.TrendCountEntity", b =>
+                {
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<string>("Measure")
+                        .HasColumnType("text")
+                        .HasColumnName("measure");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("text")
+                        .HasColumnName("value");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.HasKey("Day", "Measure", "Value")
+                        .HasName("pk_trend_counts");
+
+                    b.ToTable("trend_counts", (string)null);
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.UnknownClusterEntity", b =>

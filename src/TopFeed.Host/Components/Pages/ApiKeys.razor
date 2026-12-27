@@ -5,7 +5,7 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>API keys · TopFeed</PageTitle>
 
-<PageHeader Title="API keys" Docs="admin/api-keys" Description="Keys let push agents register without approval and let monitoring tools read detailed health. Only a hash is stored: a key is shown once, right after it is created." />
+<PageHeader Title="API keys" Docs="admin/api-keys" Description="Keys let push agents register without approval, monitoring tools read detailed health, and Excel and Power BI load data. Only a hash is stored: a key is shown once, right after it is created." />
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 @if (IsAdmin)
@@ -27,6 +27,10 @@
             {
                 <p class="tf-help">Next: <a href="agent">open Agent deployment</a> and paste the key to get install commands and scripts that include it.</p>
             }
+            else if (_createdScope == ApiKeyService.Reporting)
+            {
+                <p class="tf-help">Next: <a href="reporting">open Excel and Power BI</a> for the address and the steps. The key is the password there.</p>
+            }
         }
     </SectionCard>
 }
@@ -36,7 +40,7 @@
         <FluentDataGrid TGridItem="ApiKeyEntity" Items="_keys.AsQueryable()" DisplayMode="DataGridDisplayMode.Table" RowClass="@(k => k.Revoked ? "tf-row-off" : null)">
             <ChildContent>
                 <TemplateColumn Title="Name" SortBy="_byName"><strong>@context.Name</strong></TemplateColumn>
-                <TemplateColumn Title="Used for" SortBy="_byScope" Width="150px" HeaderTooltip="Enrollment key: push agents that present it are approved without review. Monitoring: detailed health at /api/v1/health.">@ScopeText(context.Scope)</TemplateColumn>
+                <TemplateColumn Title="Used for" SortBy="_byScope" Width="150px" HeaderTooltip="Enrollment key: push agents that present it are approved without review. Monitoring: detailed health at /api/v1/health. Excel and Power BI: reads the tables at /odata/v1.">@ScopeText(context.Scope)</TemplateColumn>
                 <TemplateColumn Title="Starts with" Width="150px" HeaderTooltip="The visible start of the key, to tell keys apart. The full key is not stored, only its hash."><code>tf_@(context.Prefix)_…</code></TemplateColumn>
                 <TemplateColumn Title="Created" Width="120px" SortBy="_byCreated"><span title="@Fmt.Time(context.CreatedAt)">@Fmt.Date(context.CreatedAt)</span></TemplateColumn>
                 <TemplateColumn Title="Last used" Width="120px" SortBy="_byUsed" HeaderTooltip="When a request last presented the key. Updated at most every 5 minutes.">
@@ -62,7 +66,7 @@
 @code {
     private static readonly GridSort<ApiKeyEntity> _byScope = GridSort<ApiKeyEntity>.ByAscending(k => k.Scope);
     private static readonly GridSort<ApiKeyEntity> _byState = GridSort<ApiKeyEntity>.ByAscending(k => k.Revoked);
-    private static readonly List<Opt> _scopes = [new("ingest", "Enrollment key (push agents)"), new("monitoring", "Monitoring (health details)")];
+    private static readonly List<Opt> _scopes = [new("ingest", "Enrollment key (push agents)"), new("monitoring", "Monitoring (health details)"), new(ApiKeyService.Reporting, "Excel and Power BI (read data)")];
 
     private static readonly GridSort<ApiKeyEntity> _byName = GridSort<ApiKeyEntity>.ByAscending(k => k.Name);
     private static readonly GridSort<ApiKeyEntity> _byCreated = GridSort<ApiKeyEntity>.ByDescending(k => k.CreatedAt);
@@ -76,22 +80,30 @@
     {
         "ingest" => "Enrollment key",
         "monitoring" => "Monitoring",
+        ApiKeyService.Reporting => "Excel and Power BI",
         _ => scope,
     };
 
     private static string StateTip(ApiKeyEntity k) =>
         k.Revoked ? "The key no longer works. A revoked key cannot be switched on again."
         : k.Scope == "ingest" ? "The key works: push agents that present it are approved without review."
+        : k.Scope == ApiKeyService.Reporting ? "The key works: whoever has it can read the tables for Excel and Power BI."
         : "The key works: monitoring tools that send it see the state of each integration.";
 
-    private static string RevokeTip(ApiKeyEntity k) => "Stop this key from working. This cannot be undone. " + (k.Scope == "ingest"
-        ? "Agents already registered with it keep working."
-        : "Monitoring tools using it then only see the overall state.");
+    private static string RevokeTip(ApiKeyEntity k) => "Stop this key from working. This cannot be undone. " + AfterRevoke(k.Scope);
+
+    private static string AfterRevoke(string scope) => scope switch
+    {
+        "ingest" => "New agents that present it then wait for approval; agents already registered keep working.",
+        ApiKeyService.Reporting => "Reports that use it can no longer be refreshed. The data already in them stays.",
+        _ => "Monitoring tools using it then only see the overall state.",
+    };
 
     private static string ScopeHelp(string? scope) => scope switch
     {
         "ingest" => "Push agents that present this key when they register are accepted without admin approval. Use it for mass rollouts and revoke it when the rollout is finished.",
         "monitoring" => "Send it in the X-API-Key header to /api/v1/health to get the state of each integration instead of just the overall state.",
+        ApiKeyService.Reporting => "The password for loading TopFeed's tables into Excel and Power BI. Whoever has it can read all of them, also names of users. It can change nothing.",
         _ => "",
     };
 
@@ -117,8 +129,7 @@
 
     private async Task Revoke(ApiKeyEntity k)
     {
-        var what = k.Scope == "ingest" ? "New agents that present it then wait for approval; agents already registered keep working." : "Monitoring tools using it only see the overall state.";
-        if (!await ConfirmAsync("Revoke key", $"Revoke \"{k.Name}\"? This cannot be undone. {what}", "Revoke", destructive: true)) return;
+        if (!await ConfirmAsync("Revoke key", $"Revoke \"{k.Name}\"? This cannot be undone. {AfterRevoke(k.Scope)}", "Revoke", destructive: true)) return;
         await AdminAsync(async () =>
         {
             await Keys.RevokeAsync(k.Id);
