@@ -13,7 +13,7 @@ TOPdesk is both the starting point and the target, not a source of device facts.
 > [!WARNING]
 > **Unverified**
 >
-> The TOPdesk client contains about a dozen assumptions about the Asset Management API. See [Status and known limitations](../status.md#topdesk-api-assumptions).
+> Reading templates and assets, updating fields and the request that creates an asset work with a real TOPdesk. Archiving, data grids, links and some special requests are still assumptions about its Asset Management API. See [Status and known limitations](../status.md#topdesk-api-assumptions).
 
 ## Settings
 

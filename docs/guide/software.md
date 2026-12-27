@@ -170,7 +170,7 @@ All these writes are separate kinds in the [dry run](./dry-run.md) settings: cre
 > [!WARNING]
 > **Unverified**
 >
-> Writing TOPdesk data grids, and their maximum size, is one of the unverified TOPdesk assumptions. See [Status and known limitations](../status.md#topdesk-api-assumptions).
+> The format of the data grids follows the answers of a real TOPdesk. That it accepts the written rows, and how many, is not confirmed. See [Status and known limitations](../status.md#topdesk-api-assumptions).
 
 ## The Software catalog page
 

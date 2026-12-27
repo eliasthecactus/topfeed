@@ -3,9 +3,9 @@
 A source is an integration that delivers records. This page describes each source: what is read, which identifiers it provides, how often it is read, what counts as "disabled" and how its records may be linked.
 
 > [!WARNING]
-> **Verified against demo data only**
+> **Not every source has met a real system**
 >
-> No source adapter has been run against a real system. The pages of the sources describe what the code requests and expects. See [Status and known limitations](../status.md).
+> Intune, Active Directory, CrowdStrike, vCenter, a Splashtop On-Prem gateway and the push agent have been used in one real environment. SentinelOne, Tenable OT Security, Azure and the Splashtop cloud were only tested with sample data. See [Status and known limitations](../status.md#used-with-real-systems).
 
 ## Comparison
 

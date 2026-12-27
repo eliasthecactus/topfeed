@@ -5,16 +5,25 @@ This page says plainly what has been verified and what has not. Read it before y
 > [!CAUTION]
 > **One real environment is not every environment**
 >
-> TopFeed has been used against a real system and worked there. Which connectors, TOPdesk version and kinds of writes that covered is not recorded here, so the tables below only list what the automated tests and documented trials show. Your versions, roles and data differ: expect to find differences, and keep dry run on until you have reviewed the planned changes.
+> TopFeed has been used in one real environment and worked there, with the systems listed below. Your versions, roles and data differ: expect to find differences, and keep dry run on until you have reviewed the planned changes.
+
+## Used with real systems
+
+| System | State |
+| --- | --- |
+| TOPdesk, Microsoft Intune, Active Directory, CrowdStrike Falcon, VMware vCenter, Splashtop On-Prem gateway, push agent | Used in one real environment, and it worked |
+| SentinelOne, Tenable OT Security, Microsoft Azure, Splashtop cloud | Tests with sample data only |
+
+TopFeed also wrote to that TOPdesk, with dry run off. What is recorded is that these systems were used, not every single function. Optional parts and writes that nobody has confirmed one by one stay listed as open under [TOPdesk API assumptions](#topdesk-api-assumptions) and [Source adapters](#source-adapters).
 
 ## What was tested and how
 
 | Area | How it was tested | Not tested |
 | --- | --- | --- |
 | Matching, merging, software, alert rules | Unit tests in `tests/TopFeed.Core.Tests` | Behaviour with real, messy fleet data |
-| Sync pipeline end to end | Integration tests with PostgreSQL and the demo fleet (`tests/TopFeed.Integration.Tests`) | The variety of real integrations |
-| Source adapters | Unit tests with canned HTTP and LDAP responses (`tests/TopFeed.Sources.Tests`) | The live APIs: no recorded result per connector, see [Source adapters](#source-adapters) |
-| TOPdesk client | Unit tests against assumed request and response shapes (`tests/TopFeed.Topdesk.Tests`) and the in-memory demo TOPdesk | Which of the [assumptions](#topdesk-api-assumptions) a real TOPdesk confirmed |
+| Sync pipeline end to end | Integration tests with PostgreSQL and the demo fleet (`tests/TopFeed.Integration.Tests`) | More than one real environment |
+| Source adapters | Unit tests with canned HTTP and LDAP responses (`tests/TopFeed.Sources.Tests`) | The live APIs, in an automated test. See [Used with real systems](#used-with-real-systems) and [Source adapters](#source-adapters) |
+| TOPdesk client | Unit tests with canned requests and responses (`tests/TopFeed.Topdesk.Tests`), those of the data grids shortened from a real TOPdesk, and the in-memory demo TOPdesk | The open [assumptions](#topdesk-api-assumptions) |
 | Unix agent script | macOS with bash, Ubuntu and Rocky containers, systemd timer | macOS LaunchDaemon installation as root |
 | Windows agent script | PowerShell 7 on macOS and PSScriptAnalyzer. A test on GitHub (`tests/agent-windows.ps1`) collects the inventory of a Windows Server with Windows PowerShell 5.1 and PowerShell 7 on every push | The installation, the scheduled task and the update in an automated test; Windows clients |
 | Sign-in | Local administrator: first-start setup, the closed setup after the time limit and its reopening after a restart, sign-in, wrong password, lockout, password change and sign-out, in integration tests and clicked through in headless Chrome against a container | Entra ID sign-in and app roles. The sign-in code for Entra ID was changed when the local administrator was added and has not been run since. |
@@ -27,9 +36,9 @@ This page says plainly what has been verified and what has not. Read it before y
 | Administrator from the configuration | Integration test: unusable password refused, creation from a password file with an own user name, a later password change is kept at the next start, reset plus password sets it again. A local instance was started with `LocalAdmin__Password` and the sign-in worked. | A container secret mounted by Docker or Kubernetes |
 | Agents and an untrusted certificate | Against a local instance with the self-signed certificate: the Unix script and the Windows script (PowerShell 7 on macOS) stop at once with a hint without the option, and register and deliver with `--insecure` / `-Insecure` / `TOPFEED_INSECURE=1`. The switch on the Agent deployment page and the downloaded script were checked in headless Chrome. | Windows PowerShell 5.1, the Windows one-liner, and an installed agent's scheduled runs with the stored option |
 | Certificate expiry alert | Unit test of the rules; integration test: an uploaded certificate and a trusted CA with a few days left each produce one e-mail to the administrators, no repeat in the next run, resolved after the renewal | The TOPdesk incident channel for this type, the alert for an already expired certificate in a full run |
-| Fixes after the code review | Integration tests: a failed TOPdesk read counts as an integration failure and the alert step still runs (sync failure and certificate alert sent); sessions end after a password change and a reset; lockout per address; placeholder serial numbers and UUIDs; a report without identity is not processed; a client-only certificate from an uploaded CA is refused (the test fails without the fix); Intune keeps the optional properties Graph accepts. Against a local instance in headless Chrome: a password change sends the own and another browser to the sign-in page, and an open page goes there within a minute. With a dummy Entra ID configuration and no local administrator: the sign-in page offers Microsoft sign-in before and after the setup time. | Entra ID sign-in and sign-out against a real tenant; the Intune property probe against real Graph; the per-address ingest limit under load |
-| Alert coverage | Unit tests: a Windows VM seen only by vCenter raises "Missing security agent"; a VM that stays powered off raises "Inactive device" and not "Only in TOPdesk"; a device known only to vCenter without a date or only to Splashtop raises "Inactive device" after its threshold; "Only in TOPdesk" waits for the configured days. Integration tests: a device known only to Active Directory or only to Splashtop becomes an unknown device (the test fails without the fix), an AD record joins the group of the same hostname, a source that stops reporting a date keeps the last one. | Real vCenter with powered-off VMs; the number of new unknown devices from a real Active Directory |
-| Status rules and sources grid | Unit tests: every combination of the three status groups with the three source states gives the documented alert; data from before a status change is not fresh; the grid rows carry details and links. Integration test with the demo data: the grid is written once per asset and not again in the next run, and the states "active", "inactive" and "no source" are stored on the devices. | Writing a data grid to a real TOPdesk (the request format is an assumption); the CrowdStrike host link; the Intune device link |
+| Fixes after the code review | Integration tests: a failed TOPdesk read counts as an integration failure and the alert step still runs (sync failure and certificate alert sent); sessions end after a password change and a reset; lockout per address; placeholder serial numbers and UUIDs; a report without identity is not processed; a client-only certificate from an uploaded CA is refused (the test fails without the fix); Intune keeps the optional properties Graph accepts. Against a local instance in headless Chrome: a password change sends the own and another browser to the sign-in page, and an open page goes there within a minute. With a dummy Entra ID configuration and no local administrator: the sign-in page offers Microsoft sign-in before and after the setup time. | Entra ID sign-in and sign-out against a real tenant; the per-address ingest limit under load |
+| Alert coverage | Unit tests: a Windows VM seen only by vCenter raises "Missing security agent"; a VM that stays powered off raises "Inactive device" and not "Only in TOPdesk"; a device known only to vCenter without a date or only to Splashtop raises "Inactive device" after its threshold; "Only in TOPdesk" waits for the configured days. Integration tests: a device known only to Active Directory or only to Splashtop becomes an unknown device (the test fails without the fix), an AD record joins the group of the same hostname, a source that stops reporting a date keeps the last one. | These cases one by one with real data |
+| Status rules and sources grid | Unit tests: every combination of the three status groups with the three source states gives the documented alert; data from before a status change is not fresh; the grid rows carry details and links. Integration test with the demo data: the grid is written once per asset and not again in the next run, and the states "active", "inactive" and "no source" are stored on the devices. | A confirmed write of a data grid to a real TOPdesk; the CrowdStrike host link; the Intune device link |
 | Admin UI | All pages were opened in Chrome (desktop and phone width, light and dark) with an automated layout check; the agent approval flow and table sorting were clicked through; the Certificates page was clicked through in a container | Entra ID sign-in, other browsers |
 | Excel and Power BI | Integration tests over HTTP: sign-in, filters, paging during a change, column types, fields that are switched off, trends; an independent OData reader checks the answers. In Excel for Mac, the devices, installations, software, trends and a saved view of the demo data were loaded, and a refresh was tried, through a local forwarder that added the key | Power BI (Desktop and service), Excel on Windows, the sign-in window of Excel with a key, the connection file, a fleet with several hundred thousand installations |
 | Container images | Both images were built and started with Docker on macOS (arm64): health check, setup page, restart with kept data, clean stop, `topfeed-backup` in the all-in-one image, the standard image against a separate PostgreSQL container. The compose stack was started, upgraded and rolled back with the backup made before the upgrade | The compose files with the reverse proxy, long-running production operation |
@@ -37,17 +46,20 @@ This page says plainly what has been verified and what has not. Read it before y
 
 ## TOPdesk API assumptions
 
-`src/TopFeed.Infrastructure/Topdesk/TopdeskClient.cs` marks about a dozen places as "Unverified". They concern:
+`src/TopFeed.Infrastructure/Topdesk/TopdeskClient.cs` was written from TOPdesk's documentation. These parts work with a real TOPdesk:
 
-- how template field definitions are read (`GET /assetmgmt/templates/{id}`)
-- the query parameters of the asset list (template, archived, fields, paging, modification date filter)
-- the shape of asset responses
-- how field values must be typed in update requests
-- creating assets (`POST /assetmgmt/assets` with `type_id`)
+- reading the templates with their fields, the asset list page by page, and the assets themselves
+- updating the fields of an asset, with dropdown values as option IDs
+- the request that creates an asset (`POST /assetmgmt/assets` with `type_id`)
+
+For these it is not recorded that a real TOPdesk accepted them. Most are marked "Unverified" in the code:
+
+- the modification date filter of the asset list, only used with `Topdesk__IncrementalReads`
+- whether number and date fields accept the text values TopFeed sends
 - whether a template numbers its assets (`metadata.autoNumbering` of `GET /assetmgmt/assets/blank?templateId=`) and the maximum length of the Asset-ID (`GET /assetmgmt/fields/name`, v2 form); without an answer TopFeed sends the name, and shortens it after a "too long" refusal
 - searching Asset-IDs over all templates (`GET /assetmgmt/assets?nameFragment=...&fields=name`, without `templateId`), for `{counter}` in an Asset-ID pattern; if TOPdesk refuses it, the counter only knows the assets TopFeed reads and skips a refused Asset-ID
-- the archive and unarchive endpoints
-- writing data grid fields and their maximum size
+- archiving with a reason, and taking an asset out of the archive (a real TOPdesk refuses to archive without a reason)
+- writing data grid fields and their maximum size (the format follows the answers of a real TOPdesk)
 - creating, deleting and listing asset links
 - looking up incident category and operator group, and the maximum request length
 
@@ -57,14 +69,14 @@ If any of these differ in your TOPdesk version, reads or writes will fail or beh
 
 | Source | Open points |
 | --- | --- |
-| Splashtop | On-Prem gateway: paths, sign-in and field names follow Splashtop's On-Prem API reference (3.38). Confirmed on a real gateway (3.42): "Test connection" with sign-in, the computer list and the inventory request. Not confirmed: the serial number, processor, memory, drives, domain and last user. Splashtop does not document their names, or only in an example. The serial number in the inventory appears only in Splashtop's example of a Mac, not in its schema, and the name of the BIOS serial number of a Windows computer is not documented. TopFeed looks for it under any likely name. Cloud: the field names of the Open API response are not confirmed; the adapter accepts several aliases and the request path is configurable. A CSV export can be used instead. |
-| Intune | Some optional properties are requested and dropped again if Graph rejects them. The risk level of a connected security partner follows Microsoft's documentation and was only tested with sample data. The software report export was only tested with sample data. |
-| CrowdStrike | The query for hidden hosts, the Discover applications API and the Zero Trust scores were only tested with sample data. The scores follow CrowdStrike's own client library; not confirmed is that the filter `score:>=0` returns every assessed host. |
+| Splashtop | On-Prem gateway: paths, sign-in and field names follow Splashtop's On-Prem API reference (3.38). Used with a real gateway (3.42). Not recorded is whether every detail arrives: the serial number, processor, memory, drives, domain and last user. Splashtop does not document their names, or only in an example. The serial number in the inventory appears only in Splashtop's example of a Mac, not in its schema, and the name of the BIOS serial number of a Windows computer is not documented. TopFeed looks for it under any likely name. Cloud: the field names of the Open API response are not confirmed; the adapter accepts several aliases and the request path is configurable. A CSV export can be used instead. |
+| Intune | Used with a real tenant. Some optional properties are requested and dropped again if Graph rejects them. The risk level of a connected security partner follows Microsoft's documentation and was only tested with sample data. The software report export was only tested with sample data. |
+| CrowdStrike | Used with a real tenant. Three parts are not confirmed there and were tested with sample data: the query for hidden hosts, the Discover applications API and the Zero Trust scores. The scores follow CrowdStrike's own client library; not confirmed is that the filter `score:>=0` returns every assessed host. |
 | SentinelOne | No official API reference was available; requests and field names follow public integrations and were only tested with sample data. Not confirmed: the page size of 500 (the console may allow less and then refuses the request), whether the plain list contains decommissioned agents (they are queried separately), and that installed applications come in one page (a list with a further page counts as incomplete, so nothing is removed because of it). |
 | Tenable OT Security | The query follows Tenable's published schema and was only tested with sample data. Not confirmed: the page size of 200 for assets on every version (it is the default of Tenable's own library), which adapters an asset behind a router is listed with, and the risk score. |
-| vCenter | Host hardware through the SOAP API is optional and was only tested with sample data. The network details of a VM (addresses, gateway, DNS servers, DHCP, name of the port group) follow VMware's API reference and were only tested with sample data. |
+| vCenter | Used with a real vCenter. Two optional parts are not confirmed there: host hardware through the SOAP API was tested with sample data. The network details of a VM (addresses, gateway, DNS servers, DHCP, name of the port group) follow VMware's API reference and were only tested with sample data. |
 | Azure | Requests and field names follow Microsoft's documentation. Not confirmed there: that Resource Graph returns the exact operating system name and version and the hostname inside the VM (the image and the configured name are used without them), and that the custom role with three actions is enough. |
-| Active Directory | LDAPS bind and paging were only tested with a stubbed connection. |
+| Active Directory | Used with a real domain. In the tests, sign-in and paging run against a stubbed connection; more than 1'000 computers (one page) are not confirmed. |
 | Push agent on Windows | The registry locations for the Splashtop ID (`SUUID`) and the Falcon agent ID are not confirmed on real installations. |
 
 ## Behaviour you might not expect
@@ -83,7 +95,7 @@ These points come from reading the code. They are not bugs in the documentation.
 | E-mails in dry run | Nothing is sent, but the baseline report and immediate notifications are planned again in every run, because the "sent" marker is only set after a real send. Expect repeated planned e-mails in the dry run list. |
 | Ingest rate limit | The per-agent limit counts only requests with a valid agent ID and secret, per enrolled agent. Requests without a valid credential are held only by the limit per client address (1'000 per hour by default), which devices behind one NAT address share. |
 | Manual run by API | `POST /api/v1/admin/run` needs an admin session. Outside Development that means a browser sign-in. There is no API key for it. |
-| Self-signed certificate and agents | Agents refuse the self-signed certificate unless they are started with `-Insecure` / `--insecure`. That option skips the check completely; there is no certificate pinning. It was run with the Unix script and with the Windows script under PowerShell 7 on macOS. The Windows PowerShell 5.1 path and the Windows one-liner were not run. |
+| Self-signed certificate and agents | Agents refuse the self-signed certificate unless they are started with `-Insecure` / `--insecure`. That option skips the check completely; there is no certificate pinning. In the tests it was run with the Unix script and with the Windows script under PowerShell 7 on macOS. The Windows PowerShell 5.1 path and the Windows one-liner are not part of them. |
 | First-start setup | Whoever reaches the port during the setup time of a fresh installation can create the administrator. See [Security](./install/security.md#the-local-administrator). |
 | Certificate expiry alert | The alert is evaluated in sync runs, also in runs that fail (for example when TOPdesk cannot be read). It is not raised while no TOPdesk integration is enabled, because scheduled runs are skipped then. The TOPdesk incident channel cannot be used while TOPdesk is down; e-mail still works. In dry run the notification is planned, not sent. |
 | Sign-in lock | The counter for failed sign-ins is kept in memory per client address and is reset by a restart. Behind a reverse proxy the address is only right with `ForwardedHeaders__Enabled=true`; otherwise all users share the proxy's address and its lock. |
