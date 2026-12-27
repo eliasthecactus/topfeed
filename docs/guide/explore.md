@@ -24,6 +24,7 @@ The drives are TopFeed's own as well, under **Drives** in the list of fields:
 - **Drives**: model, type and size of each drive. "Drives contains HDD" finds the devices that still have a hard disk.
 - **Number of drives**.
 - **Fullest volume (% used)**: "at least 90" finds the devices where a volume is nearly full, also when the rest of the drive is empty.
+- **System drive (% used)**: the same for the drive with the operating system only, whatever is on the other drives.
 - **Drives encrypted**: Yes, No or Partly, over all drives of the device.
 
 They need no grid in TOPdesk. Where they come from is described under [the Drives grid](../admin/topdesk-grids.md#the-drives-grid).

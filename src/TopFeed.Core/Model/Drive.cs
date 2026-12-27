@@ -89,6 +89,20 @@ public static class DriveList
         }).ToList();
 
     /// <summary>
+    /// The volume the operating system is on: "C:" on Windows, "/" on Linux. A Mac names its volumes instead ("Macintosh
+    /// HD"), and the agent lists the one macOS started from first; with volumes on several drives that order says nothing.
+    /// Null when it cannot be told, for example a system on a RAID of several drives, whose volumes are on none of them.
+    /// </summary>
+    public static DriveVolume? SystemVolume(IReadOnlyList<Drive>? drives)
+    {
+        var withVolumes = (drives ?? []).Where(d => d.Volumes is { Count: > 0 }).ToList();
+        var volumes = withVolumes.SelectMany(d => d.Volumes!).ToList();
+        if (volumes.FirstOrDefault(v => v.Name is "/" || v.Name.Equals("C:", StringComparison.OrdinalIgnoreCase)) is { } named) return named;
+        // Other mount points or drive letters: Linux or Windows, and the system volume is not among them.
+        return withVolumes.Count == 1 && !volumes.Any(v => v.Name.StartsWith('/') || v.Name is [_, ':', ..]) ? volumes[0] : null;
+    }
+
+    /// <summary>
     /// Whose list counts when several sources know the drives of a device: one list as a whole, because the same drive has
     /// another name in each. The agent on the device knows most, then the platform of a virtual machine, then Splashtop.
     /// A source that has been silent for a month while another one was not comes last.

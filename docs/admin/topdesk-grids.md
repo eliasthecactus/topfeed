@@ -87,6 +87,7 @@ The **Drives** grid lists the built-in drives of a device, one row per drive. It
 - **Used space** changes all the time. TopFeed shows the exact value on the Drives tab and writes it to TOPdesk in steps of 5 %. A step changes only when the value is clearly past the middle between two steps, so a drive at 62 or 63 % is not written again and again.
 - **Who knows what.** Volumes, used space and encryption come from the push agent 1.7 and later. vCenter reports the volumes and used space of a running VM with VMware Tools, Azure and Splashtop only the drives and their size. Values a source does not have stay empty. While a VM is off, the values read last stay.
 - **Volumes over several drives** (RAID, storage pools, LVM over several drives) are on none of the drives, and `used` stays empty there. On Linux `/boot` is left out: it is never encrypted.
+- **Only the system drive.** To have one number on the asset instead of a list, map the value [System drive used (%)](../guide/merging.md#system-drive) to a field.
 
 A row is known by its `drive`. Leave out the columns you do not want, but keep `drive`. The dry run switch is "Update the list of drives on assets". Nothing is written for archived or excluded assets.
 

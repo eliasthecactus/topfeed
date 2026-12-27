@@ -93,6 +93,24 @@ TOPdesk refuses a text that is longer than the field allows. The other fields ar
 
 Emptying the description in every source does not empty the TOPdesk field: TopFeed writes no empty values.
 
+### System drive
+
+`system_drive_used` ("System drive used (%)") says how full the drive with the operating system is. It is not in the default mapping: add it on the [TOPdesk mapping](../admin/topdesk-mapping.md) page and choose a number or text field. TopFeed works it out from the drives a source reports:
+
+| Device | System drive | Where the value comes from |
+| --- | --- | --- |
+| Windows | `C:` | Push agent 1.7 and later |
+| Linux | `/` | Push agent 1.7 and later |
+| macOS | The volume the Mac started from | Push agent 1.7 and later |
+| Virtual machine in vCenter | `C:` or `/` | vCenter, while the VM runs with VMware Tools, or the push agent |
+| Phone, tablet, and any device without one of these two sources | | No value |
+
+Intune, Active Directory, CrowdStrike, SentinelOne, Azure, Splashtop and Tenable OT Security give TopFeed no used space.
+
+- The value is a whole number in steps of 5, for example `65`. It moves only when the use is clearly past the middle between two steps, as in the [Drives grid](../admin/topdesk-grids.md#the-drives-grid), so the asset is not written at every report. Explore shows the exact number.
+- There is no value when the system lies on several drives together (software RAID, Storage Spaces, LVM or ZFS over several drives, a Fusion Drive), when Windows is not on `C:`, and on a Mac with volumes on more than one internal drive.
+- While a VM is off, the last value stays.
+
 ### Hostname with a domain
 
 Active Directory reports the full name with the domain (`dNSHostName`, for example `1045.ext.net`), and vCenter often does for ESXi hosts. Matching compares names without the domain, so this only matters for the value written to TOPdesk. List the DNS suffixes to remove under Rules, Source priority, "Hostname written to TOPdesk" (`.ext.net`, or `*` for any domain). The hostname is then written without it, and its reason ends in "DNS suffix removed". IP addresses are never shortened. Changing the list, the source order or a timeout merges every device again in the next sync run.

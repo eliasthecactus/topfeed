@@ -85,6 +85,25 @@ public class DriveTests
     }
 
     [Fact]
+    public void The_system_volume_is_found_on_every_operating_system_or_not_guessed()
+    {
+        static Drive D(string name, params string[] volumes) => new(name, Volumes: volumes.Length == 0 ? null : volumes.Select(v => new DriveVolume(v)).ToList());
+        static string? System(params Drive[] drives) => DriveList.SystemVolume(drives)?.Name;
+
+        Assert.Equal("C:", System(D("Disk 0", "D:"), D("Disk 1", "E:", "C:")));
+        Assert.Equal("/", System(D("sda", "/data"), D("nvme0n1", "/", "/home")));
+        // macOS: the agent lists the volume it started from first, whatever it is called.
+        Assert.Equal("Macintosh HD", System(D("disk0", "Macintosh HD", "BOOTCAMP")));
+        Assert.Equal("Mac von Büro", System(D("disk0", "Mac von Büro"), D("disk4")));
+        // Not told: which of two drives a Mac started from, a system on a RAID (only the other volumes are listed), no volumes.
+        Assert.Null(System(D("disk0", "Daten"), D("disk1", "Macintosh HD")));
+        Assert.Null(System(D("sda", "/data")));
+        Assert.Null(System(D("Disk 1", "D:")));
+        Assert.Null(System(D("Drive 1")));
+        Assert.Null(DriveList.SystemVolume(null));
+    }
+
+    [Fact]
     public void Rows_for_TOPdesk()
     {
         var rows = DrivesGrid.Rows(([new("Disk 0", "X", "NVMe", 1863, [new("C:", 1000, 620, true), new("D:", 10, 0, true)], 60), new("Disk 1")], SourceKind.PushAgent));
