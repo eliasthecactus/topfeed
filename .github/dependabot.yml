@@ -26,6 +26,11 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Extensions*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Bcl*"
+        update-types: ["version-update:semver-major"]
+      # Its major version is the one of .NET: 11 brings the packages of .NET 11 along.
+      - dependency-name: "Serilog.AspNetCore"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
