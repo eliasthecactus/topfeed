@@ -79,8 +79,9 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.SupersededBy).HasFilter("superseded_by is not null");
             e.HasIndex(x => x.MatchOutcome);
             e.HasIndex(x => x.HardwareChanged).HasFilter("hardware_changed");
-            // Devices, clusters and records are not deleted by the code (a deleted TOPdesk asset unlinks its records
-            // first); the keys keep references valid, and SET NULL matches what that unlinking does.
+            // Devices and clusters are not deleted by the code (a deleted TOPdesk asset unlinks its records first), records
+            // only long after their source dropped them (HistoryCleanup); the keys keep references valid, and SET NULL
+            // matches what that unlinking does.
             e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne<UnknownClusterEntity>().WithMany().HasForeignKey(x => x.ClusterId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne<SourceRecordEntity>().WithMany().HasForeignKey(x => x.SupersededBy).OnDelete(DeleteBehavior.SetNull);

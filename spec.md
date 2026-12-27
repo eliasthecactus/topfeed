@@ -549,7 +549,7 @@ Thresholds: notebook/desktop 60 d, corporate phone 45 d, server 7 d (recipient: 
 3. **Threat model highlights:** TopFeed concentrates read credentials to EDR, MDM and AD plus write access to the CMDB, and holds a reconnaissance-grade inventory (which devices lack BitLocker or EDR). Main paths: spoofed ingest (5.3, 8.1), compromised admin account (Conditional Access, audit and notification on recipient/priority changes), host compromise (secrets outside the host where possible, Data Protection keys protected by certificate/Key Vault), agent supply chain (signed packages only, no self-update from the service), e-mail as exfiltration channel (fixed recipient groups in config).
 4. **Network:** ingest and admin on separate listeners; admin internal only; egress allow-list (TOPdesk, Graph/login, Falcon region host, Splashtop, DCs on 636, SMTP relay); service runs as non-root / non-admin.
 5. **Availability:** single instance; leader lock prevents accidental second instance. Hours of downtime cause no data loss (agents retry with backoff, pulls are full snapshots).
-6. **Data protection (Swiss revDSG):** UPNs, IPs and raw payloads are personal data. Processing record, purpose limitation, retention: `raw_payload` 30 days, `device_field_history` 180 days, `sync_runs` 90 days, resolved notifications 365 days.
+6. **Data protection (Swiss revDSG):** UPNs, IPs and raw payloads are personal data. Processing record, purpose limitation, retention: `raw_payload` 30 days, `device_field_history` 180 days, `sync_runs` 90 days, resolved notifications 365 days. As built: field history and runs as here, source records that were deleted 365 days, trends 3 years, all four adjustable (`Safety:*Days`); reports of the push agents 7 days after they were processed; resolved alerts are kept.
 7. **Testability:** Core is pure and unit-tested (table-driven matching/merge cases, including every scenario of `reviews/matching-data.md` section 1.1); integration tests with Testcontainers (PostgreSQL) and WireMock.Net (TOPdesk, Graph, Falcon).
 
 ---
@@ -645,7 +645,7 @@ Template names and field IDs are mapped in the admin UI; TopFeed never assumes T
 
 ## 17. Admin UI
 
-Blazor Server + Fluent UI Blazor, Entra ID login, roles `Admin` (everything) and `Viewer` (read-only). Pages:
+Blazor Server + Fluent UI Blazor, local accounts or Entra ID login, roles `Admin` (everything) and `Viewer` (read-only). Pages:
 
 | Page | Content |
 |---|---|

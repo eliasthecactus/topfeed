@@ -22,7 +22,7 @@ Entra ID can be added as a second way to sign in. The sign-in page then shows "S
 
 Nested groups are not resolved for app role assignments. Assign the group that contains the users directly.
 
-To use Entra ID only, set `LocalAdmin__Enabled=false`. There is then no local administrator and no first-start setup, and the application does not start without `AzureAd__ClientId`.
+To use Entra ID only, set `LocalAdmin__Enabled=false`. There is then no local administrator, no first-start setup and no sign-in for local viewers, and the application does not start without `AzureAd__ClientId`.
 
 ## Looking at demo data
 

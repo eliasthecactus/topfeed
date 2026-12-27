@@ -15,7 +15,38 @@ All-in-one container: run `docker exec topfeed topfeed-backup`, copy the two fil
 
 Database migrations are applied when the new container starts. The local administrator, the certificate and all settings are in the database and stay.
 
-**Rollback.** Migrations are not reversed automatically. To go back, start the previous image version **and** restore the database backup you took before the upgrade.
+## The backup before an upgrade
+
+When a new version changes the database, TopFeed saves it first, as `topfeed-<yyyyMMdd-HHmmss>-before-upgrade.dump`. The log says so ("This version changes the database ... Writing a backup to"). It is a safety net for a forgotten backup, not a replacement: it does not contain the key ring, and it lies on the same host.
+
+| | Where |
+| --- | --- |
+| All-in-one image | `/data/backups` |
+| Compose stack in `deploy/` | Volume `upgrade-backups`, `/backups` in the `topfeed` container and `/upgrade-backups` in the `backup` container |
+| Other setups | Only when `Backup__Directory` names a folder the container can write (UID 1654). Without it the log has a warning and the upgrade goes on. |
+
+- The three newest are kept. `topfeed-backup` in the all-in-one image also deletes them when they are older than `BACKUP_RETENTION_DAYS`.
+- If the backup fails (disk full, folder not writable), **the upgrade does not start and the database stays as it is**. The container stops with the reason in its log. Solve that, or make a backup yourself and start once with `Backup__BeforeMigration=false`.
+- `pg_dump` must not be older than the server. The images contain version 17; with a newer server of your own, set `Backup__BeforeMigration=false` and make the backup yourself.
+
+## Rollback
+
+Migrations are not reversed automatically. To go back, stop TopFeed, restore the database backup from before the upgrade, **and** start the previous image version. The dump above works like any other:
+
+```bash
+# all-in-one image
+docker stop topfeed
+docker run --rm -v topfeed-data:/data --entrypoint topfeed-restore \
+  ghcr.io/eliasthecactus/topfeed-full:<previous version> topfeed-<timestamp>-before-upgrade.dump
+
+# compose stack
+docker compose stop topfeed
+docker compose run --rm --entrypoint bash backup /scripts/restore.sh /upgrade-backups/topfeed-<timestamp>-before-upgrade.dump
+```
+
+## History that is no longer kept
+
+Versions after 0.16.0 delete old history by default: sync runs after 90 days, field changes after 180, source records that were deleted after 365, trends after 3 years. The first scheduled run after the upgrade does it. To keep everything as before, set `Safety__HistoryDays`, `Safety__FieldHistoryDays`, `Safety__DeletedRecordDays` and `Safety__TrendDays` to `0` **before** you upgrade. A `.env` file that already has `Safety__HistoryDays=0` keeps runs and field changes. See [Configuration](./configuration.md).
 
 > [!WARNING]
 > **One application container only**

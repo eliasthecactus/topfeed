@@ -9,7 +9,7 @@
 
 @if (_isLocal)
 {
-    <SectionCard Title="Change password" Description="@($"The password of the local administrator. At least {LocalAdminService.MinPasswordLength} characters.")">
+    <SectionCard Title="Change password" Description="@($"The password of your local account. At least {LocalAdminService.MinPasswordLength} characters.")">
         <div class="tf-form-stack">
             <FluentTextInput Label="Current password" TextInputType="TextInputType.Password" @bind-Value="_current" AutoComplete="current-password" Width="320px" />
             <FluentTextInput Label="New password" TextInputType="TextInputType.Password" @bind-Value="_new" AutoComplete="new-password" Width="320px" />
@@ -19,13 +19,64 @@
             <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrEmpty(_current) || string.IsNullOrEmpty(_new))" OnClick="Change">Change password</FluentButton>
         </div>
         <p class="tf-help">A password change ends all sessions of this account, including this one: sign in again with the new password.</p>
-        <p class="tf-help">Forgotten password: start TopFeed once with the setting LocalAdmin__Reset=true. It removes this account and opens the first-start setup again.</p>
+        @if (IsAdmin)
+        {
+            <p class="tf-help">Forgotten password: start TopFeed once with the setting LocalAdmin__Reset=true. It removes this account and opens the first-start setup again.</p>
+        }
+        else
+        {
+            <p class="tf-help">Forgotten password: an administrator can set a new one on this page.</p>
+        }
     </SectionCard>
 }
 else
 {
     <SectionCard Title="Password">
         <p class="tf-help">You are signed in through your organisation. Change your password there.</p>
+    </SectionCard>
+}
+
+@if (IsAdmin && Admin.Enabled)
+{
+    <SectionCard Title="Viewers" Description="Local accounts that see every page and change nothing. For people who need to look something up and have no Entra ID sign-in.">
+        @if (_viewers.Count > 0)
+        {
+            <div class="tf-grid-scroll">
+                <FluentDataGrid TGridItem="LocalViewerState" Items="_viewers.AsQueryable()" DisplayMode="DataGridDisplayMode.Table">
+                    <TemplateColumn Title="User name"><strong>@context.Username</strong></TemplateColumn>
+                    <TemplateColumn Title="Added" Width="220px"><span title="@Fmt.Time(context.CreatedAt)">@Fmt.Date(context.CreatedAt) by @context.CreatedBy</span></TemplateColumn>
+                    <TemplateColumn Title="Password set" Width="130px"><span title="@Fmt.Time(context.PasswordChangedAt)">@Fmt.Date(context.PasswordChangedAt)</span></TemplateColumn>
+                    <TemplateColumn Title="" Width="230px">
+                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => StartReset(context)" Title="Set a new password for this viewer, for example when it was forgotten. Ends the viewer's sessions.">New password</FluentButton>
+                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => RemoveViewer(context)" Title="Remove this account and end its sessions.">Remove</FluentButton>
+                    </TemplateColumn>
+                </FluentDataGrid>
+            </div>
+        }
+        <div class="tf-form-stack tf-mt-s">
+            @if (_resetting is null)
+            {
+                <FluentTextInput Label="User name of the new viewer" @bind-Value="_viewerName" Immediate="true" AutoComplete="off" Width="320px" />
+            }
+            else
+            {
+                <p>New password for <strong>@_resetting</strong></p>
+            }
+            <FluentTextInput Label="@($"Password (at least {LocalAdminService.MinPasswordLength} characters)")" TextInputType="TextInputType.Password" @bind-Value="_viewerPassword" Immediate="true" AutoComplete="new-password" Width="320px" />
+            <FluentTextInput Label="Repeat password" TextInputType="TextInputType.Password" @bind-Value="_viewerConfirm" Immediate="true" AutoComplete="new-password" Width="320px" />
+        </div>
+        <div class="tf-row tf-mt-s">
+            @if (_resetting is null)
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_viewerName) || string.IsNullOrEmpty(_viewerPassword))" OnClick="AddViewer">Add viewer</FluentButton>
+            }
+            else
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrEmpty(_viewerPassword))" OnClick="SetViewerPassword">Set password</FluentButton>
+                <FluentButton Disabled="Busy" OnClick="ClearViewerForm">Cancel</FluentButton>
+            }
+        </div>
+        <p class="tf-help">Give the password to the person in a safe way. They can change it on this page after signing in.</p>
     </SectionCard>
 }
 
@@ -39,13 +90,47 @@ else
     [CascadingParameter] private Task<AuthenticationState>? State { get; set; }
     private bool _isLocal;
     private string? _current, _new, _confirm;
+    private IReadOnlyList<LocalViewerState> _viewers = [];
+    private string? _viewerName, _viewerPassword, _viewerConfirm, _resetting;
 
     protected override async Task LoadAsync()
     {
         if (State is null) return;
         var user = (await State).User;
         _isLocal = user.HasClaim(System.Security.Claims.ClaimTypes.AuthenticationMethod, AccountEndpoints.LocalAuthenticationType);
+        if (IsAdmin) _viewers = await Admin.ViewersAsync();
     }
+
+    private Task AddViewer() => ViewerAsync(() => Admin.AddViewerAsync(_viewerName ?? "", _viewerPassword ?? "", _viewerConfirm ?? "", UserName), "Viewer added.");
+
+    private Task SetViewerPassword() => ViewerAsync(() => Admin.SetViewerPasswordAsync(_resetting ?? "", _viewerPassword ?? "", _viewerConfirm ?? "", UserName), "Password set. The viewer has to sign in again.");
+
+    private async Task RemoveViewer(LocalViewerState v)
+    {
+        if (!await ConfirmAsync("Remove viewer", $"Remove \"{v.Username}\"? The account can no longer sign in, and its open pages end within a minute.", "Remove", destructive: true)) return;
+        await ViewerAsync(() => Admin.RemoveViewerAsync(v.Username, UserName), "Viewer removed.");
+    }
+
+    private void StartReset(LocalViewerState v)
+    {
+        ClearViewerForm();
+        _resetting = v.Username;
+    }
+
+    private void ClearViewerForm() => _viewerName = _viewerPassword = _viewerConfirm = _resetting = null;
+
+    /// <summary>A refused change is shown and keeps what was typed.</summary>
+    private Task ViewerAsync(Func<Task<string?>> change, string success) => AdminAsync(async () =>
+    {
+        if (await change() is { } error)
+        {
+            await ToastError(error);
+            return;
+        }
+        ClearViewerForm();
+        _viewers = await Admin.ViewersAsync();
+        await ToastSuccess(success);
+    });
 
     private async Task Change()
     {

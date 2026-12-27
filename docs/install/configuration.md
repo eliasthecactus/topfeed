@@ -79,7 +79,13 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Safety__Creates` | `100` | Pause at this many proposed live software and approved agent asset creations in one run. |
 | `Safety__SoftwareRemovals` | `10` | Pause at this many software assets to be archived or deleted in one run. |
 | `Safety__AbsentPercent` | `20` | Fail the TOPdesk read when a full read misses more than this percentage (and at least 10) of the known assets of the mapped templates. Guards against a read that returns only part of the inventory. Raise it for one run after deleting many assets on purpose; `100` switches the check off. |
-| `Safety__HistoryDays` | `0` | Keep all history by default. A value from 1 to 36500 deletes older finished runs, action logs and field history on scheduled live runs. The settings audit and pending changes are retained. |
+| `Safety__HistoryDays` | `90` | Days to keep finished sync runs and the actions they planned or did (the History tab of the Changes page). This and the next three are applied at the end of every scheduled run, also in dry run. `0` keeps everything, at most `36500`. The audit log, pending changes, alerts and what each device looks like now are never deleted by age. |
+| `Safety__FieldHistoryDays` | `180` | Days to keep the field changes of a device (its History tab). When only `Safety__HistoryDays` is set, that value counts here too. |
+| `Safety__DeletedRecordDays` | `365` | Days to keep a source record after its source stopped reporting it. |
+| `Safety__TrendDays` | `1095` | Days to keep the trends for [Excel and Power BI](../guide/excel-and-power-bi.md#trends). |
+| `Backup__BeforeMigration` | `true` | Save the database before a new version changes it. See [Upgrading](./upgrading.md#the-backup-before-an-upgrade). |
+| `Backup__Directory` | `/data/backups` in the all-in-one image, `/backups` in the compose stack, otherwise empty | Folder for that backup. Empty: no backup, only a warning in the log. The three newest are kept. |
+| `Backup__PgDump` | `pg_dump` | Program that writes it. Both images contain the one of PostgreSQL 17; it must not be older than your server. |
 | `Ingest__PerAgentPerHour` | `10` | Inventory reports per agent and hour. The limits per agent count only requests with a valid agent ID and secret. |
 | `Ingest__PerAddressPerHour` | `1000` | Inventory reports per client address and hour, on all ingest paths, also for requests without a valid agent credential; devices behind one NAT address share it |
 | `Ingest__EnrollPerAddressPerHour` | `30` | Registrations per source address and hour |

@@ -283,8 +283,8 @@ public sealed class LocalAdminTests
         var time = new ManualTime(DateTimeOffset.UtcNow);
         var admin = Service(p, time);
         Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
-        var (_, state) = await admin.VerifyStateAsync("admin", Password, null);
-        var session = LocalAdminService.Stamp(state!);
+        var (_, state) = await admin.VerifyAsync("admin", Password, null);
+        var session = state!.Stamp;
         Assert.True(await admin.IsSessionValidAsync(session));
         Assert.False(await admin.IsSessionValidAsync(null));
         Assert.False(await admin.IsSessionValidAsync("forged"));
@@ -292,14 +292,81 @@ public sealed class LocalAdminTests
         const string next = "another long passphrase 42";
         Assert.Null(await admin.ChangePasswordAsync("admin", Password, next, next));
         Assert.False(await admin.IsSessionValidAsync(session));
-        var (_, changed) = await admin.VerifyStateAsync("admin", next, null);
-        var newSession = LocalAdminService.Stamp(changed!);
+        var (_, changed) = await admin.VerifyAsync("admin", next, null);
+        var newSession = changed!.Stamp;
         Assert.True(await admin.IsSessionValidAsync(newSession));
 
         // Another instance sees the reset within the cache time.
         await Service(p, time).ResetAsync();
         time.Now += TimeSpan.FromSeconds(31);
         Assert.False(await admin.IsSessionValidAsync(newSession));
+    }
+
+    [Fact]
+    public async Task Viewers_sign_in_with_the_viewer_role_and_lose_their_session_with_the_account()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var admin = Service(p, time);
+        Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
+        const string first = "a viewer's own passphrase 1", next = "a viewer's own passphrase 2", last = "a viewer's own passphrase 3";
+
+        // The same rules as for the administrator, and no name twice.
+        Assert.NotNull(await admin.AddViewerAsync("anna", "short", "short", "admin"));
+        Assert.NotNull(await admin.AddViewerAsync("anna", first, next, "admin"));
+        Assert.NotNull(await admin.AddViewerAsync("ADMIN", first, first, "admin"));
+        Assert.Null(await admin.AddViewerAsync("anna", first, first, "admin"));
+        Assert.NotNull(await admin.AddViewerAsync("Anna", first, first, "admin"));
+        Assert.Null(await admin.AddViewerAsync("beat", first, first, "admin"));
+
+        var (_, adminAccount) = await admin.VerifyAsync("admin", Password, null);
+        Assert.Equal(Roles.Admin, adminAccount!.Role);
+        var (result, viewer) = await admin.VerifyAsync("Anna", first, null);
+        Assert.Equal((SignInResult.Success, "anna", Roles.Viewer), (result, viewer!.Username, viewer.Role));
+        Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("anna", Password, null)).Result);
+        Assert.True(await admin.IsSessionValidAsync(viewer.Stamp));
+
+        // Their own change and one by an administrator end the sessions of this account only.
+        Assert.NotNull(await admin.ChangePasswordAsync("anna", "wrong", next, next));
+        Assert.Null(await admin.ChangePasswordAsync("anna", first, next, next));
+        Assert.False(await admin.IsSessionValidAsync(viewer.Stamp));
+        var (_, again) = await admin.VerifyAsync("anna", next, null);
+        Assert.Null(await admin.SetViewerPasswordAsync("anna", last, last, "admin"));
+        Assert.False(await admin.IsSessionValidAsync(again!.Stamp));
+        var (_, reset) = await admin.VerifyAsync("anna", last, null);
+        Assert.True(await admin.IsSessionValidAsync(adminAccount.Stamp));
+
+        Assert.Null(await admin.RemoveViewerAsync("anna", "admin"));
+        Assert.NotNull(await admin.RemoveViewerAsync("anna", "admin"));
+        Assert.False(await admin.IsSessionValidAsync(reset!.Stamp));
+        Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("anna", last, null)).Result);
+        Assert.Equal("beat", Assert.Single(await admin.ViewersAsync()).Username);
+
+        // Neither the stored accounts nor the audit log show a password.
+        var stored = await p.QueryAsync(db => db.Settings.Where(s => s.Key == LocalAdminService.ViewersKey).Select(s => s.ValueJson).SingleAsync());
+        Assert.DoesNotContain(first, stored);
+        var audit = await p.QueryAsync(db => db.ConfigAudit.Where(a => a.Area == "local_viewer").Select(a => a.Key + ": " + a.NewValue).ToListAsync());
+        Assert.Equal(5, audit.Count);
+        Assert.DoesNotContain(audit, a => a.Contains("passphrase"));
+    }
+
+    [Fact]
+    public async Task A_new_administrator_cannot_take_the_name_of_a_viewer_and_viewers_need_local_sign_in()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var admin = Service(p, time);
+        Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
+        Assert.Null(await admin.AddViewerAsync("anna", Password, Password, "admin"));
+        var (_, viewer) = await admin.VerifyAsync("anna", Password, null);
+        await admin.ResetAsync();
+        Assert.Contains("viewer", await admin.CreateAsync("Anna", Password, Password, null));
+        Assert.False(await admin.ExistsAsync());
+
+        var entraOnly = new LocalAdminService(p.DbFactory, new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["LocalAdmin:Enabled"] = "false" }).Build(), NullLogger<LocalAdminService>.Instance, time);
+        Assert.False(await entraOnly.IsSessionValidAsync(viewer!.Stamp));
+        Assert.NotNull(await entraOnly.AddViewerAsync("beat", Password, Password, "admin"));
     }
 
     [Fact]

@@ -21,14 +21,14 @@ public sealed record WriteReview(string? Key, string? Summary, DateTimeOffset? A
         System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
 }
 
-internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Creates, int HistoryDays, int AbsentPercent, int SoftwareRemovals = 10)
+internal sealed record WriteSafety(int SerialPercent, int RemovalPercent, int Creates, int AbsentPercent, int SoftwareRemovals = 10)
 {
     internal static WriteSafety From(IConfiguration? config)
     {
         int Limit(string key, int fallback, int max = int.MaxValue) =>
             int.TryParse(config?["Safety:" + key], out var value) && value >= 0 && value <= max ? value : fallback;
         return new(Limit("SerialPercent", 10, 100), Limit("RemovalPercent", 50, 100),
-            Limit("Creates", 100), Limit("HistoryDays", 0, 36500), Limit("AbsentPercent", 20, 100), Limit("SoftwareRemovals", 10));
+            Limit("Creates", 100), Limit("AbsentPercent", 20, 100), Limit("SoftwareRemovals", 10));
     }
 
     internal bool LargeRemoval(ActionDispatcher actions) =>

@@ -131,27 +131,6 @@ public sealed class ReviewFixTests
     }
 
     [Fact]
-    public async Task History_retention_is_opt_in_and_only_runs_on_the_live_schedule()
-    {
-        await using var p = await Pipeline.CreateAsync(live: true);
-        var first = await p.RunAsync();
-        var old = DateTimeOffset.UtcNow.AddDays(-40);
-        await p.QueryAsync(db => db.SyncRuns.ExecuteUpdateAsync(s => s.SetProperty(r => r.FinishedAt, old)));
-        await p.QueryAsync(db => db.PlannedActions.ExecuteUpdateAsync(s => s.SetProperty(a => a.CreatedAt, old)));
-        await p.QueryAsync(db => db.FieldHistory.ExecuteUpdateAsync(s => s.SetProperty(h => h.At, old)));
-        await p.Orchestrator.RunAsync("scheduled");
-        Assert.True(await p.QueryAsync(db => db.SyncRuns.AnyAsync(r => r.Id == first.RunId)));
-        p.Configuration["Safety:HistoryDays"] = "30";
-        await p.RunAsync();
-        Assert.True(await p.QueryAsync(db => db.PlannedActions.AnyAsync(a => a.RunId == first.RunId)));
-        Assert.Equal("ok", (await p.Orchestrator.RunAsync("scheduled")).Status);
-        Assert.False(await p.QueryAsync(db => db.SyncRuns.AnyAsync(r => r.Id == first.RunId)));
-        Assert.False(await p.QueryAsync(db => db.PlannedActions.AnyAsync(a => a.RunId == first.RunId)));
-        Assert.False(await p.QueryAsync(db => db.FieldHistory.AnyAsync(h => h.At == old)));
-        Assert.True(await p.QueryAsync(db => db.ConfigAudit.AnyAsync()));
-    }
-
-    [Fact]
     public async Task Rejecting_a_conflict_unlinks_and_pins_the_record()
     {
         await using var p = await Pipeline.CreateAsync();

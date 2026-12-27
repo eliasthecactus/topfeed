@@ -37,6 +37,7 @@ flowchart LR
 | Caller | Mechanism | Scope |
 | --- | --- | --- |
 | Local administrator | User name and password, session cookie | Admin UI and `POST /api/v1/admin/run`, admin role |
+| Local viewers | User name and password, session cookie | Admin UI, viewer role |
 | Admins and viewers from Entra ID (optional) | OpenID Connect with app roles | Admin UI and `POST /api/v1/admin/run` |
 | Push agent, reporting | `X-Agent-Id` and `X-Agent-Secret`, one credential per device | `POST /api/v1/ingest/device` |
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
@@ -49,7 +50,8 @@ flowchart LR
 - Roles: `TopFeed.Viewer` can read, `TopFeed.Admin` can change. An admin is also a viewer.
 - Every page requires at least the viewer role.
 - Every change action checks the admin role in server-side code (Blazor Server runs page logic on the server). The read-only state of inputs is not the only protection.
-- The local administrator always has the admin role. The viewer role only exists for Entra ID users.
+- The local administrator always has the admin role, local viewers always the viewer role. For Entra ID users the app role decides.
+- A content security policy allows scripts, fonts and connections only from TopFeed itself, no scripts written into a page, and no page of TopFeed inside another site's frame. Styles written into a page are allowed, because the interface library needs them.
 
 ### The local administrator
 
@@ -65,6 +67,15 @@ flowchart LR
 - With Entra ID as the only sign-in, `/api/*` answers 401 or 403 and never a redirect to Microsoft.
 - Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once.
 - With Entra ID configured, the pages are not forced to the setup form while no local administrator exists: Entra ID users can sign in even if nobody chose a local password in time.
+
+### Local viewers
+
+- An administrator adds and removes them on the Account page and sets new passwords there. At most 200; for more people use Entra ID.
+- The rules for the password, its storage, the lock after failed sign-ins and the session are those of the local administrator. A viewer can change the own password, nothing else.
+- Removing a viewer, a new password and switching local sign-in off end the sessions of that viewer, open pages within a minute.
+- A user name exists only once. A viewer stays a viewer: to give someone admin rights, use Entra ID.
+- `LocalAdmin__Reset=true` and a reset of the data keep the viewers. "Reset everything" removes them.
+- Adding, removing and password changes are in the audit log, without the password.
 
 > [!CAUTION]
 > **The first minutes after a fresh start**
@@ -121,7 +132,7 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 | --- | --- |
 | Integration passwords, tokens, client secrets, the SMTP password | Encrypted with ASP.NET Data Protection in the database. Write-only in the UI. Masked in the audit log. |
 | Private key of the HTTPS certificate, and the key of a pending signing request | Encrypted with ASP.NET Data Protection in the database. Never shown and never written to the audit log. |
-| Password of the local administrator | Salted hash only |
+| Passwords of the local administrator and the viewers | Salted hash only |
 | Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificatePath` or `DataProtection:CertificateThumbprint`). In production TopFeed writes a warning to the log at start while the key ring is not encrypted or lies in the default folder. |
 | Agent secrets | SHA-256 hash only |
 | API keys | SHA-256 hash and a visible prefix |
@@ -193,7 +204,7 @@ Give each integration account read access only, with one exception:
 
 - Every settings change, every integration change and every manual decision (link, unlink, accept, dismiss, approve, reject, revoke, mute) is stored with user, time, old and new value.
 - Every write to the outside is stored as an action with its state: planned, executed or failed.
-- Field values keep a history per device.
+- Field values keep a history per device, 180 days by default. Sync runs and their actions are kept 90 days, the audit log for good. See [Configuration](./configuration.md) for the limits.
 - Audit entries, alerts and errors can be forwarded to a syslog server or SIEM (Syslog page, RFC 5424 over UDP, TCP or TLS). See [Syslog](./syslog.md).
 
 ## Not implemented
