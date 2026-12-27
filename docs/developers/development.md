@@ -34,7 +34,7 @@ Where to look for a behaviour:
 
 ## Requirements
 
-- .NET 10 SDK
+- .NET 10 SDK, 10.0.400 or later
 - Docker, for the PostgreSQL container
 - Node.js 20 or later, only for building the documentation website
 
