@@ -31,7 +31,10 @@ public sealed class SoftwareImportOffTests
         await ImportAsync(p, on: true);
         await using (var db = await p.DbFactory.CreateDbContextAsync())
         {
-            var device = await db.SourceRecords.Where(r => r.IntegrationId == "crowdstrike" && r.DeviceId != null && !r.IsDeleted && !r.IsWeakLink).OrderBy(r => r.Id).Select(r => r.DeviceId!.Value).FirstAsync();
+            // In use: software only on an archived or ignored device gets no asset, so nothing would wait.
+            var device = await db.SourceRecords.Where(r => r.IntegrationId == "crowdstrike" && !r.IsDeleted && !r.IsWeakLink
+                    && db.Devices.Any(d => d.Id == r.DeviceId && !d.TopdeskArchived && !d.IgnoreDynamicSync))
+                .OrderBy(r => r.Id).Select(r => r.DeviceId!.Value).FirstAsync();
             for (var i = 0; i < Count; i++)
             {
                 var product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = $"name:|falcon tool {i}", DisplayName = $"Falcon Tool {i}", CreatedAt = DateTimeOffset.UtcNow };
