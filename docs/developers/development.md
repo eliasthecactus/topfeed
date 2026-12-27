@@ -136,6 +136,8 @@ npm run dev
 
 `npm run build` builds it as the pipeline does and fails on a dead link. The workflow `.github/workflows/docs.yml` builds and publishes the site on every push to `main` that touches `docs/`. In the repository settings, GitHub Pages must be set to the source "GitHub Actions".
 
+VitePress 1 asks for Vite 5, which no longer gets security fixes. `overrides` in `docs/package.json` therefore takes Vite 6. Remove it with the update to VitePress 2.
+
 The website is made with VitePress, the page in the web app with Markdig. Keep to what both show the same way:
 
 - Standard Markdown with tables and fenced code. No HTML, no front matter.
