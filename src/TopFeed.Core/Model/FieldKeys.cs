@@ -16,6 +16,11 @@ public static class FieldKeys
     public const string CpuCores = "cpu_cores";
     public const string RamMb = "ram_mb";
     public const string DiskTotalGb = "disk_total_gb";
+    /// <summary>
+    /// How full the drive with the operating system is, in percent and in steps of <see cref="DriveList.StepPercent"/>.
+    /// Worked out from the drives a source reports (<see cref="DriveList.SystemVolume"/>), not reported as such.
+    /// </summary>
+    public const string SystemDriveUsed = "system_drive_used";
     public const string Domain = "domain";
     public const string OuPath = "ou_path";
     /// <summary>What an administrator wrote about the device: the description in Active Directory or the notes in Intune.</summary>

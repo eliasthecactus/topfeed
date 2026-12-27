@@ -43,6 +43,8 @@ public static class ReportingTables
         new(ExploreFields.DriveCount, new("DriveCount", ReportType.Whole, "Number of drives, empty when none are reported"), d => d.Drives.Count == 0 ? null : (long)d.Drives.Count),
         new(ExploreFields.FullestVolume, new("FullestVolumePercent", ReportType.Number, "How full the fullest volume is, in percent"),
             d => ReportValue.Parse(ExploreEngine.DeviceValue(d, ExploreFields.FullestVolume), ReportType.Number)),
+        new(ExploreFields.SystemDriveUsed, new("SystemDrivePercent", ReportType.Number, "How full the drive with the operating system is, in percent"),
+            d => ReportValue.Parse(ExploreEngine.DeviceValue(d, ExploreFields.SystemDriveUsed), ReportType.Number)),
         new(ExploreFields.DrivesEncrypted, new("DrivesEncrypted", ReportType.Text, "Encryption of the drives"), d => ExploreEngine.DeviceValue(d, ExploreFields.DrivesEncrypted)),
     ];
 

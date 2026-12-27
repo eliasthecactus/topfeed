@@ -526,7 +526,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
             T("risk_score", "Risk score", "number"), T("risk_level", "Risk level"), T("zero_trust_score", "Zero Trust score", "number"),
         ];
-        TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number")];
+        TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number"), T("system_drive_used", "System drive used (%)", "number")];
         return
         [
             new(ComputerTemplateId, "Computer", [.. common, .. hardware, T("form_factor", "Form factor", "dropdown", ("notebook", "Notebook"), ("desktop", "Desktop"))]),

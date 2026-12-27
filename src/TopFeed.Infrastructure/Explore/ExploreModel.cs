@@ -133,6 +133,8 @@ public static class ExploreFields
     public const string DriveCount = "tf.driveCount";
     /// <summary>How full the fullest volume of the device is, in percent.</summary>
     public const string FullestVolume = "tf.fullestVolume";
+    /// <summary>How full the drive with the operating system is, in percent. The exact value, not the step TOPdesk gets.</summary>
+    public const string SystemDriveUsed = "tf.systemDriveUsed";
     public const string DrivesEncrypted = "tf.drivesEncrypted";
     /// <summary>Prefix of the accounts and access values: "tf.access." and the field key (rdp_enabled ...), or "accountNames".</summary>
     public const string AccessPrefix = "tf.access.";
@@ -166,6 +168,7 @@ public static class ExploreFields
         new(Drives, "Drives", ExploreScope.Device, ExploreKind.Text, "Drives"),
         new(DriveCount, "Number of drives", ExploreScope.Device, ExploreKind.Number, "Drives"),
         new(FullestVolume, "Fullest volume (% used)", ExploreScope.Device, ExploreKind.Number, "Drives"),
+        new(SystemDriveUsed, "System drive (% used)", ExploreScope.Device, ExploreKind.Number, "Drives"),
         new(DrivesEncrypted, "Drives encrypted", ExploreScope.Device, ExploreKind.Text, "Drives"),
         .. Access(),
     ];

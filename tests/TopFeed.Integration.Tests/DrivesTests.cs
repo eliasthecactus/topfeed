@@ -115,6 +115,87 @@ public sealed class DrivesTests
     }
 
     [Fact]
+    public async Task The_system_drive_is_a_value_of_its_own_in_steps()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        async Task<(string? Value, DateTimeOffset? At, int Changed)> StoreAsync(DateTimeOffset? seen, IReadOnlyList<Drive>? drives, params string[] unread)
+        {
+            var r = new SourceRecord { Source = SourceKind.VCenter, RecordId = "vm", LastSeen = seen, Ids = new Identifiers { Hostname = "drv-vm" }, Drives = drives, UnreadFields = unread };
+            var stats = await p.QueryAsync(async db => await RecordStore.UpsertAsync(db, "vc-x", [r], true, true, new MatchSettings(), now, default));
+            var json = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(x => x.IntegrationId == "vc-x").Select(x => x.NormalizedJson).SingleAsync());
+            var value = Json.Read<SourceRecord>(json).Fields.GetValueOrDefault(FieldKeys.SystemDriveUsed);
+            return (value?.Value, value?.SourceUpdatedAt, stats.Changed);
+        }
+        // The other volume fills the drive: only the system volume counts.
+        static IReadOnlyList<Drive> Used(int percent) => [new("Hard disk 1", SizeGb: 100, Volumes: [new("D:", 9000, 9000), new("C:", 1000, percent * 10)])];
+
+        Assert.Equal(("60", now), ((await StoreAsync(now, Used(61))) is var a ? (a.Value, a.At) : default));
+        Assert.Equal(("60", 0), ((await StoreAsync(now, Used(63))) is var b ? (b.Value, b.Changed) : default));
+        Assert.Equal(("65", 1), ((await StoreAsync(now, Used(64))) is var c ? (c.Value, c.Changed) : default));
+        // Off: the value stays, with the date it was read at.
+        var off = await StoreAsync(now.AddHours(1), [new("Hard disk 1", SizeGb: 100)], SourceRecord.UnreadDriveVolumes);
+        Assert.Equal(("65", now, 0), off);
+        // No volumes and none unread: the source does not know it (any more).
+        Assert.Null((await StoreAsync(now, [new("Hard disk 1", SizeGb: 100)])).Value);
+    }
+
+    [Fact]
+    public async Task The_system_drive_is_written_to_a_mapped_topdesk_field_only_when_it_moves_a_step()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping with
+        {
+            HardwareTemplates = mapping.HardwareTemplates.Select(t => t with { Fields = [.. t.Fields, new(FieldKeys.SystemDriveUsed, "system_drive_used")] }).ToList(),
+        }, "test");
+        await p.RunAsync();
+        await p.RunAsync();
+
+        async Task<string?> WrittenAsync(string assetId) => (await p.Topdesk.GetAssetAsync(assetId, default))!.Fields.GetValueOrDefault("system_drive_used");
+        Task<int> WritesAsync() => p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskFieldUpdate" && a.Status == "Executed"));
+        var agents = await p.QueryAsync(db => (from r in db.SourceRecords.AsNoTracking()
+                                               join d in db.Devices on r.DeviceId equals d.Id
+                                               where r.Source == "PushAgent" && !r.IsDeleted && r.SupersededBy == null && !r.IdentityUnstable
+                                                   && !d.TopdeskArchived && !d.IgnoreDynamicSync && d.ActivityState == "active"
+                                               orderby d.Id
+                                               select new { d.Id, d.TopdeskAssetId, r.NormalizedJson }).ToListAsync());
+        Assert.NotEmpty(agents);
+        foreach (var a in agents)
+        {
+            var used = DriveList.SystemVolume(Json.Read<SourceRecord>(a.NormalizedJson).Drives)!.UsedPercent!.Value;
+            Assert.Equal(DriveList.Step(used, null).ToString(), await WrittenAsync(a.TopdeskAssetId));
+        }
+
+        // The agent of one device reports again. The demo agents would put their own values back.
+        var one = agents.First(a => DriveList.SystemVolume(Json.Read<SourceRecord>(a.NormalizedJson).Drives)!.UsedPercent < 80);
+        await p.QueryAsync(db => db.Integrations.Where(i => i.Id == "push-agent").ExecuteUpdateAsync(x => x.SetProperty(i => i.Enabled, false)));
+        var before = int.Parse((await WrittenAsync(one.TopdeskAssetId))!);
+        async Task ReportAsync(int percent)
+        {
+            await p.QueryAsync(async db =>
+            {
+                var e = await db.SourceRecords.AsNoTracking().SingleAsync(r => r.DeviceId == one.Id && r.Source == "PushAgent" && !r.IsDeleted && r.SupersededBy == null);
+                var r = SourceRecordJson.Read(e.NormalizedJson, await db.SourceRecordSoftware.Where(s => s.Id == e.Id).Select(s => s.SoftwareJson).FirstOrDefaultAsync());
+                var v = r.Drives![0].Volumes![0];
+                r = r with
+                {
+                    Fields = r.Fields.Where(f => f.Key != FieldKeys.SystemDriveUsed).ToDictionary(f => f.Key, f => f.Value), // an agent does not send it
+                    Drives = [r.Drives[0] with { Volumes = [v with { UsedMb = percent * v.SizeMb / 100 }] }, .. r.Drives.Skip(1)],
+                };
+                return await RecordStore.UpsertAsync(db, e.IntegrationId, [r], false, true, new MatchSettings(), DateTimeOffset.UtcNow, default);
+            });
+            await p.RunAsync();
+        }
+        var writes = await WritesAsync();
+        await ReportAsync(before + 2);
+        Assert.Equal((writes, before.ToString()), (await WritesAsync(), await WrittenAsync(one.TopdeskAssetId)));
+        await ReportAsync(before + 10);
+        Assert.Equal((writes + 1, (before + 10).ToString()), (await WritesAsync(), await WrittenAsync(one.TopdeskAssetId)));
+    }
+
+    [Fact]
     public async Task Explore_finds_full_and_unencrypted_drives()
     {
         await using var p = await Pipeline.CreateAsync();
@@ -129,6 +210,8 @@ public sealed class DrivesTests
         var full = Find(ExploreFields.FullestVolume, ExploreOp.GreaterOrEqual, "90");
         Assert.NotEmpty(full);
         Assert.All(full, d => Assert.Contains(d.Drives, x => x.UsedPercent >= 90));
+        // The demo fills the system drive, never the second one.
+        Assert.Equal(full.Select(d => d.Id).Order(), Find(ExploreFields.SystemDriveUsed, ExploreOp.GreaterOrEqual, "90").Select(d => d.Id).Order());
         var partly = Find(ExploreFields.DrivesEncrypted, ExploreOp.Is, "Partly");
         Assert.NotEmpty(partly);
         Assert.All(partly, d => Assert.Equal("2", ExploreEngine.DeviceValue(d, ExploreFields.DriveCount)));

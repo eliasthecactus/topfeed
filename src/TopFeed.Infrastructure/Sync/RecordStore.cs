@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using TopFeed.Core.Matching;
@@ -173,6 +174,7 @@ public static class RecordStore
             {
                 var before = existing.TryGetValue(raw.RecordId, out var prior) ? Json.TryRead<SourceRecord>(prior.NormalizedJson)?.Drives : null;
                 raw = raw with { Drives = DriveList.Continue(raw.UnreadFields.Contains(SourceRecord.UnreadDrives) ? before : raw.Drives, before, raw.UnreadFields.Contains(SourceRecord.UnreadDriveVolumes)) };
+                raw = WithSystemDriveUsed(raw, prior);
             }
             if (raw.UnreadFields.Contains(SourceRecord.UnreadAdapterDetails) && existing.TryGetValue(raw.RecordId, out var earlier)
                 && Json.TryRead<SourceRecord>(earlier.NormalizedJson)?.Adapters is { } adaptersBefore)
@@ -273,13 +275,36 @@ public static class RecordStore
     /// <summary>The record with the stored values (as the source sent them, before value rules) of the fields it could not read.</summary>
     private static SourceRecord KeepUnread(SourceRecord raw, SourceRecordEntity stored)
     {
-        var before = Json.TryRead<Dictionary<string, FieldValue>>(stored.RawFieldsJson) ?? Json.TryRead<SourceRecord>(stored.NormalizedJson)?.Fields;
-        if (before is null) return raw;
+        if (StoredFields(stored) is not { } before) return raw;
         var fields = new Dictionary<string, FieldValue>(raw.Fields, StringComparer.Ordinal);
         foreach (var key in raw.UnreadFields)
             if (before.TryGetValue(key, out var value)) fields[key] = value;
         return raw with { Fields = fields };
     }
+
+    /// <summary>
+    /// Adds how full the system drive is, as a value like any other: it can be mapped to a TOPdesk field. In steps that go
+    /// on from the stored one, as in the drives grid, so that not every report writes every asset.
+    /// </summary>
+    private static SourceRecord WithSystemDriveUsed(SourceRecord raw, SourceRecordEntity? stored)
+    {
+        if (DriveList.SystemVolume(raw.Drives)?.UsedPercent is not { } used) return raw;
+        var before = stored is null ? null : StoredFields(stored)?.GetValueOrDefault(FieldKeys.SystemDriveUsed);
+        var step = DriveList.Step(used, int.TryParse(before?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var b) ? b : null);
+        // Volumes kept from an earlier read (a VM that is off) are as old as they were.
+        var kept = before is not null && (raw.UnreadFields.Contains(SourceRecord.UnreadDrives) || raw.UnreadFields.Contains(SourceRecord.UnreadDriveVolumes));
+        return raw with
+        {
+            Fields = new Dictionary<string, FieldValue>(raw.Fields, StringComparer.Ordinal)
+            {
+                [FieldKeys.SystemDriveUsed] = kept ? before! : FieldValue.Of(step, raw.LastSeen),
+            },
+        };
+    }
+
+    /// <summary>The stored values as the source sent them, before value rules.</summary>
+    private static IReadOnlyDictionary<string, FieldValue>? StoredFields(SourceRecordEntity stored) =>
+        Json.TryRead<Dictionary<string, FieldValue>>(stored.RawFieldsJson) ?? Json.TryRead<SourceRecord>(stored.NormalizedJson)?.Fields;
 
     internal static string Hashes(SourceRecord r) => $"{Hash(IdentityPart(r))}|{Hash(ContentPart(r))}";
 

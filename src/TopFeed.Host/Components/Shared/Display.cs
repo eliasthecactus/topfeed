@@ -111,6 +111,7 @@ public static class Display
         [FieldKeys.CpuCores] = "CPU cores",
         [FieldKeys.RamMb] = "Memory (MB)",
         [FieldKeys.DiskTotalGb] = "Disk size (GB)",
+        [FieldKeys.SystemDriveUsed] = "System drive used (%)",
         [FieldKeys.Domain] = "Domain",
         [FieldKeys.OuPath] = "Directory OU",
         [FieldKeys.Description] = "Description",
