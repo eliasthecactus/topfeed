@@ -11,6 +11,7 @@ The feed is read-only. Nothing in Excel or Power BI can change TopFeed or TOPdes
 | The address, for example `https://topfeed.example.com/odata/v1/` | The Excel and Power BI page, with a copy button |
 | An access key | An admin creates it on the same page. It is shown once. |
 | A certificate your computer trusts | See [HTTPS](../install/https.md). Excel and Power BI refuse a self-signed certificate. |
+| An open way to TopFeed | HTTPS (TCP 443) to `/odata/v1/`. For a proxy that passes only certain paths, see [Reverse proxy](../install/reverse-proxy.md#excel-and-power-bi). |
 
 One key opens all tables, including personal data such as the user of a device. Give it only to people who may see all of it, and use one key per report or person: then one can be revoked without breaking the others.
 
@@ -111,6 +112,7 @@ New TOPdesk fields are added by themselves after the next sync run. A column nev
 | --- | --- |
 | The certificate is not trusted, or the connection cannot be made secure | TopFeed uses its self-signed certificate. [Install a trusted one](../install/https.md). |
 | Access denied, or the sign-in appears again | The key is wrong, revoked or for another purpose. Choose **Basic**, not Windows or Organizational account. To type a new key: **Data > Get Data > Data Source Settings** in Excel, **File > Options and settings > Data source settings** in Power BI. |
+| Access is forbidden (403), or the address is not found (404) | A reverse proxy does not let the feed through, or TopFeed does not trust the proxy. See [Reverse proxy](../install/reverse-proxy.md#excel-and-power-bi) for a test. |
 | A column was not found during a refresh | An admin switched the field off, or a saved view was changed. Remove the column from the report or switch it on again. |
 | The table does not fit into the sheet | An Excel sheet holds 1'048'576 rows. Filter `Installations` with **Transform Data** before you load it, or use `Software` or a saved view. |
 | A device is missing | It is not in TOPdesk, or its template is not on the TOPdesk mapping page |
