@@ -54,6 +54,7 @@ public static class SettingKeys
     public const string AgentExtensions = "agent_extensions";
     public const string ReverseProxy = "reverse_proxy";
     public const string Syslog = "syslog";
+    public const string Reporting = "reporting";
 }
 
 public enum SyslogProtocol { Udp, Tcp, Tls }

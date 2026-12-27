@@ -476,6 +476,7 @@ public static class Display
         "topdesk_mapping" => "TOPdesk mapping",
         "notifications" => "Notifications",
         "syslog" => "Syslog",
+        "reporting" => "Excel and Power BI",
         "agent" => "Agent deployment",
         "data" => "Data",
         "everything" => "Everything",

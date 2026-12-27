@@ -4,6 +4,7 @@
 @using TopFeed.Infrastructure.Explore
 @using TopFeed.Host.Explore
 @inject ExploreService Data
+@inject TopFeed.Host.Reporting.ReportingService Reporting
 @inject SyncOrchestrator Orchestrator
 @inject NavigationManager Nav
 @inject IJSRuntime JS
@@ -35,7 +36,7 @@ else
         {
             var view = v;
             <span class="tf-chip">
-                <button class="tf-link-button tf-chip-text" title="@($"Saved by {view.By}, {Fmt.Time(view.At)}")" @onclick="() => Apply(view.Query)">@view.Name</button>
+                <button class="tf-link-button tf-chip-text" title="@($"Saved by {view.By}, {Fmt.Time(view.At)}{TableOf(view)}")" @onclick="() => Apply(view.Query)">@view.Name</button>
                 @if (IsAdmin)
                 {
                     <button class="tf-chip-btn" title="Delete this saved view" aria-label="@($"Delete {view.Name}")" @onclick="() => DeleteView(view)"><FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" /></button>
@@ -47,7 +48,7 @@ else
             @if (_saving)
             {
                 <FluentTextInput @bind-Value="_saveName" Immediate="true" Placeholder="Name of the view" Width="220px" AriaLabel="Name of the view" />
-                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_saveName))" OnClick="SaveView" Title="Saves the view for everyone. A view with the same name is replaced.">Save</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_saveName))" OnClick="SaveView" Title="Saves the view for everyone, also as a table for Excel and Power BI. A view with the same name is replaced.">Save</FluentButton>
                 <FluentButton OnClick="() => _saving = false">Cancel</FluentButton>
             }
             else
@@ -346,6 +347,7 @@ else
     private ExploreResult? _result;
     private int _page;
     private List<ExploreSavedView> _views = [];
+    private Dictionary<string, string> _tables = [];
     private bool _saving, _exporting, _columnsOpen, _editOpen;
     private string? _saveName, _columnSearch, _fieldSearch;
 
@@ -382,7 +384,12 @@ else
     {
         _views = await Data.SavedViewsAsync();
         _data = await Data.GetAsync();
+        _tables = (await Reporting.GetAsync()).Config.Views;
     }
+
+    /// <summary>The name of a saved view in Excel and Power BI, for its tooltip.</summary>
+    private string TableOf(ExploreSavedView v) =>
+        _tables.FirstOrDefault(t => string.Equals(t.Key, v.Name, StringComparison.OrdinalIgnoreCase)).Value is { } table ? $". In Excel and Power BI it is the table {table}" : "";
 
     protected override void OnParametersSet()
     {
@@ -800,12 +807,13 @@ else
     {
         await Data.SaveViewAsync(_saveName!, _q, UserName);
         _views = await Data.SavedViewsAsync();
+        _tables = (await Reporting.GetAsync()).Config.Views;
         _saving = false;
     }, "View saved.");
 
     private async Task DeleteView(ExploreSavedView v)
     {
-        if (!await ConfirmAsync("Delete saved view", $"Delete the view \"{v.Name}\" for everyone?", "Delete", destructive: true)) return;
+        if (!await ConfirmAsync("Delete saved view", $"Delete the view \"{v.Name}\" for everyone? Its table for Excel and Power BI goes with it, and reports that load it can then no longer be refreshed.", "Delete", destructive: true)) return;
         await AdminAsync(async () =>
         {
             await Data.DeleteViewAsync(v.Name, UserName);

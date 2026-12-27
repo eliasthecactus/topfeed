@@ -4,6 +4,7 @@ using TopFeed.Host.Api;
 using TopFeed.Host.Components;
 using TopFeed.Host.Jobs;
 using TopFeed.Host.Docs;
+using TopFeed.Host.Reporting;
 using TopFeed.Host.Security;
 using TopFeed.Host.Startup;
 using TopFeed.Infrastructure;
@@ -35,6 +36,9 @@ builder.Services.AddSingleton<ApiKeyService>();
 builder.Services.AddSingleton<AgentScripts>();
 builder.Services.AddSingleton<TopFeed.Host.Components.Shared.OptionNames>();
 builder.Services.AddSingleton<TopFeed.Host.Explore.ExploreService>();
+builder.Services.AddSingleton<ReportingService>();
+// The feed is text that repeats itself, and a table can have several hundred thousand rows.
+builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 builder.Services.AddSingleton<AgentRateLimiter>();
 builder.Services.AddSingleton<LocalAdminService>();
 builder.Services.AddSingleton<ServerCertificateService>();
@@ -172,6 +176,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(AccountEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(5) }));
+    // Feed for Excel and Power BI: a large table is many pages, so generous; it slows down someone who tries keys.
+    o.AddPolicy(ReportingEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "reporting:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Reporting:RequestsPerAddressPerMinute", 1200), Window = TimeSpan.FromMinutes(1) }));
     // Anonymous enrolment: per client address.
     o.AddPolicy(Endpoints.EnrollRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -296,8 +304,10 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/error", createScopeForErrors: true);
     app.UseHsts();
 }
-// Health checks stay on plain HTTP (container health check, load balancers).
-app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/health"), b => b.UseHttpsRedirection());
+// Health checks stay on plain HTTP (container health check, load balancers). The feed refuses plain HTTP itself: after a
+// redirect a program would send its key over HTTP again at the next refresh.
+app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/health") && !ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root), b => b.UseHttpsRedirection());
+app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root), b => b.UseResponseCompression());
 app.UseSerilogRequestLogging();
 app.UseRequestDecompression();
 app.UseRateLimiter();
@@ -310,6 +320,7 @@ app.UseAntiforgery();
 
 app.MapStaticAssets();
 app.MapTopFeedApi();
+app.MapReportingFeed();
 app.MapAgentScripts();
 app.MapDocsImages();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);

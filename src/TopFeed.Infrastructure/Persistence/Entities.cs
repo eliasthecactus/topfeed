@@ -336,6 +336,31 @@ public sealed class SyncRunEntity
     public string? Error { get; set; }
 }
 
+/// <summary>How many devices (or open alerts) there were on a day, by what is counted. For reports over time.</summary>
+public sealed class TrendCountEntity
+{
+    public DateOnly Day { get; set; }
+    /// <summary>What is counted, see <see cref="Reporting.TrendRecorder"/>.</summary>
+    public string Measure { get; set; } = "";
+    /// <summary>For sources and alerts the kind as TopFeed stores it. Empty for the devices without a value.</summary>
+    public string Value { get; set; } = "";
+    public int Count { get; set; }
+}
+
+/// <summary>
+/// How many devices had a software version in a week. The names are stored with it: the version may be gone from the
+/// catalog later.
+/// </summary>
+public sealed class SoftwareTrendEntity
+{
+    /// <summary>The Monday of the week.</summary>
+    public DateOnly Week { get; set; }
+    public Guid VersionId { get; set; }
+    public string Product { get; set; } = "";
+    public string Version { get; set; } = "";
+    public int Devices { get; set; }
+}
+
 /// <summary>
 /// An option of a TOPdesk dropdown field, as seen on the template or on an asset. TOPdesk accepts only option IDs, so
 /// TopFeed translates a value like "HP" into the ID of the option named "HP".

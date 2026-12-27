@@ -11,7 +11,7 @@ Navigation:
 | Section | Pages |
 | --- | --- |
 | Overview | Dashboard |
-| Inventory | Devices, Software catalog, Explore |
+| Inventory | Devices, Software catalog, Explore, Excel and Power BI |
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
 | Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Dry run |

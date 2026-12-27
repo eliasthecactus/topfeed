@@ -86,5 +86,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Ingest__CheckInsPerAgentPerHour` | `30` | Agent check-ins per agent and hour (agents check in every 10 minutes, 6 per hour) |
 | `Ingest__ExtensionDownloadsPerAgentPerHour` | `120` | Extension downloads per agent and hour (only new and changed extensions are downloaded) |
 | `Ingest__CheckInPerAddressPerHour` | `20000` | Agent check-ins per client address and hour. Devices behind one NAT address or a reverse proxy without `ForwardedHeaders` share it |
+| `Reporting__PageSize` | `5000` | Rows per answer of the feed for [Excel and Power BI](../guide/excel-and-power-bi.md). The programs load the next rows by themselves. |
+| `Reporting__RequestsPerAddressPerMinute` | `1200` | Requests to that feed per client address and minute |
 | `Seed__Demo` | `false` | Create demo integrations at start. Keep `false` in production. |
 | `Serilog__MinimumLevel__Default` | `Information` | Log level |
