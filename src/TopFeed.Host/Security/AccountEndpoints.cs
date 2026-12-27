@@ -15,7 +15,7 @@ public static class AccountEndpoints
 {
     public const string RateLimit = "account";
     public const string LocalAuthenticationType = "TopFeed.Local";
-    /// <summary>Claim with <see cref="LocalAdminService.Stamp"/>: a password change or reset ends older sessions.</summary>
+    /// <summary>Claim with <see cref="LocalAccount.Stamp"/>: a password change or reset ends older sessions.</summary>
     public const string StampClaim = "topfeed:session_stamp";
 
     public static bool IsLocalSession(ClaimsPrincipal user) =>
@@ -74,9 +74,9 @@ public static class AccountEndpoints
             var password = form["password"].ToString();
             var error = await admin.CreateAsync(username, password, form["confirm"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
             if (error is not null) return Html(SetupPage(admin, antiforgery.GetAndStoreTokens(ctx), error, username), 400);
-            var (_, state) = await admin.VerifyStateAsync(username, password, ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
-            if (state is null) return Results.Redirect("/login");
-            await SignInAsync(ctx, state);
+            var (_, account) = await admin.VerifyAsync(username, password, ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            if (account is null) return Results.Redirect("/login");
+            await SignInAsync(ctx, account);
             return Results.Redirect("/");
         }).AllowAnonymous().RequireRateLimiting(RateLimit);
 
@@ -105,13 +105,13 @@ public static class AccountEndpoints
             var returnUrl = form["returnUrl"].ToString();
             if (!await antiforgery.IsRequestValidAsync(ctx))
                 return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), "The form expired. Try again.", username, returnUrl, entraConfigured), 400);
-            var (result, state) = await admin.VerifyStateAsync(username, form["password"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
-            if (result != SignInResult.Success || state is null)
+            var (result, account) = await admin.VerifyAsync(username, form["password"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), ctx.RequestAborted);
+            if (result != SignInResult.Success || account is null)
             {
                 var message = result == SignInResult.LockedOut ? "Too many failed attempts. Try again in a few minutes." : "User name or password is not correct.";
                 return Html(LoginPage(antiforgery.GetAndStoreTokens(ctx), message, username, returnUrl, entraConfigured), 401);
             }
-            await SignInAsync(ctx, state);
+            await SignInAsync(ctx, account);
             return Results.Redirect(SafeReturnUrl(returnUrl));
         }).AllowAnonymous().RequireRateLimiting(RateLimit);
 
@@ -139,14 +139,14 @@ public static class AccountEndpoints
             """), 403)).AllowAnonymous();
     }
 
-    private static Task SignInAsync(HttpContext ctx, LocalAdminState state)
+    private static Task SignInAsync(HttpContext ctx, LocalAccount account)
     {
         var identity = new ClaimsIdentity(
         [
-            new Claim(ClaimTypes.Name, state.Username),
-            new Claim(ClaimTypes.Role, Roles.Admin),
+            new Claim(ClaimTypes.Name, account.Username),
+            new Claim(ClaimTypes.Role, account.Role),
             new Claim(ClaimTypes.AuthenticationMethod, LocalAuthenticationType),
-            new Claim(StampClaim, LocalAdminService.Stamp(state)),
+            new Claim(StampClaim, account.Stamp),
         ], CookieAuthenticationDefaults.AuthenticationScheme);
         return ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
     }
@@ -190,19 +190,7 @@ public static class AccountEndpoints
                 <input id="confirm" name="confirm" type="password" required minlength="{{LocalAdminService.MinPasswordLength}}" maxlength="{{LocalAdminService.MaxPasswordLength}}" autocomplete="new-password" />
                 <button type="submit">Create administrator</button>
             </form>
-            <script>
-                (function () {
-                    var el = document.getElementById("timer"), out = document.getElementById("left");
-                    var end = Date.now() + parseInt(el.dataset.seconds, 10) * 1000;
-                    function tick() {
-                        var s = Math.max(0, Math.round((end - Date.now()) / 1000));
-                        out.textContent = Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
-                        if (s <= 0) { location.reload(); return; }
-                        setTimeout(tick, 500);
-                    }
-                    tick();
-                })();
-            </script>
+            <script src="/setup/timer.js"></script>
             """);
     }
 

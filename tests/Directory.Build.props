@@ -1,0 +1,16 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <!-- xUnit 3 on Microsoft.Testing.Platform (switched on in global.json): a test project is a program of its own. -->
+    <OutputType>Exe</OutputType>
+    <!-- xUnit1051 wants a cancellation token in every call. The tests are short, so they leave it out. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace TopFeed.Host.Startup;
 
-/// <summary>Applies migrations and, in demo mode, seeds fake integrations (all in dry run).</summary>
+/// <summary>Applies migrations (after a backup, see <see cref="MigrationBackup"/>) and, in demo mode, seeds fake integrations (all in dry run).</summary>
 public static class DatabaseInitializer
 {
     private const long MigrationLockKey = 0x54_4F_50_46_45_45_4D; // "TOPFEEM"
@@ -25,6 +25,10 @@ public static class DatabaseInitializer
             }
             try
             {
+                // A new database has nothing to back up; one without pending migrations is not changed.
+                var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
+                if (pending > 0 && (await db.Database.GetAppliedMigrationsAsync()).Any())
+                    await MigrationBackup.RunAsync(db.Database.GetConnectionString()!, pending, config, log);
                 await db.Database.MigrateAsync();
             }
             finally

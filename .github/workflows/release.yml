@@ -33,34 +33,7 @@ env:
 jobs:
   test:
     name: Tests
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: topfeed
-          POSTGRES_PASSWORD: topfeed-ci
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U topfeed"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      TOPFEED_TEST_PG: Host=localhost;Port=5432;Database=postgres;Username=topfeed;Password=topfeed-ci
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Test
-        run: dotnet test TopFeed.slnx --configuration Release
+    uses: ./.github/workflows/ci.yml
 
   images:
     name: Image ${{ matrix.image }}
@@ -150,7 +123,37 @@ jobs:
           grep -q "Set up TopFeed" setup.html
           docker exec smoke test -s /app/wwwroot/_framework/blazor.web.js
           test "$(docker exec smoke id -u)" != "0"
+          # The backup before an upgrade needs a pg_dump of the version of the server.
+          docker exec smoke pg_dump --version | grep -F ") 17."
           docker logs smoke 2>&1 | tail -n 20
+
+      # An upgrade over the data of the last release: TopFeed must start, and have saved the database first if it changed it.
+      - name: Upgrade test
+        if: matrix.target == 'full'
+        env:
+          PREVIOUS: ${{ steps.name.outputs.value }}:latest
+        run: |
+          set -euo pipefail
+          if ! docker pull -q "$PREVIOUS"; then echo "There is no earlier image to upgrade from."; exit 0; fi
+          ready() {
+            for _ in $(seq 1 60); do
+              curl -fsS http://localhost:8090/health/ready > /dev/null 2>&1 && return 0
+              sleep 2
+            done
+            docker logs "$1"; return 1
+          }
+          docker volume create upgrade
+          docker run -d --name before -p 8090:8080 -v upgrade:/data "$PREVIOUS"
+          ready before
+          docker stop -t 30 before
+          docker run -d --name after -p 8090:8080 -v upgrade:/data smoke:${{ matrix.image }}
+          ready after
+          docker logs after > after.log 2>&1
+          if grep -q "This version changes the database" after.log; then
+            docker exec after bash -c 'pg_restore --list /data/backups/topfeed-*-before-upgrade.dump | grep -c "TABLE DATA"'
+          else
+            echo "The database is the same as in the last release, so there was nothing to back up."
+          fi
 
       - name: Sign in to the registry
         if: env.PUBLISH == 'true'

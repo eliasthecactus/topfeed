@@ -1,0 +1,44 @@
+version: 2
+
+# Updates once a month, one pull request per group, so they can be looked at together. Security updates come at once.
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      microsoft:
+        patterns: ["Microsoft.*", "System.*", "Npgsql*"]
+        update-types: [minor, patch]
+      tests:
+        patterns: ["xunit*"]
+      others:
+        patterns: ["*"]
+        exclude-patterns: ["Microsoft.*", "System.*", "Npgsql*", "xunit*"]
+        update-types: [minor, patch]
+    ignore:
+      # .NET 10 is the long-term version: the next major version is a decision, not an update.
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.AspNetCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: monthly
+    groups:
+      docs:
+        patterns: ["*"]

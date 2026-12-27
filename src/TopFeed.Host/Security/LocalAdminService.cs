@@ -14,16 +14,37 @@ public sealed record LocalAdminState
     public DateTimeOffset PasswordChangedAt { get; init; }
 }
 
+/// <summary>A local account with the viewer role: it sees every page and changes nothing.</summary>
+public sealed record LocalViewerState
+{
+    public string Username { get; init; } = "";
+    public string PasswordHash { get; init; } = "";
+    public DateTimeOffset CreatedAt { get; init; }
+    public string CreatedBy { get; init; } = "";
+    public DateTimeOffset PasswordChangedAt { get; init; }
+}
+
+public sealed record LocalViewers
+{
+    public List<LocalViewerState> Items { get; init; } = [];
+}
+
+/// <summary>An account that signed in locally, with the stamp its session carries.</summary>
+public sealed record LocalAccount(string Username, string Role, string Stamp);
+
 public enum SignInResult { Success, Failed, LockedOut }
 
 /// <summary>
-/// The built-in administrator account. It does not exist after installation: whoever opens the setup page within
+/// The accounts kept in TopFeed itself: the built-in administrator, and the viewers an administrator adds.
+/// The administrator does not exist after installation: whoever opens the setup page within
 /// the setup window after the process started chooses the password. When the window has passed without that, the
 /// process must be restarted to get a new window.
 /// </summary>
 public sealed class LocalAdminService
 {
     public const string SettingKey = "local_admin";
+    public const string ViewersKey = "local_viewers";
+    public const int MaxViewers = 200;
     public const int MinPasswordLength = 12;
     public const int MaxPasswordLength = 256;
     private const int MaxFailures = 5;
@@ -44,7 +65,7 @@ public sealed class LocalAdminService
     private readonly string _dummyHash;
     private volatile bool _exists;
     private long _existsCheckedTicks = DateTimeOffset.MinValue.UtcTicks;
-    private sealed record StampCache(string? Stamp, DateTimeOffset LoadedAt);
+    private sealed record StampCache(IReadOnlyList<string> Stamps, DateTimeOffset LoadedAt);
     private volatile StampCache? _stamp;
     private static readonly TimeSpan StampCacheTime = TimeSpan.FromSeconds(30);
 
@@ -101,29 +122,41 @@ public sealed class LocalAdminService
     /// Value stored in the session cookie at sign-in. It changes with the password and when the account is removed
     /// or created again, so older sessions stop working (<see cref="IsSessionValidAsync"/>).
     /// </summary>
-    public static string Stamp(LocalAdminState state)
+    public static string Stamp(LocalAdminState state) => Stamp("", state.Username, state.CreatedAt, state.PasswordChangedAt, state.PasswordHash);
+
+    /// <summary>Never the stamp of an administrator, whatever the account contains.</summary>
+    public static string Stamp(LocalViewerState state) => Stamp("viewer|", state.Username, state.CreatedAt, state.PasswordChangedAt, state.PasswordHash);
+
+    private static string Stamp(string kind, string username, DateTimeOffset created, DateTimeOffset changed, string hash)
     {
-        var raw = $"{state.Username.ToLowerInvariant()}|{state.CreatedAt.UtcTicks}|{state.PasswordChangedAt.UtcTicks}|{state.PasswordHash}";
+        var raw = $"{kind}{username.ToLowerInvariant()}|{created.UtcTicks}|{changed.UtcTicks}|{hash}";
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)))[..32];
     }
 
-    public async Task<string?> CurrentStampAsync(CancellationToken ct = default)
+    private async Task<IReadOnlyList<string>> CurrentStampsAsync(CancellationToken ct)
     {
         var now = _time.GetUtcNow();
-        if (_stamp is { } cached && now - cached.LoadedAt < StampCacheTime) return cached.Stamp;
-        var state = await ReadAsync(ct);
-        var stamp = state is null ? null : Stamp(state);
-        _stamp = new StampCache(stamp, now);
-        return stamp;
+        if (_stamp is { } cached && now - cached.LoadedAt < StampCacheTime) return cached.Stamps;
+        var (admin, viewers) = await ReadAccountsAsync(ct);
+        List<string> stamps = [.. viewers.Select(Stamp)];
+        if (admin is not null) stamps.Add(Stamp(admin));
+        _stamp = new StampCache(stamps, now);
+        return stamps;
     }
 
     /// <summary>
-    /// A local session is valid while the account is enabled, exists, and the password has not changed since sign-in.
-    /// Changes made by another instance are seen within 30 seconds.
+    /// A local session is valid while local sign-in is enabled, the account exists, and its password has not changed since
+    /// sign-in. Changes made by another instance are seen within 30 seconds.
     /// </summary>
-    public async Task<bool> IsSessionValidAsync(string? stamp, CancellationToken ct = default) =>
-        Enabled && !string.IsNullOrEmpty(stamp) && await CurrentStampAsync(ct) is { } current
-        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(current), System.Text.Encoding.ASCII.GetBytes(stamp));
+    public async Task<bool> IsSessionValidAsync(string? stamp, CancellationToken ct = default)
+    {
+        if (!Enabled || string.IsNullOrEmpty(stamp)) return false;
+        var given = System.Text.Encoding.UTF8.GetBytes(stamp);
+        var valid = false;
+        foreach (var current in await CurrentStampsAsync(ct))
+            valid |= System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(current), given);
+        return valid;
+    }
 
     private void ForgetStamp() => _stamp = null;
 
@@ -180,6 +213,11 @@ public sealed class LocalAdminService
                 _log.LogInformation("The local administrator already exists; LocalAdmin:Password is ignored. To set a new password start once with LocalAdmin:Reset=true.");
                 return false;
             }
+            if (await IsViewerNameAsync(db, username, ct))
+            {
+                _log.LogError("The administrator from the configuration (LocalAdmin:Username / LocalAdmin:Password) was not created: {Reason}", NameOfViewer);
+                return false;
+            }
             var now = _time.GetUtcNow();
             var state = new LocalAdminState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, PasswordChangedAt = now };
             db.Settings.Add(new SettingEntity { Key = SettingKey, ValueJson = Json.Write(state), UpdatedAt = now, UpdatedBy = "system" });
@@ -222,6 +260,7 @@ public sealed class LocalAdminService
                 _exists = true;
                 return "The administrator already exists. Sign in instead.";
             }
+            if (await IsViewerNameAsync(db, username, ct)) return NameOfViewer;
             var now = _time.GetUtcNow();
             var state = new LocalAdminState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, PasswordChangedAt = now };
             db.Settings.Add(new SettingEntity { Key = SettingKey, ValueJson = Json.Write(state), UpdatedAt = now, UpdatedBy = username });
@@ -245,14 +284,8 @@ public sealed class LocalAdminService
         }
     }
 
-    public async Task<(SignInResult Result, string? Username)> VerifyAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
-    {
-        var (result, state) = await VerifyStateAsync(username, password, remoteAddress, ct);
-        return (result, state?.Username);
-    }
-
-    /// <summary>Like <see cref="VerifyAsync"/>, with the account state on success (for the session stamp).</summary>
-    public async Task<(SignInResult Result, LocalAdminState? State)> VerifyStateAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
+    /// <summary>Checks a local sign-in. On success with the account, its role and the stamp for the session.</summary>
+    public async Task<(SignInResult Result, LocalAccount? Account)> VerifyAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
     {
         username = username.Trim();
         var now = _time.GetUtcNow();
@@ -270,22 +303,27 @@ public sealed class LocalAdminService
                 else if (f.Count >= MaxFailures) return (SignInResult.LockedOut, null);
             }
 
-            var state = await ReadAsync(ct);
-            var nameMatches = state is not null && string.Equals(state.Username, username, StringComparison.OrdinalIgnoreCase);
+            var (admin, viewers) = await ReadAccountsAsync(ct);
+            // The administrator first: a viewer can never stand in for the account with that name.
+            var (hash, account) = admin is not null && SameName(admin.Username, username)
+                ? (admin.PasswordHash, new LocalAccount(admin.Username, Roles.Admin, Stamp(admin)))
+                : viewers.FirstOrDefault(v => SameName(v.Username, username)) is { } viewer
+                    ? (viewer.PasswordHash, new LocalAccount(viewer.Username, Roles.Viewer, Stamp(viewer)))
+                    : (_dummyHash, (LocalAccount?)null);
             // Always hash, so an unknown name takes as long as a wrong password.
             var verified = password.Length <= MaxPasswordLength
-                ? _hasher.VerifyHashedPassword(username, nameMatches ? state!.PasswordHash : _dummyHash, password)
+                ? _hasher.VerifyHashedPassword(username, hash, password)
                 : PasswordVerificationResult.Failed;
-            if (nameMatches && verified != PasswordVerificationResult.Failed)
+            if (account is not null && verified != PasswordVerificationResult.Failed)
             {
                 _failures.TryRemove(key, out _);
-                _log.LogInformation("Local administrator signed in from {RemoteAddress}", remoteAddress);
-                return (SignInResult.Success, state);
+                _log.LogInformation("Local account {Username} signed in from {RemoteAddress}", account.Username, remoteAddress);
+                return (SignInResult.Success, account);
             }
 
             PruneFailures(now);
             var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => old.Until <= now ? (1, now + LockoutTime) : (old.Count + 1, now + LockoutTime));
-            _log.LogWarning("Failed sign-in for the local administrator from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
+            _log.LogWarning("Failed local sign-in from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
             if (entry.Count == MaxFailures) await AuditAsync("system", $"sign-in from {remoteAddress ?? "unknown address"} locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts", ct);
             return (entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed, null);
         }
@@ -295,6 +333,7 @@ public sealed class LocalAdminService
         }
     }
 
+    /// <summary>A local account changes its own password.</summary>
     /// <returns>Null on success, otherwise the message for the user.</returns>
     public async Task<string?> ChangePasswordAsync(string username, string current, string password, string confirm, CancellationToken ct = default)
     {
@@ -303,18 +342,25 @@ public sealed class LocalAdminService
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             var entity = await db.Settings.FirstOrDefaultAsync(s => s.Key == SettingKey, ct);
-            var state = Json.TryRead<LocalAdminState>(entity?.ValueJson);
-            if (entity is null || state is null || !string.Equals(state.Username, username, StringComparison.OrdinalIgnoreCase))
-                return "Only the local administrator can change this password.";
-            if (current.Length > MaxPasswordLength || _hasher.VerifyHashedPassword(state.Username, state.PasswordHash, current) == PasswordVerificationResult.Failed)
+            var admin = Json.TryRead<LocalAdminState>(entity?.ValueJson);
+            var isAdmin = entity is not null && admin is not null && SameName(admin.Username, username);
+            var (row, viewers) = isAdmin ? (null, new LocalViewers()) : await ViewersAsync(db, ct);
+            var viewer = viewers.Items.FirstOrDefault(v => SameName(v.Username, username));
+            if (!isAdmin && viewer is null) return "Only a local account can change its password here.";
+            var name = isAdmin ? admin!.Username : viewer!.Username;
+            if (current.Length > MaxPasswordLength || _hasher.VerifyHashedPassword(name, isAdmin ? admin!.PasswordHash : viewer!.PasswordHash, current) == PasswordVerificationResult.Failed)
                 return "The current password is not correct.";
-            if (ValidatePassword(password, confirm, state.Username) is { } error) return error;
+            if (ValidatePassword(password, confirm, name) is { } error) return error;
             if (password == current) return "The new password must differ from the current one.";
             var now = _time.GetUtcNow();
-            entity.ValueJson = Json.Write(state with { PasswordHash = _hasher.HashPassword(state.Username, password), PasswordChangedAt = now });
-            entity.UpdatedAt = now;
-            entity.UpdatedBy = state.Username;
-            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = state.Username, Area = "local_admin", Key = "account", OldValue = null, NewValue = "password changed, other sessions ended" });
+            if (isAdmin)
+            {
+                entity!.ValueJson = Json.Write(admin! with { PasswordHash = _hasher.HashPassword(name, password), PasswordChangedAt = now });
+                entity.UpdatedAt = now;
+                entity.UpdatedBy = name;
+            }
+            else SetViewers(db, row, viewers.Items.Select(v => v != viewer ? v : v with { PasswordHash = _hasher.HashPassword(name, password), PasswordChangedAt = now }), name, now);
+            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = name, Area = isAdmin ? "local_admin" : ViewerArea, Key = isAdmin ? "account" : name, OldValue = null, NewValue = "password changed, other sessions ended" });
             await db.SaveChangesAsync(ct);
             ForgetStamp();
             return null;
@@ -323,6 +369,90 @@ public sealed class LocalAdminService
         {
             _gate.Release();
         }
+    }
+
+    // ---------- viewers (managed by an administrator on the Account page) ----------
+
+    private const string ViewerArea = "local_viewer";
+    private const string NameOfViewer = "A viewer already has this user name. Choose another one.";
+
+    private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public async Task<IReadOnlyList<LocalViewerState>> ViewersAsync(CancellationToken ct = default) =>
+        (await ReadAccountsAsync(ct)).Viewers.OrderBy(v => v.Username, StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <returns>Null on success, otherwise the message for the user.</returns>
+    public Task<string?> AddViewerAsync(string username, string password, string confirm, string by, CancellationToken ct = default)
+    {
+        username = username.Trim();
+        return ChangeViewersAsync(username, by, "created", async (db, items, now) =>
+        {
+            if ((ValidateUsername(username) ?? ValidatePassword(password, confirm, username)) is { } error) return error;
+            if (items.Any(v => SameName(v.Username, username))) return NameOfViewer;
+            var admin = Json.TryRead<LocalAdminState>(await db.Settings.AsNoTracking().Where(s => s.Key == SettingKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct));
+            if (admin is not null && SameName(admin.Username, username)) return "The administrator has this user name. Choose another one.";
+            if (items.Count >= MaxViewers) return $"There can be at most {MaxViewers} viewers. Use Entra ID for more.";
+            items.Add(new LocalViewerState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, CreatedBy = by, PasswordChangedAt = now });
+            return null;
+        }, ct);
+    }
+
+    /// <summary>A new password set by an administrator (forgotten password). It ends the sessions of the viewer.</summary>
+    /// <returns>Null on success, otherwise the message for the user.</returns>
+    public Task<string?> SetViewerPasswordAsync(string username, string password, string confirm, string by, CancellationToken ct = default) =>
+        ChangeViewersAsync(username, by, "password set by an administrator, sessions ended", (_, items, now) =>
+        {
+            var at = items.FindIndex(v => SameName(v.Username, username));
+            if (at < 0) return Task.FromResult<string?>("This viewer no longer exists.");
+            if (ValidatePassword(password, confirm, items[at].Username) is { } error) return Task.FromResult<string?>(error);
+            items[at] = items[at] with { PasswordHash = _hasher.HashPassword(items[at].Username, password), PasswordChangedAt = now };
+            return Task.FromResult<string?>(null);
+        }, ct);
+
+    /// <returns>Null on success, otherwise the message for the user.</returns>
+    public Task<string?> RemoveViewerAsync(string username, string by, CancellationToken ct = default) =>
+        ChangeViewersAsync(username, by, "removed, sessions ended", (_, items, _) =>
+            Task.FromResult(items.RemoveAll(v => SameName(v.Username, username)) == 0 ? "This viewer no longer exists." : null), ct);
+
+    private async Task<string?> ChangeViewersAsync(string username, string by, string what,
+        Func<TopFeedDbContext, List<LocalViewerState>, DateTimeOffset, Task<string?>> change, CancellationToken ct)
+    {
+        if (!Enabled) return "Local sign-in is switched off (LocalAdmin:Enabled=false).";
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            var (row, viewers) = await ViewersAsync(db, ct);
+            var items = viewers.Items.ToList();
+            var now = _time.GetUtcNow();
+            if (await change(db, items, now) is { } error) return error;
+            SetViewers(db, row, items, by, now);
+            db.ConfigAudit.Add(new ConfigAuditEntity { At = now, User = by, Area = ViewerArea, Key = username, OldValue = null, NewValue = what });
+            await db.SaveChangesAsync(ct);
+            ForgetStamp();
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static async Task<(SettingEntity? Row, LocalViewers Viewers)> ViewersAsync(TopFeedDbContext db, CancellationToken ct)
+    {
+        var row = await db.Settings.FirstOrDefaultAsync(s => s.Key == ViewersKey, ct);
+        return (row, Json.TryRead<LocalViewers>(row?.ValueJson) ?? new());
+    }
+
+    private static async Task<bool> IsViewerNameAsync(TopFeedDbContext db, string username, CancellationToken ct) =>
+        (await ViewersAsync(db, ct)).Viewers.Items.Any(v => SameName(v.Username, username));
+
+    private static void SetViewers(TopFeedDbContext db, SettingEntity? row, IEnumerable<LocalViewerState> items, string by, DateTimeOffset now)
+    {
+        if (row is null) db.Settings.Add(row = new SettingEntity { Key = ViewersKey });
+        row.ValueJson = Json.Write(new LocalViewers { Items = items.ToList() });
+        row.UpdatedAt = now;
+        row.UpdatedBy = by;
     }
 
     /// <summary>
@@ -374,6 +504,13 @@ public sealed class LocalAdminService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var json = await db.Settings.AsNoTracking().Where(s => s.Key == SettingKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
         return json is null ? null : Json.TryRead<LocalAdminState>(json);
+    }
+
+    private async Task<(LocalAdminState? Admin, IReadOnlyList<LocalViewerState> Viewers)> ReadAccountsAsync(CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var stored = await db.Settings.AsNoTracking().Where(s => s.Key == SettingKey || s.Key == ViewersKey).ToDictionaryAsync(s => s.Key, s => s.ValueJson, ct);
+        return (Json.TryRead<LocalAdminState>(stored.GetValueOrDefault(SettingKey)), Json.TryRead<LocalViewers>(stored.GetValueOrDefault(ViewersKey))?.Items ?? []);
     }
 
     private async Task AuditAsync(string user, string text, CancellationToken ct)

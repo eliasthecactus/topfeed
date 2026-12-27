@@ -3,7 +3,6 @@ using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Sources.ActiveDirectory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Novell.Directory.Ldap;
-using Xunit.Abstractions;
 
 namespace TopFeed.Sources.Tests;
 

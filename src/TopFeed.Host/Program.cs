@@ -292,13 +292,7 @@ app.Use((ctx, next) =>
     proxyTrust.Apply(ctx);
     return next(ctx);
 });
-app.Use(async (ctx, next) =>
-{
-    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-    ctx.Response.Headers["X-Frame-Options"] = "DENY";
-    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
-    await next();
-});
+app.UseSecurityHeaders(entraConfigured);
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/error", createScopeForErrors: true);
@@ -332,7 +326,7 @@ app.Map("/error", (HttpContext ctx) =>
         : Results.Problem("Something went wrong. The error is in the server log.", statusCode: 500)).AllowAnonymous();
 if (entraConfigured) app.MapControllers();
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode()
+    .AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null) // part of the policy in SecurityHeaders
     .RequireAuthorization(Policies.Viewer);
 
 app.Run();

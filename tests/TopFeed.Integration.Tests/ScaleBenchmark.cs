@@ -14,14 +14,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using Xunit.Abstractions;
 
 namespace TopFeed.Integration.Tests;
 
 /// <summary>Runs only when TOPFEED_SCALE_DEVICES is set, so the normal suite stays fast.</summary>
 public sealed class ScaleFactAttribute : FactAttribute
 {
-    public ScaleFactAttribute()
+    public ScaleFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? file = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = -1)
+        : base(file, line)
     {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TOPFEED_SCALE_DEVICES")))
             Skip = "Measurement, not a test: set TOPFEED_SCALE_DEVICES (for example 5000) to run it.";

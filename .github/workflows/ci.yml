@@ -1,0 +1,116 @@
+name: Tests
+
+# Every push to main and every pull request; the release workflow calls it as well before it publishes anything.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run of the older one. Runs on main always finish.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build
+        run: dotnet build TopFeed.slnx --configuration Release -warnaserror
+
+      - name: Test
+        run: |
+          for project in Core Sources Topdesk; do
+            dotnet test --project "tests/TopFeed.$project.Tests" --configuration Release --no-build
+          done
+
+  integration:
+    name: Integration tests ${{ matrix.part }}/6
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: topfeed
+          POSTGRES_PASSWORD: topfeed-ci
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U topfeed"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TOPFEED_TEST_PG: Host=localhost;Port=5432;Database=postgres;Username=topfeed;Password=topfeed-ci
+      CONFIGURATION: Release
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build
+        run: dotnet build tests/TopFeed.Integration.Tests --configuration Release
+
+      - name: Test
+        run: tests/integration-part.sh ${{ matrix.part }} 6
+
+  # Windows PowerShell 5.1 is what the agent runs with on almost every device, and it exists only on Windows.
+  agent-windows:
+    name: Agent on Windows (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Collect the inventory of the runner
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/agent-windows.ps1
+
+  agent-unix:
+    name: Agent on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Check the scripts
+        if: runner.os == 'Linux'
+        run: shellcheck --severity=error agent/topfeed-agent.sh deploy/full/*.sh tests/*.sh
+
+      - name: Collect the inventory of the runner
+        run: |
+          sudo bash agent/topfeed-agent.sh --dry-run | tee payload.json > /dev/null
+          jq -e '(.hostname | length > 0) and (.network_adapters | length > 0) and (.software | length > 0)' payload.json

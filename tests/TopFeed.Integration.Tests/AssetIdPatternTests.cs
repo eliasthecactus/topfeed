@@ -189,6 +189,7 @@ public sealed class AssetIdPatternTests
         (name, template, fields) = await p.Resolution.ProposeAssetAsync(cluster.Id);
 
         // Created with that name even when the template numbers its assets.
+        Assert.NotNull(template);
         var tdTemplate = (await p.Topdesk.GetTemplatesAsync(CancellationToken.None))
             .First(t => t.Id == template.Reference || string.Equals(t.Name, template.Reference, StringComparison.OrdinalIgnoreCase));
         p.Topdesk.NumberedTemplates.Add(tdTemplate.Id);

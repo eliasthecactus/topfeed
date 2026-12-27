@@ -88,7 +88,7 @@ In dry run the list shows everything TopFeed would do after going live. Live, it
 
 ### History
 
-What each sync run did, kept as a record. One entry per action and run:
+What each sync run did, kept for 90 days (`Safety__HistoryDays`, see [Configuration](../install/configuration.md)). One entry per action and run:
 
 | State | Meaning |
 | --- | --- |

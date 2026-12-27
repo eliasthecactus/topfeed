@@ -464,6 +464,7 @@ public static class Display
         "trusted_ca" => "Trusted certificates",
         "server_certificate" => "Server certificate",
         "local_admin" => "Local administrator",
+        "local_viewer" => "Local viewers",
         "reset" => "Reset",
         null or "" => "-",
         _ => Sentence(a.Replace('_', ' ')),

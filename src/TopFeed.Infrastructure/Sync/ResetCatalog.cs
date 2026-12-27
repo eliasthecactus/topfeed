@@ -77,6 +77,7 @@ public static class ResetCatalog
         [CertificateAlerts.ServerCertificateKey] = ResetGroup.Kept,
         [CertificateAlerts.TrustedCasKey] = ResetGroup.Kept,
         [LocalAdminKey] = ResetGroup.Kept,
+        [LocalViewersKey] = ResetGroup.Kept,
         // Installed agents trust this key.
         [AgentSigning.SettingKey] = ResetGroup.Kept,
         [Explore.ExploreSavedViews.Setting] = ResetGroup.Kept,
@@ -87,6 +88,8 @@ public static class ResetCatalog
 
     /// <summary>Owned by the host project (LocalAdminService); a test compares the two.</summary>
     public const string LocalAdminKey = "local_admin";
+    /// <inheritdoc cref="LocalAdminKey"/>
+    public const string LocalViewersKey = "local_viewers";
 
     /// <summary>The group of a stored setting; null when it is not in the list.</summary>
     public static ResetGroup? GroupOf(string settingKey) =>

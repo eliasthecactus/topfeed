@@ -3,7 +3,7 @@
 # Everything that must survive lives in /data (mount a volume there):
 #   /data/postgres   database cluster
 #   /data/keys       Data Protection key ring (decrypts the stored secrets and the HTTPS private key)
-#   /data/backups    written by "topfeed-backup"
+#   /data/backups    written by "topfeed-backup", and by TopFeed before an upgrade changes the database
 # PostgreSQL listens only on a unix socket inside the container and accepts only the container's own user.
 # If either process ends, the other one is stopped and the container exits, so the restart policy can act.
 set -euo pipefail
@@ -13,6 +13,8 @@ PGDATA="$DATA/postgres"
 # The key ring lives next to the database unless DataProtection__KeyDirectory says otherwise (follows TOPFEED_DATA).
 KEYS=${DataProtection__KeyDirectory:-$DATA/keys}
 export DataProtection__KeyDirectory="$KEYS"
+# The dump before an upgrade goes next to those of topfeed-backup; set it empty to do without.
+export Backup__Directory="${Backup__Directory-$DATA/backups}"
 SOCKET_DIR=/var/run/topfeed
 DB_NAME=topfeed
 DB_USER=$(id -un 2>/dev/null) || {

@@ -37,5 +37,5 @@ Path `/`. The starting point.
 
 | Role | Can do |
 | --- | --- |
-| Viewer (`TopFeed.Viewer`) | See every page. All inputs are read-only and a notice says so. Only available to Entra ID users. |
+| Viewer (`TopFeed.Viewer`) | See every page. All inputs are read-only and a notice says so. For Entra ID users with this role and for [local viewers](../install/first-sign-in.md#viewers). |
 | Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, start runs. The local administrator is always an admin. |

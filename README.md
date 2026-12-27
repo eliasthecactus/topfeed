@@ -11,14 +11,14 @@ TopFeed is a middleware between your device sources and TOPdesk asset management
 ![TopFeed dashboard with demo data](docs/assets/dashboard.png)
 
 > [!WARNING]
-> **Not production-proven.** TopFeed has only been run with its built-in demo data so far. No real TOPdesk, Intune, CrowdStrike, Splashtop, vCenter, Azure or Active Directory has been connected, and the Windows agent has not run on a real Windows machine. Read [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) before you use it.
+> **Young software.** TopFeed has been used against a real system and worked there, but that is one environment, and not every connector is confirmed. Keep dry run on until you have reviewed the planned changes. [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) says what was tested and what was not.
 
 ## What it does
 
 - **Matches** source records to TOPdesk assets by serial number, hardware identity, MAC address and hostname, in that order of trust. Weak evidence becomes a candidate for review, never a silent link.
 - **Merges** field values with a priority per field, staleness timeouts per source, and protection for values a human changed in TOPdesk.
 - **Tracks software** as one TOPdesk asset per product and version, with the list of devices that have it installed.
-- **Raises alerts** for unknown devices, matching conflicts, hardware changes, failing integrations and more, by e-mail or as TOPdesk incidents. It compares the TOPdesk status (in use, inactive, retired) with what the sources show and reports every mismatch, without changing the status itself.
+- **Raises alerts** for unknown devices, matching conflicts, hardware changes, failing integrations and more, by e-mail or as TOPdesk incidents. It compares the TOPdesk status (in use, inactive, retired) with what the sources show and reports every mismatch. It changes the status itself only when you switch that on.
 - **Shows where a device lives.** An optional grid on each hardware asset lists the systems the device is in, with details and links.
 - **Feeds your reports.** Excel and Power BI load the inventory, alerts and trends over a read-only address and refresh them with one click.
 - **Runs dry by default.** In dry run nothing is written and nothing is sent. Every change it would make is recorded so you can review it first.
@@ -88,7 +88,7 @@ There are two container images. Both serve HTTPS themselves and run as a non-roo
 | `ghcr.io/eliasthecactus/topfeed-full` | TopFeed and PostgreSQL in one container, one volume |
 | `ghcr.io/eliasthecactus/topfeed` | TopFeed only, for your own PostgreSQL or the compose stack in `deploy/` |
 
-The images are published with each release (tags `1.2.3`, `1.2`, `1`, `latest`). Until the first release exists, build them from this repository: `docker build -t topfeed-full:local --target full .`
+The images are published with each [release](https://github.com/eliasthecactus/topfeed/releases) (tags `1.2.3`, `1.2`, `latest`; `1` from version 1.0). To build one yourself: `docker build -t topfeed-full:local --target full .`
 
 ### Docker Compose, everything in one container
 
@@ -140,8 +140,10 @@ services:
       Tls__PublicPort: "443"
       Tls__Hostnames: topfeed.example.com
       Agent__PublicUrl: https://topfeed.example.com
+      Backup__Directory: /backups   # the database is saved here before an upgrade changes it
     volumes:
       - keys:/keys            # key ring: needed to read the stored secrets, back it up
+      - upgrade-backups:/backups
 
   db:
     image: postgres:17
@@ -159,10 +161,11 @@ services:
 
 volumes:
   keys:
+  upgrade-backups:
   db:
 ```
 
-The same applies here to a host folder mounted at `/keys`: it must belong to UID 1654.
+The same applies here to a host folder mounted at `/keys` or `/backups`: it must belong to UID 1654.
 
 The stack in [`deploy/`](deploy/) is the same with daily backups and an optional reverse proxy.
 
@@ -183,7 +186,7 @@ docker run -d --name topfeed --restart unless-stopped \
 3. If TOPdesk or other internal systems use certificates from a company certificate authority, upload that authority on the same page.
 4. Add the TOPdesk integration and the sources. Everything starts in dry run.
 
-Entra ID sign-in can be added as a second way in. See [Entra ID sign-in](https://eliasthecactus.github.io/topfeed/install/entra-id).
+For people who only look things up, the administrator adds viewers on the Account page. Entra ID sign-in can be added as a second way in. See [Entra ID sign-in](https://eliasthecactus.github.io/topfeed/install/entra-id).
 
 ## Try it locally from source
 
@@ -232,7 +235,7 @@ The design documents are in the repository: [spec.md](spec.md) and [plan.md](pla
 dotnet test TopFeed.slnx
 ```
 
-The integration tests need the PostgreSQL container from above. To add a database migration:
+The integration tests need the PostgreSQL container from above. GitHub runs all tests on every push to `main` and for every pull request, and the Windows agent on Windows. More in [Development](https://eliasthecactus.github.io/topfeed/developers/development). To add a database migration:
 
 ```sh
 dotnet tool restore

@@ -2,9 +2,9 @@
 
 Based on `spec.md` v0.3 and the three reviews in `reviews/`. Effort in person-days (PD) for one experienced .NET developer; waiting times for credentials and firewall rules are excluded (often the real critical path: request them in week 1).
 
-## 0. Status (11.12.2026)
+## 0. Status (27.12.2026)
 
-Built and tested against fake data (spec v0.4). **Not yet run against any real API.**
+Built, tested and released. It has been used against a real system and worked there. What is tested and what is not is kept up to date in `docs/status.md`; the table below is the state at the end of the build phase (11.12.2026).
 
 | Area | State |
 |---|---|
@@ -15,7 +15,7 @@ Built and tested against fake data (spec v0.4). **Not yet run against any real A
 | Host: ingest API, health, scheduler, auth | Done; Entra ID login untested |
 | Admin UI (spec 17) | All pages built and clicked through in a browser against demo data |
 
-Next: M0 spike against the real systems (confirm every place marked `Unverified`), then a pilot with dry run on real data.
+Next: confirm the places marked `Unverified` in `TopdeskClient.cs` one by one against the real TOPdesk and remove the marks.
 
 ## 1. Solution structure
 

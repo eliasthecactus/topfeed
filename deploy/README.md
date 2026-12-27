@@ -9,7 +9,7 @@ There are two images, both for `linux/amd64` and `linux/arm64`, both non-root (U
 | `ghcr.io/eliasthecactus/topfeed` | The application; bring your own PostgreSQL | `docker-compose.yml` |
 | `ghcr.io/eliasthecactus/topfeed-full` | The application and PostgreSQL 17 in one container, one volume `/data` | `docker-compose.full.yml` |
 
-They are published by `.github/workflows/release.yml` when a version tag is pushed (tags `1.2.3`, `1.2`, `1`, `latest`). Until a release exists, build them from the repository root: `docker build -t topfeed:local .` and `docker build -t topfeed-full:local --target full .`, then set `TOPFEED_IMAGE`.
+They are published by `.github/workflows/release.yml` when a version tag is pushed (tags `1.2.3`, `1.2`, `latest`; `1` from version 1.0). To build them yourself, in the repository root: `docker build -t topfeed:local .` and `docker build -t topfeed-full:local --target full .`, then set `TOPFEED_IMAGE`.
 
 `docker-compose.yml` holds:
 
@@ -291,7 +291,7 @@ docker compose start topfeed
 
 ## 9. Upgrade and rollback
 
-Migrations run automatically when the new version starts. EF Core migrations are forward-only in this setup, so **the rollback path is: previous image + database restore from the backup taken right before the upgrade**.
+Migrations run automatically when the new version starts. When there are any, TopFeed first saves the database as `topfeed-<timestamp>-before-upgrade.dump` in the volume `upgrade-backups` (`/upgrade-backups` in the `backup` container, `/data/backups` in the all-in-one image) and keeps the three newest. If that fails, the upgrade does not start and the database stays as it is. The backup below is still worth making: it also contains the key ring and lies in `BACKUP_DIR`. EF Core migrations are forward-only in this setup, so **the rollback path is: previous image + database restore from the backup taken right before the upgrade**.
 
 ```sh
 cd deploy
@@ -310,6 +310,7 @@ Always run a fixed version in `TOPFEED_IMAGE`, not `latest`, so the previous ver
 ```sh
 docker compose stop topfeed
 docker compose run --rm --entrypoint bash backup /scripts/restore.sh topfeed-<pre-upgrade timestamp>.dump
+# or the one TopFeed made: /upgrade-backups/topfeed-<timestamp>-before-upgrade.dump
 # in .env: TOPFEED_IMAGE back to the previous version
 docker compose up -d topfeed
 ```

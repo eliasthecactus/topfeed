@@ -46,6 +46,8 @@ services:
     environment:
       ConnectionStrings__TopFeed: "Host=db;Port=5432;Database=${POSTGRES_DB:-topfeed};Username=${POSTGRES_USER:-topfeed};Password=${POSTGRES_PASSWORD}"
       DataProtection__KeyDirectory: /keys
+      # A new version that changes the database writes a dump here first (the newest 3 are kept).
+      Backup__Directory: /backups
       # The port browsers and agents use for HTTPS (target of the redirect from plain HTTP). Behind the Caddy proxy
       # that is Caddy's port, not the app's: set TOPFEED_PUBLIC_HTTPS_PORT=443 there.
       Tls__PublicPort: "${TOPFEED_PUBLIC_HTTPS_PORT:-${TOPFEED_HTTPS_PORT:-443}}"
@@ -54,6 +56,7 @@ services:
       # SSL_CERT_DIR: /etc/ssl/certs:/etc/topfeed/ca
     volumes:
       - dp-keys:/keys
+      - upgrade-backups:/backups
       # Certificate that protects the Data Protection key ring (DataProtection__CertificateThumbprint).
       # The .NET CurrentUser\My store on Linux is a directory of <THUMBPRINT>.pfx files without password.
       # The certificate must chain to a trusted root, so also mount the issuing CA certificates (PEM).
@@ -85,6 +88,8 @@ services:
       - ./backup:/scripts:ro
       - ${BACKUP_DIR:-./backups}:/backups
       - dp-keys:/keys:ro
+      # Dumps the app made before an upgrade, for restore.sh.
+      - upgrade-backups:/upgrade-backups:ro
     entrypoint: ["bash", "/scripts/backup.sh"]
     command: ["daemon"]
 
@@ -118,5 +123,6 @@ networks:
 volumes:
   db-data:
   dp-keys:
+  upgrade-backups:
   caddy-data:
   caddy-config:

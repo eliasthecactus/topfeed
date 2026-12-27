@@ -82,11 +82,21 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/topfeed-full"]
 
 # ---------- standard image: app only (default target) ----------
 FROM base AS runtime
-ENV DataProtection__KeyDirectory=/keys
+ARG PG_MAJOR=17
+ENV DataProtection__KeyDirectory=/keys \
+    PATH=/usr/lib/postgresql/${PG_MAJOR}/bin:$PATH
+
+# pg_dump for the backup before a database upgrade (Backup__Directory). It must not be older than the server.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-common ca-certificates \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && apt-get install -y --no-install-recommends "postgresql-client-${PG_MAJOR}" \
+    && rm -rf /var/lib/apt/lists/*
 
 # Data Protection key ring lives outside the image. The directory is owned by the non-root app user so a fresh
 # named volume inherits the ownership.
-RUN mkdir -p /keys && chown "$APP_UID":"$APP_UID" /keys && chmod 700 /keys
+# /backups is only used when Backup__Directory names it; it is here so a volume mounted there has the right owner.
+RUN mkdir -p /keys /backups && chown "$APP_UID":"$APP_UID" /keys /backups && chmod 700 /keys /backups
 VOLUME ["/keys"]
 
 COPY --from=build --chown=root:root /app/publish ./

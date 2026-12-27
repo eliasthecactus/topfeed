@@ -37,7 +37,7 @@ public sealed class ResetTests
             PreviewJson = Json.Write(new AgentPreview("existing", Guid.NewGuid(), "NB-1", "Serial", "Updates TOPdesk asset NB-1")),
         });
         db.SoftwareProducts.Add(new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = "name:|not tracked", DisplayName = "Not tracked", Excluded = true, CreatedAt = now });
-        foreach (var key in new[] { ResetCatalog.LocalAdminKey, CertificateAlerts.ServerCertificateKey, AgentSigning.SettingKey, SettingKeys.Agent, SettingKeys.Fields, AssetIdNumbering.Setting, "device_columns:someone", ClusterClaim.Key(Guid.NewGuid()) })
+        foreach (var key in new[] { ResetCatalog.LocalAdminKey, ResetCatalog.LocalViewersKey, CertificateAlerts.ServerCertificateKey, AgentSigning.SettingKey, SettingKeys.Agent, SettingKeys.Fields, AssetIdNumbering.Setting, "device_columns:someone", ClusterClaim.Key(Guid.NewGuid()) })
             db.Settings.Add(new SettingEntity { Key = key, ValueJson = "{}", UpdatedAt = now });
         await db.SaveChangesAsync();
         await Settings(p).SetAsync(SettingKeys.Rules, await Settings(p).RulesAsync() with { MacStabilityDays = 21, SoftwareArchiveReasonId = "reason-unused" }, "test");
@@ -102,12 +102,12 @@ public sealed class ResetTests
         Assert.Contains(SettingKeys.DryRun, raised);
         await using var db = await p.DbFactory.CreateDbContextAsync();
         foreach (var type in ResetCatalog.Tables.Where(t => t.Value == ResetGroup.Data).Select(t => db.Model.FindEntityType(t.Key)!.GetTableName()!).Distinct())
-            Assert.Equal((type, 0), (type, await db.Database.SqlQueryRaw<int>($"select count(*)::int as \"Value\" from \"{type}\"").SingleAsync()));
+            Assert.Equal((type, 0), (type, await RowsAsync(db, type)));
         Assert.Equal("Not tracked", (await db.SoftwareProducts.SingleAsync()).DisplayName);
 
         var keys = await KeysAsync(p);
         Assert.DoesNotContain(keys, k => ResetCatalog.GroupOf(k) == ResetGroup.Data);
-        foreach (var kept in new[] { ResetCatalog.LocalAdminKey, CertificateAlerts.ServerCertificateKey, AgentSigning.SettingKey, SettingKeys.Agent, SettingKeys.Fields, SettingKeys.Notifications, AssetIdNumbering.Setting, "device_columns:someone" })
+        foreach (var kept in new[] { ResetCatalog.LocalAdminKey, ResetCatalog.LocalViewersKey, CertificateAlerts.ServerCertificateKey, AgentSigning.SettingKey, SettingKeys.Agent, SettingKeys.Fields, SettingKeys.Notifications, AssetIdNumbering.Setting, "device_columns:someone" })
             Assert.Contains(kept, keys);
         Assert.Equal(mapping, await db.Settings.Where(s => s.Key == SettingKeys.TopdeskMapping).Select(s => s.ValueJson).SingleAsync());
         var rules = await Settings(p).RulesAsync();
@@ -219,7 +219,7 @@ public sealed class ResetTests
 
         await using var db = await p.DbFactory.CreateDbContextAsync();
         foreach (var table in db.Model.GetEntityTypes().Select(e => e.GetTableName()!).Distinct().Where(t => t != "config_audit"))
-            Assert.Equal((table, 0), (table, await db.Database.SqlQueryRaw<int>($"select count(*)::int as \"Value\" from \"{table}\"").SingleAsync()));
+            Assert.Equal((table, 0), (table, await RowsAsync(db, table)));
         var entry = await db.ConfigAudit.SingleAsync();
         Assert.Equal(("admin", "everything", 1L), (entry.User, entry.Key, entry.Id));
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());   // the schema is untouched
@@ -270,5 +270,12 @@ public sealed class ResetTests
         Assert.Equal(devices, await p.QueryAsync(db => db.Devices.CountAsync()));
         Assert.Equal(8, await p.QueryAsync(db => db.Integrations.CountAsync(i => i.Enabled)));
         Assert.False((await Settings(p).DryRunAsync()).Global);
+    }
+
+    /// <summary>The table names come from the model, so there is nothing to escape.</summary>
+    private static Task<int> RowsAsync(TopFeedDbContext db, string table)
+    {
+        var sql = "select count(*)::int as \"Value\" from \"" + table + "\"";
+        return db.Database.SqlQueryRaw<int>(sql).SingleAsync();
     }
 }

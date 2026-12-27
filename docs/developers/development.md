@@ -80,6 +80,20 @@ dotnet test TopFeed.slnx
 
 The integration tests need a PostgreSQL server. By default they use the development container from above on `localhost:5433`. To use another server, set `TOPFEED_TEST_PG` to an administrative connection string.
 
+One test class or test: `dotnet test --project tests/TopFeed.Core.Tests --filter-class "*SerialTests"` or `--filter-method "*Name_of_the_test"`. The tests use xUnit 3 on Microsoft.Testing.Platform, which `global.json` switches on.
+
+The integration tests take several minutes. `tests/integration-part.sh` runs a part of them, so that several parts can run at the same time:
+
+```sh
+dotnet build TopFeed.slnx
+tests/integration-part.sh 1 6      # the first of six parts
+tests/integration-part.sh list 6   # what is in which part
+```
+
+`tests/agent-windows.ps1` checks the Windows agent on the computer it runs on, without installing or sending anything.
+
+On every push to `main` and for every pull request, GitHub runs all of it (`.github/workflows/ci.yml`): the unit tests, the integration tests in six parts, the Windows agent with Windows PowerShell 5.1 and PowerShell 7, and the Unix agent on Linux and macOS. A release runs the same tests first.
+
 ## Database migrations
 
 The schema is managed with EF Core migrations. They are applied automatically when the application starts. Table and column names are in `snake_case`.
