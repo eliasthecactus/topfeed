@@ -34,6 +34,10 @@ jobs:
   test:
     name: Tests
     uses: ./.github/workflows/ci.yml
+    with:
+      # GitHub is often short of Macs, and a job that finds none fails after 15 minutes. The pull request and the push to
+      # main have run that test already; a release must not wait for it.
+      without-macos: true
 
   images:
     name: Image ${{ matrix.image }}
