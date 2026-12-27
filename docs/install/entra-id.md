@@ -3,22 +3,26 @@
 Entra ID can be added as a second way to sign in. The sign-in page then shows "Sign in with Microsoft" below the local form.
 
 > [!WARNING]
-> **Not tested**
+> **Not tested with a real tenant**
 >
-> The Entra ID path has not been exercised against a real tenant. Verify sign-in, role assignment and sign-out in your environment.
+> Sign-in, roles and sign-out are tested against a stand-in for Entra ID, not against Microsoft. Verify them in your environment, and keep the local administrator until they work.
 
 1. Create an **app registration** in Entra ID (single tenant).
 2. Add the redirect URI `https://<domain>/signin-oidc` (platform Web).
-3. Set the front-channel logout URL to `https://<domain>/signout-oidc`.
-4. Create a client secret, or upload a certificate.
+3. Under **Authentication**, "Implicit grant and hybrid flows", tick **ID tokens**. Leave "Access tokens" off. Without it Microsoft refuses the sign-in with the error AADSTS700054.
+4. A client secret or a certificate is not needed: TopFeed only asks who signs in and gets the answer as a signed ID token. So nothing can expire and lock everyone out.
 5. Under **App roles**, create two roles for users and groups with the values `TopFeed.Admin` and `TopFeed.Viewer`.
 6. In the **enterprise application**, set "Assignment required" to yes and assign users or groups to the roles.
-7. Set `AzureAd__TenantId`, `AzureAd__ClientId` and the client credential in `.env` (the lines are commented out in `.env.example`) and restart.
+7. Set `AzureAd__TenantId` and `AzureAd__ClientId` in `.env` (the lines are commented out in `.env.example`) and restart.
 
 | Role | Rights |
 | --- | --- |
 | `TopFeed.Viewer` | Read everything in the admin UI. |
 | `TopFeed.Admin` | Everything a viewer can, plus change settings, link and unlink records, approve agents, manage keys, start runs. |
+
+A session lasts 12 hours and is extended while in use. TopFeed reads the role only at sign-in: a role you take away, or an account you block in Entra ID, still works in TopFeed until that session ends. A sign-out in another Microsoft application does not end it either, so a front-channel logout URL has no effect.
+
+If a sign-in is cancelled or refused, TopFeed shows the page "Sign-in failed" and writes the reason to its log.
 
 Nested groups are not resolved for app role assignments. Assign the group that contains the users directly.
 

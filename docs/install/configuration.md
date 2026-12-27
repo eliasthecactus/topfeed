@@ -59,8 +59,6 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `AzureAd__ClientId` | empty | Application (client) ID. Setting it switches Entra ID sign-in on. |
 | `AzureAd__CallbackPath` | `/signin-oidc` | Redirect path |
 | `AzureAd__SignedOutCallbackPath` | `/signout-callback-oidc` | Sign-out redirect path |
-| `AzureAd__ClientCredentials__0__SourceType` | not set (`ClientSecret` in the commented example of `.env.example`) | `ClientSecret`, `StoreWithThumbprint` or `Path` |
-| `AzureAd__ClientCredentials__0__ClientSecret` | empty | Client secret of the app registration |
 | `DataProtection__KeyDirectory` | `/keys` in the standard image, `/data/keys` in the all-in-one image, `<content root>/.keys` otherwise | Folder of the key ring |
 | `DataProtection__CertificatePath` | empty | PFX (PKCS#12) file with an RSA certificate and its key that encrypts the key ring at rest. Works in every container and with a self-signed certificate. See [Encrypting the key ring](./key-ring.md). |
 | `DataProtection__CertificatePassword` | empty | Password of that PFX file |

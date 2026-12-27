@@ -47,6 +47,9 @@ public static class AccountEndpoints
         else ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
     });
 
+    /// <summary>Where a failed sign-in with Microsoft ends.</summary>
+    public const string SignInFailedPath = "/sign-in-failed";
+
     public static void MapAccountEndpoints(this WebApplication app, bool entraConfigured)
     {
         app.MapGet("/setup", async (HttpContext ctx, LocalAdminService admin, IAntiforgery antiforgery) =>
@@ -131,6 +134,14 @@ public static class AccountEndpoints
             <p>You are signed out of TopFeed.</p>
             <p class="alt"><a href="/">Sign in again</a></p>
             """))).AllowAnonymous();
+
+        // Fixed text: what came back from the browser could be written by anyone. The reason is in the log.
+        app.MapGet(SignInFailedPath, () => Html(Page("Sign-in failed", """
+            <h1>Sign-in failed</h1>
+            <p>The sign-in with Microsoft was cancelled, took too long or was refused. You are not signed in.</p>
+            <p>If it happens again, ask your administrator: the reason is in the log of TopFeed.</p>
+            <p class="alt"><a href="/">Try again</a></p>
+            """), 401)).AllowAnonymous();
 
         app.MapGet("/access-denied", () => Html(Page("Access denied", """
             <h1>Access denied</h1>
