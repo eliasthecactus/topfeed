@@ -55,6 +55,21 @@ public class IntuneAdapterTests
         }
         """;
 
+    [Theory]
+    [InlineData("secured", "secured")]
+    [InlineData("lowSeverity", "low")]
+    [InlineData("mediumSeverity", "medium")]
+    [InlineData("highSeverity", "high")]
+    [InlineData("compromised", "compromised")]
+    [InlineData("unknown", null)]
+    [InlineData("activated", null)] // about the connection to the partner, not about the risk
+    [InlineData("misconfigured", null)]
+    public void Risk_level_comes_from_the_connected_security_partner(string state, string? expected)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse($$"""{ "id": "d", "partnerReportedThreatState": "{{state}}" }""");
+        Assert.Equal(expected, IntuneMapper.Map("intune", doc.RootElement)!.Field(FieldKeys.RiskLevel));
+    }
+
     [Fact]
     public async Task Fetch_follows_nextLink_and_maps_devices()
     {
@@ -128,6 +143,7 @@ public class IntuneAdapterTests
             .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,deviceType&$top=1", HttpStatusCode.BadRequest)
             .Json("GET", "/v1.0/deviceManagement/managedDevices?$select=id,managementState&$top=1", """{"value":[]}""")
             .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,chassisType&$top=1", HttpStatusCode.BadRequest)
+            .Status("GET", "/v1.0/deviceManagement/managedDevices?$select=id,partnerReportedThreatState&$top=1", HttpStatusCode.BadRequest)
             .Json("GET", core + ",managementState", Page2);
         var adapter = new IntuneAdapter(new FakeHttpClientFactory(handler), new StaticCredentialFactory(), NullLogger<IntuneAdapter>.Instance);
 
@@ -137,7 +153,7 @@ public class IntuneAdapterTests
         var record = Assert.Single(result.Records);
         Assert.NotNull(record.Disabled);
         var warning = Assert.Single(result.Warnings);
-        Assert.Contains("joinType, deviceType, chassisType", warning);
+        Assert.Contains("joinType, deviceType, chassisType, partnerReportedThreatState", warning);
         Assert.DoesNotContain("managementState", warning);
     }
 

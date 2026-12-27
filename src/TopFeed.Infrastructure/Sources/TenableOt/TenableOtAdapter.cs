@@ -24,6 +24,7 @@ public sealed class TenableOtAdapter(IHttpClientFactory httpFactory, ILogger<Ten
             pageInfo { hasNextPage endCursor }
             nodes {
               id name type category vendor model family serial os firmwareVersion description location purdueLevel criticality lastSeen
+              risk { totalRisk }
               ips(first: 50) { nodes }
               networkInterfaces(first: 50) { nodes { mac ips(first: 20) { nodes { ip } } } }
             }

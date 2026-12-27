@@ -8,10 +8,10 @@ namespace TopFeed.Sources.Tests;
 
 public class CrowdStrikeAdapterTests
 {
-    private static IntegrationConfig Config(bool software = false) => new()
+    private static IntegrationConfig Config(bool software = false, bool zeroTrust = false) => new()
     {
         Id = "falcon", Type = IntegrationType.CrowdStrike, Name = "Falcon",
-        Settings = new Dictionary<string, string> { ["baseUrl"] = "api.eu-1.crowdstrike.com", ["clientId"] = "cid", ["includeSoftware"] = software.ToString() },
+        Settings = new Dictionary<string, string> { ["baseUrl"] = "api.eu-1.crowdstrike.com", ["clientId"] = "cid", ["includeSoftware"] = software.ToString(), ["includeZeroTrust"] = zeroTrust.ToString() },
         Secrets = new Dictionary<string, string> { ["clientSecret"] = "topsecret" },
     };
 
@@ -115,6 +115,48 @@ public class CrowdStrikeAdapterTests
         Assert.Equal(["Google Chrome", "7-Zip"], sw.Items.Select(i => i.Name));
         Assert.Equal(["131.0", "24.08"], sw.Items.Select(i => i.Version)); // NUL characters after the version are left out
         Assert.Null(result.Records.Single(r => r.RecordId == "aid2").Software);
+    }
+
+    private const string ScoresPath = "/zero-trust-assessment/queries/assessments/v1";
+
+    [Fact]
+    public async Task Zero_trust_scores_are_read_page_by_page_and_only_when_switched_on()
+    {
+        var handler = Handler()
+            .Json("GET", ScoresPath, """
+                { "meta": { "pagination": { "after": "z-1" } }, "resources": [ { "aid": "aid1", "score": 26 }, { "aid": "not-a-host-here", "score": 90 } ] }
+                """)
+            .Json("GET", ScoresPath + "?limit=1000&filter=score:>=0&after=z-1", """
+                { "meta": { "pagination": {} }, "resources": [ { "aid": "aid3", "score": 100 } ] }
+                """);
+        var adapter = new CrowdStrikeAdapter(new FakeHttpClientFactory(handler), new FalconTokenCache(), NullLogger<CrowdStrikeAdapter>.Instance);
+
+        var off = await adapter.FetchAsync(Config(), CancellationToken.None);
+        Assert.All(off.Records, r => Assert.Null(r.Field(FieldKeys.ZeroTrustScore)));
+        Assert.DoesNotContain(handler.Requests, r => r.RequestUri!.AbsolutePath == ScoresPath);
+
+        var on = await adapter.FetchAsync(Config(zeroTrust: true), CancellationToken.None);
+        Assert.Equal(["26", null, "100", null], on.Records.OrderBy(r => r.RecordId).Select(r => r.Field(FieldKeys.ZeroTrustScore)));
+        Assert.Equal("NB-1001", on.Records.Single(r => r.RecordId == "aid1").Field(FieldKeys.Hostname)); // the other fields stay
+        Assert.Empty(on.Warnings);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Zero_trust_scores_that_cannot_be_read_keep_the_last_known_ones(bool refused)
+    {
+        // Refused (the scope is missing), or a list that never ends.
+        var handler = refused ? Handler().Status("GET", ScoresPath, HttpStatusCode.Forbidden)
+            : Handler().Json("GET", ScoresPath, """{ "meta": { "pagination": { "after": "same" } }, "resources": [ { "aid": "aid1", "score": 26 } ] }""");
+        var adapter = new CrowdStrikeAdapter(new FakeHttpClientFactory(handler), new FalconTokenCache(), NullLogger<CrowdStrikeAdapter>.Instance);
+
+        var result = await adapter.FetchAsync(Config(zeroTrust: true), CancellationToken.None);
+
+        Assert.True(result.IsComplete); // the hosts themselves were read
+        Assert.Equal(4, result.Records.Count);
+        Assert.All(result.Records, r => { Assert.Null(r.Field(FieldKeys.ZeroTrustScore)); Assert.Equal([FieldKeys.ZeroTrustScore], r.UnreadFields); });
+        Assert.Contains("Zero Trust Assessment read", Assert.Single(result.Warnings));
     }
 
     [Fact]

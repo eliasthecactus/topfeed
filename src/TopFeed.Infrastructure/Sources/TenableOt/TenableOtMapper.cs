@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -52,6 +53,7 @@ public static class TenableOtMapper
                 .Set(FieldKeys.OtAssetType, assetType)
                 .Set(FieldKeys.PurdueLevel, a.Str("purdueLevel") is { Length: 6 } p && p.StartsWith("Level", StringComparison.Ordinal) ? p[5..] : null)
                 .Set(FieldKeys.Criticality, a.Str("criticality") is { } c && c.EndsWith("Criticality", StringComparison.Ordinal) && c != "NoneCriticality" ? c[..^11].ToLowerInvariant() : null)
+                .Set(FieldKeys.RiskScore, Risk(a.Prop("risk")))
                 .Set(FieldKeys.Location, a.Str("location"))
                 .SetText(FieldKeys.Description, a.Str("description"))
                 .Build(),
@@ -75,6 +77,14 @@ public static class TenableOtMapper
             or "DataLogger" or "Hmi" or "Controller" or "BackplaneModule" or "PowerSupply" or "Io" or "Cp" or "Cnc" or "Robot" or "Bms" or "Rtu" or "Ied" or "Dcs" or "Plc" => "ot",
         _ => category switch { "ControllersCategory" => "ot", "IotCategory" => "iot", _ => null },
     };
+
+    /// <summary>
+    /// The risk score as a whole number: the console calculates with decimals, and a change behind the point is not worth
+    /// a write to TOPdesk. An asset without a score has -1.
+    /// </summary>
+    private static string? Risk(JsonElement? risk) =>
+        risk?.Prop("totalRisk") is { ValueKind: JsonValueKind.Number } total && total.TryGetDouble(out var score) && score >= 0
+            ? Math.Round(score, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture) : null;
 
     /// <summary>"IOS 15.2" on a switch is Cisco's, not Apple's.</summary>
     private static string? Os(string? os, string? vendor, string? deviceType) =>

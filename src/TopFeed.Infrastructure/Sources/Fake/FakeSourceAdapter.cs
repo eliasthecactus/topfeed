@@ -99,6 +99,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.PrimaryUser, d.User)
                 .Set(FieldKeys.ComplianceState, "compliant")
                 .Set(FieldKeys.IsEncrypted, d.Kind is not (FakeKind.Phone or FakeKind.Tablet) ? true : null)
+                .Set(FieldKeys.RiskLevel, (d.Index % 12) switch { 0 => "high", 1 or 2 => "medium", 3 or 4 or 5 => "low", _ => "secured" })
                 .Set(FieldKeys.DeviceType, deviceType)
                 .Build(),
             Adapters = wifi,
@@ -125,6 +126,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.Domain, d.Domain)
                 .Set(FieldKeys.OuPath, d.OuPath)
                 .Set(FieldKeys.IpAddress, d.Ip)
+                .Set(FieldKeys.ZeroTrustScore, 40L + d.Index * 7 % 60)
                 .Build(),
             Adapters = mac.Mac is null ? [] : [new NetworkAdapter(mac.Mac, IpAddresses: d.Ip is null ? null : [d.Ip])],
         };
@@ -301,6 +303,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                     .Set(FieldKeys.OtAssetType, type)
                     .Set(FieldKeys.PurdueLevel, level)
                     .Set(FieldKeys.Criticality, level == "1" ? "high" : "medium")
+                    .Set(FieldKeys.RiskScore, (n * 23 % 80 + 10).ToString())
                     .Set(FieldKeys.Location, "Power station 1")
                     .Build(),
                 Adapters = [new NetworkAdapter(mac ?? $"28:63:36:00:01:{n:X2}", IpAddresses: [ip ?? $"10.90.1.{10 + n}"])],

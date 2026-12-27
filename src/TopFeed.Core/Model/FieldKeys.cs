@@ -48,6 +48,12 @@ public static class FieldKeys
     /// <summary>Level in the Purdue model, 0 to 4.</summary>
     public const string PurdueLevel = "purdue_level";
     public const string Criticality = "criticality";
+    /// <summary>Risk of the asset as Tenable OT Security scores it, 0 to 100, higher is worse.</summary>
+    public const string RiskScore = "risk_score";
+    /// <summary>Risk level the security partner connected to Intune reports: secured, low, medium, high or compromised.</summary>
+    public const string RiskLevel = "risk_level";
+    /// <summary>CrowdStrike Zero Trust Assessment, 1 to 100. The other way round than a risk score: higher is better.</summary>
+    public const string ZeroTrustScore = "zero_trust_score";
     public const string AzureVmSize = "azure_vm_size";
     public const string AzureRegion = "azure_region";
     public const string AzureResourceGroup = "azure_resource_group";

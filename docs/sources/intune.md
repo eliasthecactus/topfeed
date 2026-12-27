@@ -12,6 +12,7 @@
 | Ownership | `company` or `personal`. Personal devices are out of scope and never linked. |
 | Software | Optional (`includeSoftware`). Read through the Intune reports export `AppInvRawData`, with a timeout of 15 minutes by default. |
 | Notes | Optional (`includeNotes`, off by default). The notes from the device's properties become the field `description` and win over the description in Active Directory. Graph returns notes only for one device at a time, so TopFeed asks for them in batches of 20: about 50 more calls per 1'000 devices in every run, with no further permission. Personal devices are left out. When notes cannot be read, the run shows a warning and the last known notes stay. |
+| Risk level | The field `risk_level`: `secured`, `low`, `medium`, `high` or `compromised`, as the security partner connected to Intune reports it (Mobile Threat Defense, for example Microsoft Defender for Endpoint). Empty without such a partner. No additional permission. |
 
 ## Settings
 

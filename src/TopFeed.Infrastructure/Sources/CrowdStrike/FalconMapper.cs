@@ -59,6 +59,12 @@ public static class FalconMapper
         };
     }
 
+    internal static SourceRecord WithZeroTrustScore(SourceRecord r, long score)
+    {
+        var field = new FieldBag(r.LastSeen).Set(FieldKeys.ZeroTrustScore, score).Build();
+        return r with { Fields = r.Fields.Concat(field).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal) };
+    }
+
     /// <summary>
     /// The OU as Active Directory gives it ("ou=clients,dc=corp,dc=example,dc=ch"). Falcon names only the OUs; the domain
     /// part comes from the machine's DNS domain. Without one (a NetBIOS name or none) the OUs stand alone.
