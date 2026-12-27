@@ -50,6 +50,8 @@ If agents report from outside your network, publish only these paths to the outs
 
 Without the check-in an agent reports only on its own interval and gets no update, no "Request data now" and no extensions.
 
+Excel and Power BI need one more path, see [Excel and Power BI](#excel-and-power-bi).
+
 ### nginx
 
 A complete `server` block that passes only the agent paths and answers everything else with 404, so the web interface is not reachable through this proxy:
@@ -117,3 +119,71 @@ To let some internal users reach the web interface through the same nginx, repla
 ### Caddy
 
 The bundled `Caddyfile` contains a commented example that does exactly this. It tells internal clients by their address and leaves out the addresses of the stack's own network (`TOPFEED_SUBNET`): a connection that Docker forwards itself (IPv6 to the IPv4-only network of the stack, rootless Docker, Docker Desktop, a connection from the Docker host) reaches Caddy from the gateway of that network, whoever the client is. Such a client gets 403 for the admin UI instead of being taken for an internal one.
+
+## Excel and Power BI
+
+A proxy that passes everything on, like the bundled Caddy as delivered, needs no extra path. If yours passes only certain paths, open this one for the [feed](../guide/excel-and-power-bi.md):
+
+| From | To | Open |
+| --- | --- | --- |
+| Computers with Excel or Power BI Desktop | The proxy | HTTPS (TCP 443), path `/odata/v1/` and everything below it, method `GET` |
+| The computer with the on-premises data gateway, if the Power BI service refreshes on a schedule | The proxy, or TopFeed directly | The same. The gateway connects out to Microsoft by itself, so nothing has to be open from the internet to TopFeed. |
+
+Excel and Power BI do not need the web interface, `/_blazor`, `/api/*` or `/agent/*`. Only the admin who creates the key does.
+
+The proxy and TopFeed must also meet these conditions:
+
+- **A certificate the computers trust.** Excel and Power BI refuse any other.
+- **TopFeed trusts the proxy** (Certificates page, "Reverse proxy") and gets `X-Forwarded-Proto: https`. Otherwise the feed answers 403, because it sees plain HTTP.
+- **The `Authorization` header arrives unchanged.** It carries the key. Put no sign-in page and no password of the proxy (`auth_basic` in nginx) in front of this path.
+- **`X-Forwarded-Host` is the name the computer used, with the port if it is not 443.** An answer holds up to 5'000 rows, and TopFeed builds the address of the next ones from this name. If it is wrong, small tables load and large ones fail.
+
+> [!WARNING]
+> One key opens the whole feed, including personal data such as the user of a device. Open the path only for the networks that need it, or let people outside connect over your VPN, rather than opening it to the internet.
+
+**nginx.** Add this to the `server` block above, before `location /`:
+
+```nginx
+    # Excel and Power BI: read-only feed
+    location /odata/v1/ {
+        allow 10.0.0.0/8;     # networks with Excel or Power BI
+        deny  all;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $http_host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $http_host;
+    }
+```
+
+`$http_host` keeps the port, `$host` drops it.
+
+**Caddy.** In the example of the bundled `Caddyfile`, internal clients reach the feed already. For another network, add this next to `@agent`:
+
+```txt
+	@feed {
+		path /odata/v1/*
+		remote_ip 10.20.0.0/16
+	}
+	handle @feed {
+		reverse_proxy topfeed:8080
+	}
+```
+
+**The address.** The Excel and Power BI page shows the address your browser uses. If the proxy has another name, use that one in Excel and Power BI: `https://topfeed.example.ch/odata/v1/`.
+
+**Test it** from a computer that will use Excel or Power BI, without a key:
+
+```bash
+curl -sS -w '\n%{http_code}\n' https://topfeed.example.ch/odata/v1/
+```
+
+| Answer | Meaning |
+| --- | --- |
+| 401, "A key for Excel and Power BI is needed" | Everything is open. Connect with the key. |
+| 403, "The feed is only available over HTTPS" | TopFeed does not trust the proxy, or `X-Forwarded-Proto` is missing |
+| 403 with another text or none | The proxy refuses this computer (`allow` in nginx, `remote_ip` in Caddy) |
+| 404 | The proxy does not pass on `/odata/v1/` |
+| An error about the certificate | This computer does not trust the certificate of the proxy |
+| No answer | A firewall blocks port 443, or the name leads to another address |
