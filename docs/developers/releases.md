@@ -9,7 +9,7 @@ git push origin v1.2.3
 
 The workflow then:
 
-1. runs all tests against a PostgreSQL service container
+1. runs all tests against a PostgreSQL service container, except the agent on macOS (GitHub is often short of Macs; the pull request and the push to `main` run it)
 2. builds both images, starts each one, and checks the health endpoint, the setup page and the non-root user
 3. builds for `linux/amd64` and `linux/arm64` and pushes to the GitHub Container Registry as `ghcr.io/<owner>/topfeed` and `ghcr.io/<owner>/topfeed-full`
 4. creates the GitHub release with generated notes

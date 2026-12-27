@@ -6,6 +6,11 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      without-macos:
+        description: Leave out the agent test on macOS
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -101,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.without-macos && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     steps:
       - name: Check out
         uses: actions/checkout@v7
