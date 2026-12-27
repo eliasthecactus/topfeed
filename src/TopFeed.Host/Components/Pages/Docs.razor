@@ -31,11 +31,11 @@
         else
         {
             <nav class="tf-docs-pages" aria-label="Documentation">
-                @foreach (var section in DocsLibrary.Sections)
+                @foreach (var group in DocsLibrary.Sections)
                 {
-                    <details @key="section" open="@(section.Title == _open)">
-                        <summary>@section.Title</summary>
-                        @foreach (var p in section.Pages)
+                    <details @key="group" open="@(group.Title == _open)">
+                        <summary>@group.Title</summary>
+                        @foreach (var p in group.Pages)
                         {
                             <a href="@p.Url" aria-current="@(p == _page ? "page" : null)">@p.Title</a>
                         }
@@ -43,10 +43,10 @@
                 }
             </nav>
             <select class="tf-docs-select" aria-label="Page of the documentation" @onchange="Open">
-                @foreach (var section in DocsLibrary.Sections)
+                @foreach (var group in DocsLibrary.Sections)
                 {
-                    <optgroup label="@section.Title">
-                        @foreach (var p in section.Pages)
+                    <optgroup label="@group.Title">
+                        @foreach (var p in group.Pages)
                         {
                             <option value="@p.Url" selected="@(p == _page)">@p.Title</option>
                         }
