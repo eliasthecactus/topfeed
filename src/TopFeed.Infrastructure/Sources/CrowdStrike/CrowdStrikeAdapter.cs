@@ -21,10 +21,13 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
     [
         new("baseUrl", "API base URL (region)", Required: false, Placeholder: DefaultBaseUrl,
             Help: "US-1 api.crowdstrike.com, US-2 api.us-2.crowdstrike.com, EU-1 api.eu-1.crowdstrike.com, US-GOV-1 api.laggar.gcw.crowdstrike.com"),
-        new("clientId", "API client ID", Help: "Scopes: Hosts read, (optional) Assets/Discover read. Never Hosts write or RTR."),
+        new("clientId", "API client ID", Help: "Scopes: Hosts read, (optional) Assets/Discover read, (optional) Zero Trust Assessment read. Never Hosts write or RTR."),
         new("clientSecret", "API client secret", IsSecret: true),
         new("includeSoftware", "Import Discover applications", Required: false, Placeholder: "false"),
         new("softwareFilter", "Discover FQL filter", Required: false),
+        new("includeZeroTrust", "Import Zero Trust scores", Required: false,
+            Help: "A score from 1 to 100 per host, higher is better. The API client needs the scope Zero Trust Assessment read.",
+            Options: [new("false", "Off"), new("true", "On")]),
     ];
 
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
@@ -74,6 +77,22 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
             {
                 warnings.Add("Discover applications failed: " + SafeError.Describe(ex));
                 logger.LogWarning("Falcon {Integration}: Discover applications failed: {Error}", config.Name, SafeError.Describe(ex));
+            }
+        }
+
+        if (config.Flag("includeZeroTrust", false))
+        {
+            try
+            {
+                var scores = await ZeroTrustScoresAsync(api, ct).ConfigureAwait(false);
+                foreach (var (aid, score) in scores)
+                    if (records.TryGetValue(aid, out var r)) records[aid] = FalconMapper.WithZeroTrustScore(r, score);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                foreach (var (aid, r) in records.ToList()) records[aid] = r with { UnreadFields = [.. r.UnreadFields, FieldKeys.ZeroTrustScore] };
+                warnings.Add("Zero Trust scores could not be read (" + SafeError.Describe(ex) + "); the last known ones are kept. The API client needs the scope Zero Trust Assessment read.");
+                logger.LogWarning("Falcon {Integration}: Zero Trust scores failed: {Error}", config.Name, SafeError.Describe(ex));
             }
         }
 
@@ -150,6 +169,26 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
             after = next;
         }
         return result;
+    }
+
+    /// <summary>The Zero Trust score of every assessed host by agent ID: all scores at once, instead of asking for each host.</summary>
+    private static async Task<Dictionary<string, long>> ZeroTrustScoresAsync(FalconClient api, CancellationToken ct)
+    {
+        var scores = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? after = null;
+        while (true)
+        {
+            var q = "zero-trust-assessment/queries/assessments/v1?limit=1000&filter=" + Uri.EscapeDataString("score:>=0")
+                    + (after is null ? "" : "&after=" + Uri.EscapeDataString(after));
+            var page = await api.GetAsync(q, ct).ConfigureAwait(false);
+            var rows = page.Array("resources").ToList();
+            foreach (var row in rows)
+                if (row.Str("aid") is { } aid && row.Long("score") is { } score) scores[aid] = score;
+            after = page.Prop("meta")?.Prop("pagination")?.Str("after");
+            if (rows.Count == 0 || after is null) return scores;
+            if (!seen.Add(after)) throw new SourceApiException("Falcon: the list of Zero Trust scores cannot be read to its end.");
+        }
     }
 
     private static List<string> Ids(JsonElement page) =>

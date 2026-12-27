@@ -524,6 +524,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T(DrivesGridField, "TopFeed: drives", "grid"),
             T(AccountsGridField, "TopFeed: local accounts", "grid"),
             T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
+            T("risk_score", "Risk score", "number"), T("risk_level", "Risk level"), T("zero_trust_score", "Zero Trust score", "number"),
         ];
         TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number")];
         return

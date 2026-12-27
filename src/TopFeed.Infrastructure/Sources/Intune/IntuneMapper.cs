@@ -17,7 +17,7 @@ public static class IntuneMapper
     ];
 
     /// <summary>Properties whose availability on v1.0 is not verified; dropped automatically if Graph rejects the $select.</summary>
-    public static readonly string[] SelectOptional = ["joinType", "deviceType", "managementState", "chassisType"];
+    public static readonly string[] SelectOptional = ["joinType", "deviceType", "managementState", "chassisType", "partnerReportedThreatState"];
 
     /// <summary>
     /// The record with the notes of its device as description. Notes that could not be read are marked as such, so the
@@ -33,6 +33,20 @@ public static class IntuneMapper
     private static readonly HashSet<string> DisableStates = new(StringComparer.OrdinalIgnoreCase)
     {
         "retirePending", "retireIssued", "wipePending", "wipeIssued", "wiped",
+    };
+
+    /// <summary>
+    /// The risk level of the security partner connected to Intune. The other states (unknown, activated, deactivated,
+    /// unresponsive, misconfigured) are about the connection to the partner and say nothing about the risk.
+    /// </summary>
+    private static string? RiskLevel(string? state) => state?.ToLowerInvariant() switch
+    {
+        "secured" => "secured",
+        "lowseverity" => "low",
+        "mediumseverity" => "medium",
+        "highseverity" => "high",
+        "compromised" => "compromised",
+        _ => null,
     };
 
     public static SourceRecord? Map(string integrationId, JsonElement d)
@@ -58,6 +72,7 @@ public static class IntuneMapper
             .Set(FieldKeys.PrimaryUser, d.Str("userPrincipalName"))
             .Set(FieldKeys.ComplianceState, d.Str("complianceState"))
             .Set(FieldKeys.IsEncrypted, d.Bool("isEncrypted"))
+            .Set(FieldKeys.RiskLevel, RiskLevel(d.Str("partnerReportedThreatState")))
             .Set(FieldKeys.DeviceType, d.Str("deviceType"))
             .Set(FieldKeys.ChassisType, ChassisNormalizer.Normalize(d.Str("chassisType")))
             .Set("join_type", d.Str("joinType"))

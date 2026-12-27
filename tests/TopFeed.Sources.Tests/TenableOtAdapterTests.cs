@@ -23,10 +23,10 @@ public class TenableOtAdapterTests
     private const string Page1 = """
         { "data": { "assets": { "totalCount": 6, "pageInfo": { "hasNextPage": true, "endCursor": "cur-1" }, "nodes": [
           { "id": "a1", "name": "PLC #12", "type": "Plc", "category": "ControllersCategory", "vendor": "Siemens", "model": null, "family": "S7-1500", "serial": "S C-X4U421302020",
-            "os": null, "firmwareVersion": "2.9.4", "description": "Turbine\n1", "location": "Hall A", "purdueLevel": "Level1", "criticality": "HighCriticality", "lastSeen": "2026-12-09T10:00:00Z",
+            "os": null, "firmwareVersion": "2.9.4", "description": "Turbine\n1", "location": "Hall A", "purdueLevel": "Level1", "criticality": "HighCriticality", "risk": { "totalRisk": 72.6 }, "lastSeen": "2026-12-09T10:00:00Z",
             "ips": { "nodes": ["fe80::1", "10.90.1.20", "10.90.1.3"] },
             "networkInterfaces": { "nodes": [ { "mac": "28:63:36:AA:BB:CC", "ips": { "nodes": [ { "ip": "10.90.1.20" } ] } }, { "mac": null, "ips": { "nodes": [] } } ] } },
-          { "id": "a2", "name": "10.90.1.50", "type": "Unknown", "category": "NetworkAssetsCategory", "purdueLevel": "UnknownLevel", "criticality": "NoneCriticality",
+          { "id": "a2", "name": "10.90.1.50", "type": "Unknown", "category": "NetworkAssetsCategory", "purdueLevel": "UnknownLevel", "criticality": "NoneCriticality", "risk": { "totalRisk": -1 },
             "ips": { "nodes": ["10.90.1.50"] }, "networkInterfaces": { "nodes": [] } },
           { "id": "a3", "name": "Rack 1 PS", "type": "PowerSupply", "category": "ControllersCategory" } ] } } }
         """;
@@ -63,6 +63,7 @@ public class TenableOtAdapterTests
         Assert.Equal("2.9.4", plc.Field(FieldKeys.FirmwareVersion));
         Assert.Equal("1", plc.Field(FieldKeys.PurdueLevel));
         Assert.Equal("high", plc.Field(FieldKeys.Criticality));
+        Assert.Equal("73", plc.Field(FieldKeys.RiskScore));
         Assert.Equal("Turbine 1", plc.Field(FieldKeys.Description));
         Assert.Equal("10.90.1.3", plc.Field(FieldKeys.IpAddress)); // always the same one, whatever the order of the answer
         Assert.Equal("28:63:36:AA:BB:CC", Assert.Single(plc.Adapters).Mac);
@@ -72,6 +73,7 @@ public class TenableOtAdapterTests
         Assert.Null(unnamed.Ids.Hostname);
         Assert.Null(unnamed.Field(FieldKeys.PurdueLevel));
         Assert.Null(unnamed.Field(FieldKeys.Criticality));
+        Assert.Null(unnamed.Field(FieldKeys.RiskScore)); // -1: Tenable has no score
 
         var sw = result.Records.Single(r => r.RecordId == "a4");
         Assert.Equal("Cisco IOS 15.2", sw.Field(FieldKeys.OsName));

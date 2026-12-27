@@ -170,7 +170,7 @@ Give each integration account read access only, with one exception:
 | Intune | App registration with the Graph application permission `DeviceManagementManagedDevices.Read.All`. Only if software is read: `DeviceManagementConfiguration.ReadWrite.All`, which Microsoft lists as the narrowest permission for report exports (there is no read-only one); TopFeed only starts the "Discovered apps" export with it. |
 | SentinelOne | API token of a service user with the role Viewer |
 | Tenable OT Security | API key of a user with the role Read Only |
-| CrowdStrike | API client with read access to hosts (and Discover, if software is read) |
+| CrowdStrike | API client with read access to hosts (and Discover, if software is read; and Zero Trust Assessment, if the scores are read) |
 | Splashtop | On-Prem gateway: an API client with the narrowest scope that reads computers and the inventory. Cloud: an API token with "Read only". |
 | vCenter | Read-only role |
 | Azure | App registration with the role Reader on the subscriptions, or a custom role with `Microsoft.Resources/subscriptions/read`, `Microsoft.Compute/virtualMachines/read`, `Microsoft.Compute/disks/read` and `Microsoft.Network/networkInterfaces/read`. No Graph permission. |

@@ -19,3 +19,10 @@
 | `clientSecret` | | Secret |
 | `includeSoftware` | off | Read Falcon Discover applications |
 | `softwareFilter` | | Optional filter for applications |
+| `includeZeroTrust` | off | Read the Zero Trust Assessment score of each host |
+
+## Zero Trust score
+
+With `includeZeroTrust` on, the field `zero_trust_score` holds the overall score CrowdStrike gives the host, from 1 to 100. **100 is best**: it rates how well the host is protected, the other way round than a risk score. The API client needs the additional scope **Zero Trust Assessment: Read**.
+
+Map the field to a TOPdesk field on the [TOPdesk mapping](../admin/topdesk-mapping.md) page. If the scores cannot be read, the run shows a warning and the last known scores stay.
