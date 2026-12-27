@@ -7,7 +7,7 @@ TopFeed keeps the hardware and software assets in TOPdesk in line with what your
 > [!WARNING]
 > **Read this first**
 >
-> TopFeed has hardly been used against real systems yet. Most connectors were tested with demo data and recorded sample responses only. See [Status and known limitations](./status.md) before you plan a rollout.
+> TopFeed has been used in one real environment so far. Some connectors were only tested with sample data. See [Status and known limitations](./status.md) before you plan a rollout.
 
 ## Where to start
 

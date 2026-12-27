@@ -66,8 +66,8 @@ public sealed class TopdeskApiException(HttpStatusCode status, string method, st
 /// <c>assetFields</c> (comma-separated field IDs to read; default: all fields of the template),
 /// <c>statusFieldId</c> (field holding the asset status, handed over from the mapping; default TOPdesk's <c>@status</c>),
 /// <c>archiveReasonId</c> (optional archiving reason).
-/// All request shapes that could not be verified against a TOPdesk tenant are isolated in methods marked
-/// "Unverified: confirm in M0 TOPdesk spike".
+/// Reading templates and assets, updating fields and creating assets have been used with a real TOPdesk. Request shapes
+/// for which that is not known are isolated in methods marked "Unverified: confirm in M0 TOPdesk spike".
 /// </summary>
 public sealed class TopdeskClient : ITopdeskClient
 {
@@ -170,10 +170,10 @@ public sealed class TopdeskClient : ITopdeskClient
 
     /// <summary>
     /// Field definitions (ID, display name, type, dropdown options) of one template.
-    /// Unverified: confirm in M0 TOPdesk spike. Assumed: <c>GET /assetmgmt/templates/{id}</c> returns the template with
-    /// a <c>fields</c> collection (array or object keyed by field ID) whose dropdown fields carry <c>options</c>
-    /// (<c>id</c> + <c>text</c>/<c>name</c>). If the tenant only exposes this via <c>GET /assetmgmt/assets/blank?templateId=</c>
-    /// or a separate dropdown endpoint, change only this method and <see cref="ParseTemplateFields"/>.
+    /// <c>GET /assetmgmt/templates/{id}</c> returns the template with a <c>fields</c> collection (array or object keyed
+    /// by field ID) whose dropdown fields carry <c>options</c> (<c>id</c> + <c>text</c>/<c>name</c>). If a tenant only
+    /// exposes this via <c>GET /assetmgmt/assets/blank?templateId=</c> or a separate dropdown endpoint, change only this
+    /// method and <see cref="ParseTemplateFields"/>.
     /// </summary>
     private async Task<IReadOnlyList<TopdeskTemplateField>> GetTemplateFieldsAsync(string templateId, CancellationToken ct)
     {
@@ -325,9 +325,9 @@ public sealed class TopdeskClient : ITopdeskClient
     }
 
     /// <summary>
-    /// Query string for the asset list. Unverified: confirm in M0 TOPdesk spike. Assumed parameters:
-    /// <c>templateId</c>, <c>archived</c> (true = only archived), <c>fields</c> (comma-separated field IDs),
-    /// <c>pageStart</c>/<c>pageSize</c> (offset paging) and <c>$filter=modificationDate gt '...'</c> for the delta read.
+    /// Query string for the asset list: <c>templateId</c>, <c>archived</c> (true = only archived), <c>fields</c>
+    /// (comma-separated field IDs), <c>pageStart</c>/<c>pageSize</c> (offset paging).
+    /// Unverified: confirm in M0 TOPdesk spike. Assumed: <c>$filter=modificationDate gt '...'</c> for the delta read.
     /// </summary>
     internal static string BuildAssetListQuery(string templateId, bool archived, IReadOnlyList<string>? fields,
         DateTimeOffset? modifiedSince, int pageStart, int pageSize, string statusFieldId = "@status")
@@ -365,7 +365,7 @@ public sealed class TopdeskClient : ITopdeskClient
 
     /// <summary>
     /// Maps a list item or a single-asset response to <see cref="TopdeskAsset"/>.
-    /// Unverified: confirm in M0 TOPdesk spike. Assumed: list items are flat objects (<c>id</c>, <c>text</c>/<c>name</c>,
+    /// List items are flat objects (<c>id</c>, <c>text</c>/<c>name</c>,
     /// <c>archived</c>, field IDs as properties); the single GET wraps values in <c>data</c> and template info in
     /// <c>metadata</c>. Dropdown values are objects; fields keep their option <c>id</c> because mappings use option IDs,
     /// the status keeps the option name (see <see cref="StatusOf"/>).
@@ -553,8 +553,7 @@ public sealed class TopdeskClient : ITopdeskClient
     /// "true"/"false" become JSON booleans for boolean fields; in a field the template defines with another type (a
     /// text field holding the word "true") they stay text. Without a definition of the field (<paramref name="isBoolean"/>
     /// null or answering null) they are sent as booleans, as before. Dropdown values must already be option IDs.
-    /// Unverified: confirm in M0 TOPdesk spike whether number/date/dropdown fields accept string values or need typed JSON
-    /// (e.g. <c>{"id": "..."}</c> for dropdowns).
+    /// Unverified: confirm in M0 TOPdesk spike whether number and date fields accept string values or need typed JSON.
     /// </summary>
     internal static JsonObject BuildFieldPayload(IReadOnlyDictionary<string, string?> fields, Func<string, bool?>? isBoolean = null)
     {
@@ -594,7 +593,7 @@ public sealed class TopdeskClient : ITopdeskClient
             ?? throw new InvalidOperationException("TOPdesk did not return the ID of the created asset.");
     }
 
-    /// <summary>Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets</c> with <c>type_id</c> = template ID.</summary>
+    /// <summary><c>POST /assets</c> with <c>type_id</c> = template ID.</summary>
     internal static JsonObject BuildCreatePayload(string templateId, string? name, IReadOnlyDictionary<string, string?> fields, Func<string, bool?>? isBoolean = null)
     {
         var body = BuildFieldPayload(fields, isBoolean);
@@ -632,8 +631,8 @@ public sealed class TopdeskClient : ITopdeskClient
     /// <summary>
     /// Status change. "archived" archives the asset, any other status unarchives it if needed and writes the status field
     /// (<c>statusFieldId</c>; for a dropdown the ID of the option with that name, see <see cref="StatusValueAsync"/>).
-    /// Unverified: confirm in M0 TOPdesk spike. Assumed: <c>POST /assets/{id}/archive</c> (optional <c>reasonId</c>) and
-    /// <c>POST /assets/{id}/unarchive</c>.
+    /// <c>POST /assets/{id}/archive</c> is refused without a <c>reasonId</c>. Unverified: confirm in M0 TOPdesk spike that
+    /// it archives with one, and <c>POST /assets/{id}/unarchive</c>.
     /// </summary>
     public async Task SetStatusAsync(string id, string status, CancellationToken ct)
     {

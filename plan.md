@@ -4,7 +4,7 @@ Based on `spec.md` v0.3 and the three reviews in `reviews/`. Effort in person-da
 
 ## 0. Status (27.12.2026)
 
-Built, tested and released. It has been used against a real system and worked there. What is tested and what is not is kept up to date in `docs/status.md`; the table below is the state at the end of the build phase (11.12.2026).
+Built, tested and released. It has been used in one real environment (TOPdesk, Intune, AD, CrowdStrike, vCenter, Splashtop On-Prem, push agent) and worked there, TOPdesk writes included. What is tested and what is not is kept up to date in `docs/status.md`; the table below is the state at the end of the build phase (11.12.2026).
 
 | Area | State |
 |---|---|
@@ -15,7 +15,7 @@ Built, tested and released. It has been used against a real system and worked th
 | Host: ingest API, health, scheduler, auth | Done; Entra ID login untested |
 | Admin UI (spec 17) | All pages built and clicked through in a browser against demo data |
 
-Next: confirm the places marked `Unverified` in `TopdeskClient.cs` one by one against the real TOPdesk and remove the marks.
+Next: confirm the places still marked `Unverified` in `TopdeskClient.cs` one by one against the real TOPdesk and remove the marks.
 
 ## 1. Solution structure
 

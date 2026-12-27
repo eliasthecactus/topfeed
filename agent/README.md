@@ -99,10 +99,10 @@ The payload follows spec section 8.2 (schema version 1.0): hostname, serial numb
 | Linux without any scheduler | Install stops with a clear message |
 | PowerShell 7 (macOS): `irm \| iex` dry run, scriptblock with parameters (202), file with wrong key (401, exit code 1) | Works |
 | PSScriptAnalyzer: syntax and commands against Windows PowerShell 5.1 | No findings |
-| **Not tested:** collection on real Windows (CIM, BitLocker, TPM, registry, scheduled task) and macOS install as root (launchd; plist validated) | Test on a pilot device |
-
-Unverified values: the Splashtop device ID in the Windows registry (`SUUID`) and the Falcon AID registry path are taken from vendor documentation and community sources.
 | Registration without key (bash on macOS, pwsh on macOS, Ubuntu container): pending, inventory held, after approval `accepted`; revoked → registers again and waits; rejected → error, exit code 1 | Works |
 | Registration with enrollment key (bash, pwsh, Ubuntu `--install`): approved at once, key removed from `agent.conf`; wrong key → 401, exit code 1 | Works |
+| In use on the devices of one real environment | Works |
 
-Not tested yet: a real Windows machine (collection and scheduled task) and the macOS LaunchDaemon install as root.
+Not covered by a test: the installation, scheduled task and update on Windows, and the macOS LaunchDaemon install as root (its plist is validated). `tests/agent-windows.ps1` checks what the agent collects on Windows.
+
+Unverified values: the Splashtop device ID in the Windows registry (`SUUID`) and the Falcon AID registry path are taken from vendor documentation and community sources.

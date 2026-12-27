@@ -11,7 +11,7 @@ TopFeed is a middleware between your device sources and TOPdesk asset management
 ![TopFeed dashboard with demo data](docs/assets/dashboard.png)
 
 > [!WARNING]
-> **Young software.** TopFeed has been used against a real system and worked there, but that is one environment, and not every connector is confirmed. Keep dry run on until you have reviewed the planned changes. [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) says what was tested and what was not.
+> **Young software.** TopFeed has been used in one real environment, with TOPdesk, Intune, Active Directory, CrowdStrike, vCenter, a Splashtop On-Prem gateway and the push agent, and worked there. SentinelOne, Tenable OT Security, Azure and the Splashtop cloud have only been tested with sample data. Keep dry run on until you have reviewed the planned changes. [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) says what was tested and what was not.
 
 ## What it does
 

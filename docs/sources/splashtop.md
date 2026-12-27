@@ -13,9 +13,9 @@
 | Role | A source like the others: it follows the source order under Rules (last by default) and counts for "last seen". Its inventory counts by the date it was reported (see [merging](../guide/merging.md#stale-sources)). |
 
 > [!WARNING]
-> **Barely tested against a real gateway, never against the cloud**
+> **Used with one real gateway, never with the cloud**
 >
-> The gateway's paths and field names come from Splashtop's On-Prem API reference (version 3.38). "Test connection" worked on a real gateway (3.42); reading the serial numbers and the hardware is not confirmed yet. Splashtop documents only manufacturer, model, operating system and software; TopFeed looks for the rest under likely names. The cloud's field names are assumptions; the adapter accepts several spellings per field. Use "Test connection" and check the first records on the Devices page before you rely on this source.
+> The gateway's paths and field names come from Splashtop's On-Prem API reference (version 3.38). It has been used with a real gateway (3.42); whether every gateway gives the serial numbers and the hardware is not known. Splashtop documents only manufacturer, model, operating system and software; TopFeed looks for the rest under likely names. The cloud's field names are assumptions; the adapter accepts several spellings per field. Use "Test connection" and check the first records on the Devices page before you rely on this source.
 
 ## Settings
 

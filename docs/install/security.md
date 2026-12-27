@@ -182,7 +182,7 @@ Connections are kept for at most 5 minutes, so a connection made while an author
 
 An uploaded authority can vouch for **any** host name TopFeed connects to, including public ones. Upload only authorities you control. Adding and removing is in the audit log.
 
-This was tested against a local TLS test server in the integration tests, not against real systems.
+This was tested against a local TLS test server in the integration tests. A real system with a certificate from an uploaded authority is not confirmed.
 
 ## Least privilege for integrations
 
