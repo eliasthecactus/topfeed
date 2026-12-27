@@ -138,7 +138,20 @@ else
         // TLS-inspecting proxy). Configure runs before the handler builds its backchannel client.
         builder.Services.AddOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
             // The identity provider may answer metadata, key and token requests with a redirect; only this backchannel follows them.
-            .Configure<TopFeed.Infrastructure.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false, allowAutoRedirect: true));
+            .Configure<TopFeed.Infrastructure.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false, allowAutoRedirect: true))
+            // Cancelled at Microsoft, a form that is too old, a token that is refused: a page instead of an error 500.
+            .PostConfigure<ILogger<Program>>((o, log) => o.Events.OnRemoteFailure = ctx =>
+            {
+                log.LogWarning(ctx.Failure, "The sign-in with Microsoft failed");
+                ctx.Response.Redirect(AccountEndpoints.SignInFailedPath);
+                ctx.HandleResponse();
+                return Task.CompletedTask;
+            });
+        // The check of the token's issuer reads the metadata once more, with a client of its own.
+        const string issuerClient = "TopFeed.EntraIssuer";
+        builder.Services.AddHttpClient(issuerClient).ConfigurePrimaryHttpMessageHandler(sp =>
+            sp.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().CreateHandler(useCookies: false, allowAutoRedirect: true));
+        builder.Services.Configure<AadIssuerValidatorOptions>(o => o.HttpClientName = issuerClient);
     }
 }
 builder.Services.AddAuthorizationBuilder()

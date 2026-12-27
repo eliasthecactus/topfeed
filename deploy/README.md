@@ -145,8 +145,6 @@ All application settings are environment variables in `.env` (passed to the cont
 | `AzureAd__ClientId` | empty | with Entra ID | Application (client) ID. Setting it adds Entra ID sign-in |
 | `AzureAd__CallbackPath` | `/signin-oidc` | | Redirect path, must match the redirect URI in Entra |
 | `AzureAd__SignedOutCallbackPath` | `/signout-callback-oidc` | | Post-logout redirect path |
-| `AzureAd__ClientCredentials__0__SourceType` | none | with Entra ID | `ClientSecret`, or `StoreWithThumbprint` / `Path` for a certificate |
-| `AzureAd__ClientCredentials__0__ClientSecret` | none | with `ClientSecret` | Client secret used to redeem the authorization code |
 | `DataProtection__KeyDirectory` | `/keys` in the image | | Key ring directory (volume `dp-keys`) |
 | `DataProtection__CertificatePath` | empty | recommended | PFX (PKCS#12) file with an RSA certificate and its key that encrypts the key ring at rest. Works with a self-signed certificate (section 7) |
 | `DataProtection__CertificatePassword` | empty | | Password of that PFX file |
@@ -195,8 +193,8 @@ The change applies without a restart. Uploaded certificates are not renewed auto
 Entra ID is a second way to sign in next to the local administrator; the sign-in page then shows "Sign in with Microsoft". With `LocalAdmin__Enabled=false` it is the only way. **This path has not been tested against a real tenant**, and the sign-in code changed when the local administrator was added. Test it with an admin and a viewer account before you rely on it.
 
 1. Entra admin center, **App registrations**, **New registration**. Name `TopFeed`, supported account types: *this organizational directory only*.
-2. Redirect URI: platform **Web**, `https://topfeed.example.ch/signin-oidc`. Under **Authentication** add the front-channel logout URL `https://topfeed.example.ch/signout-oidc`. Implicit grant (access and ID tokens) stays off: the app uses the authorization code flow.
-3. **Certificates & secrets**: create a client secret (or upload a certificate). Note the expiry date and monitor it.
+2. Redirect URI: platform **Web**, `https://topfeed.example.ch/signin-oidc`. Under **Authentication**, "Implicit grant and hybrid flows", tick **ID tokens** (Microsoft refuses the sign-in with AADSTS700054 otherwise). "Access tokens" stays off.
+3. A client secret or certificate is not needed: the app only asks for an ID token, which Microsoft posts back signed.
 4. **App roles**, create two roles, allowed member types *Users/Groups*. The **Value** must match exactly (`src/TopFeed.Host/Security/DevAuthHandler.cs`, class `Roles`):
 
    | Display name | Value | Access |
@@ -212,15 +210,11 @@ Entra ID is a second way to sign in next to the local administrator; the sign-in
    ```
    AzureAd__TenantId=<tenant id>
    AzureAd__ClientId=<client id>
-   AzureAd__ClientCredentials__0__SourceType=ClientSecret
-   AzureAd__ClientCredentials__0__ClientSecret=<secret>
    ```
-
-   With a certificate instead of a secret: `AzureAd__ClientCredentials__0__SourceType=StoreWithThumbprint`, `__CertificateStorePath=CurrentUser/My`, `__CertificateThumbprint=<thumbprint>` and mount the store as in section 7.
 
 No API permissions beyond the default `User.Read` (delegated) are needed for sign-in.
 
-**How roles reach the authorization policies:** Entra puts assigned app roles into the `roles` claim of the ID token. Microsoft.Identity.Web 4.18 keeps `MapInboundClaims=true` on the OpenID Connect handler, so `roles` is mapped to `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`, which is also the identity's role claim type. `RequireRole("TopFeed.Admin")` in `Program.cs` therefore works without extra mapping (checked by validating a token with a `roles` claim through the handler and options that `AddMicrosoftIdentityWebApp` configures: `IsInRole("TopFeed.Admin") == true`).
+**How roles reach the authorization policies:** Entra puts assigned app roles into the `roles` claim of the ID token. Microsoft.Identity.Web keeps `MapInboundClaims=true` on the OpenID Connect handler, so `roles` is mapped to `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`, which is also the identity's role claim type. `RequireRole("TopFeed.Admin")` in `Program.cs` therefore works without extra mapping (`EntraSignInTests` signs in through the whole application with a token that has a `roles` claim).
 
 ## 6. How agents reach the server
 

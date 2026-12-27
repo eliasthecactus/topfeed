@@ -3,7 +3,7 @@
 This page describes the security model as it is implemented: who can do what, how secrets are stored, and which paths need to be reachable from where.
 
 > [!WARNING]
-> The optional Entra ID sign-in has not been exercised against a real tenant. Verify role assignment and sign-out in your environment before you rely on them. See [Status and known limitations](../status.md).
+> The optional Entra ID sign-in is tested against a stand-in, not against a real tenant. Verify role assignment and sign-out in your environment before you rely on them. See [Status and known limitations](../status.md).
 
 ## Trust boundaries
 
@@ -65,7 +65,7 @@ flowchart LR
 - `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) creates the account at start without the browser setup, for unattended installations. It only applies while no administrator exists and never replaces a password that was changed later. The password is then readable by everyone who can read the container's configuration, so prefer the file form with a container secret, change the password after the first sign-in and remove the setting.
 - `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only. Without the setting the account stays on, also when Entra ID is configured: it is the way back in when Entra ID sign-in or its roles do not work. Next to Entra ID the setup page is only offered when `LocalAdmin__Enabled=true` is set explicitly; otherwise create the account with `LocalAdmin__Password` or `LocalAdmin__PasswordFile`. An installation that signs in with Entra ID and never had a local administrator therefore does not offer the setup to the first visitor after a restart.
 - With Entra ID as the only sign-in, `/api/*` answers 401 or 403 and never a redirect to Microsoft.
-- Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once.
+- Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once. The other way round it does not work: a role taken away, a blocked account or a sign-out elsewhere counts from the next sign-in on, not for a TopFeed session that is open.
 - With Entra ID configured, the pages are not forced to the setup form while no local administrator exists: Entra ID users can sign in even if nobody chose a local password in time.
 
 ### Local viewers
@@ -136,7 +136,7 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 | Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificatePath` or `DataProtection:CertificateThumbprint`). In production TopFeed writes a warning to the log at start while the key ring is not encrypted or lies in the default folder. |
 | Agent secrets | SHA-256 hash only |
 | API keys | SHA-256 hash and a visible prefix |
-| Database password, Entra ID client secret (if used) | The `.env` file on the host. Keep it at mode 600. The all-in-one image has no database password: its PostgreSQL only accepts the container's own user on a unix socket. |
+| Database password | The `.env` file on the host. Keep it at mode 600. The all-in-one image has no database password: its PostgreSQL only accepts the container's own user on a unix socket. |
 
 Consequences:
 
@@ -168,7 +168,7 @@ A container does not see the certificate store of its host. If an internal syste
 
 | | |
 | --- | --- |
-| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, CrowdStrike, SentinelOne, Tenable OT Security, Splashtop, LDAPS to Active Directory, SMTP |
+| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, the sign-in with Entra ID, CrowdStrike, SentinelOne, Tenable OT Security, Splashtop, LDAPS to Active Directory, SMTP |
 | Not used for | The PostgreSQL connection and the certificate named in `DataProtection__CertificateThumbprint`. These use the system store (`SSL_CERT_DIR`). |
 | How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. That second check also requires the certificate to be meant for servers (extended key usage "server authentication", or none at all): a client or user certificate from the same PKI is refused. |
 | Still checked | The host name. An uploaded authority never makes a certificate for another name acceptable. There is no "trust everything" switch. |
