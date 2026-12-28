@@ -120,4 +120,6 @@ Either way, nobody gets 180 e-mails.
 
 ## Two assets have the same serial number
 
-A record with that serial cannot be linked by serial alone. If the manufacturer singles out one asset, that one is taken. Otherwise a conflict "serial belongs to more than one device" is opened and a "Matching conflict" alert is raised. Fix the duplicate in TOPdesk, or decide on the Candidates and conflicts page. If the serial is a meaningless placeholder, use "Ignore this serial number".
+A record with that serial cannot be linked by serial alone. If the manufacturer singles out one asset, that one is taken. Otherwise a conflict "serial belongs to more than one device" is opened and a "Matching conflict" alert is raised. Fix the duplicate in TOPdesk (delete the wrong asset or correct its serial number), or decide on the Devices page, tab Needs a decision. If the serial is a meaningless placeholder, use "Ignore this serial number".
+
+Once only one asset has the serial number, the next sync run links the record to it and the decision disappears by itself. A corrected serial number is seen by every run. A deleted asset is only noticed when TopFeed reads all assets: at every run you start by hand, and once a day in the scheduled runs.

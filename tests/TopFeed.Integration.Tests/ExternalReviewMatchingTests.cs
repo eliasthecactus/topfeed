@@ -39,6 +39,38 @@ public sealed class ExternalReviewMatchingTests
     private static Task<Guid> DeviceIdAsync(Pipeline p, FakeDevice d) =>
         p.QueryAsync(db => db.Devices.Where(x => x.TopdeskAssetId == FakeTopdeskClient.AssetIdFor(d.Index)).Select(x => x.Id).SingleAsync());
 
+    // ------------------------------------------------------------------ Two assets with one serial number
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_decision_between_two_assets_is_settled_when_one_of_them_goes_or_is_corrected_in_TOPdesk(bool delete)
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var known = KnownClients()[0];
+        var original = (await p.Topdesk.GetAssetAsync(FakeTopdeskClient.AssetIdFor(known.Index), default))!;
+        var fields = original.Fields.Where(f => f.Key is "serial" or "manufacturer").ToDictionary(f => f.Key, f => f.Value);
+        Assert.Equal(known.Serial, fields["serial"]);
+        var twin = await p.Topdesk.CreateAssetAsync(original.TemplateId, "TWIN-0001", fields, default);
+        Task<List<SourceRecordEntity>> RecordsAsync() => p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(r => r.Serial == known.Serial && !r.IsDeleted && r.ManualIdentityHash == null).OrderBy(r => r.Id).ToListAsync());
+        Task<int> OpenAsync(List<Guid> ids) => p.QueryAsync(db => db.MatchCandidates.CountAsync(c => c.Status == "open" && ids.Contains(c.SourceRecordEntityId)));
+
+        await p.RunAsync();
+        var waiting = (await RecordsAsync()).Where(r => r is { MatchOutcome: "Conflict", DeviceId: null }).Select(r => r.Id).ToList();
+        Assert.NotEmpty(waiting);
+        Assert.Equal(waiting.Count, await OpenAsync(waiting));
+        // One of them was linked before the second asset came up: the link stays while the decision is open.
+        var device = await DeviceIdAsync(p, known);
+        await p.QueryAsync(db => db.SourceRecords.Where(r => r.Id == waiting[0]).ExecuteUpdateAsync(s => s.SetProperty(r => r.DeviceId, device)));
+
+        if (delete) await p.Topdesk.DeleteAssetAsync(twin, default);
+        else await p.Topdesk.UpdateAssetAsync(twin, new Dictionary<string, string?> { ["serial"] = "TWINSERIAL01" }, default);
+        await p.RunAsync();
+
+        Assert.All((await RecordsAsync()).Where(r => waiting.Contains(r.Id)), r => Assert.Equal(("Linked", device), (r.MatchOutcome, r.DeviceId)));
+        Assert.Equal(0, await OpenAsync(waiting));
+    }
+
     // ------------------------------------------------------------------ E1
 
     private static SourceRecord NotJoined(string serial, string manufacturer, string host) => new()
