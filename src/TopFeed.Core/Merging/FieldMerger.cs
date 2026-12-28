@@ -1,5 +1,6 @@
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
+using TopFeed.Core.Reconciliation;
 
 namespace TopFeed.Core.Merging;
 
@@ -246,12 +247,37 @@ public sealed class FieldMerger(MergePolicy policy)
                 best.Value.SourceUpdatedAt ?? best.Record.LastSeen, "only source (linked by name)", ByName: true);
         }
 
+        if (AllDescriptions(eligible, byName) is { } descriptions) result[FieldKeys.AllDescriptions] = descriptions;
+
         var lastSeen = records
             .Where(r => !r.IsSuperseded && !r.IsWeakLink && !r.IsIdentityUnstable)
             .Where(r => Matching.SourceCapabilities.For(r.Record.Source).CountsForActivity)
             .Select(r => r.Record.LastSeen).Where(x => x is not null).Max();
 
         return new MergedDevice(result, lastSeen);
+    }
+
+    /// <summary>
+    /// The descriptions of all sources one after the other, in the source order of the field, each with the name of its
+    /// source: "Active Directory: File server | vCenter: Moved to cluster 2". The same text in two sources is there once.
+    /// How long ago a source saw the device does not matter: an administrator wrote the text, and it holds as long as the
+    /// source lists the device. Otherwise the text would change, and be written, each time a source falls behind.
+    /// </summary>
+    private MergedField? AllDescriptions(IReadOnlyList<SourceRecord> eligible, IReadOnlyList<SourceRecord> byName)
+    {
+        var order = policy.For(FieldKeys.AllDescriptions);
+        var texts = eligible.Concat(byName)
+            .Select(r => (Record: r, Value: r.Fields.GetValueOrDefault(FieldKeys.Description)))
+            .Where(d => !policy.IsSentinel(FieldKeys.Description, d.Value?.Value))
+            .OrderBy(d => order.Rank(d.Record.Source)).ThenBy(d => d.Record.Source)
+            .GroupBy(d => d.Value!.Value!.Trim(), StringComparer.OrdinalIgnoreCase).ToList();
+        if (texts.Count == 0) return null;
+        var first = texts[0].First();
+        var sources = texts.SelectMany(t => t).Select(d => SourcesGridBuilder.DisplayName(d.Record.Source)).ToList();
+        return new MergedField(
+            string.Join(" | ", texts.Select(t => $"{string.Join(", ", t.Select(d => SourcesGridBuilder.DisplayName(d.Record.Source)))}: {t.Key}")),
+            first.Record.Source, first.Record.RecordId, texts.SelectMany(t => t).Max(d => d.Value!.SourceUpdatedAt ?? d.Record.LastSeen),
+            $"put together from {string.Join(", ", sources)}", ByName: texts.SelectMany(t => t).Any(d => byName.Contains(d.Record)));
     }
 
     /// <summary>

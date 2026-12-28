@@ -23,8 +23,13 @@ public static class FieldKeys
     public const string SystemDriveUsed = "system_drive_used";
     public const string Domain = "domain";
     public const string OuPath = "ou_path";
-    /// <summary>What an administrator wrote about the device: the description in Active Directory or the notes in Intune.</summary>
+    /// <summary>What an administrator wrote about the device: the description in Active Directory or the notes in Intune or vCenter.</summary>
     public const string Description = "description";
+    /// <summary>
+    /// The descriptions of all sources in one text, each with the name of its source. Put together from
+    /// <see cref="Description"/> when a device is merged (<see cref="Merging.FieldMerger"/>), not reported by a source.
+    /// </summary>
+    public const string AllDescriptions = "all_descriptions";
     public const string PrimaryUser = "primary_user";
     public const string LastLoggedOnUser = "last_logged_on_user";
     public const string IpAddress = "ip_address";

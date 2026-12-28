@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Sources.Common;
@@ -15,7 +16,7 @@ public sealed record VCenterHostRef(string MoRef, string Name, string? Cluster);
 public sealed record VCenterGuestNetwork(JsonElement? Interfaces, JsonElement? Routes);
 
 /// <summary>Maps vSphere Automation REST payloads to <see cref="SourceRecord"/>s.</summary>
-public static class VCenterMapper
+public static partial class VCenterMapper
 {
     public const string EsxiOsName = "VMware ESXi";
     public const string VmManufacturer = "VMware, Inc.";
@@ -171,6 +172,22 @@ public static class VCenterMapper
         string Bytes(int from) => string.Join(' ', Enumerable.Range(from, 8).Select(i => hex.Substring(i * 2, 2)));
         return $"VMware-{Bytes(0)}-{Bytes(8)}";
     }
+
+    /// <summary>The record with the notes of its virtual machine as description. Notes that could not be read leave the stored ones.</summary>
+    public static SourceRecord WithNotes(SourceRecord r, bool read, string? notes)
+    {
+        if (!read) return r with { UnreadFields = [.. r.UnreadFields, FieldKeys.Description] };
+        var text = new FieldBag(r.LastSeen).SetText(FieldKeys.Description, notes is null ? null : BackupStamp().Replace(notes, " ")).Build();
+        return text.Count == 0 ? r : r with { Fields = r.Fields.Concat(text).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal) };
+    }
+
+    /// <summary>
+    /// What Veeam writes into the notes after every backup when a job is set to do so: "Veeam Backup: Job name: [Daily],
+    /// Time: [28.12.2026 02:00:12], Backup host: [vbr01], Backup folder: [D:\Backup]". It says nothing about the machine, and
+    /// with its time every virtual machine would be written to TOPdesk after every backup.
+    /// </summary>
+    [GeneratedRegex(@"Veeam Backup:\s*[A-Za-z][A-Za-z ]*:\s*\[[^\]\r\n]*\](?:\s*,\s*[A-Za-z][A-Za-z ]*:\s*\[[^\]\r\n]*\])*", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex BackupStamp();
 
     public static bool IsTemplate(JsonElement info) => info.Bool("template") == true;
 

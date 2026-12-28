@@ -33,6 +33,67 @@ public sealed class DescriptionFieldTests
         Assert.Equal(("from AD", SourceKind.ActiveDirectory), (Merge(null)!.Value, Merge(null)!.Source));
     }
 
+    private static MergedField? AllOf(RulesConfig rules, params LinkedRecord[] records) =>
+        new FieldMerger(rules.ToMergePolicy()).Merge(records, Now).Fields.GetValueOrDefault(FieldKeys.AllDescriptions);
+
+    [Fact]
+    public void The_descriptions_of_all_sources_are_put_together_with_the_name_of_their_source()
+    {
+        LinkedRecord ad = new(Rec(SourceKind.ActiveDirectory, "ad", "File server"), IsWeakLink: true), intune = new(Rec(SourceKind.Intune, "in", "Room 12")), vc = new(Rec(SourceKind.VCenter, "vc", "Owner: IT"));
+        var none = new LinkedRecord(Rec(SourceKind.CrowdStrike, "cs", null));
+
+        Assert.Equal("vCenter: Owner: IT | Intune: Room 12 | Active Directory: File server", AllOf(new RulesConfig(), ad, none, intune, vc)!.Value);
+        // The name is there for a single source too, and nothing without a description.
+        Assert.Equal("Active Directory: File server", AllOf(new RulesConfig(), ad, none)!.Value);
+        Assert.Null(AllOf(new RulesConfig(), none));
+        Assert.Null(AllOf(new RulesConfig(), new LinkedRecord(Rec(SourceKind.Intune, "in", "n/a"))));
+        // The order under Rules, for this field.
+        var rules = new RulesConfig { FieldPriorities = new() { [FieldKeys.AllDescriptions] = [SourceKind.ActiveDirectory] } };
+        Assert.Equal("Active Directory: File server | Intune: Room 12 | vCenter: Owner: IT", AllOf(rules, vc, intune, ad)!.Value);
+    }
+
+    [Fact]
+    public void The_same_text_is_there_once_and_a_replaced_record_does_not_count()
+    {
+        var same = AllOf(new RulesConfig(), new(Rec(SourceKind.ActiveDirectory, "ad", "file server ")), new(Rec(SourceKind.VCenter, "vc", "File server")),
+            new(Rec(SourceKind.Intune, "old", "Old enrolment"), IsSuperseded: true));
+        Assert.Equal("vCenter, Active Directory: File server", same!.Value);
+    }
+
+    [Fact]
+    public void A_source_that_has_not_seen_the_device_for_long_keeps_its_text()
+    {
+        var old = Rec(SourceKind.Intune, "in", "Room 12") with { LastSeen = Now.AddDays(-60) };
+        var merged = new FieldMerger(new RulesConfig().ToMergePolicy()).Merge([new(old), new(Rec(SourceKind.ActiveDirectory, "ad", "File server"))], Now);
+        // The single description falls back to the source that is current, the text of all sources stays the same.
+        Assert.Equal("File server", merged.Get(FieldKeys.Description));
+        Assert.Equal("Intune: Room 12 | Active Directory: File server", merged.Get(FieldKeys.AllDescriptions));
+    }
+
+    [Fact]
+    public async Task The_descriptions_of_all_sources_reach_the_mapped_field_and_settle()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping with
+        {
+            HardwareTemplates = mapping.HardwareTemplates.Select(t => t with { Fields = [.. t.Fields, new(FieldKeys.AllDescriptions, "descriptions")] }).ToList(),
+        }, "test");
+        await p.RunAsync();
+
+        var device = await p.QueryAsync(async db => (await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).ToListAsync())
+            .First(d => Json.Read<Dictionary<string, MergedField>>(d.MergedJson).GetValueOrDefault(FieldKeys.AllDescriptions)?.Value is { } v && v.Contains("vCenter: ") && v.Contains(" | Active Directory: ")));
+        var written = (await p.Topdesk.GetAssetAsync(device.TopdeskAssetId, default))!.Fields.GetValueOrDefault("descriptions");
+        Assert.Matches("^vCenter: Maintenance window .+ \\| Active Directory: Application server [0-9]+$", written);
+
+        // The next run finds the same text and writes nothing.
+        var before = p.Topdesk.Writes.Count;
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true)));
+        await p.RunAsync();
+        Assert.DoesNotContain(p.Topdesk.Writes.Skip(before), w => w.Payload.ContainsKey("descriptions"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // a value rule changes the value: the original is what is kept

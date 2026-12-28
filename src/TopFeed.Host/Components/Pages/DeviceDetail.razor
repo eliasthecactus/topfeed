@@ -155,7 +155,7 @@
                                     <td><strong>@Display.Field(f.Key)</strong></td>
                                     <td class="tf-wrap">@f.Value</td>
                                     <td>
-                                        @Display.Source(f.Source)
+                                        @(f.Key == FieldKeys.AllDescriptions ? "Put together" : Display.Source(f.Source))
                                         <div class="tf-muted tf-small" title="@f.Reason">updated @Fmt.Ago(f.SourceUpdatedAt)</div>
                                     </td>
                                     <td class="tf-wrap">

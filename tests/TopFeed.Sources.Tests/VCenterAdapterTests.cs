@@ -248,6 +248,74 @@ public class VCenterAdapterTests
         Assert.Equal(3, result.Records.Count); // host + srv-app01 + no-tools; vCLS detail answers 404 (= gone)
     }
 
+    private static string Soap(string body) => $"""<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>{body}</soapenv:Body></soapenv:Envelope>""";
+
+    /// <summary>The SOAP side of vCenter: vm-1 and vm-2 on a first page, vm-5 on a second one.</summary>
+    private static FakeHandler WithNotes(FakeHandler handler, string objects, string nextObjects = "", bool fail = false) => handler.On("POST", "/sdk", r =>
+    {
+        var sent = r.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+        if (fail && sent.Contains("<RetrievePropertiesEx ")) return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("svc@vsphere.local") };
+        var answer = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(Soap(sent.Contains("<RetrieveServiceContent ") ? """<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><propertyCollector>propertyCollector</propertyCollector><sessionManager>SessionManager</sessionManager></returnval></RetrieveServiceContentResponse>"""
+                : sent.Contains("<RetrievePropertiesEx ") ? $"""<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval>{(nextObjects.Length > 0 ? "<token>1</token>" : "")}{objects}</returnval></RetrievePropertiesExResponse>"""
+                : sent.Contains("<ContinueRetrievePropertiesEx ") ? $"""<ContinueRetrievePropertiesExResponse xmlns="urn:vim25"><returnval>{nextObjects}</returnval></ContinueRetrievePropertiesExResponse>""" : "")),
+        };
+        if (sent.Contains("<Login ")) answer.Headers.Add("Set-Cookie", "vmware_soap_session=\"abc\"; Path=/; HttpOnly");
+        return answer;
+    });
+
+    private static string VmObject(string id, string? notes) =>
+        $"""<objects><obj type="VirtualMachine">{id}</obj>{(notes is null ? "" : $"<propSet><name>config.annotation</name><val>{notes}</val></propSet>")}<propSet><name>name</name><val>x</val></propSet></objects>""";
+
+    [Fact]
+    public async Task Notes_of_virtual_machines_are_read_only_when_switched_on()
+    {
+        var off = WithNotes(Handler(), VmObject("vm-1", "File server"));
+        var without = await new VCenterAdapter(new FakeHttpClientFactory(off), NullLogger<VCenterAdapter>.Instance).FetchAsync(Config(), CancellationToken.None);
+        Assert.DoesNotContain(off.Requests, r => r.RequestUri!.AbsolutePath == "/sdk");
+        Assert.All(without.Records, r => { Assert.Null(r.Field(FieldKeys.Description)); Assert.DoesNotContain(FieldKeys.Description, r.UnreadFields); });
+
+        var on = WithNotes(Handler(), VmObject("vm-1", "File server &amp; print\nOwner: IT") + VmObject("vm-2", null), VmObject("vm-5", "Second page"));
+        var result = await new VCenterAdapter(new FakeHttpClientFactory(on), NullLogger<VCenterAdapter>.Instance).FetchAsync(Config(("includeNotes", "true")), CancellationToken.None);
+        SourceRecord Vm(string name) => result.Records.Single(r => r.Field(FieldKeys.VmName) == name);
+        Assert.True(result.IsComplete);
+        Assert.Equal("File server & print Owner: IT", Vm("srv-app01").Field(FieldKeys.Description));
+        Assert.Equal("Second page", Vm("no-tools").Field(FieldKeys.Description));
+        Assert.Null(Vm("lx-off").Field(FieldKeys.Description)); // read, and there are none: emptied notes go away
+        Assert.All(result.Records, r => Assert.DoesNotContain(FieldKeys.Description, r.UnreadFields));
+        var asked = Assert.Single(on.Bodies, b => b.Contains("<RetrievePropertiesEx "));
+        Assert.Contains("""<propSet><type>VirtualMachine</type><pathSet>name</pathSet><pathSet>config.annotation</pathSet></propSet><objectSet><obj type="VirtualMachine">vm-1</obj></objectSet>""", asked);
+        Assert.Contains("</objectSet><reportMissingObjectsInResults>true</reportMissingObjectsInResults></specSet>", asked);
+        XDocument.Parse(asked);
+        Assert.Single(on.Bodies, b => b.Contains("<Logout "));
+    }
+
+    [Fact]
+    public async Task Notes_that_could_not_be_read_leave_the_stored_ones_and_the_result_complete()
+    {
+        // vm-1: the user may not read them. vm-5: not in the answer.
+        const string Refused = """<objects><obj type="VirtualMachine">vm-1</obj><propSet><name>name</name><val>x</val></propSet><missingSet><path>config.annotation</path><fault/></missingSet></objects>""";
+        var some = await new VCenterAdapter(new FakeHttpClientFactory(WithNotes(Handler(), Refused + VmObject("vm-2", "Off since May"))), NullLogger<VCenterAdapter>.Instance)
+            .FetchAsync(Config(("includeNotes", "true")), CancellationToken.None);
+        Assert.Equal(["no-tools", "srv-app01"], some.Records.Where(r => r.UnreadFields.Contains(FieldKeys.Description)).Select(r => r.Field(FieldKeys.VmName)).Order());
+        Assert.Equal("Off since May", some.Records.Single(r => r.Field(FieldKeys.VmName) == "lx-off").Field(FieldKeys.Description));
+
+        var none = await new VCenterAdapter(new FakeHttpClientFactory(WithNotes(Handler(), "", fail: true)), NullLogger<VCenterAdapter>.Instance)
+            .FetchAsync(Config(("includeNotes", "true")), CancellationToken.None);
+        Assert.True(none.IsComplete);
+        Assert.Contains("HTTP 500", Assert.Single(none.Warnings, w => w.StartsWith("The notes of the virtual machines")));
+        Assert.DoesNotContain(none.Warnings, w => w.Contains("svc@"));
+        Assert.Equal(3, none.Records.Count(r => r.UnreadFields.Contains(FieldKeys.Description)));
+    }
+
+    [Theory]
+    [InlineData("Veeam Backup: Job name: [Daily], Time: [28.12.2026 02:00:12], Backup host: [VBR01], Backup folder: [D:\\Backup]", null)]
+    [InlineData("File server\nVeeam Backup: Job name: [Daily VMs], Time: [12/28/2026 2:00:12 AM], Backup host: [VBR01]\nOwner: [IT]", "File server Owner: [IT]")]
+    [InlineData("Not in the Veeam Backup: too large", "Not in the Veeam Backup: too large")]
+    public void The_time_of_the_last_backup_is_not_part_of_the_notes(string notes, string? expected) =>
+        Assert.Equal(expected, VCenterMapper.WithNotes(new SourceRecord { Source = SourceKind.VCenter, RecordId = "x" }, true, notes).Field(FieldKeys.Description));
+
     [Fact]
     public void Soap_systemInfo_is_parsed()
     {

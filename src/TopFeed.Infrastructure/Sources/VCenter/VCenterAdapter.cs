@@ -81,6 +81,22 @@ public sealed class VCenterAdapter(IHttpClientFactory httpFactory, ILogger<VCent
             }
         }
 
+        // Null: switched off. A virtual machine that is not in it could not be read, and its stored notes stay.
+        IReadOnlyDictionary<string, string?>? notes = null;
+        if (s.IncludeNotes)
+        {
+            try
+            {
+                notes = await VCenterSoapHardware.NotesAsync(http, s.BaseUri, s.User, s.Password, vms.Select(v => v.Vm).ToList(), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                notes = new Dictionary<string, string?>();
+                warnings.Add("The notes of the virtual machines could not be read: " + SafeError.Describe(ex));
+                logger.LogWarning("vCenter {Integration}: the notes of the virtual machines could not be read: {Error}", config.Name, SafeError.Describe(ex));
+            }
+        }
+
         var networkNames = await NetworkNamesAsync(api, ct).ConfigureAwait(false);
         var failed = 0;
         await Parallel.ForEachAsync(vms, new ParallelOptions { MaxDegreeOfParallelism = s.Parallelism, CancellationToken = ct }, async (item, token) =>
@@ -88,7 +104,7 @@ public sealed class VCenterAdapter(IHttpClientFactory httpFactory, ILogger<VCent
             try
             {
                 var record = await FetchVmAsync(api, integrationId, item.Vm, item.Host, networkNames, now, token).ConfigureAwait(false);
-                if (record is not null) records.Add(record);
+                if (record is not null) records.Add(notes is null ? record : VCenterMapper.WithNotes(record, notes.TryGetValue(item.Vm, out var text), text));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
             {

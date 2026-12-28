@@ -115,6 +115,7 @@ public static class Display
         [FieldKeys.Domain] = "Domain",
         [FieldKeys.OuPath] = "Directory OU",
         [FieldKeys.Description] = "Description",
+        [FieldKeys.AllDescriptions] = "Descriptions of all sources",
         [FieldKeys.PrimaryUser] = "Primary user",
         [FieldKeys.LastLoggedOnUser] = "Last logged-on user",
         [FieldKeys.IpAddress] = "IP address",

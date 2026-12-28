@@ -4,6 +4,7 @@
 | --- | --- |
 | Connection | vCenter REST API (`/api/vcenter/...`) with user name and password. Certificate validation is on by default. |
 | What is read | Clusters, hosts and virtual machines. For each VM the details with the virtual disks, the guest identity (hostname, OS, IP) the guest's file systems with their used space, and the IP addresses, gateway, DNS servers and DHCP of each adapter (all only while VMware Tools run; VMware documents the network details from vCenter 7.0 U2). The names of the networks come from `/api/vcenter/network`. VMs whose name matches the exclude pattern (default `^vCLS`) are skipped. VM details are read with 4 parallel requests by default (1 to 16). Host hardware (serial, model) can be read through the SOAP API if `hostHardwareViaSoap` is on. |
+| Notes | Optional (`includeNotes`, off by default). The notes of each VM become the field `description`. Line breaks become spaces. What Veeam Backup writes into the notes after each backup ("Veeam Backup: Job name: ...") is left out, because its time changes with every backup. The REST API does not have the notes, so they are read through SOAP (`/sdk`) with the same user; the read-only role is enough. If they cannot be read, the notes read before stay and the run shows a warning. If `description` is mapped to TOPdesk, the notes can replace the text from Active Directory there. To have both, see [Descriptions of all sources](../guide/merging.md#descriptions-of-all-sources). |
 | Record ID | VM: the instance UUID. Host: the managed object reference. |
 | Identifiers for matching | VM: instance UUID, BIOS UUID, a serial of the form `VMware-<bytes>` derived from the BIOS UUID, MAC addresses of the virtual adapters, guest hostname. Host: serial number and hostname. |
 | Last seen | VM: now if powered on. Host: now if connected. |
@@ -27,6 +28,7 @@ If reading a single VM fails, the result is marked incomplete and no record is d
 | `password` | | Secret |
 | `validateCertificate` | `true` | Check the TLS certificate |
 | `hostHardwareViaSoap` | `false` | Read ESXi serial, vendor and model through SOAP |
+| `includeNotes` | off | Read the notes of the virtual machines as `description` |
 | `excludeVmNameRegex` | `^vCLS` | VMs to skip |
 | `parallelism` | 4 | Parallel VM requests, 1 to 16 |
 

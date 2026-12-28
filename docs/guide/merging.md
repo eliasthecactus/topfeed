@@ -85,13 +85,34 @@ A source that is not in a field's list still counts, ranked after all listed sou
 
 ### Description
 
-`description` is the description of the computer object in Active Directory or, if switched on, the notes of the device in Intune. Notes win; a device without notes gets the Active Directory description. Line breaks become spaces, because TOPdesk may store them in another form, which would look like a change made by hand.
+`description` is the description of the computer object in Active Directory or, if switched on, the notes of the device in Intune. Notes win; a device without notes gets the Active Directory description. The notes of a virtual machine in vCenter, if switched on, and the description in Tenable OT Security come after both. An Active Directory record that is linked by name only comes last, though: switching the notes on can then replace the Active Directory description in a TOPdesk field that `description` is mapped to. To see all of them, use [Descriptions of all sources](#descriptions-of-all-sources). Line breaks become spaces, because TOPdesk may store them in another form, which would look like a change made by hand.
 
-Installations that saved their rules before this field existed use their default source order for it. Intune comes before Active Directory there unless you changed it; check **Rules > Source priority**.
+Installations that saved their rules before this field existed use their default source order for it. Intune comes before Active Directory there unless you changed it, and vCenter before both; check **Rules > Source priority**.
 
 TOPdesk refuses a text that is longer than the field allows. The other fields are still written, and the device page shows the refused one. Map it to a field that is long enough, or shorten it with a [value rule](../admin/fields.md) (Extract, pattern `^.{0,100}`).
 
 Emptying the description in every source does not empty the TOPdesk field: TopFeed writes no empty values.
+
+### Descriptions of all sources
+
+`all_descriptions` ("Descriptions of all sources") puts the descriptions of all sources into one text, each with the name of its source:
+
+`vCenter: Moved to cluster 2 | Intune: Room 12 | Active Directory: File server`
+
+It is not in the default mapping: add it on the [TOPdesk mapping](../admin/topdesk-mapping.md) page, per template, and choose a text field. If `description` is mapped to a field already, either change that row to "Descriptions of all sources" or give the new value a field of its own.
+
+| Source | What is taken |
+| --- | --- |
+| [Active Directory](../sources/active-directory.md) | Description of the computer object |
+| [Intune](../sources/intune.md) | Notes of the device, with "Import device notes as description" switched on |
+| [vCenter](../sources/vcenter.md) | Notes of the virtual machine, with "Import notes of virtual machines as description" switched on |
+| [Tenable OT Security](../sources/tenable-ot.md) | Description of the asset |
+
+- The order is the source order of this field under **Rules > Source priority**, otherwise the default order.
+- The same text in two sources is there once: `vCenter, Active Directory: File server`.
+- A text counts as long as the source lists the device, however long ago the source last saw it. Timeouts do not apply here, because an administrator wrote the text.
+- The text gets long quickly, and TOPdesk refuses one that is longer than the field allows. Choose a field that is long enough, or shorten the description of single sources with a [value rule](../admin/fields.md) on the field Description (Extract, pattern `^.{0,100}`). A rule on "Descriptions of all sources" itself has no effect, because no source sends it.
+- When the last description is gone, the TOPdesk field keeps its text, as above.
 
 ### System drive
 

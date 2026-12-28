@@ -61,7 +61,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.OsVersion, d.OsVersion)
                 .Set(FieldKeys.Domain, d.Domain)
                 .Set(FieldKeys.OuPath, d.OuPath)
-                .Set(FieldKeys.Description, d.Index % 3 == 0 ? $"Workplace {d.Index}, managed by IT" : null)
+                .Set(FieldKeys.Description, d.Kind is FakeKind.VirtualServer or FakeKind.BareMetalServer ? $"Application server {d.Index}" : d.Index % 3 == 0 ? $"Workplace {d.Index}, managed by IT" : null)
                 .Build(),
             Disabled = d.AdDisabled ? new DisableSignal("computer account disabled in AD", f.Now.AddDays(-30)) : null,
         };
@@ -206,6 +206,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                     .Set(FieldKeys.ServerType, "virtual")
                     .Set(FieldKeys.Manufacturer, vm.Manufacturer)
                     .Set(FieldKeys.IpAddress, poweredOn ? vm.Ip : null)
+                    .Set(FieldKeys.Description, vm.Index % 4 != 0 ? $"Maintenance window Sunday 02:00, owner team {vm.Index % 5 + 1}" : null)
                     .Build(),
                 Adapters = vm.Macs.Select((m, i) => new NetworkAdapter(m.Mac, AdapterType.Virtual, BusType.Virtual, IsPhysical: false, Description: $"Network adapter {i + 1} (VMXNET3)",
                     IpAddresses: i == 0 && vm.Ip is not null ? [vm.Ip] : null, Gateways: i == 0 && vm.Ip is not null ? [vm.Ip[..vm.Ip.LastIndexOf('.')] + ".1"] : null,
