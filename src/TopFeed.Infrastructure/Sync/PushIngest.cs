@@ -58,7 +58,7 @@ public sealed record PushSecurity(object? Bitlocker, [property: MaxLength(20)] s
 public sealed record PushIdentity(
     [property: MaxLength(64)] string? EntraDeviceId, [property: MaxLength(64)] string? AdObjectGuid, [property: MaxLength(64)] string? IntuneDeviceId,
     [property: MaxLength(64)] string? FalconAid, [property: MaxLength(64)] string? SplashtopId, [property: MaxLength(255)] string? Domain, [property: MaxLength(255)] string? LastUserUpn);
-public sealed record PushAdapter([property: MaxLength(40)] string Mac, [property: MaxLength(20)] string? Type, [property: MaxLength(20)] string? Bus, bool? Physical,
+public sealed record PushAdapter([property: MaxLength(PushIngest.MaxMacLength)] string Mac, [property: MaxLength(20)] string? Type, [property: MaxLength(20)] string? Bus, bool? Physical,
     [property: MaxLength(200)] string? Description, [property: MaxLength(16)] List<string>? Ips,
     [property: MaxLength(8)] List<string>? Gateways = null, [property: MaxLength(8)] List<string>? DnsServers = null, bool? Dhcp = null);
 public sealed record PushSoftware([property: MaxLength(300)] string Name, [property: MaxLength(100)] string? Version, [property: MaxLength(200)] string? Publisher,
@@ -165,6 +165,21 @@ public static class PushIngest
     private const int QueueBatchSize = 500;
     private const int MaxSecurityJsonLength = 4000;
     public const int MaxCustomValues = 50;
+    /// <summary>More than twice a MAC address (17 characters).</summary>
+    public const int MaxMacLength = 40;
+
+    /// <summary>
+    /// The payload without the network adapters whose address is missing or too long to be a MAC address. The agent lists
+    /// hidden adapters as well, and a tunnel (Teredo on Windows, ip6tnl on Linux) or InfiniBand can have a longer one.
+    /// TopFeed has no use for such an adapter, and it must not cost the whole inventory.
+    /// </summary>
+    public static (PushPayload Payload, IReadOnlyList<PushAdapter> LeftOut) WithoutOddAdapters(PushPayload p)
+    {
+        static bool Odd(PushAdapter? a) => a is not null && (string.IsNullOrWhiteSpace(a.Mac) || a.Mac.Length > MaxMacLength);
+        var leftOut = p.NetworkAdapters?.Where(Odd).ToList() ?? [];
+        return leftOut.Count == 0 ? (p, leftOut) : (p with { NetworkAdapters = p.NetworkAdapters!.Where(a => !Odd(a)).ToList() }, leftOut);
+    }
+
 
     /// <summary>
     /// Validates the payload and every nested object and list item (DataAnnotations' Validator only checks top-level

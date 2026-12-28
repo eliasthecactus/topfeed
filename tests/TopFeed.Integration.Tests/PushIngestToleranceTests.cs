@@ -1,8 +1,14 @@
+using System.Security.Cryptography;
 using TopFeed.Infrastructure;
+using TopFeed.Host.Jobs;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace TopFeed.Integration.Tests;
 
@@ -38,6 +44,65 @@ public sealed class PushIngestToleranceTests
 
         var tooLong = payload with { NetworkAdapters = [payload.NetworkAdapters![0] with { DnsServers = [new string('1', 65)] }] };
         Assert.Contains("NetworkAdapters[0].DnsServers[0]", PushIngest.Validate(tooLong).Keys);
+    }
+
+    private sealed class Host(string connectionString) : WebApplicationFactory<Program>
+    {
+        private readonly string _keys = Directory.CreateTempSubdirectory("topfeed-keys-").FullName;
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:TopFeed", connectionString);
+            builder.UseSetting("DataProtection:KeyDirectory", _keys);
+            builder.UseSetting("LocalAdmin:Password", Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) + "-aZ");
+            builder.ConfigureTestServices(s => s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(SchedulerService))));
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            Directory.Delete(_keys, recursive: true);
+        }
+    }
+
+    /// <summary>Over HTTP, as an agent sends it: a tunnel adapter with a long address costs neither the inventory nor the other adapters.</summary>
+    [Fact]
+    public async Task An_adapter_whose_address_is_no_MAC_address_does_not_refuse_the_inventory()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        string connection;
+        await using (var db = await p.DbFactory.CreateDbContextAsync()) connection = db.Database.GetConnectionString()!;
+        await using var host = new Host(connection);
+        using var client = host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        var (agent, secret) = (Guid.NewGuid(), Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        async Task<HttpResponseMessage> PostAsync(string path, string json)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            request.Headers.Add("X-Agent-Id", agent.ToString());
+            request.Headers.Add("X-Agent-Secret", secret);
+            return await client.SendAsync(request);
+        }
+        var enrolled = await PostAsync("/api/v1/agent/enroll", $$"""{"agent_id":"{{agent}}","secret":"{{secret}}","hostname":"DA-01","serial_number":"DA01SERIAL"}""");
+        Assert.True(enrolled.IsSuccessStatusCode, await enrolled.Content.ReadAsStringAsync());
+        string Inventory(string adapter) => $$"""
+            {"schema_version":"1.0","agent_id":"{{agent}}","collected_at":"{{DateTimeOffset.UtcNow:O}}","hostname":"DA-01","serial_number":"DA01SERIAL",
+             "network_adapters":[{"mac":"84:2F:57:02:A6:F7","type":"wifi","ips":["192.168.1.226"]},{{adapter}}]}
+            """;
+
+        // Other limits still refuse, with the reason on the approvals page.
+        var bad = await PostAsync("/api/v1/ingest/device", Inventory($$"""{"mac":"84:2F:57:02:A6:F8","ips":["{{new string('1', 65)}}"]}"""));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Contains("Ips[0]", (await p.QueryAsync(db => db.AgentEnrollments.AsNoTracking().SingleAsync(e => e.AgentId == agent.ToString()))).LastRefusal);
+
+        var tunnel = string.Join(':', Enumerable.Repeat("00", 16));
+        var ok = await PostAsync("/api/v1/ingest/device", Inventory($$"""{"mac":"{{tunnel}}","type":"ethernet","description":"Teredo Tunneling Pseudo-Interface"},{"mac":null}"""));
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, ok.StatusCode);
+        var request = await p.QueryAsync(db => db.AgentEnrollments.AsNoTracking().SingleAsync(e => e.AgentId == agent.ToString()));
+        Assert.Null(request.LastRefusal);
+        Assert.NotNull(request.PendingPayloadJson);
+        Assert.Contains("84:2F:57:02:A6:F7", request.PendingPayloadJson);
+        Assert.DoesNotContain(tunnel, request.PendingPayloadJson);
     }
 
     [Fact]

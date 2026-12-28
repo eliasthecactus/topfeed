@@ -46,7 +46,7 @@ The device page also shows the version of the agent, its last check-in and last 
 | Script downloads per client address | 300 per minute by default (`Ingest:ScriptDownloadsPerAddressPerMinute`), installs and updates; an agent that is refused tries again at its next check-in |
 | Clock | `collected_at` at most 5 minutes in the future and at most 30 days old |
 | Software entries | 5'000 |
-| Network adapters | 32, each with at most 16 IP addresses, 8 gateways and 8 DNS servers |
+| Network adapters | 32, each with at most 16 IP addresses, 8 gateways and 8 DNS servers. One without an address, or with one of more than 40 characters (a tunnel, InfiniBand), is left out; the rest of the inventory counts |
 | Disks | 16 |
 | Own values (`custom_values`) | 50, names of at most 40 lower-case letters, digits or underscores, values of at most 1'000 characters |
 | Accounts and access (`access`) | 500 entries per list, 50 SSH keys per account; a value of the wrong kind is read as unknown, never refused |

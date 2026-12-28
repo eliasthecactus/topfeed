@@ -157,6 +157,10 @@ public static class Endpoints
                 if (payload.Hardware?.Disks?.Any(d => d is null) == true) return await Refuse(Results.Problem("hardware.disks must not contain null", statusCode: 400), "hardware.disks must not contain null");
                 if (payload.NetworkAdapters.Count > 32 || payload.Software?.Count > 5000 || payload.Hardware?.Disks?.Count > 16 || payload.CustomValues?.Count > PushIngest.MaxCustomValues)
                     return await Refuse(Results.Problem("too many adapters, disks, custom values or software entries", statusCode: 400), "too many adapters, disks, custom values or software entries");
+                (payload, var oddAdapters) = PushIngest.WithoutOddAdapters(payload);
+                foreach (var a in oddAdapters)
+                    loggers.CreateLogger("TopFeed.Ingest").LogInformation("Inventory of agent {AgentId} ({Hostname}): network adapter {Adapter} left out, its address has {Length} characters and is no MAC address",
+                        auth.Enrollment.AgentId, auth.Enrollment.Hostname, AdapterName(a), a.Mac?.Length ?? 0);
                 if (PushIngest.Validate(payload) is { Count: > 0 } errors)
                     return await Refuse(Results.ValidationProblem(errors), string.Join("; ", errors.Select(kv => $"{kv.Key} {string.Join(", ", kv.Value)}")));
                 var now = DateTimeOffset.UtcNow;
@@ -275,6 +279,13 @@ public static class Endpoints
         foreach (var b in bytes)
             if (b is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')) return JsonSerializer.Deserialize<T>(bytes, IngestJson);
         return default;
+    }
+
+    /// <summary>The name of an adapter for the log, on one line: this one was not checked, its text comes from the device.</summary>
+    private static string AdapterName(PushAdapter a)
+    {
+        var name = new string((a.Description ?? "").Where(c => !char.IsControl(c)).Take(100).ToArray()).Trim();
+        return name.Length == 0 ? "without a name" : name;
     }
 
     /// <summary>429 without a body, as the rate limiter middleware answers.</summary>
