@@ -516,7 +516,7 @@ Thresholds: notebook/desktop 60 d, corporate phone 45 d, server 7 d (recipient: 
 
 ### 11.3 Effective software list
 
-- Union over non-stale sources **per product**; the version per (device, product) is mastered like a field (`freshest`, tie: push agent > Falcon > Intune). No double versions from lagging sources.
+- Union over non-stale sources **per product**; the version per (device, product) is the push agent's while its report is at most 2 days behind the newest one (it reads the software when it reports; the others only say when they last saw the device), otherwise mastered like a field (`freshest`, tie: push agent > Falcon > Intune). No double versions from lagging sources.
 - No software sync for mobile devices by default.
 
 ### 11.4 TOPdesk software model (decided)

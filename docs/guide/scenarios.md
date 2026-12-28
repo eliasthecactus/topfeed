@@ -86,7 +86,7 @@ Once the new agent reports, its record matches by serial, becomes the current pu
 
 **Situation.** `NB-1013` reports software through the push agent and Intune.
 
-**Case A: the two sources disagree about the version.** The agent reported "Contoso Reader 24.2" on 05.11.2026 at 08:00, Intune reported "Contoso Reader 24.1" on 04.11.2026. There is no source priority for software. The **newest report wins**: version 24.2. Only if both reports had the same time would the tie order decide (push agent, CrowdStrike, Intune, vCenter).
+**Case A: the two sources disagree about the version.** The agent reported "Contoso Reader 24.2" on 05.11.2026 at 08:00, Intune reported "Contoso Reader 24.1" on 04.11.2026. The version is 24.2, and it stays 24.2 when Intune sees the device again an hour later and still lists 24.1: **the version of the push agent counts** while its report is at most 2 days behind the newest one. For products the agent does not list, the newest report wins (see [Which source wins](./software.md#which-source-wins)).
 
 This only works if both sources mean the same product, which is the case when the product keys match (same MSI upgrade code, same package family name) or the cleaned name and publisher do (the legal form of the publisher, such as "Ltd.", does not count). If Intune reports the publisher as "Contoso" and the agent as "Contoso Software Ltd." and there is no upgrade code, they are two products, and both appear in the list. Add a publisher name rule on the Software catalog page to unify them.
 

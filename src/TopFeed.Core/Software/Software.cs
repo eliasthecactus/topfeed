@@ -270,26 +270,105 @@ public static class EffectiveSoftwareCalculator
     private static readonly SourceKind[] TieBreak = [SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.Intune, SourceKind.VCenter];
 
     /// <summary>
-    /// Union over non-stale sources per product; the version per product is the freshest report
-    /// (tie: push agent > Falcon > SentinelOne > Intune, then the higher version). Spec 11.3.
+    /// How far the push agent's report may lie behind the newest one and still decide the version: twice the longest
+    /// report interval. An agent that is further behind no longer reports, while others still see the device.
+    /// </summary>
+    public static readonly TimeSpan AgentLead = TimeSpan.FromDays(2);
+
+    private const string UnknownVersion = "unknown";
+
+    /// <summary>
+    /// Union over non-stale sources per product. For a product the push agent lists, its version counts while its report
+    /// is current (<see cref="AgentLead"/>): it reads the installed software when it reports, while the other sources only
+    /// say when they last saw the device, not how old their list is. Otherwise the version is the one of the freshest
+    /// report (tie: push agent > Falcon > SentinelOne > Intune, then the higher version). Spec 11.3.
     /// </summary>
     public static IReadOnlyList<EffectiveInstall> Calculate(IEnumerable<SoftwareInput> inputs, SoftwareRules rules)
     {
-        var best = new Dictionary<string, EffectiveInstall>(StringComparer.Ordinal);
-        foreach (var input in inputs.Where(i => !i.IsStale))
+        var reports = inputs.Where(i => !i.IsStale).Select(i => (Input: i, Installs: Installs(i, rules).ToList())).ToList();
+        var newest = reports.Max(r => r.Input.LastSeen);
+        bool IsAgent(SoftwareInput i) => i.Source == SourceKind.PushAgent;
+        bool Leads(SoftwareInput i) => IsAgent(i) && (newest is null || i.LastSeen is { } at && newest.Value - at <= AgentLead);
+        var agent = reports.Where(r => Leads(r.Input)).SelectMany(r => r.Installs).ToList();
+        // The agent decides against the others or, when it is too far behind, the reports made since against the agent.
+        VersionList? decisive = null;
+        var overruled = reports.Where(r => !Leads(r.Input)).ToList();
+        if (agent.Count > 0) decisive = new VersionList(Best(agent).Values);
+        else if (reports.Where(r => IsAgent(r.Input)).Select(r => r.Input.LastSeen).Max() is { } last)
         {
-            foreach (var item in input.Report.Items)
+            decisive = new VersionList(reports.Where(r => !IsAgent(r.Input) && r.Input.LastSeen > last).SelectMany(r => r.Installs));
+            overruled = reports.Where(r => IsAgent(r.Input)).ToList();
+        }
+        var dropped = decisive is null ? [] : overruled.SelectMany(r => r.Installs).Where(decisive.Contradicts).ToHashSet(ReferenceEqualityComparer.Instance);
+        return Best(reports.SelectMany(r => r.Installs).Where(i => !dropped.Contains(i)))
+            .Values.OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static IEnumerable<EffectiveInstall> Installs(SoftwareInput input, SoftwareRules rules)
+    {
+        foreach (var item in input.Report.Items)
+        {
+            if (SoftwareNormalizer.IsExcluded(item, rules)) continue;
+            var product = SoftwareNormalizer.Product(item, rules);
+            var g = rules.GranularityOf(product.DisplayName);
+            var version = SoftwareNormalizer.NormalizeVersion(item.Version, g)
+                          ?? SoftwareNormalizer.NormalizeVersion(SoftwareNormalizer.VersionFromName(item.Name), g) ?? UnknownVersion;
+            yield return new EffectiveInstall(product, version, input.Source, input.LastSeen);
+        }
+    }
+
+    private static Dictionary<string, EffectiveInstall> Best(IEnumerable<EffectiveInstall> installs)
+    {
+        var best = new Dictionary<string, EffectiveInstall>(StringComparer.Ordinal);
+        foreach (var candidate in installs)
+            if (!best.TryGetValue(candidate.Product.Key, out var current) || IsBetter(candidate, current)) best[candidate.Product.Key] = candidate;
+        return best;
+    }
+
+    /// <summary>
+    /// The versions that count, by product. Two sources often know a product under different keys (the agent sends the MSI
+    /// upgrade code, Falcon only the name), so it is also found by its name and publisher, as in the catalog. One name can
+    /// have several versions (two .NET SDKs, each with its own upgrade code): each of them counts. A version nobody knows
+    /// decides nothing.
+    /// </summary>
+    private sealed class VersionList
+    {
+        private readonly Dictionary<string, HashSet<string>> _byKey = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<(string Publisher, string Version)>> _byTitle = new(StringComparer.Ordinal);
+
+        public VersionList(IEnumerable<EffectiveInstall> installs)
+        {
+            foreach (var i in installs.Where(i => i.Version != UnknownVersion))
             {
-                if (SoftwareNormalizer.IsExcluded(item, rules)) continue;
-                var product = SoftwareNormalizer.Product(item, rules);
-                var g = rules.GranularityOf(product.DisplayName);
-                var version = SoftwareNormalizer.NormalizeVersion(item.Version, g)
-                              ?? SoftwareNormalizer.NormalizeVersion(SoftwareNormalizer.VersionFromName(item.Name), g) ?? "unknown";
-                var candidate = new EffectiveInstall(product, version, input.Source, input.LastSeen);
-                if (!best.TryGetValue(product.Key, out var current) || IsBetter(candidate, current)) best[product.Key] = candidate;
+                Add(i.Product.Key, i.Version);
+                var name = SoftwareNormalizer.NameKey(i.Product.Publisher, i.Product.DisplayName);
+                if (name != i.Product.Key) Add(name, i.Version);
+                var title = SoftwareNormalizer.TitleKey(i.Product.DisplayName);
+                if (!_byTitle.TryGetValue(title, out var list)) _byTitle[title] = list = [];
+                list.Add((SoftwareNormalizer.PublisherKey(i.Product.Publisher), i.Version));
             }
         }
-        return best.Values.OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+
+        private void Add(string key, string version)
+        {
+            if (!_byKey.TryGetValue(key, out var versions)) _byKey[key] = versions = new(StringComparer.Ordinal);
+            versions.Add(version);
+        }
+
+        /// <summary>The product is in the list in another version, and not in this one.</summary>
+        public bool Contradicts(EffectiveInstall other)
+        {
+            var p = other.Product;
+            var known = _byKey.TryGetValue(SoftwareNormalizer.NameKey(p.Publisher, p.DisplayName), out var named) ? named : null;
+            if (_byKey.TryGetValue(p.Key, out var keyed)) known = known is null ? keyed : [.. known, .. keyed];
+            if (known is not null) return !known.Contains(other.Version);
+            // A publisher missing on one side does not make another product while only one publisher has the name.
+            if (!_byTitle.TryGetValue(SoftwareNormalizer.TitleKey(p.DisplayName), out var titled)) return false;
+            var publisher = SoftwareNormalizer.PublisherKey(p.Publisher);
+            var publishers = titled.Select(t => t.Publisher).Where(t => t.Length > 0).Distinct().ToList();
+            if (publishers.Count > 1 || publishers.Count == 1 && publisher.Length > 0) return false;
+            return titled.All(t => t.Version != other.Version);
+        }
     }
 
     private static bool IsBetter(EffectiveInstall a, EffectiveInstall b)

@@ -59,20 +59,20 @@ The push agent (Windows, from 1.5.4) reports a Store app with the name and publi
 
 ## Which source wins
 
-Software has **no source priority**. The rules are:
+This decides only the **version** of a product. Which products a device has is the list of all sources together (see [When a product disappears](#when-a-product-disappears)). The rules are:
 
-1. For each product on a device, the **newest report** wins. That report sets the version.
-2. If two reports have the same time, the order is push agent, CrowdStrike, SentinelOne, Intune, vCenter.
-3. If one report lists the product more than once, the higher version counts.
-4. If a report has no version, the version is "unknown".
+1. For a product the **push agent** lists, its version counts while its report is current, that is at most 2 days behind the newest report of the device. An older version from another source is left out, also when that source knows the product only by its name.
+2. For every other product, the **newest report** wins.
+3. If two reports have the same time, the order is push agent, CrowdStrike, SentinelOne, Intune, vCenter.
+4. If one report lists the product more than once, the higher version counts.
+5. If a report has no version, the version is "unknown". An agent that does not know the version leaves it to the other sources.
+
+The agent goes first because it reads the installed software at the moment it reports. CrowdStrike, Intune and SentinelOne say when they last saw the device, not how old their list of its software is: seen a minute ago, the list can still hold the version from before an update. When the agent stops reporting, the newest report decides again after 2 days.
+
+When several sources report the version that counts, the device page and TOPdesk name the one with the newest report.
 
 A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](./merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software. A source that is not being read (an outage) is never stale either, as for fields: its report cannot get newer while it is down.
 
-## When a product disappears
-
-A source can only say "installed". It **cannot say "not installed"**: a product that is missing from one source's list may just be invisible to that source. So a product stays on the device as long as at least one non-stale source lists it.
-
-When **no** non-stale source lists a product any more, it is still not removed at once. It is removed only when both conditions hold:
 ## How fast a change shows
 
 | Source | A new, updated or removed product reaches TopFeed |
@@ -88,6 +88,11 @@ The next sync run then merges it (every 15 minutes by default). With the default
 >
 > A new or updated product shows as soon as the agent reports it. A product removed from the device is only marked as not reported when CrowdStrike, Intune or SentinelOne no longer list it either.
 
+## When a product disappears
+
+A source can only say "installed". It **cannot say "not installed"**: a product that is missing from one source's list may just be invisible to that source. So a product stays on the device as long as at least one non-stale source lists it.
+
+When **no** non-stale source lists a product any more, it is still not removed at once. It is removed only when both conditions hold:
 
 - it was missing in at least **two reports**: the merge that first missed it, and a complete report made after that, and
 - it has been missing for at least **7 days**
@@ -141,7 +146,7 @@ Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 - Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source, last seen and status (installed, or no longer reported). Without a grid field on the mapping page the list is not written.
 - Only devices that are not archived and not excluded from sync are listed, and not those whose TOPdesk status is one of the inactive or retired statuses on the Rules page. A status in none of the lists counts as in use: TOPdesk's own `@status`, the default status field, only says OPERATIONAL or IMPACTED.
 - The list is written only when its content changed. About once an hour it is compared with TOPdesk, and rows someone changed by hand are corrected (see [Special fields](../admin/special-fields.md)).
-- A title reported **only by push agents** gets an asset once as many devices have it as set under "Minimum devices for agent-only software" (default 1, so at once). A higher number keeps one-off tools out of TOPdesk.
+- A title reported **only by push agents** gets an asset once as many devices have it as set under "Minimum devices for agent-only software" (default 1, so at once). A higher number keeps one-off tools out of TOPdesk. This counts for each version: one that only the agents have reported so far is agent-only, also when another source lists an older one.
 - When no device has a software version any more, its asset gets the "unused" status, at once by default ("Software unused after", Software catalog). When a device reports it again, it gets the "Status for software in use again" from the mapping page; without one the status stays as it is.
 
 On the **Software catalog** page you choose which products are tracked in TOPdesk ("Track in TOPdesk").

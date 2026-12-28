@@ -358,6 +358,56 @@ public class SoftwareTests
         Assert.Equal("131.0.6778.86", chrome.Version);
     }
 
+    /// <summary>What counts when the agent reported at <c>Now</c> and Falcon, which saw the device 20 minutes later, still has an old list.</summary>
+    private static List<string> WithLaterFalcon(SoftwareItem[] agent, SoftwareItem[] falcon, TimeSpan? later = null) => EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.PushAgent, Now, new(agent, true)),
+            new(SourceKind.CrowdStrike, Now + (later ?? TimeSpan.FromMinutes(20)), new(falcon, true)),
+        ], Rules).Select(i => $"{i.Product.DisplayName} {i.Version} {i.Source}").ToList();
+
+    [Fact]
+    public void The_version_of_the_agent_counts_although_another_source_saw_the_device_later()
+    {
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([new("Contoso Reader", "2.0", "Contoso")], [new("Contoso Reader", "1.0", "Contoso")]));
+        // Falcon does not know the MSI upgrade code the agent sends, and may leave out the publisher.
+        SoftwareItem msi = new("Contoso Reader", "2.0", "Contoso Ltd.", UpgradeCode: "{23170F69-40C1-2702-0000-000004000000}");
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([msi], [new("Contoso Reader", "1.0", "Contoso")]));
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([msi], [new("Contoso Reader", "1.0", null)]));
+        // Another publisher is another product, and what only Falcon knows stays.
+        Assert.Equal(["Contoso Reader 2.0 PushAgent", "Contoso Reader 1.0 CrowdStrike"], WithLaterFalcon([msi], [new("Contoso Reader", "1.0", "Fabrikam")]));
+        Assert.Equal(["Contoso Reader 2.0 PushAgent", "Fabrikam Editor 5.0 CrowdStrike"], WithLaterFalcon([msi], [new("Fabrikam Editor", "5.0", "Fabrikam")]));
+    }
+
+    [Fact]
+    public void The_agent_decides_only_the_version_and_only_while_it_reports()
+    {
+        SoftwareItem[] agent = [new("Contoso Reader", "2.0", "Contoso")];
+        // Both have the same version: the newest report is shown as its source, as without the agent.
+        Assert.Equal(["Contoso Reader 2.0 CrowdStrike"], WithLaterFalcon(agent, [new("Contoso Reader", "2.0", "Contoso")]));
+        // An agent that is more than two days behind has stopped reporting.
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon(agent, [new("Contoso Reader", "3.0", "Contoso")], TimeSpan.FromDays(2)));
+        Assert.Equal(["Contoso Reader 3.0 CrowdStrike"], WithLaterFalcon(agent, [new("Contoso Reader", "3.0", "Contoso")], TimeSpan.FromDays(2.1)));
+        SoftwareItem msi = new("Contoso Reader", "2.0", "Contoso", UpgradeCode: "{23170F69-40C1-2702-0000-000004000000}");
+        Assert.Equal(["Contoso Reader 3.0 CrowdStrike"], WithLaterFalcon([msi], [new("Contoso Reader", "3.0", "Contoso")], TimeSpan.FromDays(3)));
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([msi], [], TimeSpan.FromDays(3)));
+        // Nor can it decide a version it does not know.
+        Assert.Equal(["Contoso Reader 1.0 CrowdStrike"], WithLaterFalcon([new("Contoso Reader", null, "Contoso")], [new("Contoso Reader", "1.0", "Contoso")]));
+    }
+
+    [Fact]
+    public void Versions_the_agent_finds_side_by_side_all_stay()
+    {
+        SoftwareItem[] agent =
+        [
+            new("Contoso SDK", "8.0.1", "Contoso", UpgradeCode: "{00000000-0000-0000-0000-000000000008}"),
+            new("Contoso SDK", "9.0.1", "Contoso", UpgradeCode: "{00000000-0000-0000-0000-000000000009}"),
+        ];
+        var versions = (SoftwareItem[] falcon) => WithLaterFalcon(agent, falcon).Select(i => i.Split(' ')[2]).Distinct().Order().ToList();
+        Assert.Equal(["8.0.1", "9.0.1"], versions([new("Contoso SDK", "7.0.1", "Contoso")]));
+        Assert.Equal(["8.0.1", "9.0.1"], versions([new("Contoso SDK", "8.0.1", "Contoso")]));
+        // The same product listed twice counts once, with the higher version, and Falcon does not bring the lower one back.
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([new("Contoso Reader", "1.0", "Contoso"), new("Contoso Reader", "2.0", "Contoso")], [new("Contoso Reader", "1.0", "Contoso")]));
+    }
+
     [Fact]
     public void Granularity_major_minor()
     {
@@ -560,6 +610,15 @@ public class AlertTests
     }
 
     [Fact]
+    public void Dates_in_alerts_have_the_time_in_the_time_zone_of_the_pages()
+    {
+        var seen = Now.AddDays(-70);
+        var a = AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in use", LastStrongSeen = seen,
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = seen } }, Now, S).Single(x => x.Type == AlertType.DeviceInactive);
+        Assert.Contains($"Last seen {seen.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)}.", a.Details);
+    }
+
+    [Fact]
     public void Device_in_stock_does_not_alert() =>
         Assert.Empty(AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in stock", LastStrongSeen = Now.AddDays(-200) }, Now, S));
 
@@ -609,15 +668,6 @@ public class AlertTests
     [InlineData(null, false, true)]                     // not Windows
     public void Agent_gap_exclusions(SourceKind? protectedBy, bool mobile, bool notWindows)
     {
-    [Fact]
-    public void Dates_in_alerts_have_the_time_in_the_time_zone_of_the_pages()
-    {
-        var seen = Now.AddDays(-70);
-        var a = AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in use", LastStrongSeen = seen,
-            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = seen } }, Now, S).Single(x => x.Type == AlertType.DeviceInactive);
-        Assert.Contains($"Last seen {seen.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)}.", a.Details);
-    }
-
         var seen = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-1) };
         if (protectedBy is { } k) seen[k] = Now.AddDays(-1);
         var a = AlertRules.Evaluate(new DeviceActivity

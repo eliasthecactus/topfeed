@@ -234,6 +234,49 @@ public sealed class ExternalReviewSyncTests
     }
 
     [Fact]
+    public async Task An_older_list_of_another_source_does_not_bring_back_the_version_before_an_update()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var importOn = Json.Write(new Dictionary<string, string> { ["includeSoftware"] = "true" });
+        await p.QueryAsync(db => db.Integrations.Where(i => i.Id == "intune").ExecuteUpdateAsync(s => s.SetProperty(i => i.SettingsJson, importOn)));
+        var pair = await p.QueryAsync(db => (from i in db.SourceRecords.AsNoTracking()
+            join a in db.SourceRecords.AsNoTracking() on i.DeviceId equals a.DeviceId
+            where i.Source == "Intune" && a.Source == "PushAgent" && i.DeviceId != null && !i.IsDeleted && !a.IsDeleted
+                  && !i.IsWeakLink && !a.IsWeakLink && i.SupersededBy == null && a.SupersededBy == null && a.LastSeenAt != null && !i.IdentityUnstable && !a.IdentityUnstable
+            orderby a.LastSeenAt descending
+            select new { Intune = i.Id, Agent = a.Id, DeviceId = i.DeviceId!.Value, AgentSeen = a.LastSeenAt!.Value }).FirstAsync());
+        async Task ReportAsync(string agentVersion, TimeSpan intuneLater)
+        {
+            // The agent knows the product by its MSI upgrade code, Intune by its name.
+            var agent = Json.Write(new SoftwareReport([new SoftwareItem("Update Tool", agentVersion, "Update Vendor", UpgradeCode: "{11111111-2222-3333-4444-555555555555}")], true));
+            var intune = Json.Write(new SoftwareReport([new SoftwareItem("Update Tool", "1.0", "Update Vendor")], true));
+            await p.QueryAsync(db => db.Database.ExecuteSqlAsync($"UPDATE source_records SET software_json = {agent}::jsonb WHERE id = {pair.Agent}"));
+            await p.QueryAsync(db => db.Database.ExecuteSqlAsync($"UPDATE source_records SET software_json = {intune}::jsonb WHERE id = {pair.Intune}"));
+            await using var db = await p.DbFactory.CreateDbContextAsync();
+            var e = await db.SourceRecords.SingleAsync(r => r.Id == pair.Intune);
+            e.LastSeenAt = pair.AgentSeen + intuneLater;
+            e.NormalizedJson = Json.Write(Json.Read<SourceRecord>(e.NormalizedJson) with { LastSeen = e.LastSeenAt });
+            await db.SaveChangesAsync();
+            await MarkDirtyAsync(p, pair.DeviceId);
+            Assert.Equal("ok", (await p.Orchestrator.RunAsync("scheduled")).Status);
+        }
+        Task<List<string>> Installed() => p.QueryAsync(db => (from s in db.DeviceSoftware.AsNoTracking()
+            join v in db.SoftwareVersions on s.VersionId equals v.Id
+            join pr in db.SoftwareProducts on v.ProductId equals pr.Id
+            where s.DeviceId == pair.DeviceId && pr.DisplayName == "Update Tool" orderby v.Version select v.Version).ToListAsync());
+
+        await ReportAsync("1.0", TimeSpan.FromMinutes(20));
+        Assert.Equal(["1.0"], await Installed());
+        // The product is updated. Intune sees the device after the agent's report, with its list from before.
+        await ReportAsync("2.0", TimeSpan.FromMinutes(20));
+        Assert.Equal(["2.0"], await Installed());
+        // The agent has not reported for three days while Intune has: now Intune's list is the one to go by.
+        await ReportAsync("2.0", TimeSpan.FromDays(3));
+        Assert.Equal(["1.0"], await Installed());
+    }
+
+    [Fact]
     public async Task Software_of_a_source_in_outage_is_not_counted_as_missing()
     {
         await using var p = await Pipeline.CreateAsync();
