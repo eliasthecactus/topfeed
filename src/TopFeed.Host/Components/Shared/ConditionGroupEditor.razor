@@ -1,0 +1,188 @@
+@* Conditions combined with "and", "or" or "none of", with groups inside. Draws itself again for each group. *@
+<div class="@(Depth == 0 ? "tf-cond" : "tf-cond tf-cond-group")" role="group" aria-label="@(Depth == 0 ? "Conditions" : "Group of conditions")">
+    <div class="tf-cond-head">
+        <span class="tf-muted tf-cond-word">@Word</span>
+        <FluentSelect TOption="ConditionMode" TValue="ConditionMode" Items="_modes" OptionText="m => ModeText(m)" @bind-Value="Group.Mode" @bind-Value:after="Changed"
+                      Disabled="!IsAdmin" Width="250px" AriaLabel="How the conditions are combined" title="@ModeHelp(Group.Mode)" />
+        <FluentSpacer />
+        @if (IsAdmin && OnRemove.HasDelegate)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove this group with its conditions" OnClick="OnRemove" />
+        }
+    </div>
+    @for (var j = 0; j < Group.Conditions.Count; j++)
+    {
+        var c = Group.Conditions[j];
+        var error = TemplateRuleEngine.Validate(c.ToCondition());
+        <div class="tf-cond-row" @key="c">
+            <span class="tf-muted tf-cond-word">@(j == 0 ? null : Joiner)</span>
+            <FluentSelect TOption="string" TValue="string" Items="_fields" OptionText="k => FieldText(k)" @bind-Value="c.Field" @bind-Value:after="Changed"
+                          Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test" title="@FieldHelp(c.Field)" />
+            <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed"
+                          Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison" title="@OperatorHelp(c.Operator)" />
+            @if (!TemplateRuleEngine.NeedsValue(c.Operator))
+            {
+                <span></span>
+            }
+            else if (ValueOptions(c.Field) is { } options && c.Operator is ConditionOperator.Is or ConditionOperator.IsNot)
+            {
+                <FluentSelect TOption="Opt" TValue="string" Items="WithCurrent(options, c.Value)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                              @bind-Value="c.Value" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Value" Placeholder="Choose a value"
+                              Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
+            }
+            else
+            {
+                <FluentTextInput @bind-Value="c.Value" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Value" Placeholder="@ValueHint(c.Field, c.Operator)"
+                                 Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
+            }
+            @if (IsAdmin)
+            {
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove condition" Class="tf-cond-remove"
+                              OnClick="() => RemoveCondition(c)" />
+            }
+        </div>
+    }
+    @for (var j = 0; j < Group.Groups.Count; j++)
+    {
+        var sub = Group.Groups[j];
+        <ConditionGroupEditor @key="sub" Group="sub" Depth="Depth + 1" Word="@(j == 0 && Group.Conditions.Count == 0 ? null : Joiner)" IsAdmin="IsAdmin" OnChange="OnChange" OnRemove="() => RemoveGroup(sub)" />
+    }
+    @if (Group.Conditions.Count + Group.Groups.Count == 0) { <p class="tf-help tf-danger">@(Depth == 0 ? "A rule needs at least one condition." : "A group needs at least one condition.")</p> }
+    @if (IsAdmin)
+    {
+        <div class="tf-row tf-mt-s">
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddCondition" Title="Adds a condition on one value of the device.">Add condition</FluentButton>
+            @if (Depth < MaxDepth)
+            {
+                <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.GroupList())" OnClick="AddGroup"
+                              Title="Adds conditions that count as one, like brackets: for example all of these, and at least one of those.">Add group</FluentButton>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>Groups inside groups, below the rule itself. More than this nobody can read.</summary>
+    private const int MaxDepth = 3;
+
+    [Parameter, EditorRequired] public ConditionGroupRow Group { get; set; } = new();
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public int Depth { get; set; }
+    /// <summary>The word before the group: "When" for the rule, "and" or "or" for a group inside another.</summary>
+    [Parameter] public string? Word { get; set; } = "When";
+    [Parameter] public EventCallback OnChange { get; set; }
+    [Parameter] public EventCallback OnRemove { get; set; }
+
+    private static readonly ConditionMode[] _modes = Enum.GetValues<ConditionMode>();
+    private static readonly ConditionOperator[] _operators = Enum.GetValues<ConditionOperator>();
+    private readonly List<string> _fields =
+    [
+        RuleFields.Type, FieldKeys.ChassisType, FieldKeys.Model, FieldKeys.Manufacturer, FieldKeys.OsName, FieldKeys.IsVirtual,
+        FieldKeys.DeviceType, FieldKeys.OuPath, FieldKeys.Domain, FieldKeys.Hostname, FieldKeys.ServerType, FieldKeys.ServerRole, RuleFields.Source,
+        .. Display.CustomFieldKeys,
+    ];
+
+    private string Joiner => Group.Mode == ConditionMode.All ? "and" : "or";
+
+    private Task Changed() => OnChange.InvokeAsync();
+    private Task AddCondition() { Group.Conditions.Add(new ConditionRow()); return Changed(); }
+    // A group is mostly wanted for the opposite of what is around it: "or" inside "and", "and" inside "or".
+    private Task AddGroup()
+    {
+        Group.Groups.Add(new ConditionGroupRow { Mode = Group.Mode == ConditionMode.All ? ConditionMode.Any : ConditionMode.All, Conditions = [new ConditionRow()] });
+        return Changed();
+    }
+    private Task RemoveCondition(ConditionRow c) { Group.Conditions.Remove(c); return Changed(); }
+    private Task RemoveGroup(ConditionGroupRow g) { Group.Groups.Remove(g); return Changed(); }
+
+    private static string ModeText(ConditionMode m) => m switch
+    {
+        ConditionMode.Any => "at least one of these holds",
+        ConditionMode.None => "none of these holds",
+        _ => "all of these hold",
+    };
+
+    private static string ModeHelp(ConditionMode m) => m switch
+    {
+        ConditionMode.Any => "Or: one condition or group that holds is enough.",
+        ConditionMode.None => "Not: no condition and no group may hold. A value the device does not have does not hold.",
+        _ => "And: every condition and every group must hold.",
+    };
+
+    private static string FieldText(string? key) => key switch
+    {
+        RuleFields.Type => "Type (TopFeed)",
+        RuleFields.Source => "Reported by",
+        _ => Display.Field(key),
+    };
+
+    private static string? FieldHelp(string? key) => key switch
+    {
+        RuleFields.Type => "What TopFeed derives from the data: computer, server, phone, tablet, OT device, network device or IoT device, whatever template the asset is in. A virtual machine with Windows 10 or 11 is a computer.",
+        RuleFields.Source => "A source that reports the device, for example Intune.",
+        FieldKeys.ChassisType => "The kind of case: notebook, desktop, tablet, phone, server or virtual. Reported by the push agent, CrowdStrike, SentinelOne and Intune; empty for a device that none of them reports.",
+        FieldKeys.IsVirtual => "Whether the device is a virtual machine, client or server. Reported by vCenter, Azure, the push agent and Tenable OT Security.",
+        FieldKeys.DeviceType => "The device type Intune or Tenable OT Security reports.",
+        FieldKeys.ServerType => "For servers: virtual or bare metal.",
+        FieldKeys.ServerRole => "For servers: os or hypervisor.",
+        _ => null,
+    };
+
+    private static string OperatorText(ConditionOperator o) => o switch
+    {
+        ConditionOperator.Is => "is",
+        ConditionOperator.IsNot => "is not",
+        ConditionOperator.Contains => "contains",
+        ConditionOperator.NotContains => "does not contain",
+        ConditionOperator.StartsWith => "starts with",
+        ConditionOperator.Matches => "matches (regular expression)",
+        ConditionOperator.IsEmpty => "is empty",
+        ConditionOperator.IsNotEmpty => "is not empty",
+        _ => o.ToString(),
+    };
+
+    private static string? OperatorHelp(ConditionOperator o) => o switch
+    {
+        ConditionOperator.Is => "The value equals this text, ignoring case.",
+        ConditionOperator.IsNot => "The value is not this text, ignoring case. An empty value also counts.",
+        ConditionOperator.Contains => "The value contains this text, ignoring case.",
+        ConditionOperator.NotContains => "The value does not contain this text, ignoring case. An empty value also counts.",
+        ConditionOperator.StartsWith => "The value starts with this text, ignoring case.",
+        ConditionOperator.Matches => "The value matches this regular expression, ignoring case.",
+        ConditionOperator.IsEmpty => "The value is missing or blank.",
+        ConditionOperator.IsNotEmpty => "The value is present.",
+        _ => null,
+    };
+
+    private static readonly List<Opt> _typeOptions = [new("computer", "Computer"), new("server", "Server"), new("phone", "Phone"), new("tablet", "Tablet"),
+        new("ot", "OT device"), new("network", "Network device"), new("iot", "IoT device")];
+    private static readonly List<Opt> _sourceValueOptions = Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s))).ToList();
+    private static readonly List<Opt> _chassisOptions = [new("notebook", "Notebook"), new("desktop", "Desktop"), new("tablet", "Tablet"), new("server", "Server"), new("virtual", "Virtual machine")];
+    private static readonly List<Opt> _boolOptions = [new("true", "Yes"), new("false", "No")];
+    private static readonly List<Opt> _serverTypeOptions = [new("virtual", "Virtual"), new("bare_metal", "Bare metal")];
+
+    /// <summary>Fixed values of a field, offered as a list for "is" and "is not".</summary>
+    private static List<Opt>? ValueOptions(string? field) => field switch
+    {
+        RuleFields.Type => _typeOptions,
+        RuleFields.Source => _sourceValueOptions,
+        FieldKeys.ChassisType => _chassisOptions,
+        FieldKeys.IsVirtual => _boolOptions,
+        FieldKeys.ServerType => _serverTypeOptions,
+        _ => null,
+    };
+
+    private static IEnumerable<Opt> WithCurrent(IReadOnlyList<Opt> options, string? current) =>
+        string.IsNullOrEmpty(current) || options.Any(o => string.Equals(o.Value, current, StringComparison.OrdinalIgnoreCase)) ? options : [.. options, new Opt(current, current)];
+
+    private static string ValueHint(string? field, ConditionOperator op) => op == ConditionOperator.Matches ? "For example ^(Latitude|ThinkPad)" : field switch
+    {
+        FieldKeys.Model => "For example ThinkPad",
+        FieldKeys.Manufacturer => "For example Lenovo",
+        FieldKeys.OsName => "For example Windows 11",
+        FieldKeys.OuPath => "For example Clients/Notebooks",
+        FieldKeys.Hostname => "For example NB-",
+        FieldKeys.ChassisType => "notebook, desktop, tablet, server or virtual",
+        _ => "Value",
+    };
+}

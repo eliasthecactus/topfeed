@@ -78,7 +78,8 @@ public static class DeviceClassifier
         var hypervisor = isVCenterHost || fam == OsFamily.Esxi
                          || string.Equals(serverRole, "hypervisor", StringComparison.OrdinalIgnoreCase);
 
-        var isServer = hypervisor || isVCenterVm || deviceTypeFromOt && dt == "server" || OsNormalizer.IsServerOs(osName)
+        // A VM in vCenter is a server unless it runs a Windows for workstations (a virtual desktop), as in Azure.
+        var isServer = hypervisor || isVCenterVm && !OsNormalizer.IsWindowsClient(osName) || deviceTypeFromOt && dt == "server" || OsNormalizer.IsServerOs(osName)
                        || chassis?.Contains("server", StringComparison.OrdinalIgnoreCase) == true
                        || chassis?.Contains("rack", StringComparison.OrdinalIgnoreCase) == true
                        || (virt && fam == OsFamily.Linux);

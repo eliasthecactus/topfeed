@@ -12,7 +12,7 @@
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="@($"Products ({_products.Count})")" title="Every software product found on devices, with its counts, version detail and whether it is tracked in TOPdesk.">
+    <FluentTab Header="@($"Products ({_products.Count})")" Tooltip="Every software product found on devices, with its counts, version detail and whether it is tracked in TOPdesk.">
         <CommandBar>
             <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="280px" Placeholder="Product or publisher">
                 <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
@@ -64,7 +64,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="Names and settings" title="Product and publisher names, exclusion patterns and when software is written to TOPdesk. Saved with the save bar.">
+    <FluentTab Header="Names and settings" Tooltip="Product and publisher names, exclusion patterns and when software is written to TOPdesk. Saved with the save bar.">
         @if (_v is null)
         {
             <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>

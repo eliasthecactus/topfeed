@@ -29,7 +29,7 @@
 }
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="@($"Templates ({_v.Templates.Count})")" title="The TOPdesk hardware templates TopFeed reads, the fallback template and the software template." IconStart="@(new Icons.Regular.Size20.AppsList())">
+    <FluentTab Header="@($"Templates ({_v.Templates.Count})")" Tooltip="The TOPdesk hardware templates TopFeed reads, the fallback template and the software template." IconStart="@(new Icons.Regular.Size20.AppsList())">
         <SectionCard Title="Hardware templates" Description="TopFeed reads the assets of every template listed here; each template has its own fields. Which template a device belongs in is decided on the Template routing tab, and what a device is (computer, server, phone, tablet) TopFeed takes from its data, whatever template it is in.">
             <div class="tf-grid-scroll">
                 <table class="tf-table tf-mapping-table">
@@ -117,7 +117,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="@($"Template routing ({_v.Rules.Count})")" title="Rules that choose the template for a device, first match wins, and whether assets in another template are flagged." IconStart="@(new Icons.Regular.Size20.BranchFork())">
+    <FluentTab Header="@($"Template routing ({_v.Rules.Count})")" Tooltip="Rules that choose the template for a device, first match wins, and whether assets in another template are flagged." IconStart="@(new Icons.Regular.Size20.BranchFork())">
         <SectionCard Description="@RoutingHelp">
             @for (var i = 0; i < _v.Rules.Count; i++)
             {
@@ -135,59 +135,8 @@
                             <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove rule" OnClick="() => { _v.Rules.RemoveAt(index); Changed(); }" />
                         }
                     </div>
-                    <table class="tf-table tf-table-compact">
-                        <tbody>
-                            @for (var j = 0; j < rule.Conditions.Count; j++)
-                            {
-                                var cIndex = j;
-                                var c = rule.Conditions[j];
-                                var error = TemplateRuleEngine.Validate(c.ToCondition());
-                                <tr @key="c">
-                                    <td style="width:60px" class="tf-muted">@(cIndex == 0 ? "When" : "and")</td>
-                                    <td style="width:24%">
-                                        <FluentSelect TOption="string" TValue="string" Items="_ruleFields" OptionText="k => RuleFieldText(k)" @bind-Value="c.Field" @bind-Value:after="Changed"
-                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Value to test"
-                                                      title="@(c.Field switch { RuleFields.Type => "What TopFeed derives from the data: computer, server, phone, tablet, OT device, network device or IoT device, whatever template the asset is in.", RuleFields.Source => "A source that reports the device, for example Intune.", FieldKeys.ChassisType => "The form factor reported by the push agent, CrowdStrike or Intune: notebook, desktop, tablet, phone, server or virtual.", FieldKeys.DeviceType => "The device type Intune or Tenable OT Security reports.", FieldKeys.ServerType => "For servers: virtual or bare metal.", FieldKeys.ServerRole => "For servers: os or hypervisor.", _ => null })" />
-                                    </td>
-                                    <td style="width:20%">
-                                        <FluentSelect TOption="ConditionOperator" TValue="ConditionOperator" Items="_operators" OptionText="o => OperatorText(o)" @bind-Value="c.Operator" @bind-Value:after="Changed"
-                                                      Disabled="!IsAdmin" Width="100%" AriaLabel="Comparison"
-                                                      title="@(c.Operator switch { ConditionOperator.Is => "The value equals this text, ignoring case.", ConditionOperator.IsNot => "The value is not this text, ignoring case. An empty value also counts.", ConditionOperator.Contains => "The value contains this text, ignoring case.", ConditionOperator.NotContains => "The value does not contain this text, ignoring case. An empty value also counts.", ConditionOperator.StartsWith => "The value starts with this text, ignoring case.", ConditionOperator.Matches => "The value matches this regular expression, ignoring case.", ConditionOperator.IsEmpty => "The value is missing or blank.", ConditionOperator.IsNotEmpty => "The value is present.", _ => null })" />
-                                    </td>
-                                    <td>
-                                        @if (!TemplateRuleEngine.NeedsValue(c.Operator))
-                                        {
-                                            <span></span>
-                                        }
-                                        else if (ValueOptions(c.Field) is { } options && c.Operator is ConditionOperator.Is or ConditionOperator.IsNot)
-                                        {
-                                            <FluentSelect TOption="Opt" TValue="string" Items="WithCurrent(options, c.Value)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                                          @bind-Value="c.Value" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="Value" Placeholder="Choose a value"
-                                                          Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
-                                        }
-                                        else
-                                        {
-                                            <FluentTextInput @bind-Value="c.Value" @bind-Value:after="Changed" Immediate="true" ReadOnly="!IsAdmin" Width="100%" AriaLabel="Value" Placeholder="@ValueHint(c.Field, c.Operator)"
-                                                             Message="@error" MessageState="@(error is null ? null : MessageState.Error)" />
-                                        }
-                                    </td>
-                                    <td style="width:44px">
-                                        @if (IsAdmin)
-                                        {
-                                            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Dismiss())" Title="Remove condition"
-                                                          OnClick="() => { rule.Conditions.RemoveAt(cIndex); Changed(); }" />
-                                        }
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                    @if (rule.Conditions.Count == 0) { <p class="tf-help tf-danger">A rule needs at least one condition.</p> }
+                    <ConditionGroupEditor Group="rule" IsAdmin="IsAdmin" OnChange="Changed" />
                     <div class="tf-row tf-mt-s">
-                        @if (IsAdmin)
-                        {
-                            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => { rule.Conditions.Add(new CondRow()); Changed(); }" Title="The rule holds only when all its conditions hold.">Add condition</FluentButton>
-                        }
                         <FluentSpacer />
                         <span class="tf-muted">Then the template is</span>
                         <FluentSelect TOption="Opt" TValue="string" Items="RuleTemplateOptions(rule.Template)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
@@ -240,7 +189,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Field mapping" title="Per template: the Asset-ID of new assets and which TOPdesk field receives each TopFeed value." IconStart="@(new Icons.Regular.Size20.TableSimple())">
+    <FluentTab Header="Field mapping" Tooltip="Per template: the Asset-ID of new assets and which TOPdesk field receives each TopFeed value." IconStart="@(new Icons.Regular.Size20.TableSimple())">
         <SectionCard Description="&quot;Respect manual edits&quot; leaves a field alone when someone changed it in TOPdesk since TopFeed last wrote it. &quot;TopFeed always wins&quot; overwrites it in every sync.">
             @if (_v.Templates.Count == 0)
             {
@@ -252,7 +201,7 @@
                     var template = t;
                     var rows = template.Fields;
                     var tdFields = _templateFields.GetValueOrDefault(template.Key);
-                    <FluentTab Header="@($"{(string.IsNullOrWhiteSpace(template.Name) ? "New template" : template.Name)} ({rows.Count})")" @key="template.Key" title="The Asset-ID pattern and the fields TopFeed writes to the assets of this template.">
+                    <FluentTab Header="@($"{(string.IsNullOrWhiteSpace(template.Name) ? "New template" : template.Name)} ({rows.Count})")" @key="template.Key" Tooltip="The Asset-ID pattern and the fields TopFeed writes to the assets of this template.">
                         @{ var patternError = PatternError(template.AssetIdPattern); }
                         <div class="tf-setting tf-mt-s">
                             <div class="tf-setting-label">
@@ -374,7 +323,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Special fields" title="Fields TopFeed reads or writes on every hardware asset, the fields of the software template and the software statuses." IconStart="@(new Icons.Regular.Size20.Options())">
+    <FluentTab Header="Special fields" Tooltip="Fields TopFeed reads or writes on every hardware asset, the fields of the software template and the software statuses." IconStart="@(new Icons.Regular.Size20.Options())">
         <SectionCard Title="Hardware assets" Description="Fields TopFeed reads or writes on every hardware template.">
             @SpecialField("Exclude from sync", "A yes/no field. When set, TopFeed never changes this asset.", HardwareFields(), () => _v.Special.IgnoreFieldId, v => _v.Special.IgnoreFieldId = v)
             @SpecialField("Status", "Optional. The field that says whether an asset is in use, in stock or retired. The status lists on the Rules page compare with it; for a dropdown, with the option names. TopFeed writes it only when \"Set the status in TOPdesk\" is on. Leave empty for TOPdesk's own status, which only says operational or impacted.", HardwareFields(), () => _v.Special.StatusFieldId, v => _v.Special.StatusFieldId = v, optional: true, noneText: "TOPdesk status (@status)")
@@ -543,18 +492,23 @@
         public List<Row> Fields { get; set; } = [];
         public string AssetIdPattern { get; set; } = "";
     }
-    private sealed class CondRow
-    {
-        public string Field { get; set; } = FieldKeys.ChassisType;
-        public ConditionOperator Operator { get; set; } = ConditionOperator.Is;
-        public string Value { get; set; } = "";
-        public RuleCondition ToCondition() => new() { Field = Field, Operator = Operator, Value = TemplateRuleEngine.NeedsValue(Operator) ? Value.Trim() : "" };
-    }
-    private sealed class RuleRow
+    private sealed class RuleRow : ConditionGroupRow
     {
         public string Template { get; set; } = "";
-        public List<CondRow> Conditions { get; set; } = [];
         public bool Flag { get; set; } = true;
+
+        public static RuleRow Of(TemplateRule r)
+        {
+            var row = new RuleRow { Template = r.Template, Flag = r.Flag };
+            row.Load(r);
+            return row;
+        }
+
+        public TemplateRule ToRule()
+        {
+            var g = ToGroup();
+            return new() { Template = Template, Flag = Flag, Mode = g.Mode, Conditions = g.Conditions, Groups = g.Groups };
+        }
     }
     private sealed class Special
     {
@@ -586,13 +540,6 @@
     }
 
     private readonly List<string> _fieldKeys = Display.AllFieldKeysWithCustom.ToList();
-    private static readonly ConditionOperator[] _operators = Enum.GetValues<ConditionOperator>();
-    private readonly List<string> _ruleFields =
-    [
-        RuleFields.Type, FieldKeys.ChassisType, FieldKeys.Model, FieldKeys.Manufacturer, FieldKeys.OsName, FieldKeys.IsVirtual,
-        FieldKeys.DeviceType, FieldKeys.OuPath, FieldKeys.Domain, FieldKeys.Hostname, FieldKeys.ServerType, FieldKeys.ServerRole, RuleFields.Source,
-        .. Display.CustomFieldKeys,
-    ];
 
     private Vm? _v;
     private string _snapshot = "";
@@ -606,11 +553,10 @@
     private TemplatePreview? _preview;
 
     private bool IsDirty => _v is not null && Json.Write(_v) != _snapshot;
-    private bool RulesValid => _v is not null && _v.Rules.All(r => r.Conditions.Count > 0 && _v.Templates.Any(t => t.Key == r.Template)
-        && r.Conditions.All(c => TemplateRuleEngine.Validate(c.ToCondition()) is null));
+    private bool RulesValid => _v is not null && _v.Rules.All(r => _v.Templates.Any(t => t.Key == r.Template) && TemplateRuleEngine.IsValid(r.ToGroup()));
     private string? FallbackError => _v is null || _v.Templates.Count == 0 || _v.Templates.Any(t => t.Key == _v.Fallback) ? null : "Choose the fallback template.";
     private string FallbackName => _v?.Templates.FirstOrDefault(t => t.Key == _v.Fallback) is { } f && !string.IsNullOrWhiteSpace(f.Name) ? f.Name : "(none chosen)";
-    private string RoutingHelp => "Which template a device belongs in. The rules are checked from top to bottom and the first rule whose conditions all hold decides; "
+    private string RoutingHelp => "Which template a device belongs in. The rules are checked from top to bottom and the first rule that holds decides; "
         + $"when none holds, the device goes in the fallback template, {FallbackName} (on the Templates tab). Routing chooses the template for new assets. A rule that flags "
         + "also raises a \"Wrong template\" alert for an asset that is in another template. TopFeed never moves an asset to another template.";
     private bool CanSave => _v is not null && RulesValid && FallbackError is null
@@ -641,12 +587,7 @@
             }).ToList(),
             SoftwareTemplate = m.SoftwareTemplate,
             Fallback = m.Fallback()?.Key ?? "",
-            Rules = m.TemplateRules.Select(r => new RuleRow
-            {
-                Template = r.Template,
-                Flag = r.Flag,
-                Conditions = r.Conditions.Select(c => new CondRow { Field = c.Field, Operator = c.Operator, Value = c.Value }).ToList(),
-            }).ToList(),
+            Rules = m.TemplateRules.Select(RuleRow.Of).ToList(),
             Special = new Special
             {
                 IgnoreFieldId = m.IgnoreFieldId, StatusFieldId = m.StatusFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId, DrivesGridFieldId = m.DrivesGridFieldId, AccountsGridFieldId = m.AccountsGridFieldId,
@@ -710,9 +651,6 @@
 
     private static IEnumerable<TopdeskTemplateField> WithCurrent(IReadOnlyList<TopdeskTemplateField> fields, string? current) =>
         string.IsNullOrEmpty(current) || fields.Any(f => f.Id == current) ? fields : [.. fields, new TopdeskTemplateField(current, $"{current} (not in template)", "", [])];
-
-    private static IEnumerable<Opt> WithCurrent(IReadOnlyList<Opt> options, string? current) =>
-        string.IsNullOrEmpty(current) || options.Any(o => string.Equals(o.Value, current, StringComparison.OrdinalIgnoreCase)) ? options : [.. options, new Opt(current, current)];
 
     private static readonly TopdeskTemplateField NoField = new("", "Not written", "", []);
 
@@ -862,7 +800,7 @@
 
     private void AddRule()
     {
-        _v!.Rules.Add(new RuleRow { Template = _v.Templates.FirstOrDefault()?.Key ?? "", Conditions = [new CondRow()] });
+        _v!.Rules.Add(new RuleRow { Template = _v.Templates.FirstOrDefault()?.Key ?? "", Conditions = [new ConditionRow()] });
         Changed();
     }
 
@@ -881,54 +819,6 @@
         return list;
     }
 
-    private static string RuleFieldText(string? key) => key switch
-    {
-        RuleFields.Type => "Type (TopFeed)",
-        RuleFields.Source => "Reported by",
-        _ => Display.Field(key),
-    };
-
-    private static string OperatorText(ConditionOperator o) => o switch
-    {
-        ConditionOperator.Is => "is",
-        ConditionOperator.IsNot => "is not",
-        ConditionOperator.Contains => "contains",
-        ConditionOperator.NotContains => "does not contain",
-        ConditionOperator.StartsWith => "starts with",
-        ConditionOperator.Matches => "matches (regular expression)",
-        ConditionOperator.IsEmpty => "is empty",
-        ConditionOperator.IsNotEmpty => "is not empty",
-        _ => o.ToString(),
-    };
-
-    private static readonly List<Opt> _typeOptions = [new("computer", "Computer"), new("server", "Server"), new("phone", "Phone"), new("tablet", "Tablet"),
-        new("ot", "OT device"), new("network", "Network device"), new("iot", "IoT device")];
-    private static readonly List<Opt> _sourceValueOptions = Display.DataSources.Select(s => new Opt(s.ToString(), Display.Source(s))).ToList();
-    private static readonly List<Opt> _chassisOptions = [new("notebook", "Notebook"), new("desktop", "Desktop"), new("tablet", "Tablet"), new("server", "Server"), new("virtual", "Virtual machine")];
-    private static readonly List<Opt> _boolOptions = [new("true", "Yes"), new("false", "No")];
-    private static readonly List<Opt> _serverTypeOptions = [new("virtual", "Virtual"), new("bare_metal", "Bare metal")];
-
-    /// <summary>Fixed values of a field, offered as a list for "is" and "is not".</summary>
-    private static List<Opt>? ValueOptions(string? field) => field switch
-    {
-        RuleFields.Type => _typeOptions,
-        RuleFields.Source => _sourceValueOptions,
-        FieldKeys.ChassisType => _chassisOptions,
-        FieldKeys.IsVirtual => _boolOptions,
-        FieldKeys.ServerType => _serverTypeOptions,
-        _ => null,
-    };
-
-    private static string ValueHint(string? field, ConditionOperator op) => op == ConditionOperator.Matches ? "For example ^(Latitude|ThinkPad)" : field switch
-    {
-        FieldKeys.Model => "For example ThinkPad",
-        FieldKeys.Manufacturer => "For example Lenovo",
-        FieldKeys.OsName => "For example Windows 11",
-        FieldKeys.OuPath => "For example Clients/Notebooks",
-        FieldKeys.Hostname => "For example NB-",
-        FieldKeys.ChassisType => "notebook, desktop, tablet, server or virtual",
-        _ => "Value",
-    };
 
     private TopdeskMappingConfig Build(TopdeskMappingConfig current)
     {
@@ -943,7 +833,7 @@
             }).ToList(),
             SoftwareTemplate = v.SoftwareTemplate.Trim(),
             FallbackTemplate = v.Fallback,
-            TemplateRules = v.Rules.Select(r => new TemplateRule { Template = r.Template, Flag = r.Flag, Conditions = r.Conditions.Select(c => c.ToCondition()).ToList() }).ToList(),
+            TemplateRules = v.Rules.Select(r => r.ToRule()).ToList(),
             Templates = null,
             Fields = null,
             IgnoreFieldId = v.Special.IgnoreFieldId.Trim(), StatusFieldId = v.Special.StatusFieldId.Trim(), SuppressAlertsFieldId = v.Special.SuppressAlertsFieldId.Trim(),

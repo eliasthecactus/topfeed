@@ -41,7 +41,7 @@ else
     </SectionCard>
 }
 <FluentTabs Class="tf-tabs tf-mt-m" @bind-ActiveTabId="_tab">
-<FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")" title="What TopFeed would change in TOPdesk now, and why each change is still waiting.">
+<FluentTab Id="pending" Header="@($"Pending changes ({Fmt.Number(_pendingTotal)})")" Tooltip="What TopFeed would change in TOPdesk now, and why each change is still waiting.">
 <p class="tf-help">
     What TopFeed would change in TOPdesk now: the difference between TopFeed's data and TOPdesk, as of the last sync run@(_lastRun is null ? "" : $" ({Fmt.Time(_lastRun)})").
     A run starts every @SchedulerMinutes minutes and writes what it may; a change stays here while dry run holds it back or while its write fails. E-mails and incidents are events, not changes: see History.
@@ -93,7 +93,7 @@ else
 </div>
 </FluentTab>
 
-<FluentTab Id="history" Header="History" title="What each sync run wrote, planned in dry run or sent, kept as a record.">
+<FluentTab Id="history" Header="History" Tooltip="What each sync run wrote, planned in dry run or sent, kept as a record.">
 <p class="tf-help">What each sync run wrote, planned in dry run, or sent, kept as a record. For what is still to do, see Pending changes.</p>
 @if (_summary is { Count: > 0 })
 {

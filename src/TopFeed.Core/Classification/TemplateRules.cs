@@ -13,12 +13,28 @@ public sealed record RuleCondition
     public string Value { get; init; } = "";
 }
 
-/// <summary>Template routing: when all conditions hold, the device belongs in <see cref="Template"/>.</summary>
-public sealed record TemplateRule
+/// <summary>How many parts of a group (its conditions and the groups in it) must hold.</summary>
+public enum ConditionMode { All, Any, None }
+
+/// <summary>
+/// Conditions combined with "and", "or" or "none of", and groups of them inside: "virtual machine is yes, and any of
+/// (operating system contains Windows 10, operating system contains Windows 11)".
+/// </summary>
+public record ConditionGroup
+{
+    public ConditionMode Mode { get; init; } = ConditionMode.All;
+    public List<RuleCondition> Conditions { get; init; } = [];
+    public List<ConditionGroup> Groups { get; init; } = [];
+}
+
+/// <summary>
+/// Template routing: when the conditions hold, the device belongs in <see cref="Template"/>. Up to 0.18 a rule was a list of
+/// conditions that all had to hold; read from there, it is the same rule.
+/// </summary>
+public sealed record TemplateRule : ConditionGroup
 {
     /// <summary>Key of the hardware template the device goes to.</summary>
     public string Template { get; init; } = "";
-    public List<RuleCondition> Conditions { get; init; } = [];
     /// <summary>
     /// Whether an asset that is in another template raises a "Wrong template" alert. Off: the rule only decides where
     /// new assets go.
@@ -37,7 +53,7 @@ public static class RuleFields
 
 public sealed record RuleMatch(int Index, TemplateRule Rule);
 
-/// <summary>Evaluates template routing in order; the first rule whose conditions all hold wins.</summary>
+/// <summary>Evaluates template routing in order; the first rule that holds wins.</summary>
 public static class TemplateRuleEngine
 {
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
@@ -49,12 +65,33 @@ public static class TemplateRuleEngine
         for (var i = 0; i < rules.Count; i++)
         {
             var rule = rules[i];
-            if (rule.Conditions.Count == 0 || string.IsNullOrWhiteSpace(rule.Template)) continue;
+            if (HasEmptyGroup(rule) || string.IsNullOrWhiteSpace(rule.Template)) continue;
             if (templateExists is not null && !templateExists(rule.Template)) continue;
-            if (rule.Conditions.All(c => Holds(c, values(c.Field)))) return new(i, rule);
+            if (Holds(rule, values)) return new(i, rule);
         }
         return null;
     }
+
+    public static bool Holds(ConditionGroup g, Func<string, IReadOnlyList<string>> values)
+    {
+        var parts = g.Conditions.Select(c => Holds(c, values(c.Field))).Concat(g.Groups.Select(s => Holds(s, values)));
+        return g.Mode switch
+        {
+            ConditionMode.Any => parts.Any(holds => holds),
+            ConditionMode.None => !parts.Any(holds => holds),
+            _ => parts.All(holds => holds),
+        };
+    }
+
+    /// <summary>
+    /// Whether the group, or one inside it, has nothing to test. "All of nothing" would hold for every device, so a rule
+    /// with such a group is skipped, and the page does not save it.
+    /// </summary>
+    public static bool HasEmptyGroup(ConditionGroup g) => g.Conditions.Count + g.Groups.Count == 0 || g.Groups.Any(HasEmptyGroup);
+
+    public static bool IsValid(ConditionGroup g) => !HasEmptyGroup(g) && ConditionsOf(g).All(c => Validate(c) is null);
+
+    private static IEnumerable<RuleCondition> ConditionsOf(ConditionGroup g) => g.Conditions.Concat(g.Groups.SelectMany(ConditionsOf));
 
     public static bool Holds(RuleCondition c, IReadOnlyList<string> values)
     {

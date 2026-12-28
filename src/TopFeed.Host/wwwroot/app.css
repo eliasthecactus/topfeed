@@ -657,6 +657,18 @@ body[data-theme="dark"] .tf-header { border-bottom-color: rgba(255, 255, 255, .0
 .tf-choice-list li { display: flex; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--colorNeutralStroke3); }
 .tf-candidate { border: 1px solid var(--colorNeutralStroke2); border-radius: var(--borderRadiusMedium, 4px); padding: 10px 12px; margin-bottom: 10px; }
 .tf-candidate-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+/* Conditions of a rule: a grid, because the selects need 160px each and overlap in a table that is narrower. */
+.tf-cond { container-type: inline-size; }
+.tf-cond-group { border-left: 3px solid var(--colorBrandStroke1, var(--colorNeutralStroke1)); background: var(--colorNeutralBackground2); border-radius: var(--borderRadiusMedium, 4px); padding: 8px 0 8px 10px; margin: 8px 0 0 10px; }
+.tf-cond-head { display: flex; gap: 8px; align-items: center; }
+.tf-cond-word { width: 40px; flex: none; line-height: 32px; }
+.tf-cond-row { display: grid; grid-template-columns: 40px minmax(165px, 1.2fr) minmax(165px, 1fr) minmax(165px, 2fr) 32px; gap: 8px; align-items: start; margin-top: 8px; }
+@container (max-width: 598px) {
+    .tf-cond-row { grid-template-columns: 40px minmax(0, 1fr) 32px; }
+    .tf-cond-row > * { grid-column: 2; }
+    .tf-cond-row > .tf-cond-word { grid-column: 1; }
+    .tf-cond-row > .tf-cond-remove { grid-column: 3; grid-row: 1; }
+}
 .tf-row-off td > strong, .tf-row-off .tf-help { opacity: .6; }
 .tf-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--fontFamilyMonospace, monospace); font-size: 12px; background: var(--colorNeutralBackground3); padding: 10px 12px; border-radius: var(--borderRadiusMedium, 4px); margin: 0; }
 .tf-mb { margin-bottom: 8px; }

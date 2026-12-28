@@ -305,6 +305,24 @@ public class ClassificationTests
         Assert.Equal((DeviceType.Server, ServerType.Virtual, ServerRole.Os), (c.Type, c.ServerType, c.ServerRole));
     }
 
+    [Theory]
+    [InlineData("Microsoft Windows 11 (64-bit)", DeviceType.Computer)]
+    [InlineData("WINDOWS_9_64", DeviceType.Computer)] // Windows 10 without VMware Tools
+    [InlineData("WINDOWS_2019SRV_64", DeviceType.Server)]
+    [InlineData("Ubuntu Linux (64-bit)", DeviceType.Server)]
+    [InlineData(null, DeviceType.Server)]
+    public void VCenter_vm_with_a_windows_for_workstations_is_a_computer(string? os, DeviceType expected)
+    {
+        var record = Rec(SourceKind.VCenter, "uuid", b => { b.Parent("host-12").F(FieldKeys.IsVirtual, "true"); if (os is not null) b.F(FieldKeys.OsName, os); });
+        Assert.Equal(expected, DeviceClassifier.Classify(record).Type);
+
+        // The same once merged, also with the push agent's form factor.
+        MergedField V(string value) => new(value, SourceKind.VCenter, "uuid", Now, "priority");
+        var fields = new Dictionary<string, MergedField> { [FieldKeys.HypervisorHost] = V("esx-01"), [FieldKeys.IsVirtual] = V("true"), [FieldKeys.ChassisType] = V("virtual"), [FieldKeys.Manufacturer] = V("VMware, Inc.") };
+        if (os is not null) fields[FieldKeys.OsName] = V(os);
+        Assert.Equal(expected, DeviceClassifier.Classify(new MergedDevice(fields, Now)).Type);
+    }
+
     [Fact]
     public void Notebook_is_computer()
     {

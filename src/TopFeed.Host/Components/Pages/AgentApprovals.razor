@@ -16,7 +16,7 @@
     @foreach (var (status, label) in _tabs)
     {
         var count = _rows.Count(r => r.Status == status);
-        <FluentTab Id="@status" title="@(status switch { "pending" => "Agents that registered without an enrollment key. Their inventory is held until an admin decides.", "approved" => "Agents whose inventory is accepted: approved here or registered with an enrollment key.", "rejected" => "Devices whose inventory is not accepted.", _ => "Credentials that were withdrawn or replaced. These agents have to register again." })" Header="@(status == "pending" ? $"{label} ({count}{(_capped.Contains(status) ? "+" : "")})" : label)">
+        <FluentTab Id="@status" Tooltip="@(status switch { "pending" => "Agents that registered without an enrollment key. Their inventory is held until an admin decides.", "approved" => "Agents whose inventory is accepted: approved here or registered with an enrollment key.", "rejected" => "Devices whose inventory is not accepted.", _ => "Credentials that were withdrawn or replaced. These agents have to register again." })" Header="@(status == "pending" ? $"{label} ({count}{(_capped.Contains(status) ? "+" : "")})" : label)">
             <CommandBar>
                 <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number or address">
                     <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>

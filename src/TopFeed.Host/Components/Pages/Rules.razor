@@ -18,7 +18,7 @@
 }
 
 <FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
-    <FluentTab Id="priority" Header="Source priority" title="Which source supplies each field, how the hostname is written and when a source's values stop counting." IconStart="@(new Icons.Regular.Size20.TableSimple())">
+    <FluentTab Id="priority" Header="Source priority" Tooltip="Which source supplies each field, how the hostname is written and when a source's values stop counting." IconStart="@(new Icons.Regular.Size20.TableSimple())">
         <SectionCard Title="Default order" Description="Used for every field that has no order of its own. The first source that has a current value wins.">
             <SourceOrderEditor Items="_v.DefaultPriority" ReadOnly="!IsAdmin" AriaLabel="Default source order" OnChange="Changed" />
         </SectionCard>
@@ -79,7 +79,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Id="matching" Header="Matching" title="How records are linked to devices by hostname scoring, and which serials, MAC addresses, hostnames and IP ranges are ignored." IconStart="@(new Icons.Regular.Size20.LinkMultiple())">
+    <FluentTab Id="matching" Header="Matching" Tooltip="How records are linked to devices by hostname scoring, and which serials, MAC addresses, hostnames and IP ranges are ignored." IconStart="@(new Icons.Regular.Size20.LinkMultiple())">
         <SectionCard Title="Hostname matching" Description="When serial number and MAC address do not decide, TopFeed scores the evidence for a hostname match. A record is linked when the best device reaches the threshold and leads the runner-up clearly.">
             <NumberSetting Label="Link threshold" Help="Minimum score to link a record to a device automatically." Unit="points" Min="-100" Max="200" ReadOnly="!IsAdmin"
                            @bind-Value="_v.Scoring.MatchThreshold" @bind-Value:after="Changed" Default="_ds.MatchThreshold" />
@@ -147,7 +147,7 @@
         <SharedMacs />
     </FluentTab>
 
-    <FluentTab Id="inactivity" Header="Inactivity" title="When devices count as inactive, which TOPdesk statuses mean in use, inactive or retired, and whether TopFeed sets the status." IconStart="@(new Icons.Regular.Size20.Clock())">
+    <FluentTab Id="inactivity" Header="Inactivity" Tooltip="When devices count as inactive, which TOPdesk statuses mean in use, inactive or retired, and whether TopFeed sets the status." IconStart="@(new Icons.Regular.Size20.Clock())">
         <SectionCard Title="Inactive after" Description="A device counts as inactive when no source has reported it for this long.">
             <NumberSetting Label="Notebooks and desktops" Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveComputerDays" @bind-Value:after="Changed" Default="_dr.InactiveComputerDays" />
             <NumberSetting Label="Phones and tablets" Help="Company-owned mobile devices." Unit="days" Min="1" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.InactiveMobileDays" @bind-Value:after="Changed" Default="_dr.InactiveMobileDays" />
@@ -186,7 +186,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Id="other" Header="Virtual machines" title="Whether virtual machines are linked to their host in TOPdesk, and how long a placement must be stable first." IconStart="@(new Icons.Regular.Size20.Server())">
+    <FluentTab Id="other" Header="Virtual machines" Tooltip="Whether virtual machines are linked to their host in TOPdesk, and how long a placement must be stable first." IconStart="@(new Icons.Regular.Size20.Server())">
         <SectionCard Title="Virtual machine placement">
             <div class="tf-setting">
                 <div class="tf-setting-label">

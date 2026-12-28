@@ -61,6 +61,81 @@ public sealed class TemplateRuleTests
         Assert.True(TemplateRuleEngine.Holds(C(FieldKeys.ChassisType, ConditionOperator.IsEmpty), ["", " "]));
     }
 
+    private static ConditionGroup G(ConditionMode mode, params RuleCondition[] conditions) => new() { Mode = mode, Conditions = [.. conditions] };
+
+    [Fact]
+    public void Conditions_and_groups_combine_with_and_or_and_none_of()
+    {
+        // Desktop by its form factor, or by its model where no source reports the form factor.
+        var desktop = new TemplateRule
+        {
+            Template = "desktop", Mode = ConditionMode.Any,
+            Conditions = [C(FieldKeys.ChassisType, ConditionOperator.Is, "desktop")],
+            Groups = [G(ConditionMode.All, C(FieldKeys.ChassisType, ConditionOperator.IsEmpty), C(FieldKeys.Model, ConditionOperator.Matches, "OptiPlex|EliteDesk"))],
+        };
+        // A group in a group: Lenovo, and (Windows 10 or 11, or (Linux and not a server)).
+        var nested = new TemplateRule
+        {
+            Template = "nested", Conditions = [C(FieldKeys.Manufacturer, ConditionOperator.Is, "Lenovo")],
+            Groups = [new ConditionGroup
+            {
+                Mode = ConditionMode.Any,
+                Conditions = [C(FieldKeys.OsName, ConditionOperator.Contains, "Windows 10"), C(FieldKeys.OsName, ConditionOperator.Contains, "Windows 11")],
+                Groups = [new ConditionGroup
+                {
+                    Conditions = [C(FieldKeys.OsName, ConditionOperator.Contains, "Linux")],
+                    Groups = [G(ConditionMode.None, C(FieldKeys.ChassisType, ConditionOperator.Is, "server"), C(FieldKeys.Hostname, ConditionOperator.StartsWith, "srv-"))],
+                }],
+            }],
+        };
+        string? Rule(params (string, string)[] values) => TemplateRuleEngine.FirstMatch([desktop, nested], Values(values))?.Rule.Template;
+
+        Assert.Equal("desktop", Rule((FieldKeys.ChassisType, "desktop"), (FieldKeys.Model, "unknown")));
+        Assert.Equal("desktop", Rule((FieldKeys.Model, "OptiPlex 7010")));
+        Assert.Null(Rule((FieldKeys.ChassisType, "notebook"), (FieldKeys.Model, "OptiPlex 7010"))); // the reported form factor counts more
+        Assert.Null(Rule((FieldKeys.Model, "Latitude 7440")));
+        Assert.Equal("nested", Rule((FieldKeys.Manufacturer, "Lenovo"), (FieldKeys.OsName, "Windows 11 Pro")));
+        Assert.Null(Rule((FieldKeys.Manufacturer, "HP"), (FieldKeys.OsName, "Windows 11 Pro")));
+        Assert.Equal("nested", Rule((FieldKeys.Manufacturer, "Lenovo"), (FieldKeys.OsName, "Oracle Linux 9"), (FieldKeys.Hostname, "dev-1")));
+        Assert.Null(Rule((FieldKeys.Manufacturer, "Lenovo"), (FieldKeys.OsName, "Oracle Linux 9"), (FieldKeys.Hostname, "srv-1")));
+        Assert.Null(Rule((FieldKeys.Manufacturer, "Lenovo"), (FieldKeys.OsName, "Oracle Linux 9"), (FieldKeys.ChassisType, "server")));
+    }
+
+    [Theory]
+    [InlineData(ConditionMode.All)]
+    [InlineData(ConditionMode.Any)]
+    [InlineData(ConditionMode.None)]
+    public void A_rule_with_an_empty_group_is_skipped_and_not_valid(ConditionMode mode)
+    {
+        // "All of nothing" and "none of nothing" hold for every device: such a rule must not take them all.
+        var rule = new TemplateRule { Template = "all", Mode = mode, Conditions = [C(FieldKeys.Model, ConditionOperator.IsEmpty)], Groups = [new ConditionGroup { Groups = [G(mode)] }] };
+        Assert.Null(TemplateRuleEngine.FirstMatch([rule], Values()));
+        Assert.False(TemplateRuleEngine.IsValid(rule));
+        Assert.False(TemplateRuleEngine.IsValid(new TemplateRule { Template = "all" }));
+        // A mistake deep in a group counts as well.
+        Assert.False(TemplateRuleEngine.IsValid(rule with { Groups = [new ConditionGroup { Groups = [G(mode, C(FieldKeys.Model, ConditionOperator.Is))] }] }));
+        Assert.True(TemplateRuleEngine.IsValid(rule with { Groups = [new ConditionGroup { Groups = [G(mode, C(FieldKeys.Model, ConditionOperator.Is, "X1"))] }] }));
+    }
+
+    [Theory]
+    [InlineData("Microsoft Windows 11 (64-bit)", true)]
+    [InlineData("Microsoft Windows 8.x (64-bit)", true)]
+    [InlineData("Windows 10 Enterprise LTSC", true)]
+    [InlineData("Microsoft Windows XP Professional (32-bit)", true)]
+    [InlineData("WINDOWS_9_64", true)] // vCenter's code for Windows 10
+    [InlineData("WINDOWS_11_64", true)]
+    [InlineData("WINDOWS_9_SERVER_64", false)] // Windows Server 2016
+    [InlineData("WINDOWS_2019SRV_64", false)]
+    [InlineData("WINDOWS_2022SRV_NEXT_64", false)]
+    [InlineData("WINDOWS_HYPERV", false)]
+    [InlineData("Microsoft Windows Server 2022 (64-bit)", false)]
+    [InlineData("Windows", false)]
+    [InlineData("Ubuntu Linux (64-bit)", false)]
+    [InlineData("Darwin 11", false)]
+    [InlineData(null, false)]
+    public void Windows_for_workstations_is_told_from_windows_server(string? os, bool expected) =>
+        Assert.Equal(expected, OsNormalizer.IsWindowsClient(os));
+
     [Fact]
     public void Invalid_regular_expressions_are_reported_and_never_match()
     {
