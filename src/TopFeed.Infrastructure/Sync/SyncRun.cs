@@ -127,7 +127,9 @@ internal sealed class SyncRun(
     private async Task StartAsync()
     {
         // This instance holds the sync lock, so a run still marked as running was cut off (TopFeed stopped mid-run).
-        await _db.SyncRuns.Where(r => r.Status == "running").ExecuteUpdateAsync(s => s
+        // Except the bulk creation of assets, which an admin can have running next to a sync.
+        var active = MatchResolutionService.ActiveBatchRuns;
+        await _db.SyncRuns.Where(r => r.Status == "running" && !active.Contains(r.Id)).ExecuteUpdateAsync(s => s
             .SetProperty(r => r.Status, "failed")
             .SetProperty(r => r.Error, "Interrupted: TopFeed stopped during the run.")
             .SetProperty(r => r.FinishedAt, _now), ct);

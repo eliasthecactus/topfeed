@@ -1,0 +1,8 @@
+@* When something was last seen: the exact time, in server local time. Hovering says how long ago that is. *@
+<time class="tf-nowrap" title="@(At is null ? null : Fmt.Ago(At))">@(At is null ? None : Fmt.Time(At))</time>
+
+@code {
+    [Parameter, EditorRequired] public DateTimeOffset? At { get; set; }
+    /// <summary>Shown without a time.</summary>
+    [Parameter] public string None { get; set; } = "Never";
+}

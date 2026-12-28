@@ -82,7 +82,7 @@
                 }
                 @if (Shows("last_seen"))
                 {
-                    <TemplateColumn ColumnId="last_seen" Title="Last seen" HeaderTooltip="The newest last-seen date among the current records of the asset. Hover a value for the exact time." SortBy="_bySeen" Width="120px"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
+                    <TemplateColumn ColumnId="last_seen" Title="Last seen" HeaderTooltip="The newest last-seen date among the current records of the asset. Hover a value to see how long ago that is." SortBy="_bySeen" Width="150px"><SeenAt At="context.LastSeen" /></TemplateColumn>
                 }
                 @foreach (var key in Extra)
                 {
@@ -132,7 +132,7 @@
     private static readonly (string Key, string Name, int Width)[] Standard =
     [
         (FieldKeys.Hostname, "Hostname", 170), ("asset_id", "Asset ID", 120), ("type", "Type", 190), ("status", "TOPdesk status", 150),
-        (FieldKeys.Activity, "Activity", 110), ("last_seen", "Last seen", 120), ("sources", "Reported by", 290),
+        (FieldKeys.Activity, "Activity", 110), ("last_seen", "Last seen", 150), ("sources", "Reported by", 290),
     ];
     private const int NameWidth = 170, ExtraWidth = 160;
     private List<string>? _columns;

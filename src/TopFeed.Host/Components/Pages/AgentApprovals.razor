@@ -50,7 +50,7 @@
                                 else
                                 {
                                     <TemplateColumn Title="Decided" HeaderTooltip="When the request was decided, and by whom or by which enrollment key." SortBy="_sDecided">@Fmt.Date(context.DecidedAt)<div class="tf-muted tf-small">@Via(context)</div></TemplateColumn>
-                                    <TemplateColumn Title="Last contact" HeaderTooltip="When the agent last reached TopFeed." SortBy="_sContact"><span title="@Fmt.Time(context.LastContactAt)">@Fmt.Ago(context.LastContactAt)</span></TemplateColumn>
+                                    <TemplateColumn Title="Last contact" HeaderTooltip="When the agent last reached TopFeed." SortBy="_sContact"><SeenAt At="context.LastContactAt" /></TemplateColumn>
                                 }
                                 <TemplateColumn Title="Address" HeaderTooltip="The IP address the agent registered from." SortBy="_sAddress"><span class="tf-mono tf-small">@(context.RemoteIp ?? "-")</span></TemplateColumn>
                             </ChildContent>
@@ -119,7 +119,7 @@
                 <div><dt>Operating system</dt><dd>@(s.OsName ?? "-")</dd></div>
                 <div><dt>Agent</dt><dd><span class="tf-mono tf-small">@s.AgentId</span><div class="tf-muted tf-small">Version @(s.AgentVersion ?? "-")@(AgentVersions.IsOlder(s.AgentVersion, TopFeed.Host.Agent.AgentScripts.Version) ? $" ({TopFeed.Host.Agent.AgentScripts.Version} is available)" : "")</div></dd></div>
                 <div><dt title="The IP address the agent registered from.">Address</dt><dd class="tf-mono">@(s.RemoteIp ?? "-")</dd></div>
-                <div><dt>Last contact</dt><dd>@Fmt.Ago(s.LastContactAt)</dd></div>
+                <div><dt>Last contact</dt><dd><SeenAt At="s.LastContactAt" /></dd></div>
                 @if (s.DecidedAt is not null)
                 {
                     <div><dt>Decision</dt><dd>@StatusText(s.Status) on @Fmt.Date(s.DecidedAt) · @Via(s)@(s.DecisionNote is null ? "" : $" · {s.DecisionNote}")</dd></div>

@@ -60,4 +60,23 @@ Opening a machine shows its values, its records, its software (already in the so
 - **None of these assets**: closes the decision and leaves the records unlinked
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 
+### Several machines at once
+
+Admins can tick machines in the lists **Needs a decision** and **Not in TOPdesk** and handle them together. The checkbox in the header ticks every machine the list shows, on all pages. With a filter, only the machines that match it are ticked and acted on. The buttons are above the list:
+
+| Tab | Button | Effect |
+| --- | --- | --- |
+| Needs a decision | Link to likely assets | Links all records of each machine to its likely asset |
+| Needs a decision | None of these assets | Closes the decisions and leaves the records unlinked. The machines are then listed under Not in TOPdesk, or join an unknown device in the next sync |
+| Not in TOPdesk | Create in TOPdesk | Creates an asset for each machine, with the name and values TopFeed proposes for it (respects dry run). The template is the one proposed for each machine, or one you choose for all |
+
+Nothing happens before you confirm: a panel first lists every machine with what will be done, and the evidence for a likely asset. Machines that need a closer look are left out, with the reason. Open them one by one:
+
+- a machine that points to several assets, has more than one possible asset, or has evidence against its likely asset
+- a likely asset that is also the likely asset of another machine, when the two have different serial numbers or are in the same source
+- for a new asset: a machine without hostname and serial number, unless the template has an [Asset-ID pattern](../admin/asset-ids.md)
+- for a new asset: a machine whose Asset-ID TOPdesk already has, or that another selected machine gets
+
+The machines are handled one after the other. **Stop** finishes the current one and leaves the rest as they are. One that fails does not stop the others, and the panel shows the result of each. All assets created together are one entry on the Sync runs page. A decision that changed since the list was loaded, for example by a sync, is not confirmed.
+
 The old addresses `/review`, `/unknown-devices` and `/mappings` open these tabs. See [Matching](./matching.md#candidates-and-conflicts).

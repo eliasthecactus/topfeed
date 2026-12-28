@@ -209,7 +209,7 @@
             {
                 <div class="tf-grid-scroll">
                     <table class="tf-table">
-                        <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th title="The matching step that linked the record, and flags that limit what the record supplies.">How it was matched</th><th title="When the source last saw the device in this record. Hover a value for the exact time.">Last seen</th></tr></thead>
+                        <thead><tr><th>Source</th><th>Hostname</th><th>Serial number</th><th title="The matching step that linked the record, and flags that limit what the record supplies.">How it was matched</th><th title="When the source last saw the device in this record. Hover a value to see how long ago that is.">Last seen</th></tr></thead>
                         <tbody>
                             @foreach (var r in _records)
                             {
@@ -228,7 +228,7 @@
                                             @if (r.Entity.HardwareChanged) { <StatusBadge Text="Hardware changed" Color="BadgeColor.Warning" Tip="The record kept its identity, but its serial number, manufacturer or hardware ID changed, for example after a mainboard replacement." /> }
                                         </div>
                                     </td>
-                                    <td title="@Fmt.Time(r.Entity.LastSeenAt)">@Fmt.Ago(r.Entity.LastSeenAt)</td>
+                                    <td><SeenAt At="r.Entity.LastSeenAt" /></td>
                                 </tr>
                             }
                         </tbody>
@@ -364,12 +364,12 @@
                         <TemplateColumn Title="Status" HeaderTooltip="Whether the newest reports still list the software. If not, it stays for a grace period before it is removed." SortBy="_swByStatus">
                             @if (context.MissingSince is { } since)
                             {
-                                <StatusBadge Status="missing" Color="BadgeColor.Warning" Text="@InstallStatus.Text(since)" Tip="@MissingTip(since, context.MissingCount)" />
+                                <StatusBadge Status="missing" Color="BadgeColor.Warning" Text="@($"Not reported since {Fmt.Time(since)}")" Tip="@MissingTip(since, context.MissingCount)" />
                             }
                             else { @InstallStatus.Installed }
                         </TemplateColumn>
                         <TemplateColumn Title="Reported by" HeaderTooltip="The source whose report the entry comes from." SortBy="_swBySource">@Display.Source(context.Source)</TemplateColumn>
-                        <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_swBySeen">@Fmt.Date(context.LastSeen)</TemplateColumn>
+                        <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_swBySeen"><SeenAt At="context.LastSeen" None="-" /></TemplateColumn>
                         <TemplateColumn Title="In TOPdesk" HeaderTooltip="Whether a TOPdesk software asset exists for this product and version." SortBy="_swByTopdesk">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
                     </ChildContent>
                     <EmptyContent><EmptyState Title="No software" Text="No software is reported for this device, or nothing matches the filter." /></EmptyContent>

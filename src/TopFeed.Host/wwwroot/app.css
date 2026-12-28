@@ -158,6 +158,14 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 
 .tf-commandbar + .tf-grid-card { border-top-left-radius: 0; border-top-right-radius: 0; }
 .tf-commandbar-spacer { flex: 1 1 auto; }
+.tf-bulk { margin-left: auto; align-items: center; min-height: 32px; }
+.tf-grid-card .fluent-data-grid th.tf-select-col { padding-inline: 12px 0; }
+/* The whole cell belongs to the checkbox: a click just beside it must not open the machine. */
+.tf-grid-card .fluent-data-grid td.tf-select-col { padding: 0; height: 1px; }
+/* Equal columns that wrap: what happens to a machine must never be scrolled out of view on a narrow screen. */
+.tf-bulk-table { table-layout: fixed; width: 100%; }
+.tf-bulk-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+.tf-select { display: flex; align-items: center; height: 100%; min-height: 44px; padding-inline-start: 12px; cursor: default; }
 
 /* ---------- Cards and sections ---------- */
 

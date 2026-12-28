@@ -609,6 +609,15 @@ public class AlertTests
     [InlineData(null, false, true)]                     // not Windows
     public void Agent_gap_exclusions(SourceKind? protectedBy, bool mobile, bool notWindows)
     {
+    [Fact]
+    public void Dates_in_alerts_have_the_time_in_the_time_zone_of_the_pages()
+    {
+        var seen = Now.AddDays(-70);
+        var a = AlertRules.Evaluate(new DeviceActivity { DeviceId = Guid.NewGuid(), Name = "NB-1", TopdeskStatus = "in use", LastStrongSeen = seen,
+            LastSeenBySource = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = seen } }, Now, S).Single(x => x.Type == AlertType.DeviceInactive);
+        Assert.Contains($"Last seen {seen.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)}.", a.Details);
+    }
+
         var seen = new Dictionary<SourceKind, DateTimeOffset> { [SourceKind.Intune] = Now.AddDays(-1) };
         if (protectedBy is { } k) seen[k] = Now.AddDays(-1);
         var a = AlertRules.Evaluate(new DeviceActivity

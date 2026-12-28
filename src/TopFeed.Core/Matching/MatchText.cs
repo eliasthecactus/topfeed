@@ -40,7 +40,7 @@ public static class MatchText
     /// <summary>A compared value; times in the format of the pages.</summary>
     public static string Value(string? value) =>
         DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
-            ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : value ?? "-";
+            ? TimeText.Minute(at) : value ?? "-";
 
     /// <summary>The result of matching in sentences, with the assets that came into question.</summary>
     public static string Describe(string? reason, IReadOnlyList<CandidateScore> candidates, IReadOnlyList<Guid> conflicting, IReadOnlyList<string> hints, Func<Guid, string> name)
@@ -49,13 +49,17 @@ public static class MatchText
         if (conflicting.Count > 0) parts.Add($"Points to: {string.Join(", ", conflicting.Select(name))}.");
         foreach (var c in candidates.Take(3))
         {
-            var points = c.Evidence.Where(e => e.Points != 0).Select(e => $"{Lower(Evidence(e.Attribute))} {e.Points.ToString("+0;-0", CultureInfo.InvariantCulture)}").ToList();
-            parts.Add($"Possible asset: {name(c.DeviceId)} ({(c.Veto is { } v ? RuledOut(v) : $"score {c.Score}")}{(points.Count > 0 ? ": " + string.Join(", ", points) : "")}).");
+            var points = Points(c);
+            parts.Add($"Possible asset: {name(c.DeviceId)} ({(c.Veto is { } v ? RuledOut(v) : $"score {c.Score}")}{(points.Length > 0 ? ": " + points : "")}).");
         }
         parts.AddRange(hints.Select(Sentence));
         parts.Add("Decide on the Devices page, tab \"Needs a decision\".");
         return string.Join(" ", parts);
     }
+
+    /// <summary>What the score of an asset is made of: "both recently active +15, same IP address -20". Empty without points.</summary>
+    public static string Points(CandidateScore c) => string.Join(", ",
+        c.Evidence.Where(e => e.Points != 0).Select(e => $"{Lower(Evidence(e.Attribute))} {e.Points.ToString("+0;-0", CultureInfo.InvariantCulture)}"));
 
     private static string Lower(string s) => char.ToLowerInvariant(s[0]) + s[1..];
 

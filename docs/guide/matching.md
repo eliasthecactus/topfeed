@@ -199,6 +199,7 @@ Both wait for a decision on the **Devices** page (tab Needs a decision); the unk
 - For alerts, a record in an open conflict still counts as "the device is in this source", so the device is not reported as being in no source. What the record says (disabled, last seen, join type, encryption) is not used for the device until you decide.
 - A decision also settles itself: when one of the assets is deleted, archived or corrected in TOPdesk and the evidence then points to a single asset, the next sync run that sees the change links the record and closes the decision. Until then the page marks an asset that is gone with "No longer in TOPdesk".
 - **None of these assets** removes any existing link and keeps the record unlinked until its identity changes.
+- Many possible matches can be confirmed or rejected together, see [Several machines at once](./devices.md#several-machines-at-once).
 - An open conflict raises a "Matching conflict" alert. An open possible match that has been active within 14 days raises "Hostname match without evidence".
 
 A record is also treated as **unstable** when it shows more than two different hostnames, serial numbers or UUIDs within 7 days. Unstable records keep their link but supply no field values until they settle.

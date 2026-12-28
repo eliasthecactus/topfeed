@@ -2,7 +2,7 @@
 <header>
     <h1>@Card.Name</h1>
     <span class="@("badge " + (Card.Activity == "active" ? "good" : "muted"))">@Display.Activity(Card.Activity)</span>
-    <span class="sub">@Card.Kind@if (Card.LastSeen is not null) { <text>, last seen <time title="@Fmt.Time(Card.LastSeen)">@Fmt.Ago(Card.LastSeen)</time></text> }</span>
+    <span class="sub">@Card.Kind@if (Card.LastSeen is not null) { <text>, last seen <time title="@Fmt.Ago(Card.LastSeen)">@Fmt.Time(Card.LastSeen)</time></text> }</span>
     <a class="open" href="@($"/inventory/{Card.DeviceId}")" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
 </header>
 <main>
@@ -83,11 +83,11 @@
                 <tbody>
                     @foreach (var s in Card.Sources)
                     {
-                        <tr><th scope="row">@Display.Source(s.Source)</th><td class="num"><time title="@Fmt.Time(s.LastSeen)">@(s.LastSeen is null ? "Time not known" : Fmt.Ago(s.LastSeen))</time></td></tr>
+                        <tr><th scope="row">@Display.Source(s.Source)</th><td class="num"><time title="@Fmt.Ago(s.LastSeen)">@(s.LastSeen is null ? "Time not known" : Fmt.Time(s.LastSeen))</time></td></tr>
                     }
                     @if (Card.AgentCheckIn is { } checkIn)
                     {
-                        <tr><th scope="row">Push agent check-in</th><td class="num"><time title="@Fmt.Time(checkIn)">@Fmt.Ago(checkIn)</time></td></tr>
+                        <tr><th scope="row">Push agent check-in</th><td class="num"><time title="@Fmt.Ago(checkIn)">@Fmt.Time(checkIn)</time></td></tr>
                     }
                 </tbody>
             </table>

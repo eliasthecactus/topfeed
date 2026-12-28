@@ -1,0 +1,100 @@
+@* What a bulk action will do to each selected entry, its progress, and what came of it. The page does the work. *@
+<SidePanel Open="Open" OpenChanged="OpenChanged" Title="@Title" Subtitle="@Counts" Width="860px">
+    <ChildContent>
+        @if (!Finished && !Running)
+        {
+            @ChildContent
+        }
+        @if (Running)
+        {
+            var percent = _todo.Count == 0 ? 0 : _tried * 100 / _todo.Count;
+            <div class="tf-sync-track" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@percent"><div style="width:@percent%"></div></div>
+            <p class="tf-help">@Fmt.Number(_tried) of @Fmt.Number(_todo.Count) done. Closing this panel does not stop it.</p>
+        }
+        @if (_todo.Count > 0)
+        {
+            <table class="tf-table tf-table-compact tf-bulk-table tf-mt-s">
+                <thead><tr><th>Machine</th><th>@(Finished ? "Planned" : "What happens")</th>@if (Running || Finished) { <th>Result</th> }</tr></thead>
+                <tbody>
+                    @* What went wrong comes first once all is done. *@
+                    @foreach (var i in Finished ? _todo.OrderBy(i => i.Result switch { { Ok: false } => 0, null => 1, _ => 2 }).ToList() : _todo)
+                    {
+                        <tr @key="i.Id">
+                            <td><strong>@i.Title</strong>@if (i.Subtitle is not null) { <div class="tf-muted tf-small">@i.Subtitle</div> }</td>
+                            <td class="tf-wrap">@i.Plan@if (i.Detail is not null) { <div class="tf-muted tf-small">@i.Detail</div> }</td>
+                            @if (Running || Finished)
+                            {
+                                <td class="tf-wrap @(i.Result is { Ok: false } ? "tf-danger" : null)">@(i.Result?.Message ?? (Finished ? "Not done, stopped before" : "Waiting"))</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        @if (_leftOut.Count > 0)
+        {
+            <h3>Left out (@Fmt.Number(_leftOut.Count))</h3>
+            <p class="tf-help">Nothing happens to these. Open them one by one in the list.</p>
+            <table class="tf-table tf-table-compact tf-bulk-table">
+                <thead><tr><th>Machine</th><th>Why</th></tr></thead>
+                <tbody>
+                    @foreach (var i in _leftOut)
+                    {
+                        <tr @key="i.Id"><td><strong>@i.Title</strong>@if (i.Subtitle is not null) { <div class="tf-muted tf-small">@i.Subtitle</div> }</td><td class="tf-wrap">@i.LeftOut</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </ChildContent>
+    <Footer>
+        @if (Running)
+        {
+            <FluentButton OnClick="OnStop" Disabled="Stopping" Title="Finishes the machine it is working on and leaves the rest as it is.">@(Stopping ? "Stopping..." : "Stop")</FluentButton>
+        }
+        <FluentSpacer />
+        <FluentButton OnClick="() => OpenChanged.InvokeAsync(false)">@(Running || Finished ? "Close" : "Cancel")</FluentButton>
+        @if (!Finished)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Running || _todo.Count == 0)" Loading="Running" OnClick="OnConfirm">@ConfirmText</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string ConfirmText { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<BulkItem> Items { get; set; } = [];
+    [Parameter] public bool Running { get; set; }
+    [Parameter] public bool Finished { get; set; }
+    [Parameter] public bool Stopping { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+    /// <summary>What the action does, and its options. Shown before it starts.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private List<BulkItem> _todo = [], _leftOut = [];
+    private int _tried;
+
+    private string Counts
+    {
+        get
+        {
+            var failed = _todo.Count(i => i.Result is { Ok: false });
+            var parts = Finished
+                ? new[] { $"{Fmt.Number(_tried - failed)} done", failed > 0 ? $"{Fmt.Number(failed)} failed" : null, _tried < _todo.Count ? $"{Fmt.Number(_todo.Count - _tried)} not done" : null }
+                : [Machines(_todo.Count)];
+            return string.Join(" · ", parts.Append(_leftOut.Count > 0 ? $"{Fmt.Number(_leftOut.Count)} left out" : null).OfType<string>());
+        }
+    }
+
+    public static string Machines(int n) => n == 1 ? "1 machine" : $"{Fmt.Number(n)} machines";
+
+    protected override void OnParametersSet()
+    {
+        _todo = Items.Where(i => i.LeftOut is null).ToList();
+        _leftOut = Items.Where(i => i.LeftOut is not null).ToList();
+        _tried = _todo.Count(i => i.Result is not null);
+    }
+}

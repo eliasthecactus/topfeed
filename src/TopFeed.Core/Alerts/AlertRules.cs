@@ -138,7 +138,7 @@ public static class AlertRules
     {
         if (HardDisable(d, now) is { Signal: { } signal } h) return $"{h.Source} reports it as {signal.Reason}";
         var days = (int)ThresholdFor(d, s).TotalDays;
-        return d.LastStrongSeen is { } seen ? $"last seen {seen.UtcDateTime:yyyy-MM-dd}, more than {days} days ago" : $"not seen by any source in {days} days since it was linked";
+        return d.LastStrongSeen is { } seen ? $"last seen {TimeText.Minute(seen)}, more than {days} days ago" : $"not seen by any source in {days} days since it was linked";
     }
 
     private static (SourceKind Source, DisableSignal? Signal) HardDisable(DeviceActivity d, DateTimeOffset now) =>
@@ -181,19 +181,19 @@ public static class AlertRules
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: disabled in {disable.Source}",
-                    $"{disable.Signal.Reason} since {disable.Signal.Since:yyyy-MM-dd}. {advice}", d.DeviceId);
+                    $"{disable.Signal.Reason}{(disable.Signal.Since is { } from ? $" since {TimeText.Minute(from)}" : "")}. {advice}", d.DeviceId);
             }
             else if (d.LastStrongSeen is not null)
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: no activity for {(int)silent!.Value.TotalDays} days",
-                    $"Last seen {d.LastStrongSeen:yyyy-MM-dd}. Threshold {(int)threshold.TotalDays} days. {advice}", d.DeviceId);
+                    $"Last seen {TimeText.Minute(d.LastStrongSeen.Value)}. Threshold {(int)threshold.TotalDays} days. {advice}", d.DeviceId);
             }
             else
             {
                 yield return new AlertCandidate(AlertType.DeviceInactive, $"inactive:{d.DeviceId}",
                     $"{d.Name}: no activity reported for {(int)silent!.Value.TotalDays} days",
-                    $"Known to {listed} since {reference:yyyy-MM-dd}, but none of them has reported the device as active "
+                    $"Known to {listed} since {TimeText.Minute(reference!.Value)}, but none of them has reported the device as active "
                     + "(for example a powered-off VM, or a device known only by name). "
                     + $"Threshold {(int)threshold.TotalDays} days. {advice}", d.DeviceId);
             }
@@ -206,8 +206,8 @@ public static class AlertRules
         {
             yield return new AlertCandidate(AlertType.TopdeskOnly, $"topdesk_only:{d.DeviceId}",
                 $"{d.Name}: {(inUse ? "in use" : "inactive")} in TOPdesk but in no source",
-                (d.LastSourceContact is null ? $"No source has reported it since TopFeed has known it ({o:yyyy-MM-dd})."
-                    : $"No source has reported it since {o:yyyy-MM-dd}.")
+                (d.LastSourceContact is null ? $"No source has reported it since TopFeed has known it ({TimeText.Minute(o)})."
+                    : $"No source has reported it since {TimeText.Minute(o)}.")
                 + $" TOPdesk status: {d.TopdeskStatus ?? "(none)"}. Set the status to retired (or archive the asset), or set the ignore flag in TOPdesk.", d.DeviceId);
         }
 
@@ -229,8 +229,8 @@ public static class AlertRules
                 yield return new AlertCandidate(AlertType.AgentGap, $"agent_gap:{d.DeviceId}",
                     $"{d.Name}: no security sensor or push agent",
                     protectedSeen is null
-                        ? $"Active in {by} (last {m:yyyy-MM-dd}) but never reported by CrowdStrike, SentinelOne or the push agent. Install the sensor or agent."
-                        : $"Active in {by} (last {m:yyyy-MM-dd}) but the security sensor or the push agent last reported on {protectedSeen:yyyy-MM-dd}.",
+                        ? $"Active in {by} (last {TimeText.Minute(m)}) but never reported by CrowdStrike, SentinelOne or the push agent. Install the sensor or agent."
+                        : $"Active in {by} (last {TimeText.Minute(m)}) but the security sensor or the push agent last reported on {TimeText.Minute(protectedSeen.Value)}.",
                     d.DeviceId);
             }
         }
@@ -244,7 +244,7 @@ public static class AlertRules
         {
             yield return new AlertCandidate(AlertType.GhostDevice, $"ghost:{d.DeviceId}",
                 $"{d.Name}: {(topdesk == TopdeskState.Retired ? "retired" : "inactive")} in TOPdesk but still active",
-                $"TOPdesk status: {d.TopdeskStatus}. Still seen by {string.Join(", ", fresh.Select(x => $"{x.Key} ({x.Value:yyyy-MM-dd})"))}. "
+                $"TOPdesk status: {d.TopdeskStatus}. Still seen by {string.Join(", ", fresh.Select(x => $"{x.Key} ({TimeText.Minute(x.Value)})"))}. "
                 + "Is the device really out of use? Set the status back to in use, or remove the device from these systems (agent, licence).", d.DeviceId);
         }
         else if (topdesk == TopdeskState.Retired && seen != SeenState.NoSource)
@@ -264,7 +264,7 @@ public static class AlertRules
             if (tools.Count > 0)
                 yield return new AlertCandidate(AlertType.GhostDevice, $"ghost:{d.DeviceId}",
                     $"{d.Name}: disabled in {disable.Source} but still active in {string.Join(", ", tools)}",
-                    $"Disabled in {disable.Source} since {since:yyyy-MM-dd}, but {string.Join(" and ", tools.Select(t => $"{t} saw it on {d.LastSeenBySource[t]:yyyy-MM-dd}"))}.",
+                    $"Disabled in {disable.Source} since {TimeText.Minute(since)}, but {string.Join(" and ", tools.Select(t => $"{t} saw it on {TimeText.Minute(d.LastSeenBySource[t])}"))}.",
                     d.DeviceId);
         }
     }

@@ -113,7 +113,7 @@ public static class AlertService
                 var causing = recs.Select(r => r.IntegrationId).Distinct().ToList();
                 var why = seen == SeenState.Inactive
                     ? $"the sources show it as inactive: {AlertRules.InactiveReason(activity, now, inactivity)}"
-                    : $"a source sees it again ({(activity.LastStrongSeen is { } ls2 ? ls2.UtcDateTime.ToString("yyyy-MM-dd") : "recently")}) after TopFeed set it to {d.TopdeskStatus}";
+                    : $"a source sees it again ({(activity.LastStrongSeen is { } ls2 ? Core.TimeText.Minute(ls2) : "recently")}) after TopFeed set it to {d.TopdeskStatus}";
                 statusChanges.Add(new StatusChange(d.Id, d.TopdeskAssetId, d.TopdeskName, d.TopdeskStatus!, to, seen == SeenState.Inactive, why, causing));
                 // Written in this run: the alerts see the asset as it will be.
                 if (statusPlan.IsWritten(causing)) activity = activity with { TopdeskStatus = to, TopdeskStatusChangedAt = now };
@@ -126,7 +126,7 @@ public static class AlertService
                 var causing = recs.Select(r => r.IntegrationId).Distinct().ToList();
                 var reporters = string.Join(", ", activity.LastSeenBySource.Where(x => now - x.Value <= AlertRules.ThresholdFor(activity, inactivity)).Select(x => x.Key.ToString()).Order());
                 statusChanges.Add(new StatusChange(d.Id, d.TopdeskAssetId, d.TopdeskName, "archived", statusPlan.Writes.InUse, false,
-                    $"archived in TOPdesk, but {(reporters.Length > 0 ? reporters : "a source")} reported it on {strong.UtcDateTime:yyyy-MM-dd}", causing, FromArchive: true));
+                    $"archived in TOPdesk, but {(reporters.Length > 0 ? reporters : "a source")} reported it on {Core.TimeText.Minute(strong)}", causing, FromArchive: true));
                 if (statusPlan.IsWritten(causing)) activity = activity with { TopdeskStatus = statusPlan.Writes.InUse, TopdeskStatusChangedAt = now };
             }
             candidates.AddRange(AlertRules.Evaluate(activity, now, inactivity, LocalTime.Today(now)).Where(c => !(agentUnknown && c.Type == AlertType.AgentGap)));
@@ -248,7 +248,7 @@ public static class AlertService
             candidates.Add(new AlertCandidate(AlertType.DuplicateSerial, $"duplicate:{g.Key.IntegrationId}:{g.Key.Serial}",
                 $"{g.Count()} Splashtop computers with serial number {g.Key.Serial}",
                 string.Join("; ", g.OrderBy(r => r.RecordId, StringComparer.Ordinal).Select(r => $"{r.Hostname ?? "no name"} (ID {r.RecordId}, "
-                    + (r.LastSeenAt is { } at ? $"last seen {at.UtcDateTime:yyyy-MM-dd}" : "never seen") + (inUse.Contains(r) ? ", used by TopFeed)" : ")")))
+                    + (r.LastSeenAt is { } at ? $"last seen {Core.TimeText.Minute(at)}" : "never seen") + (inUse.Contains(r) ? ", used by TopFeed)" : ")")))
                 + ". Delete the computers in Splashtop that no longer exist. If all of them exist, one was copied from the other or reports a wrong serial number.",
                 inUse.Select(r => r.DeviceId).FirstOrDefault()));
         }

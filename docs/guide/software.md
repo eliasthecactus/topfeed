@@ -85,7 +85,7 @@ Until then the product is **marked** wherever TopFeed connects it with the devic
 
 | Where | What you see |
 | --- | --- |
-| Device page, Software tab | Status "Not reported since 2026-11-03"; hold the mouse over it to see when it is removed |
+| Device page, Software tab | Status "Not reported since 2026-11-03 14:20"; hold the mouse over it to see when it is removed |
 | Software catalog | "2 not reported" next to the number of devices |
 | Explore | Fields "Installation status" (Installed, No longer reported) and "Not reported since" |
 | TOPdesk, software asset | Column `status` of the "installed on" list |

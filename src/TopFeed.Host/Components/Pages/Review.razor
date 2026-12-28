@@ -21,6 +21,33 @@
     <FluentTextInput Label="Filter" @bind-Value="_filter" Immediate="true" ImmediateDelay="200" Width="300px" Placeholder="Hostname, serial number, model or source">
         <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
     </FluentTextInput>
+    @if (CanSelect && Loaded)
+    {
+        var selected = Selected.Count;
+        <div class="tf-row tf-bulk">
+            @if (_bulkRunning)
+            {
+                <FluentButton OnClick="() => _bulkOpen = true" Title="Shows how far the bulk action is, and lets you stop it.">Show progress (@Fmt.Number(_bulkItems.Count(i => i.Result is not null)) of @Fmt.Number(_bulkItems.Count(i => i.LeftOut is null)))</FluentButton>
+            }
+            else
+            {
+                <span class="@(selected == 0 ? "tf-muted" : null)" role="status">@(selected == 0 ? "Select machines to handle them together" : $"{Fmt.Number(selected)} selected")</span>
+                @if (_state == NotInTopdesk)
+                {
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(selected == 0 || Busy)" OnClick="() => OpenBulk(BulkAction.Create)" Title="Creates an asset in TOPdesk for each selected machine. Shows first what is created.">Create in TOPdesk</FluentButton>
+                }
+                else
+                {
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(selected == 0 || Busy)" OnClick="() => OpenBulk(BulkAction.Link)" Title="Links each selected machine to its likely asset. Shows first which asset that is. Machines with more than one possible asset are left out.">Link to likely assets</FluentButton>
+                    <FluentButton IconStart="@(new Icons.Regular.Size20.Dismiss())" Disabled="@(selected == 0 || Busy)" OnClick="() => OpenBulk(BulkAction.Reject)" Title="None of the proposed assets is right for the selected machines: closes the decisions and leaves the records unlinked. Shows first which ones.">None of these assets</FluentButton>
+                }
+                @if (selected > 0)
+                {
+                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => _selected.Clear()">Clear selection</FluentButton>
+                }
+            }
+        </div>
+    }
 </CommandBar>
 <div class="tf-grid-card">
     @if (!Loaded)
@@ -33,6 +60,22 @@
             <FluentDataGrid TGridItem="ReviewRow" Items="Filtered" Pagination="_page" ShowHover="true" DisplayMode="DataGridDisplayMode.Table"
                             OnRowClick="async r => { if (r.Item is { } c) await Open(c); }" RowClass="@(_ => "tf-row-link")">
                 <ChildContent>
+                    @if (CanSelect)
+                    {
+                        <TemplateColumn Title="Select" Width="48px" Class="tf-select-col">
+                            <HeaderCellItemTemplate>
+                                @{ var (all, some) = (Filtered.Count(), Selected.Count); }
+                                <FluentCheckbox ThreeState="true" ShowIndeterminate="false" CheckState="@(some == 0 ? false : some == all ? true : null)" CheckStateChanged="_ => SelectAll(some < all)" Disabled="@(all == 0 || _bulkRunning)"
+                                                aria-label="Select all machines listed" title="@($"Selects all {Fmt.Number(all)} machines listed, on every page. With a filter, only those that match it.")" />
+                            </HeaderCellItemTemplate>
+                            <ChildContent>
+                                @* The row opens the machine: a click or key press on the checkbox must not. *@
+                                <span class="tf-select" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                    <FluentCheckbox Value="@_selected.Contains(context.Id)" ValueChanged="on => Select(context.Id, on)" Disabled="_bulkRunning" aria-label="@($"Select {context.Hostname ?? context.Serial ?? "this machine"}")" />
+                                </span>
+                            </ChildContent>
+                        </TemplateColumn>
+                    }
                     <TemplateColumn Title="Machine" SortBy="_byHost">
                         <strong>@(context.Hostname ?? "No hostname")</strong>
                         <div class="tf-muted tf-small">Serial @(context.Serial ?? "-")</div>
@@ -41,8 +84,8 @@
                     <TemplateColumn Title="State" HeaderTooltip="Why the machine is listed: a likely asset to confirm, records that point to several assets, no asset in TOPdesk, or out of scope." SortBy="_byState"><span title="@(context.State switch { PossibleMatch => "A TOPdesk asset probably belongs to this machine, but the evidence is not strong enough to link it on its own. Confirm or reject it.", Conflict => "Its identifiers point to more than one asset. Choose the right one.", NotInTopdesk => "No asset matches. Create it, or link the machine if the asset exists.", OutOfScope => "Left out on purpose, for example a personal phone. Nothing to do.", _ => null })">@StateText(context.State)</span></TemplateColumn>
                     <TemplateColumn Title="Next step" HeaderTooltip="What to do with the machine. Select the row to do it."><span class="tf-small">@NextStep(context)</span></TemplateColumn>
                     <TemplateColumn Title="Reported by" HeaderTooltip="The sources with a record of this machine." SortBy="_bySources">@Display.Sources(context.Sources)</TemplateColumn>
-                    <TemplateColumn Title="First seen" HeaderTooltip="When TopFeed first read a record of this machine." SortBy="_byFirst">@Fmt.Date(context.FirstSeen)</TemplateColumn>
-                    <TemplateColumn Title="Last seen" HeaderTooltip="When a source last saw this machine." SortBy="_byLast" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending"><span title="@Fmt.Time(context.LastSeen)">@Fmt.Ago(context.LastSeen)</span></TemplateColumn>
+                    <TemplateColumn Title="First seen" HeaderTooltip="When TopFeed first read a record of this machine." SortBy="_byFirst"><SeenAt At="context.FirstSeen" None="-" /></TemplateColumn>
+                    <TemplateColumn Title="Last seen" HeaderTooltip="When a source last saw this machine." SortBy="_byLast" IsDefaultSortColumn="true" InitialSortDirection="DataGridSortDirection.Descending"><SeenAt At="context.LastSeen" /></TemplateColumn>
                 </ChildContent>
                 <EmptyContent>
                     <EmptyState Title="Nothing to review" Text="@(_state == OutOfScope ? "No records are out of scope." : "Every machine a source reports is linked to a TOPdesk asset.")" Icon="@(new Icons.Regular.Size32.DocumentSearch())" />
@@ -57,7 +100,7 @@
 </div>
 
 <SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : _sel.Hostname ?? _sel.Serial ?? "Unknown machine")"
-           Subtitle="@(_sel is null ? null : $"{StateText(_sel.State)} · reported by {Display.Sources(_sel.Sources)} · last seen {Fmt.Ago(_sel.LastSeen)}")" Width="860px">
+           Subtitle="@(_sel is null ? null : $"{StateText(_sel.State)} · reported by {Display.Sources(_sel.Sources)} · last seen {(_sel.LastSeen is null ? "never" : Fmt.Time(_sel.LastSeen))}")" Width="860px">
     <ChildContent>
         @if (_sel is { } s)
         {
@@ -132,7 +175,7 @@
                             <td>@rec.Serial</td>
                             <td>@Display.Outcome(rec.MatchOutcome)<div class="tf-muted tf-small">@rec.MatchReason</div></td>
                             <td>@if (rec.DeviceId is { } cur) { <a href="@($"inventory/{cur}")">@Name(cur)</a> } else { <span class="tf-muted">Nothing</span> }</td>
-                            <td class="tf-nowrap" title="@Fmt.Time(rec.LastSeenAt)">@Fmt.Ago(rec.LastSeenAt)</td>
+                            <td><SeenAt At="rec.LastSeenAt" /></td>
                             @if (IsAdmin)
                             {
                                 <td><FluentButton Size="ButtonSize.Small" Disabled="@(_bindDevice is null || Busy)" Title="Link only this record to the asset chosen below" OnClick="() => Bind([rec.Id], _bindDevice!)">Link</FluentButton></td>
@@ -248,6 +291,24 @@
     </Footer>
 </SidePanel>
 
+<BulkPanel @bind-Open="_bulkOpen" Title="@BulkTitle" ConfirmText="@BulkConfirm" Items="_bulkItems" Running="_bulkRunning" Finished="_bulkFinished" Stopping="@(_bulkStop is { IsCancellationRequested: true })"
+           OnConfirm="RunBulk" OnStop="() => _bulkStop?.Cancel()">
+    @switch (_bulk)
+    {
+        case BulkAction.Link:
+            <p class="tf-help">All records of each machine are linked to the asset shown. Values are merged in the next sync run. Check the evidence: often only the name matches. Each link is recorded in the audit log.</p>
+            break;
+        case BulkAction.Reject:
+            <p class="tf-help">None of the proposed assets is right: the decisions are closed and the records stay unlinked. A machine is then listed under "Not in TOPdesk". A decision can show up again if the evidence changes.</p>
+            break;
+        default:
+            <p class="tf-help">Creates one asset per machine with the values TopFeed proposes, as when you create them one by one. Machines dry run applies to are only recorded as planned changes. A dropdown value TOPdesk does not know is left empty and named in the result.</p>
+            <FluentSelect TOption="Opt" TValue="string" Label="Template" Width="320px" title="The TOPdesk template of the new assets. Template routing proposes one for each machine." Items="@([new("", "As proposed for each machine"), .. _templates])" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                          Value="@_bulkTemplate" ValueChanged="BulkTemplateChanged" />
+            break;
+    }
+</BulkPanel>
+
 @code {
     private const string NeedsDecision = "open", PossibleMatch = "candidate", Conflict = "conflict", NotInTopdesk = "unknown", OutOfScope = "outofscope";
 
@@ -305,6 +366,18 @@
     private List<FieldValueRow> _newFields = [];
 
     private DeviceTabs? _tabs;
+
+    private enum BulkAction { Link, Reject, Create }
+    /// <summary>The ticked rows (<see cref="ReviewRow.Id"/>). Only those the filter shows count, see <see cref="Selected"/>.</summary>
+    private readonly HashSet<Guid> _selected = [];
+    private BulkAction _bulk;
+    private List<BulkItem> _bulkItems = [];
+    private List<ReviewRow> _bulkRows = [];
+    /// <summary>Names the new assets would get that TOPdesk already has.</summary>
+    private HashSet<string> _bulkTaken = [];
+    private bool _bulkOpen, _bulkRunning, _bulkFinished;
+    private string _bulkTemplate = "";
+    private CancellationTokenSource? _bulkStop;
 
     private string Intro => _state switch
     {
@@ -380,6 +453,7 @@
             new ReviewRow(c.Entity.Id, null, c.Record!.Id, c.Record.Hostname ?? c.Record.RecordId, c.Record.Serial, c.Record.Source, c.Entity.CreatedAt, c.Record.LastSeenAt,
                 StateOf([c]), null, new ClusterDetails(null, null, null, null, null, c.Data.Hints, null), [c])));
         _rows = rows;
+        _selected.IntersectWith(_rows.Select(r => r.Id));
 
         if (_state == OutOfScope) await LoadOutOfScope(db);
 
@@ -426,12 +500,202 @@
     private async Task StateChanged(string? value)
     {
         _state = string.IsNullOrEmpty(value) ? NeedsDecision : value;
+        _selected.Clear();
         if (_state == OutOfScope)
         {
             await using var db = await DbFactory.CreateDbContextAsync();
             await LoadOutOfScope(db);
         }
         await _page.SetCurrentPageIndexAsync(0);
+    }
+
+    // ---------- several machines at once ----------
+
+    private bool CanSelect => IsAdmin && _state != OutOfScope;
+
+    /// <summary>The ticked machines the list shows, on any page. One the filter hides is not acted on.</summary>
+    private List<ReviewRow> Selected => _selected.Count == 0 ? [] : Filtered.Where(r => _selected.Contains(r.Id)).ToList();
+
+    private void Select(Guid id, bool on)
+    {
+        if (on) _selected.Add(id);
+        else _selected.Remove(id);
+    }
+
+    private void SelectAll(bool on)
+    {
+        foreach (var r in Filtered) Select(r.Id, on);
+    }
+
+    private string BulkTitle => _bulk switch
+    {
+        BulkAction.Link => "Link to likely assets",
+        BulkAction.Reject => "None of these assets",
+        _ => "Create in TOPdesk",
+    };
+
+    private string BulkConfirm
+    {
+        get
+        {
+            var n = _bulkItems.Count(i => i.LeftOut is null);
+            return _bulk switch
+            {
+                BulkAction.Link => $"Link {BulkPanel.Machines(n)}",
+                BulkAction.Reject => n == 1 ? "Close 1 decision" : $"Close decisions of {BulkPanel.Machines(n)}",
+                _ => n == 1 ? "Create 1 asset" : $"Create {Fmt.Number(n)} assets",
+            };
+        }
+    }
+
+    private async Task OpenBulk(BulkAction action)
+    {
+        var rows = Selected;
+        HashSet<string> taken = new(StringComparer.OrdinalIgnoreCase);
+        if (action == BulkAction.Create)
+        {
+            var names = rows.Select(ProposedName).OfType<string>().Distinct().ToList();
+            await using var db = await DbFactory.CreateDbContextAsync();
+            taken.UnionWith(await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && names.Contains(d.TopdeskName.ToUpper())).Select(d => d.TopdeskName).ToListAsync());
+        }
+        (_bulk, _bulkRows, _bulkTaken, _bulkTemplate, _bulkFinished) = (action, rows, taken, "", false);
+        PlanBulk();
+        _bulkOpen = true;
+    }
+
+    /// <summary>The Asset-ID without a pattern, as <see cref="MatchResolutionService.ProposeAssetAsync"/> makes it.</summary>
+    private static string? ProposedName(ReviewRow r) => (r.Hostname ?? r.Serial)?.ToUpperInvariant();
+
+    private void BulkTemplateChanged(string? key)
+    {
+        _bulkTemplate = key ?? "";
+        PlanBulk();
+    }
+
+    private void PlanBulk()
+    {
+        // Which machines an asset is the likely one of. Counted over the whole list, not only what is selected.
+        var claimed = _rows.Where(r => _bulk == BulkAction.Link && r.State == PossibleMatch)
+            .Select(r => (Row: r, MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity)).Asset)).Where(x => x.Asset is not null)
+            .ToLookup(x => x.Asset!.DeviceId, x => x.Row);
+        var given = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _bulkItems = _bulkRows.OrderBy(r => r.Hostname ?? r.Serial, StringComparer.OrdinalIgnoreCase).Select(r =>
+        {
+            var item = new BulkItem(r.Id, r.Hostname ?? "No hostname", (r.Serial is null ? "" : $"Serial {r.Serial} · ") + Display.Sources(r.Sources), null);
+            return _bulk switch
+            {
+                BulkAction.Link => PlanLink(item, r, claimed),
+                BulkAction.Reject => PlanReject(item, r),
+                _ => PlanCreate(item, r, given),
+            };
+        }).ToList();
+    }
+
+    private BulkItem PlanLink(BulkItem item, ReviewRow r, ILookup<Guid, ReviewRow> claimed)
+    {
+        var (asset, why) = MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity));
+        if (asset is null) return item with { LeftOut = why };
+        if (_gone.Contains(asset.DeviceId)) return item with { LeftOut = $"{Name(asset.DeviceId)} is no longer in TOPdesk. The next sync run decides again." };
+        if (claimed[asset.DeviceId].FirstOrDefault(o => o.Id != r.Id && AreTwoMachines(o, r)) is { } other)
+            return item with { LeftOut = $"{Name(asset.DeviceId)} is also the likely asset of another machine ({(other.Serial is null ? "" : $"serial {other.Serial}, ")}reported by {Display.Sources(other.Sources)})" };
+        var points = MatchText.Points(asset);
+        return item with { Plan = $"Link to {Name(asset.DeviceId)}", Detail = points.Length > 0 ? $"Score {asset.Score}: {points}" : "Only the name matches" };
+    }
+
+    /// <summary>
+    /// Two rows for the same asset are often one machine that different sources report without a common identifier.
+    /// Another serial number, or two records in the same source, speak for two machines: then someone has to look.
+    /// </summary>
+    private static bool AreTwoMachines(ReviewRow a, ReviewRow b) =>
+        a.Serial is not null && b.Serial is not null && !string.Equals(a.Serial, b.Serial, StringComparison.OrdinalIgnoreCase)
+        || a.Sources.Split(", ").Intersect(b.Sources.Split(", ")).Any();
+
+    private BulkItem PlanReject(BulkItem item, ReviewRow r)
+    {
+        var assets = r.Candidates.SelectMany(c => c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId))).Distinct().Select(Name).ToList();
+        var linked = r.Candidates.Select(c => c.Record?.DeviceId).OfType<Guid>().Distinct().Select(Name).ToList();
+        return item with
+        {
+            Plan = assets.Count == 0 ? "Close the decision" : $"Not {string.Join(", ", assets.Take(3))}{(assets.Count > 3 ? $" and {assets.Count - 3} more" : "")}",
+            Detail = linked.Count > 0 ? $"Its link to {string.Join(", ", linked)} is removed" : null,
+        };
+    }
+
+    private BulkItem PlanCreate(BulkItem item, ReviewRow r, HashSet<string> given)
+    {
+        var template = _bulkTemplate.Length > 0 ? _mapping.Template(_bulkTemplate) : MatchResolutionService.SuggestedTemplate(_mapping, r.SuggestedTemplate);
+        if (template is null) return item with { LeftOut = "No hardware template is set up for it on the TOPdesk mapping page." };
+        var pattern = string.IsNullOrWhiteSpace(template.AssetIdPattern) ? null : template.AssetIdPattern;
+        if (pattern is not null) return item with { Plan = $"Create as {template.Name}", Detail = $"Asset-ID from the pattern {pattern}" };
+        if (ProposedName(r) is not { } name) return item with { LeftOut = "It has no hostname and no serial number. Open it to give the asset a name." };
+        if (_bulkTaken.Contains(name)) return item with { LeftOut = $"TOPdesk already has an asset {name}. Link the machine to it, or give the new asset another name." };
+        if (!given.Add(name)) return item with { LeftOut = $"Another selected machine gets the Asset-ID {name}. If it is the same machine, link it to that asset after the next sync." };
+        return item with { Plan = $"Create as {template.Name}", Detail = $"Asset-ID {name}" };
+    }
+
+    private Task RunBulk() => AdminAsync(async () =>
+    {
+        var svc = Create<MatchResolutionService>();
+        var todo = _bulkItems.Where(i => i.LeftOut is null).ToList();
+        var rows = _bulkRows.ToDictionary(r => r.Id);
+        using var stop = new CancellationTokenSource();
+        (_bulkStop, _bulkRunning) = (stop, true);
+        try
+        {
+            if (_bulk == BulkAction.Create)
+            {
+                var items = todo.ToDictionary(i => i.Id); // on this tab the row is the unknown machine
+                await svc.CreateProposedAssetsAsync(todo.Select(i => i.Id).ToList(), _bulkTemplate.Length > 0 ? _bulkTemplate : null, UserName, (id, result) => BulkDone(items[id], result), stop.Token);
+            }
+            else
+            {
+                foreach (var i in todo)
+                {
+                    if (stop.IsCancellationRequested) break;
+                    ResolutionResult result;
+                    try { result = await DecideAsync(svc, rows[i.Id]); }
+                    catch (Exception ex)
+                    {
+                        Log.LogWarning(ex, "Bulk decision failed for {Machine}", i.Title);
+                        result = new(false, ex.Message);
+                    }
+                    await BulkDone(i, result);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { } // stopped before the first machine
+        finally
+        {
+            (_bulkStop, _bulkRunning, _bulkFinished) = (null, false, true);
+        }
+        var failed = todo.Count(i => i.Result is { Ok: false });
+        var done = todo.Count(i => i.Result is { Ok: true });
+        var planned = _bulk == BulkAction.Create ? todo.Count(i => i.Result is { Ok: true, Executed: false }) : 0;
+        var counts = new[] { (done - planned, "done"), (planned, "only planned (dry run)"), (failed, "failed"), (todo.Count - done - failed, "not done") };
+        await Report(failed == 0, $"{BulkTitle}: {string.Join(", ", counts.Where(c => c.Item1 > 0).Select(c => $"{Fmt.Number(c.Item1)} {c.Item2}"))}.");
+        // What failed or was not reached stays ticked, to try again.
+        _selected.ExceptWith(todo.Where(i => i.Result is { Ok: true }).Select(i => i.Id));
+        // The result of a creation can name values that were left empty, so its panel stays open.
+        if (failed == 0 && done == todo.Count && _bulk != BulkAction.Create) _bulkOpen = false;
+        await LoadAsync();
+    });
+
+    private Task BulkDone(BulkItem item, ResolutionResult result)
+    {
+        item.Result = result;
+        // The list is replaced, so that the panel counts again.
+        _bulkItems = [.. _bulkItems];
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task<ResolutionResult> DecideAsync(MatchResolutionService svc, ReviewRow row)
+    {
+        var decisions = row.Candidates.Select(c => c.Entity).ToList();
+        if (_bulk == BulkAction.Link)
+            return await svc.ConfirmLikelyAssetAsync(decisions.Select(d => d.Id).ToList(), MatchResolutionService.LikelyAsset(decisions).Asset!.DeviceId, UserName);
+        foreach (var d in decisions)
+            if (await svc.DismissCandidateAsync(d.Id, UserName) is { Ok: false } failed) return failed;
+        return new(true, "Decision closed.");
     }
 
     private async Task Refresh()

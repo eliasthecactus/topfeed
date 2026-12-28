@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Matching;
@@ -64,6 +65,7 @@ public sealed class MatchResolutionService(
 
         var now = DateTimeOffset.UtcNow;
         var oldDevice = r.DeviceId;
+        var oldCluster = r.ClusterId;
         var before = Describe(r);
         r.DeviceId = deviceId;
         r.MatchOutcome = nameof(MatchOutcome.Linked);
@@ -83,6 +85,11 @@ public sealed class MatchResolutionService(
         await MarkDirtyAsync(db, [oldDevice, deviceId], "manual bind", ct);
         Audit(db, user, $"{r.Source}:{r.RecordId}", before, $"bound to {device.TopdeskName} ({device.TopdeskAssetId})" + (note is null ? "" : $" note: {note}"), now);
         await db.SaveChangesAsync(ct);
+        // With its last record linked, the unknown device is no longer one. Left open until the next run, it would be
+        // listed as not in TOPdesk, ready to be created a second time.
+        if (oldCluster is { } cluster)
+            await db.UnknownClusters.Where(c => c.Id == cluster && !db.SourceRecords.Any(x => x.ClusterId == cluster && !x.IsDeleted))
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.Resolved, true), ct);
         return new(true, $"Bound to {device.TopdeskName}. Fields are merged in the next run.");
     }
 
@@ -130,6 +137,51 @@ public sealed class MatchResolutionService(
             recordId = c.SourceRecordEntityId;
         }
         return await BindAsync(recordId, deviceId, user, "candidate accepted", ct);
+    }
+
+    /// <summary>
+    /// The one asset the open decisions of a machine leave, so that it can be confirmed together with other machines.
+    /// Null, with the reason, when someone has to look: its identifiers point to several assets, more than one asset is
+    /// possible, or evidence speaks against the only one.
+    /// </summary>
+    public static (CandidateScore? Asset, string? Why) LikelyAsset(IEnumerable<MatchCandidateEntity> decisions)
+    {
+        var open = decisions.Select(d => (d.Outcome, Data: Json.TryRead<AlertService.MatchData>(d.CandidatesJson))).ToList();
+        if (open.Any(d => d.Outcome == nameof(MatchOutcome.Conflict) || d.Data?.ConflictingDevices is { Count: > 0 }))
+            return (null, "Points to several assets");
+        var assets = open.SelectMany(d => d.Data?.Candidates ?? []).GroupBy(c => c.DeviceId).ToList();
+        var possible = assets.Where(g => g.All(c => c.Veto is null)).Select(g => g.MaxBy(c => c.Score)!).ToList();
+        return possible.Count switch
+        {
+            1 => (possible[0], null),
+            0 => (null, assets.Count == 0 ? "No likely asset" : "Evidence rules the asset out"),
+            _ => (null, $"{possible.Count} assets are possible"),
+        };
+    }
+
+    /// <summary>
+    /// Links all records of a machine to its likely asset (<see cref="LikelyAsset"/>). Refused when the decision is not
+    /// the one that was confirmed any more: a list with many machines can be older than the last sync run.
+    /// </summary>
+    /// <param name="decisionIds">The open decisions of the machine, as they were shown.</param>
+    public async Task<ResolutionResult> ConfirmLikelyAssetAsync(IReadOnlyCollection<Guid> decisionIds, Guid deviceId, string user, CancellationToken ct = default)
+    {
+        List<Guid> records;
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
+        {
+            var decided = await db.MatchCandidates.AsNoTracking().Where(c => decisionIds.Contains(c.Id) && c.Status == "open")
+                .Select(c => c.SourceRecordEntityId).ToListAsync(ct);
+            var clusters = await db.SourceRecords.AsNoTracking().Where(r => decided.Contains(r.Id) && r.ClusterId != null)
+                .Join(db.UnknownClusters.Where(c => !c.Resolved), r => r.ClusterId, c => c.Id, (r, c) => c.Id).Distinct().ToListAsync(ct);
+            records = await db.SourceRecords.AsNoTracking()
+                .Where(r => !r.IsDeleted && (decided.Contains(r.Id) || r.ClusterId != null && clusters.Contains(r.ClusterId.Value))).Select(r => r.Id).ToListAsync(ct);
+            var open = await db.MatchCandidates.AsNoTracking().Where(c => c.Status == "open" && records.Contains(c.SourceRecordEntityId)).ToListAsync(ct);
+            if (decided.Count == 0 || decided.Count != decisionIds.Count || LikelyAsset(open).Asset?.DeviceId != deviceId)
+                return new(false, "The decision changed since the list was loaded. Look at the machine again.");
+        }
+        foreach (var id in records)
+            if (await BindAsync(id, deviceId, user, "likely asset confirmed", ct) is { Ok: false } failed) return failed;
+        return new(true, records.Count == 1 ? "1 record linked." : $"{records.Count} records linked.");
     }
 
     /// <summary>Rejects an open candidate or conflict and keeps the record unlinked until its identity changes.</summary>
@@ -205,13 +257,15 @@ public sealed class MatchResolutionService(
     }
 
     /// <summary>Template and fields proposed for a new TOPdesk asset of an unknown cluster (TOPdesk field ID → value).</summary>
-    public async Task<(string Name, AssetTemplate? Template, Dictionary<string, string?> Fields)> ProposeAssetAsync(Guid clusterId, CancellationToken ct = default)
+    /// <param name="templateKey">Use this template instead of the one template routing chose.</param>
+    public async Task<(string Name, AssetTemplate? Template, Dictionary<string, string?> Fields)> ProposeAssetAsync(Guid clusterId, CancellationToken ct = default,
+        string? templateKey = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct)
                 ?? throw new InvalidOperationException("Unknown device not found.");
         var mapping = await settings.MappingAsync(ct);
-        var template = SuggestedTemplate(mapping, c.SuggestedTemplate);
+        var template = templateKey is null ? SuggestedTemplate(mapping, c.SuggestedTemplate) : mapping.Template(templateKey);
         var (fields, value) = await ProposeAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
         // The template's own Asset-ID pattern ("PC-{serial}", "PC-{counter:5}"), else the hostname. A counter shows the
         // next free number; it is only taken when the asset is created.
@@ -302,8 +356,107 @@ public sealed class MatchResolutionService(
     /// <see cref="WriteKind.TopdeskAssetCreate"/>, caused by the cluster's integrations): in dry run it is only planned.
     /// When executed, the cluster's records are re-matched in the next run and link to the new asset by serial or hostname.
     /// </summary>
-    public async Task<ResolutionResult> CreateAssetForClusterAsync(Guid clusterId, string templateKey, string name,
-        IReadOnlyDictionary<string, string?> fields, string user, CancellationToken ct = default)
+    public Task<ResolutionResult> CreateAssetForClusterAsync(Guid clusterId, string templateKey, string name,
+        IReadOnlyDictionary<string, string?> fields, string user, CancellationToken ct = default) =>
+        CreateAssetAsync(clusterId, templateKey, name, fields, user, null, ct);
+
+    /// <summary>What the creations of one bulk action share: one entry on the Sync runs page, and the templates, which take a TOPdesk request each to read.</summary>
+    private sealed record CreateBatch(SyncRunEntity Run, ITopdeskClient Client, IReadOnlyList<TopdeskTemplate> Templates)
+    {
+        /// <summary>The Asset-IDs given so far.</summary>
+        public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly ConcurrentDictionary<Guid, bool> RunningBatches = new();
+    /// <summary>The runs of bulk creations this process works on now: a sync that starts meanwhile must not take them for interrupted ones.</summary>
+    internal static List<Guid> ActiveBatchRuns => [.. RunningBatches.Keys];
+
+    /// <summary>
+    /// Creates the TOPdesk assets of several unknown devices, one after the other, each with the name and values TopFeed
+    /// proposes for it. One that fails does not stop the others. Dry run is respected for each, as it is at that moment.
+    /// </summary>
+    /// <param name="templateKey">The template for all of them; null takes the one proposed for each.</param>
+    /// <param name="done">Called after each unknown device with its result.</param>
+    /// <param name="stop">Ends the work before the next unknown device; the one being created is finished.</param>
+    public async Task CreateProposedAssetsAsync(IReadOnlyCollection<Guid> clusterIds, string? templateKey, string user,
+        Func<Guid, ResolutionResult, Task> done, CancellationToken stop = default)
+    {
+        var topdesk = (await integrations.GetConfigsAsync(stop)).Active(IntegrationType.Topdesk)
+            ?? throw new InvalidOperationException("No enabled TOPdesk integration.");
+        var client = topdeskFactory.Create(topdesk.WithStatusField((await settings.MappingAsync(stop)).StatusFieldId));
+        var templates = await client.GetTemplatesAsync(stop);
+        var run = new SyncRunEntity
+        {
+            Id = Guid.CreateVersion7(), Job = CreateJob, StartedAt = DateTimeOffset.UtcNow, DryRun = (await settings.DryRunAsync(stop)).Global, Status = "running",
+        };
+        int created = 0, planned = 0;
+        var failed = new List<string>();
+        RunningBatches[run.Id] = true;
+        try
+        {
+            await using (var db = await dbFactory.CreateDbContextAsync(stop))
+            {
+                db.SyncRuns.Add(run);
+                await db.SaveChangesAsync(stop);
+            }
+            var batch = new CreateBatch(run, client, templates);
+            foreach (var id in clusterIds)
+            {
+                if (stop.IsCancellationRequested) break;
+                ResolutionResult result;
+                try { result = await CreateProposedAssetAsync(id, templateKey, user, batch); }
+                catch (Exception ex) { result = new(false, ex.Message); }
+                if (!result.Ok) failed.Add(result.Message);
+                else if (result.Executed) created++;
+                else planned++;
+                await done(id, result);
+            }
+        }
+        finally
+        {
+            // Also when the page that asked is gone: the run must not stay "running".
+            var left = clusterIds.Count - created - planned - failed.Count;
+            var summary = $"Create assets for {clusterIds.Count} unknown device(s): {created} created, {planned} planned (dry run), {failed.Count} failed"
+                + (left > 0 ? $", {left} not done (stopped)" : "") + string.Concat(failed.GroupBy(f => f).Select(g => $"\n{g.Key}" + (g.Count() > 1 ? $" ({g.Count()} times)" : "")));
+            await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None);
+            await db.SyncRuns.Where(r => r.Id == run.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, failed.Count == 0 ? "ok" : created + planned > 0 ? "partial" : "failed")
+                .SetProperty(r => r.FinishedAt, DateTimeOffset.UtcNow)
+                .SetProperty(r => r.Summary, summary), CancellationToken.None);
+            RunningBatches.TryRemove(run.Id, out _);
+        }
+    }
+
+    private async Task<ResolutionResult> CreateProposedAssetAsync(Guid clusterId, string? templateKey, string user, CreateBatch batch)
+    {
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId);
+            if (c is null || c.Resolved) return new(false, "It is linked or created already.");
+            // As in the sync: creating it while a likely asset waits for a decision could create it a second time.
+            if (await db.MatchCandidates.AnyAsync(m => m.Status == "open" && db.SourceRecords.Any(r => r.Id == m.SourceRecordEntityId && r.ClusterId == clusterId && !r.IsDeleted)))
+                return new(false, "It needs a decision first: an asset in TOPdesk may belong to it.");
+            var (name, template, fields) = await ProposeAssetAsync(clusterId, templateKey: templateKey);
+            if (template is null) return new(false, "No hardware template is set up for it on the TOPdesk mapping page.");
+            // The name would be the internal key of the group, which says nothing to anyone.
+            if (c.Hostname is null && c.Serial is null && string.Equals(name, c.ClusterKey, StringComparison.OrdinalIgnoreCase))
+                return new(false, "It has no hostname and no serial number. Open it to give the asset a name.");
+            // One by one an admin sees the name and can change it; here nobody would notice a second asset of the same
+            // name. A counter gives a free number each time (in dry run the same one, as none is taken).
+            var counted = AssetIdPattern.HasCounter(template.AssetIdPattern);
+            if (!counted && batch.Names.Contains(name)) return new(false, $"Another machine of this selection gets the Asset-ID {name}.");
+            if (!counted && await db.Devices.AnyAsync(d => d.TopdeskReadAt != null && d.TopdeskName.ToUpper() == name.ToUpper()))
+                return new(false, $"TOPdesk already has an asset {name}. Link the machine to it, or open it to give the new asset another name.");
+            var result = await CreateAssetAsync(clusterId, template.Key, name, fields, user, batch, CancellationToken.None);
+            if (result.Ok) batch.Names.Add(name);
+            return result;
+        }
+    }
+
+    private const string CreateJob = "manual: create asset";
+
+    private async Task<ResolutionResult> CreateAssetAsync(Guid clusterId, string templateKey, string name,
+        IReadOnlyDictionary<string, string?> fields, string user, CreateBatch? batch, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(name)) return new(false, "Name is required.");
         var configs = await integrations.GetConfigsAsync(ct);
@@ -312,11 +465,11 @@ public sealed class MatchResolutionService(
         var mapping = await settings.MappingAsync(ct);
         var dryCfg = await settings.DryRunAsync(ct);
         var dry = dryCfg.ToSettings(configs.Where(c => c.DryRun).Select(c => c.Id));
-        var client = topdeskFactory.Create(tdCfg.WithStatusField(mapping.StatusFieldId));
+        var client = batch?.Client ?? topdeskFactory.Create(tdCfg.WithStatusField(mapping.StatusFieldId));
 
         if (mapping.Template(templateKey) is not { } template) return new(false, "This template is not on the TOPdesk mapping page.");
         var templateRef = template.Reference;
-        var templates = await client.GetTemplatesAsync(ct);
+        var templates = batch?.Templates ?? await client.GetTemplatesAsync(ct);
         var t = templates.FirstOrDefault(x => x.Id == templateRef) ?? templates.FirstOrDefault(x => string.Equals(x.Name, templateRef, StringComparison.OrdinalIgnoreCase));
         if (t is null) return new(false, $"TOPdesk template '{templateRef}' not found.");
 
@@ -354,8 +507,8 @@ public sealed class MatchResolutionService(
         // tab) would otherwise leave the asset created without TopFeed knowing, or the claim without an asset.
         var live = isLive ? CancellationToken.None : ct;
         var reached = false;
-        var run = new SyncRunEntity { Id = Guid.CreateVersion7(), Job = "manual: create asset", StartedAt = now, DryRun = dry.Global, Status = "running" };
-        db.SyncRuns.Add(run);
+        var run = batch?.Run ?? new SyncRunEntity { Id = Guid.CreateVersion7(), Job = CreateJob, StartedAt = now, DryRun = dry.Global, Status = "running" };
+        if (batch is null) db.SyncRuns.Add(run);
         var actions = new ActionDispatcher(db, dry, run.Id);
         Dictionary<string, string?> payload;
         List<string> notes;
@@ -420,6 +573,7 @@ public sealed class MatchResolutionService(
             await db.Settings.Where(x => x.Key == claimKey).ExecuteUpdateAsync(s => s.SetProperty(x => x.ValueJson, done), CancellationToken.None);
         }
 
+        // The run of a bulk action is not tracked here; CreateProposedAssetsAsync closes it with the numbers of all.
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.Status = actions.Failed > 0 ? "failed" : "ok";
         run.Summary = executed ? $"Created TOPdesk asset {createdId}" : actions.Failed > 0 ? "Create asset failed" : "Create asset planned (dry run)";
@@ -431,7 +585,7 @@ public sealed class MatchResolutionService(
         await db.SaveChangesAsync(live);
         if (actions.Failed > 0)
         {
-            var err = await db.PlannedActions.AsNoTracking().Where(p => p.RunId == run.Id).Select(p => p.Error).FirstOrDefaultAsync(live);
+            var err = await db.PlannedActions.AsNoTracking().Where(p => p.RunId == run.Id && p.Error != null).OrderByDescending(p => p.CreatedAt).Select(p => p.Error).FirstOrDefaultAsync(live);
             return new(false, "TOPdesk create failed: " + err);
         }
         return executed
