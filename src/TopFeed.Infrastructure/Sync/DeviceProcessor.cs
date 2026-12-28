@@ -459,10 +459,10 @@ public sealed class DeviceProcessor
         if (dirtyIds.Count == 0) return 0;
         // The software catalog stays in memory for the whole stage and is not tracked: new products and versions are
         // added to the context, a changed version is tracked from then on (TrackerExtensions.Tracked).
-        var productsByKey = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));
+        var products = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));
         var versionsByKey = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
-        var catalog = new SoftwareCatalog(productsByKey, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId),
-            versionsByKey.Values.ToDictionary(v => v.Id), productsByKey.Values.DistinctBy(p => p.Id).ToDictionary(p => p.Id));
+        var catalog = new SoftwareCatalog(products, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId),
+            versionsByKey.Values.ToDictionary(v => v.Id), products.Products.ToDictionary(p => p.Id));
         var processed = 0;
         ctx.Progress?.Expect(dirtyIds.Count);
         foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
@@ -605,7 +605,7 @@ public sealed class DeviceProcessor
     }
 
     private sealed record SoftwareCatalog(
-        Dictionary<string, SoftwareProductEntity> ProductsByKey,
+        ProductCatalog.ProductIndex Products,
         Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> VersionsByKey,
         Dictionary<Guid, Guid> ProductByVersionId,
         Dictionary<Guid, SoftwareVersionEntity> VersionById,
@@ -613,7 +613,7 @@ public sealed class DeviceProcessor
 
     private static async Task<int> ProcessChunkAsync(TopFeedDbContext db, Guid[] ids, SoftwareCatalog catalog, ProcessContext ctx, CancellationToken ct)
     {
-        var (productsByKey, versionsByKey, productByVersionId, versionById, productById) = catalog;
+        var (products, versionsByKey, productByVersionId, versionById, productById) = catalog;
         var merger = new FieldMerger(ctx.Rules.ToMergePolicy());
         var softwareRules = ctx.Rules.ToSoftwareRules();
         var mergePolicy = ctx.Rules.ToMergePolicy();
@@ -732,7 +732,7 @@ public sealed class DeviceProcessor
                 await ReconcileAccountsGridAsync(d, parsed, causing, ctx, ct);
             }
             var currentSw = deviceSwByDevice.TryGetValue(d.Id, out var swList) ? swList : deviceSwByDevice[d.Id] = [];
-            UpdateSoftware(db, d, parsed, currentSw, productsByKey, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.SoftwareImportOff, ctx.Now);
+            UpdateSoftware(db, d, parsed, currentSw, products, versionsByKey, productByVersionId, versionById, productById, mergePolicy, softwareRules, ctx.IntegrationsInOutage, ctx.SoftwareImportOff, ctx.Now);
             if (writable) await ReconcileInstalledSoftwareGridAsync(d, currentSw, versionById, productById, causing, ctx, ct);
             d.Dirty = false;
             d.DirtyReason = null;
@@ -1132,7 +1132,7 @@ public sealed class DeviceProcessor
     /// <summary>Effective software per device (spec 11.3), stored as device ↔ version rows.</summary>
     private static void UpdateSoftware(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> parsed,
         List<DeviceSoftwareEntity> current,
-        Dictionary<string, SoftwareProductEntity> productsByKey,
+        ProductCatalog.ProductIndex products,
         Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> versionsByKey,
         Dictionary<Guid, Guid> productByVersionId,
         Dictionary<Guid, SoftwareVersionEntity> versionById,
@@ -1184,11 +1184,11 @@ public sealed class DeviceProcessor
         var keptProducts = new HashSet<Guid>();
         foreach (var i in installs)
         {
-            if (!ProductCatalog.TryFind(productsByKey, i.Product, out var product))
+            if (!ProductCatalog.TryFind(products, i.Product, out var product))
             {
                 product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = i.Product.Key, DisplayName = i.Product.DisplayName, Publisher = i.Product.Publisher, CreatedAt = now };
                 db.SoftwareProducts.Add(product);
-                ProductCatalog.Add(productsByKey, product);
+                ProductCatalog.Add(products, product);
                 productById[product.Id] = product;
             }
             else ProductCatalog.Refresh(db, product, i.Product);

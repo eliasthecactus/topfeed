@@ -39,14 +39,14 @@ public static class SoftwarePublisher
     /// asset may be one of them.
     /// </summary>
     internal static async Task<SoftwareAssetList> ListAssetsAsync(
-        TopFeedDbContext db, ITopdeskClient client, string softwareTemplate, TopdeskMappingConfig mapping, CancellationToken ct)
+        TopFeedDbContext db, ITopdeskClient client, string softwareTemplate, TopdeskMappingConfig mapping, RulesConfig rules, CancellationToken ct)
     {
         if (!await db.SoftwareVersions.AnyAsync(ct)) return new(null, [], null, null);
         var linked = await db.SoftwareVersions.Where(v => v.TopdeskAssetId != null).Select(v => new { v.Id, v.TopdeskAssetId }).ToListAsync(ct);
         var markField = mapping.SoftwareRemovalFieldId.Trim();
         var keyField = mapping.SoftwareCardKeyFieldId.Trim();
         var inTopdesk = new Dictionary<string, SoftwareAssetState>(StringComparer.OrdinalIgnoreCase);
-        var finder = new SoftwareAssetFinder(mapping);
+        var finder = new SoftwareAssetFinder(mapping, rules.ToSoftwareRules());
         try
         {
             await foreach (var a in client.GetAssetsAsync([softwareTemplate], null, ct))

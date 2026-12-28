@@ -17,11 +17,15 @@ Active Directory, Splashtop, Tenable OT Security and the vCenter adapter report 
 
 Each raw entry goes through four steps.
 
-**1. Exclusions.** Entries that are noise are dropped: Visual C++ redistributables, .NET and ASP.NET Core runtimes, Windows updates, drivers, built-in Windows Store apps (system apps, codecs such as the HEVC and AV1 video extensions, Cortana), and on Linux the base packages such as libraries, fonts and kernel images. A Store app is checked by its name and by its package family name. You can add your own exclusions on the **Software catalog** page under "Names and exclusions": by title, or by publisher ("Excluded publishers").
+**1. Exclusions.** Entries that are noise are dropped: Visual C++ redistributables, .NET and ASP.NET Core runtimes, Windows updates, drivers, built-in Windows Store apps (system apps, codecs such as the HEVC and AV1 video extensions, Cortana), the Zoom installer that some sources list next to the client, and on Linux what belongs to the system itself: libraries, fonts, kernel images, development files and the basic tools of every installation (`zlib1g`, `zip`, `tar`, `systemd`). Programs worth tracking such as `openssh-server`, `openssl`, `sudo`, `curl` and `python3` stay. A Store app is checked by its name and by its package family name. You can add your own exclusions on the **Software catalog** page under "Names and exclusions": by title, or by publisher ("Excluded publishers").
 
-**2. Publisher name.** Known variants are unified, for example "Microsoft Corporation" becomes "Microsoft", "Google LLC" becomes "Google" and the author name that 7-Zip reports as publisher becomes "7-Zip". A Store app's publisher given as a certificate subject ("CN=Contoso Ltd., O=Contoso Ltd., C=CH") becomes its organisation, "Contoso Ltd.".
+**2. Publisher name.** Known variants are unified, for example "Microsoft Corporation" becomes "Microsoft", "Google LLC" becomes "Google", "Zoom Video Communications, Inc." and "Zoom Communications, Inc." become "Zoom", and the author name that 7-Zip reports as publisher becomes "7-Zip". A Store app's publisher given as a certificate subject ("CN=Contoso Ltd., O=Contoso Ltd., C=CH") becomes its organisation, "Contoso Ltd.".
 
-**3. Product name.** Install scope notes ("(current user)", "(all users)", "- (remove only)"), architecture markers, language suffixes, a trailing version number and "Update N" are removed. "7-Zip 24.08 (x64)", "7-Zip 23.01 (x64 edition)" and "DBeaver 25.0.5 (current user)" become "7-Zip" and "DBeaver". An entry that reports no version of its own takes the one from its name ("2.0.0" from "Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)"); without one there either, the version is "unknown".
+Debian and Ubuntu packages name their maintainer with a mail address. TopFeed never keeps the address: for a maintainer at debian.org or ubuntu.com the publisher is "Debian" or "Ubuntu", otherwise it is the name in front of the address ("Docker" from `Docker <support@docker.com>`). To leave out everything a distribution ships, add `^(Debian|Ubuntu)$` under "Excluded publishers".
+
+When you add a publisher name on the **Software catalog** page, the products already in the catalog get it in the next sync run, and those that then have the same name and publisher are merged.
+
+**3. Product name.** Install scope notes ("(current user)", "(all users)", "- (remove only)"), architecture markers, language suffixes, a trailing version number and "Update N" are removed. Architecture markers are found with and without a hyphen ("64-bit", "64bit"). "7-Zip 24.08 (x64)", "7-Zip 23.01 (x64 edition)" and "DBeaver 25.0.5 (current user)" become "7-Zip" and "DBeaver". An entry that reports no version of its own takes the one from its name ("2.0.0" from "Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)"); without one there either, the version is "unknown".
 
 The push agent (Windows, from 1.5.4) reports a Store app with the name and publisher from its manifest ("HEVC Video Extensions", "Microsoft Corporation"). Older agents report the package name ("Microsoft.HEVCVideoExtension") without a publisher. A product keeps its key either way; its name and publisher in the catalog are updated when a better one is reported: a missing publisher is filled in, a package name gives way to a readable one, and a name the current rules would clean, or that is the current name plus a leftover of earlier rules ("7-Zip 23.01 ( edition)"), is replaced.
 
@@ -33,16 +37,25 @@ The push agent (Windows, from 1.5.4) reports a Store app with the name and publi
 | 2 | Package family name (Store apps) | `appx:contoso.app_8wekyb3d8bbwe` |
 | 3 | Publisher and cleaned name | `name:7-zip|7-zip` |
 
-**Same name, same product.** A product reported with the same cleaned name and publisher as one in the catalog is that product, whatever its key. 7-Zip installed from the MSI on one machine (key `msi:...`) and from the EXE installer on another (key `name:7-zip|7-zip`) is one product with one software asset per version. Products that the catalog already holds twice are merged in the next sync run: the one with TOPdesk software assets (else the oldest) stays, with its settings; the versions of the other move over, and a version both have becomes one with the installations of both. Should both have had a TOPdesk asset for the same version, the other asset stays in TOPdesk untouched and the sync log names it, so you can archive it.
+**The legal form does not count.** For the comparison the legal form at the end of a publisher is left out: "TE-SYSTEMS" and "TE-SYSTEMS GmbH", or "Zed Industries" and "Zed Industries, Inc.", are the same publisher. The catalog and TOPdesk show the publisher as it was reported. Publishers that differ in more than that ("0install-win" and "Bastian Eicher") stay apart until you add a publisher name.
+
+**Trademark signs do not count.** For the comparison "®", "™", "©", "(R)" and "(TM)" in a product name are left out, and so is the letter "R" that some programs write instead of "®": "Splashtop Streamer", "Splashtop® Streamer" and "SplashtopR Streamer" of one publisher are one product. It keeps the name it has in the catalog, except that a name with the letter gives way to a proper one.
+
+**A missing publisher** does not make another product either: "Splashtop® Streamer" without a publisher belongs to the one from "Splashtop Inc.", as long as only one publisher has a product of that name.
+
+**Same name, same product.** A product reported with the same cleaned name and publisher as one in the catalog is that product, whatever its key. 7-Zip installed from the MSI on one machine (key `msi:...`) and from the EXE installer on another (key `name:7-zip|7-zip`) is one product with one software asset per version. Products that the catalog already holds twice are merged in the next sync run: the one with TOPdesk software assets (else the oldest) stays, with its settings; the versions of the other move over, and a version both have becomes one with the installations of both. Should both have had a TOPdesk asset for the same version, the other asset stays in TOPdesk untouched and the result of the run on the **Sync runs** page names it, so you can archive it.
 
 > [!NOTE]
 > **When two sources mean the same product**
 >
-> Two sources count as reporting the **same product** if their product keys are equal (same MSI upgrade code, same package family name) or their cleaned name and publisher are. If Intune calls a product "Contoso Reader" by "Contoso" and the push agent reports "Contoso Reader DC" by "Contoso Inc.", these are two products until you unify the names on the Software catalog page.
+> Two sources count as reporting the **same product** if their product keys are equal (same MSI upgrade code, same package family name) or their cleaned name and publisher are. If Intune calls a product "Contoso Reader" and the push agent reports "Contoso Reader DC", these are two products until you unify the names on the Software catalog page.
 
 **Linux packages.** Debian and Ubuntu packages can carry an epoch, a number and a colon before the version, and a package revision after it. Neither is part of the version: `5:29.10.2-1~ubuntu.24.04~noble` becomes 29.10.2.
 
-**Version granularity.** Per product you choose how exact the version is tracked: full version, major and minor, or major only. With "major only", 126.0.1 and 126.0.3 are the same entry.
+**Version granularity.** You choose how exact the version is tracked: full version, major and minor, or major only. With "major only", 126.0.1 and 126.0.3 are the same entry. "Default version detail" under **Names and settings** counts for every product, the column "Version detail" on the Products tab for one product. Each version tracked is one software asset in TOPdesk, so a coarser default means fewer assets.
+
+> [!WARNING]
+> Changing the default gives most products new versions. The next run creates their software assets, and the assets of the versions before count as unused. 100 new assets or more in one run wait for a [write review](./dry-run.md).
 
 ## Which source wins
 
@@ -50,7 +63,8 @@ Software has **no source priority**. The rules are:
 
 1. For each product on a device, the **newest report** wins. That report sets the version.
 2. If two reports have the same time, the order is push agent, CrowdStrike, SentinelOne, Intune, vCenter.
-3. If a report has no version, the version is "unknown".
+3. If one report lists the product more than once, the higher version counts.
+4. If a report has no version, the version is "unknown".
 
 A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](./merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software. A source that is not being read (an outage) is never stale either, as for fields: its report cannot get newer while it is down.
 
@@ -108,7 +122,7 @@ flowchart TD
 Publishing needs a mapped **Software** template (see **TOPdesk mapping**). Then:
 
 - There is one software asset per product and version, with product, version and publisher fields. Its Asset-ID (the asset's name) follows a [pattern of your own](../admin/asset-ids.md) when one is set, for example `SW-{product} {version}`. Without one it follows the template: with automatic numbering switched on in TOPdesk, TOPdesk gives it the next number, as for an asset created by hand. Should TOPdesk still ask for an Asset-ID ("Feld kann nicht leer sein"), TopFeed sends the name after all and does so for that template until it restarts. If someone deletes a software asset in TOPdesk, the next sync run creates it again while devices have that version (an archived asset counts as still there: it comes out of the archive). Each run lists the software assets once to notice this; if the list cannot be read, or it would mean that most assets are gone at once, nothing is recreated in that run. Without numbering it is named `<product> <version>`, cut to the length TOPdesk allows for the Asset-ID: the product is shortened at a word and marked with "…", the version stays whole ("Microsoft Visual Studio Tools for… 16.0.31110"). If TOPdesk does not say how long the Asset-ID may be, TopFeed shortens the name after a "too long" refusal and uses the length that worked for the rest of the run, shorter again if TOPdesk refuses a later name.
-- Before TopFeed creates a software asset, it looks for one TOPdesk already has with the same product, version and publisher (upper and lower case do not matter, and an empty publisher does not speak against it). It then uses that one: someone made it by hand, or TopFeed did before a [reset](../admin/reset.md). If several fit, TopFeed chooses none and creates none; the Changes page names them. Delete or archive the extra ones, and the next run uses the one that is left. An asset found this way is only archived or deleted while its checkbox for removal is ticked, and TopFeed never ticks it.
+- Before TopFeed creates a software asset, it looks for one TOPdesk already has with the same product, version and publisher (upper and lower case and the legal form of the publisher do not matter, and an empty publisher does not speak against it). It then uses that one: someone made it by hand, or TopFeed did before a [reset](../admin/reset.md). If several fit, TopFeed chooses none and creates none; the Changes page names them. Delete or archive the extra ones, and the next run uses the one that is left. An asset found this way is only archived or deleted while its checkbox for removal is ticked, and TopFeed never ticks it.
 - Each software asset has an "installed on" list (a TOPdesk data grid) with one row per device: device, hostname, source, last seen and status (installed, or no longer reported). Without a grid field on the mapping page the list is not written.
 - Only devices that are not archived and not excluded from sync are listed, and not those whose TOPdesk status is one of the inactive or retired statuses on the Rules page. A status in none of the lists counts as in use: TOPdesk's own `@status`, the default status field, only says OPERATIONAL or IMPACTED.
 - The list is written only when its content changed. About once an hour it is compared with TOPdesk, and rows someone changed by hand are corrected (see [Special fields](../admin/special-fields.md)).
@@ -176,9 +190,9 @@ All these writes are separate kinds in the [dry run](./dry-run.md) settings: cre
 
 Path `/software`. Two tabs.
 
-**Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity is set here too.
+**Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity of a product is set here too; "Default" follows the setting under Names and settings.
 
-**Names and settings.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns, added to the built-in lists. Below them, when software goes to TOPdesk: the minimum number of devices for software only push agents report, after how long software no device reports counts as unused, and whether such software is archived or deleted in TOPdesk ([Software no device has any more](#software-no-device-has-any-more)).
+**Names and settings.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns, added to the built-in lists. Below them, when software goes to TOPdesk: the minimum number of devices for software only push agents report, the default version detail, after how long software no device reports counts as unused, and whether such software is archived or deleted in TOPdesk ([Software no device has any more](#software-no-device-has-any-more)).
 
 ## Settings and defaults
 
@@ -187,6 +201,7 @@ On the Software catalog page, tab **Names and settings**.
 | Label in the UI | Default |
 | --- | --- |
 | Minimum devices for agent-only software | 1 |
+| Default version detail | Every version |
 | Software unused after | 0 days (at once) |
 | Remove from TOPdesk | Never (or Archive, Delete) |
 | Remove after | 30 days |

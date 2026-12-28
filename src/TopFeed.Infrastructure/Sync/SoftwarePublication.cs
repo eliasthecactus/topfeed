@@ -67,7 +67,7 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
         // is needed here, and each round below saves and lets go of what it loaded.
         await db.SaveChangesAsync(ct);
         db.ReleaseSaved();
-        (_inTopdesk, _recreate, _finder, _listError) = await SoftwarePublisher.ListAssetsAsync(db, client, softwareTemplate, mapping, ct);
+        (_inTopdesk, _recreate, _finder, _listError) = await SoftwarePublisher.ListAssetsAsync(db, client, softwareTemplate, mapping, rules, ct);
         if (_keyField.Length > 0 && cardKeys is not null)
             _keysOnAssets = await db.PushedState.AsNoTracking().Where(p => p.FieldId == _keyField).ToDictionaryAsync(p => p.TopdeskAssetId, p => p.Value, ct);
         _products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);

@@ -1,3 +1,4 @@
+using TopFeed.Core.Software;
 using TopFeed.Infrastructure.Topdesk;
 
 namespace TopFeed.Infrastructure.Sync;
@@ -5,12 +6,14 @@ namespace TopFeed.Infrastructure.Sync;
 /// <summary>
 /// Finds the software asset TOPdesk already has for a product and version, so TopFeed uses it instead of creating a second
 /// one: after a reset, with a new database, or when someone made the asset by hand. Compared are the product, version and
-/// publisher fields, without regard to case and with the length TopFeed writes. A publisher that is missing on one side does
-/// not speak against the asset; a different one does.
+/// publisher fields, without regard to case and with the length TopFeed writes. An asset with the same spelling of the
+/// publisher comes first, then one whose publisher the rules take for the same ("TE-SYSTEMS GmbH" and "TE-SYSTEMS"). A
+/// publisher that is missing on one side does not speak against the asset; a different one does.
 /// </summary>
-internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping)
+internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping, SoftwareRules rules)
 {
-    internal sealed record Asset(string Id, string Name, string? Publisher, bool Archived);
+    /// <param name="PublisherKey">The publisher as the rules compare it.</param>
+    internal sealed record Asset(string Id, string Name, string? Publisher, string PublisherKey, bool Archived);
 
     private readonly Dictionary<(string Product, string Version), List<Asset>> _assets = [];
     private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase);
@@ -26,8 +29,11 @@ internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping)
         if (product.Length == 0) return;
         var key = (product, Key(Value(a, _version), 100));
         if (!_assets.TryGetValue(key, out var list)) _assets[key] = list = [];
-        list.Add(new Asset(a.Id, a.Name, _publisher.Length == 0 ? null : Key(Value(a, _publisher), 200), a.Archived));
+        var publisher = _publisher.Length == 0 ? null : Value(a, _publisher);
+        list.Add(new Asset(a.Id, a.Name, publisher is null ? null : Key(publisher, 200), RuleKey(publisher), a.Archived));
     }
+
+    private string RuleKey(string? publisher) => SoftwareNormalizer.PublisherKey(SoftwareNormalizer.CanonicalPublisher(publisher, rules));
 
     /// <summary>The asset belongs to a version: it is not offered to another one.</summary>
     public void Take(string assetId) => _taken.Add(assetId);
@@ -39,6 +45,7 @@ internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping)
         var free = all.Where(a => !_taken.Contains(a.Id)).ToList();
         var wanted = Key(publisher, 200);
         var fits = free.Where(a => (a.Publisher ?? "") == wanted).ToList();
+        if (fits.Count == 0 && RuleKey(publisher) is { Length: > 0 } same) fits = free.Where(a => a.PublisherKey == same).ToList();
         if (fits.Count == 0) fits = free.Where(a => wanted.Length == 0 || string.IsNullOrEmpty(a.Publisher)).ToList();
         var active = fits.Where(a => !a.Archived).ToList();
         return active.Count > 0 ? active : fits;

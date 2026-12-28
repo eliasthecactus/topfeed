@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
@@ -17,6 +18,8 @@ public sealed record SoftwareRules
         ["Microsoft Corporation"] = "Microsoft", ["Microsoft Corp."] = "Microsoft", ["Mozilla"] = "Mozilla",
         ["Google LLC"] = "Google", ["Google Inc."] = "Google", ["Adobe Systems Incorporated"] = "Adobe", ["Adobe Inc."] = "Adobe",
         ["Oracle Corporation"] = "Oracle", ["Igor Pavlov"] = "7-Zip",
+        // Renamed: the sources report the old name, the new one and the short one side by side.
+        ["Zoom Video Communications"] = "Zoom", ["Zoom Communications"] = "Zoom",
     };
 
     /// <summary>Raw names matching any of these are excluded (noise).</summary>
@@ -30,6 +33,27 @@ public sealed record SoftwareRules
 
     public IReadOnlyDictionary<string, VersionGranularity> Granularity { get; init; } = new Dictionary<string, VersionGranularity>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>For products without an entry in <see cref="Granularity"/>.</summary>
+    public VersionGranularity DefaultGranularity { get; init; } = VersionGranularity.Full;
+
+    public VersionGranularity GranularityOf(string product) => Granularity.TryGetValue(product, out var g) ? g : DefaultGranularity;
+
+    /// <summary>
+    /// What belongs to a Linux system itself: libraries, kernel, fonts, development files, and the tools every
+    /// installation has. Programs worth tracking stay in the catalog (openssh-server, openssl, sudo, curl, python3).
+    /// </summary>
+    private const string LinuxSystemPackages =
+        @"lib(?!re(office(-core)?|cad|wolf)(:|$))\S*|zlib\S*|python3(\.\d+)?-\S*|perl-\S*|fonts-\S*|gir1\.2-\S*|\S+-(dev|devel|dbg|dbgsym)"
+        + @"|linux-(image|headers|modules|base|firmware|tools|generic|virtual|libc-dev|sysctl)\S*|kernel(-\S+)?|glibc\S*|gcc-\d+-base"
+        + @"|adduser|apt|apt-(utils|listchanges)|base-(files|passwd)|bash(-completion)?|bsd(extra)?utils|bzip2|ca-certificates|coreutils|cpio"
+        + @"|cron(-daemon-common)?|dash|dbus(-\S+)?|debconf(-i18n)?|debian-(archive-keyring|faq)|debianutils|diffutils|dirmngr|distro-info-data"
+        + @"|dmidecode|dmsetup|dpkg|e2fsprogs(-l10n)?|eject|fdisk|file|findutils|gettext-base|gpgv|grep|groff-base|grub\S*|gzip|hostname|ifupdown"
+        + @"|init(-system-helpers)?|initramfs-tools(-\S+)?|iproute2|iputils-\S+|keyboard-configuration|klibc-utils|kmod|less|locales|login|logrotate"
+        + @"|logsave|lsb-(base|release)|lsof|man-db|manpages|mawk|media-types|mime-support|mount|ncurses-\S+|netbase|os-prober|passwd|pci\.ids|pciutils"
+        + @"|procps|psmisc|readline-common|sed|sensible-utils|shared-mime-info|sysvinit-utils|systemd(-\S+)?|tar|tasksel(-data)?|tzdata"
+        + @"|ubuntu-(keyring|minimal|standard|server)|ucf|udev|unzip|usb\.ids|usbutils|util-linux\S*|uuid-runtime|whiptail|x11-common|xkb-data|xxd"
+        + @"|xz-utils|zerofree|zip|zstd";
+
     private static readonly RegexOptions O = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     public static readonly IReadOnlyList<Regex> DefaultExclusions =
     [
@@ -42,8 +66,12 @@ public sealed record SoftwareRules
         // Store packages that come with Windows: codecs, Cortana (549981C3F5F10), compatibility and runtime packages.
         new(@"^Microsoft\.(AV1VideoExtension|AVCEncoderVideoExtension|HEVCVideoExtension|MPEG2VideoExtension|549981C3F5F10|ApplicationCompatibilityEnhancements|WidgetsPlatformRuntime|WinAppRuntime|WindowsAppRuntime|LanguageExperiencePack|GamingApp|MicrosoftOfficeHub|Edge\.GameAssist|StartExperiencesApp|Copilot|DevHome)", O),
         new(@"^MicrosoftWindows\.|^MicrosoftCorporationII\.(QuickAssist|WinAppRuntime|MicrosoftFamily)|^Clipchamp\.Clipchamp(_|$)", O),
-        new(@"^(lib|python3-|perl-|fonts-|gir1\.2-|linux-(image|headers|modules))", O),
+        // Minds the case and takes whole names: a package name is lower case without spaces, "LibreOffice" is no library.
+        // dpkg can add the architecture ("zlib1g:amd64").
+        new($"^({LinuxSystemPackages})(:[a-z0-9]+)?$", RegexOptions.CultureInvariant),
         new(@"^Windows SDK|^Windows Software Development Kit|^vs_|^Microsoft Windows Desktop Runtime|^Microsoft Update Health Tools", O),
+        // The setup program, which some sources list next to the client it installs.
+        new(@"^Zoom Installer$", O),
     ];
 }
 
@@ -69,8 +97,75 @@ public static partial class SoftwareNormalizer
         {
             if (p.Contains(alias, StringComparison.OrdinalIgnoreCase)) return canonical;
         }
-        return p;
+        return WithoutAddress(p);
     }
+
+    /// <summary>
+    /// Debian and Ubuntu packages report their maintainer, a person or a team, with the mail address:
+    /// "Mark Brown &lt;broonie@debian.org&gt;". The distribution is the publisher then; for another domain the name
+    /// counts ("Docker &lt;support@docker.com&gt;"). An address is never kept; without a name there is no publisher.
+    /// </summary>
+    private static string? WithoutAddress(string publisher)
+    {
+        if (!publisher.Contains('@')) return publisher;
+        var words = publisher.Replace("<", " <").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var at = Array.FindIndex(words, w => MailDomain(w) is not null);
+        if (at < 0) return publisher;
+        var domain = MailDomain(words[at])!;
+        bool From(params string[] hosts) => hosts.Any(h => domain == h || domain.EndsWith("." + h, StringComparison.Ordinal));
+        if (From("debian.org", "debian.net")) return "Debian";
+        if (From("ubuntu.com", "canonical.com")) return "Ubuntu";
+        var name = string.Join(' ', words.Take(at)).Trim(' ', ',', ';', '"');
+        return name.Length == 0 ? null : name;
+    }
+
+    private static string? MailDomain(string word)
+    {
+        var w = word.Trim('<', '>', '(', ')', ',', ';', '"');
+        var at = w.IndexOf('@');
+        return at > 0 && w.IndexOf('.', at) > at + 1 ? w[(at + 1)..].ToLowerInvariant() : null;
+    }
+
+    /// <summary>Legal forms at the end of a company name, written without their dots.</summary>
+    private static readonly HashSet<string> LegalForms = new(StringComparer.Ordinal)
+    {
+        "inc", "incorporated", "llc", "llp", "lp", "ltd", "limited", "plc", "corp", "corporation", "co", "company", "&", "pty", "pvt", "private",
+        "gmbh", "mbh", "ag", "kg", "kgaa", "ohg", "ek", "ev", "se", "sa", "sas", "sarl", "sàrl", "srl", "spa", "sl", "bv", "nv", "ab", "as", "a/s",
+        "aps", "oy", "oyj", "sro", "kft", "kk",
+    };
+
+    /// <summary>
+    /// The publisher as it is compared: "TE-SYSTEMS GmbH" and "TE-SYSTEMS", "Zed Industries, Inc." and "Zed Industries"
+    /// are the same one. Only for comparing; what is shown and written to TOPdesk keeps the legal form.
+    /// </summary>
+    public static string PublisherKey(string? publisher)
+    {
+        var words = (publisher ?? "").ToLowerInvariant().Replace(',', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var n = words.Length;
+        while (n > 1 && LegalForms.Contains(words[n - 1].Trim('(', ')').Replace(".", ""))) n--;
+        return string.Join(' ', words.Take(n));
+    }
+
+    /// <summary>The key of a product by its name and publisher, for one that has no key of its own (MSI, Store).</summary>
+    public static string NameKey(string? publisher, string displayName) => $"name:{PublisherKey(publisher)}|{TitleKey(displayName)}";
+
+    /// <summary>
+    /// The product name as it is compared: without trademark signs, which one source reports and another does not
+    /// ("Splashtop® Streamer", "Intel(R) ..."), or as the letter a program without the sign makes of it
+    /// ("SplashtopR Streamer"). Only for comparing, as <see cref="PublisherKey"/>.
+    /// </summary>
+    public static string TitleKey(string displayName)
+    {
+        var s = MultiSpaceRegex().Replace(TradeMarkRegex().Replace(displayName, " "), " ").Trim();
+        return (s.Length == 0 ? displayName.Trim() : s).ToLowerInvariant();
+    }
+
+    /// <summary>Compares product names as <see cref="TitleKey"/> does.</summary>
+    public static readonly IEqualityComparer<string> Titles = EqualityComparer<string>.Create(
+        (a, b) => a is null || b is null ? a == b : TitleKey(a) == TitleKey(b), s => TitleKey(s).GetHashCode(StringComparison.Ordinal));
+
+    /// <summary>A name in which "®" became the letter "R": any other spelling of the name is the better one to show.</summary>
+    public static bool HasGarbledSign(string displayName) => GarbledSignRegex().IsMatch(displayName);
 
     /// <summary>
     /// Strips install scope, architecture, locale and version markers from a display name, so every release of a
@@ -114,7 +209,7 @@ public static partial class SoftwareNormalizer
         // Stable product keys win over names.
         var key = item.UpgradeCode is { Length: > 0 } uc ? $"msi:{uc.Trim('{', '}').ToLowerInvariant()}"
             : item.PackageFamilyName is { Length: > 0 } pfn ? $"appx:{pfn.ToLowerInvariant()}"
-            : $"name:{(publisher ?? "").ToLowerInvariant()}|{display.ToLowerInvariant()}";
+            : NameKey(publisher, display);
         return new ProductKey(key, display, publisher);
     }
 
@@ -134,7 +229,7 @@ public static partial class SoftwareNormalizer
         };
     }
 
-    [GeneratedRegex(@"\((x64|x86|x86_64|64-bit|32-bit|amd64|arm64)(\s+(edition|version|[a-z]{2}(-[a-z]{2})?))?\)|\b(x64|x86|x86_64|64-bit|32-bit)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\((x64|x86|x86_64|(64|32)[- ]?bit|amd64|arm64)(\s+(edition|version|[a-z]{2}(-[a-z]{2})?))?\)|\b(x64|x86|x86_64|(64|32)[- ]?bit)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ArchRegex();
     /// <summary>Install scope and uninstaller notes at the end: "(current user)", "(all users)", "- (remove only)".</summary>
     [GeneratedRegex(@"(\s*-?\s*\((current user|all users|per[- ]?user|user|machine|remove only|only remove)\))+\s*$", RegexOptions.IgnoreCase)]
@@ -153,6 +248,11 @@ public static partial class SoftwareNormalizer
     private static partial Regex UpdateNRegex();
     [GeneratedRegex(@"\s{2,}")]
     private static partial Regex MultiSpaceRegex();
+    // The letter: a capital R at the end of a word in lower case.
+    [GeneratedRegex(@"[®™©]|\((R|r|TM|tm)\)|(?<=\p{Ll}{2})R(?=\s|$)")]
+    private static partial Regex TradeMarkRegex();
+    [GeneratedRegex(@"(?<=\p{Ll}{2})R(?=\s|$)")]
+    private static partial Regex GarbledSignRegex();
     [GeneratedRegex(@"^\d+:(?=\S)")]
     private static partial Regex EpochRegex();
     [GeneratedRegex(@"\d+(\.\d+){0,3}")]
@@ -171,7 +271,7 @@ public static class EffectiveSoftwareCalculator
 
     /// <summary>
     /// Union over non-stale sources per product; the version per product is the freshest report
-    /// (tie: push agent > Falcon > SentinelOne > Intune). Spec 11.3.
+    /// (tie: push agent > Falcon > SentinelOne > Intune, then the higher version). Spec 11.3.
     /// </summary>
     public static IReadOnlyList<EffectiveInstall> Calculate(IEnumerable<SoftwareInput> inputs, SoftwareRules rules)
     {
@@ -182,7 +282,7 @@ public static class EffectiveSoftwareCalculator
             {
                 if (SoftwareNormalizer.IsExcluded(item, rules)) continue;
                 var product = SoftwareNormalizer.Product(item, rules);
-                var g = rules.Granularity.TryGetValue(product.DisplayName, out var gg) ? gg : VersionGranularity.Full;
+                var g = rules.GranularityOf(product.DisplayName);
                 var version = SoftwareNormalizer.NormalizeVersion(item.Version, g)
                               ?? SoftwareNormalizer.NormalizeVersion(SoftwareNormalizer.VersionFromName(item.Name), g) ?? "unknown";
                 var candidate = new EffectiveInstall(product, version, input.Source, input.LastSeen);
@@ -197,7 +297,22 @@ public static class EffectiveSoftwareCalculator
         var ta = a.LastSeen ?? DateTimeOffset.MinValue;
         var tb = b.LastSeen ?? DateTimeOffset.MinValue;
         if (ta != tb) return ta > tb;
-        return Rank(a.Source) < Rank(b.Source);
+        if (Rank(a.Source) != Rank(b.Source)) return Rank(a.Source) < Rank(b.Source);
+        // One source lists the product more than once: the higher version, whatever the order of its list.
+        return CompareVersions(a.Version, b.Version) > 0;
+    }
+
+    private static int CompareVersions(string a, string b)
+    {
+        var (x, y) = (Parts(a), Parts(b));
+        for (var i = 0; i < Math.Max(x.Length, y.Length); i++)
+        {
+            var c = (i < x.Length ? x[i] : 0).CompareTo(i < y.Length ? y[i] : 0);
+            if (c != 0) return c;
+        }
+        return string.CompareOrdinal(a, b);
+
+        static decimal[] Parts(string v) => v.Split('.').Select(p => decimal.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1).ToArray();
     }
 
     private static int Rank(SourceKind s) { var i = Array.IndexOf(TieBreak, s); return i < 0 ? int.MaxValue : i; }

@@ -86,6 +86,26 @@ public sealed class SoftwareAdoptionTests
     }
 
     [Fact]
+    public async Task An_asset_whose_publisher_has_a_legal_form_is_used_unless_one_has_the_same_spelling()
+    {
+        var (product, version, publisher) = await WantedAsync();
+        await using (var p = await Pipeline.CreateAsync(live: true))
+        {
+            var asset = await AddAsync(p, product, version, publisher + " GmbH");
+            await p.RunAsync();
+            Assert.Equal(asset, (await VersionAsync(p, product, version)).TopdeskAssetId);
+            Assert.Equal(1, Creates(p, product, version));   // the one made by hand
+        }
+        await using (var p = await Pipeline.CreateAsync(live: true))
+        {
+            await AddAsync(p, product, version, publisher + " GmbH");
+            var same = await AddAsync(p, product, version, publisher);
+            await p.RunAsync();
+            Assert.Equal(same, (await VersionAsync(p, product, version)).TopdeskAssetId);
+        }
+    }
+
+    [Fact]
     public async Task Several_that_fit_are_shown_and_none_is_chosen_or_created()
     {
         var (product, version, publisher) = await WantedAsync();

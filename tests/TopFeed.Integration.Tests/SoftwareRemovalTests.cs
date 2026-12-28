@@ -151,15 +151,18 @@ public sealed class SoftwareRemovalTests
     {
         await using var p = await Pipeline.CreateAsync(live: true);
         await p.RunAsync();
-        var before = await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.TopdeskAssetId != null).Select(v => v.TopdeskAssetId!).ToListAsync());
+        var before = await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.TopdeskAssetId != null && !v.Adopted).Select(v => v.TopdeskAssetId!).ToListAsync());
         Assert.NotEmpty(before);
+        // The demo TOPdesk has Google Chrome by "Google LLC", made by hand: used although the catalog says "Google", never ticked.
+        var found = Assert.Single(await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.Adopted).Select(v => v.TopdeskAssetId!).ToListAsync()));
 
         await SetupAsync(p, SoftwareRemoval.Never);
         await p.RunAsync();
         foreach (var id in before)
             Assert.Equal("true", (await p.Topdesk.GetAssetAsync(id, None))!.Fields.GetValueOrDefault(FakeTopdeskClient.RemovalField));
-        Assert.All(await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.TopdeskAssetId != null).ToListAsync()),
+        Assert.All(await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.TopdeskAssetId != null && !v.Adopted).ToListAsync()),
             v => Assert.Equal(FakeTopdeskClient.RemovalField, v.RemovalMarkField));
+        Assert.NotEqual("true", (await p.Topdesk.GetAssetAsync(found, None))!.Fields.GetValueOrDefault(FakeTopdeskClient.RemovalField));
 
         // Unticked by hand: it stays unticked.
         await p.Topdesk.UpdateAssetAsync(before[0], new Dictionary<string, string?> { [FakeTopdeskClient.RemovalField] = "false" }, None);

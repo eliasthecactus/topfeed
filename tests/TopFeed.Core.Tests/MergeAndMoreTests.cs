@@ -198,6 +198,8 @@ public class SoftwareTests
     [InlineData("Microsoft 365", "Microsoft 365")]
     [InlineData("Java(TM) SE Development Kit 21.0.2 (64-bit)", "Java(TM) SE Development Kit")]
     [InlineData("VLC media player", "VLC media player")]
+    [InlineData("Zoom VDI Plugin Management(64bit)", "Zoom VDI Plugin Management")]
+    [InlineData("Contoso Viewer 64 Bit", "Contoso Viewer")]
     public void Names_are_cleaned(string raw, string expected) => Assert.Equal(expected, SoftwareNormalizer.CleanName(raw));
 
     [Theory]
@@ -222,6 +224,19 @@ public class SoftwareTests
     [InlineData("Microsoft.HEVCVideoExtension")]
     [InlineData("Microsoft.549981C3F5F10")]
     [InlineData("MicrosoftWindows.Client.WebExperience")]
+    [InlineData("Zoom Installer")]
+    [InlineData("libssl3")]
+    [InlineData("libssl3:amd64")]
+    [InlineData("libreoffice-calc")]
+    [InlineData("zlib1g")]
+    [InlineData("zlib1g-dev")]
+    [InlineData("zlib1g:amd64")]
+    [InlineData("zip")]
+    [InlineData("zerofree")]
+    [InlineData("python3-yaml")]
+    [InlineData("perl-Carp")]
+    [InlineData("linux-image-6.8.0-31-generic")]
+    [InlineData("glibc-common")]
     public void Noise_is_excluded(string name) => Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
 
     [Fact]
@@ -232,6 +247,89 @@ public class SoftwareTests
     [InlineData("Microsoft.PowerAutomateDesktop")]
     [InlineData("Microsoft.CompanyPortal")]
     public void Store_apps_people_use_are_kept(string name) => Assert.False(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
+
+    [Theory]
+    [InlineData("LibreOffice 24.8.3.2")]
+    [InlineData("LibreCAD")]
+    [InlineData("Liberica JDK 21")]
+    [InlineData("libreoffice-core")]
+    [InlineData("libreoffice-core:amd64")]
+    [InlineData("librecad")]
+    [InlineData("ZIP Manager (zip, rar, 7z)")]
+    [InlineData("7zip")]
+    [InlineData("openssh-server")]
+    [InlineData("openssl")]
+    [InlineData("python3")]
+    [InlineData("nginx-common")]
+    [InlineData("Zoom Client")]
+    public void Programs_that_only_look_like_noise_are_kept(string name) => Assert.False(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
+
+    [Theory]
+    [InlineData("Splashtop® Streamer", "Splashtop Streamer", true)]
+    [InlineData("SplashtopR Streamer", "Splashtop® Streamer", true)]
+    [InlineData("Intel(R) Graphics Command Center", "Intel® Graphics Command Center", true)]
+    [InlineData("Splashtop® Streamer", "Splashtop® App", false)]
+    [InlineData("WinRAR", "WinRA", false)]
+    [InlineData("R", "", false)]
+    [InlineData("RStudio", "Studio", false)]
+    public void Trademark_signs_do_not_count_when_product_names_are_compared(string a, string b, bool same)
+    {
+        Assert.Equal(same, SoftwareNormalizer.Titles.Equals(a, b));
+        // What is shown keeps the sign.
+        Assert.Equal(a, SoftwareNormalizer.Product(new SoftwareItem(a, "1.0", "X"), new SoftwareRules()).DisplayName);
+    }
+
+    [Fact]
+    public void A_product_one_source_lists_twice_has_the_higher_version_whatever_the_order()
+    {
+        SoftwareItem older = new("Splashtop® Streamer", "3.7.2.0", "Splashtop Inc."), newer = new("SplashtopR Streamer", "3.10.0.1", "Splashtop Inc.");
+        foreach (var list in new[] { new[] { older, newer }, [newer, older] })
+            Assert.Equal("3.10.0.1", Assert.Single(EffectiveSoftwareCalculator.Calculate([new(SourceKind.CrowdStrike, Now, new(list, true))], new SoftwareRules())).Version);
+    }
+
+    [Theory]
+    [InlineData("TE-SYSTEMS", "TE-SYSTEMS GmbH")]
+    [InlineData("Zed Industries", "Zed Industries, Inc.")]
+    [InlineData("Zoom", "Zoom Video Communications, Inc.")]
+    [InlineData("Zoom Communications, Inc.", "Zoom Video Communications, Inc.")]
+    [InlineData("Contoso", "CONTOSO  GmbH & Co. KG")]
+    [InlineData("Contoso", "Contoso Pty. Ltd.")]
+    [InlineData("Contoso", "Contoso (Pty) Ltd")]
+    [InlineData("Contoso", "Contoso S.r.l.")]
+    public void The_legal_form_of_the_publisher_makes_no_other_product(string a, string b) =>
+        Assert.Equal(SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", a), Rules).Key, SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", b), Rules).Key);
+
+    [Theory]
+    [InlineData("0install-win", "Bastian Eicher")]
+    [InlineData("Contoso", "Contoso Software")]
+    [InlineData("AG", "GmbH")]
+    [InlineData("Contoso", null)]
+    public void Other_publishers_stay_other_products(string? a, string? b) =>
+        Assert.NotEqual(SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", a), Rules).Key, SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", b), Rules).Key);
+
+    [Fact]
+    public void Two_sources_that_spell_the_publisher_differently_report_one_installation()
+    {
+        var install = Assert.Single(EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.CrowdStrike, Now.AddHours(-2), new([new("XCAPI", "3.6.0", "TE-SYSTEMS")], true)),
+            new(SourceKind.PushAgent, Now, new([new("XCAPI", "3.6.1", "TE-SYSTEMS GmbH")], true)),
+        ], Rules));
+        Assert.Equal("3.6.1", install.Version);
+        // Shown and written to TOPdesk as reported.
+        Assert.Equal("TE-SYSTEMS GmbH", install.Product.Publisher);
+    }
+
+    [Theory]
+    [InlineData("Mark Brown <broonie@debian.org>", "Debian")]
+    [InlineData("Debian OpenSSL Team <pkg-openssl-devel@alioth-lists.debian.net>", "Debian")]
+    [InlineData("Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>", "Ubuntu")]
+    [InlineData("Docker <support@docker.com>", "Docker")]
+    [InlineData("Contoso, Inc.<packages@contoso.com>", "Contoso, Inc.")]
+    [InlineData("Microsoft Corporation <packages@microsoft.com>", "Microsoft")]
+    [InlineData("someone@example.com", null)]
+    [InlineData("@stake", "@stake")]
+    public void The_address_of_a_package_maintainer_is_never_kept(string raw, string? expected) =>
+        Assert.Equal(expected, SoftwareNormalizer.CanonicalPublisher(raw, Rules));
 
     [Fact]
     public void Titles_of_an_excluded_publisher_are_left_out()
@@ -265,6 +363,19 @@ public class SoftwareTests
     {
         Assert.Equal("131.0", SoftwareNormalizer.NormalizeVersion("131.0.6778.86", VersionGranularity.MajorMinor));
         Assert.Equal("8", SoftwareNormalizer.NormalizeVersion("8.0.4310.11", VersionGranularity.Major));
+    }
+
+    [Fact]
+    public void The_default_version_detail_counts_for_products_without_their_own()
+    {
+        var rules = Rules with
+        {
+            DefaultGranularity = VersionGranularity.Major,
+            Granularity = new Dictionary<string, VersionGranularity>(StringComparer.OrdinalIgnoreCase) { ["7-Zip"] = VersionGranularity.Full },
+        };
+        var installs = EffectiveSoftwareCalculator.Calculate(
+            [new(SourceKind.PushAgent, Now, new([new("7-Zip", "24.08", "Igor Pavlov"), new("Google Chrome", "131.0.6778.86", "Google LLC")], true))], rules);
+        Assert.Equal(["24.08", "131"], installs.Select(i => i.Version));
     }
 
     [Theory]

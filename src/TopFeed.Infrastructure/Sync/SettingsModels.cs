@@ -214,7 +214,9 @@ public sealed record RulesConfig
     public List<string> ExtraSoftwareExclusions { get; init; } = [];
     /// <summary>Patterns for publishers whose titles are left out (<see cref="SoftwareRules.PublisherExclusions"/>).</summary>
     public List<string> SoftwarePublisherExclusions { get; init; } = [];
+    /// <summary>Version detail of single products, by name; the others have <see cref="SoftwareDefaultGranularity"/>.</summary>
     public Dictionary<string, VersionGranularity> SoftwareGranularity { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public VersionGranularity SoftwareDefaultGranularity { get; init; } = VersionGranularity.Full;
     public Dictionary<string, string> SoftwareAliases { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Extra publisher aliases (raw publisher contains → canonical), added to the built-in ones.</summary>
     public Dictionary<string, string> PublisherAliases { get; init; } = new(StringComparer.OrdinalIgnoreCase);
@@ -277,11 +279,20 @@ public sealed record RulesConfig
         Exclusions = SoftwareRules.DefaultExclusions
             .Concat(CompileRegexes(ExtraSoftwareExclusions)).ToList(),
         PublisherExclusions = CompileRegexes(SoftwarePublisherExclusions),
-        Granularity = SoftwareGranularity,
+        Granularity = GranularityByTitle(),
+        DefaultGranularity = SoftwareDefaultGranularity,
         Aliases = SoftwareAliases,
         PublisherAliases = new SoftwareRules().PublisherAliases.Concat(PublisherAliases)
             .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.OrdinalIgnoreCase),
     };
+
+    /// <summary><see cref="SoftwareGranularity"/> for every spelling of a name the catalog takes for one product.</summary>
+    public IReadOnlyDictionary<string, VersionGranularity> GranularityByTitle()
+    {
+        var byTitle = new Dictionary<string, VersionGranularity>(SoftwareNormalizer.Titles);
+        foreach (var (name, g) in SoftwareGranularity) byTitle.TryAdd(name, g);
+        return byTitle;
+    }
 
     private static readonly TimeSpan UserRegexTimeout = TimeSpan.FromMilliseconds(200);
 

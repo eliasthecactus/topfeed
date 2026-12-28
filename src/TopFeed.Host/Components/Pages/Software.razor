@@ -45,9 +45,9 @@
                                 }
                                 else { <span class="tf-muted">0</span> }
                             </TemplateColumn>
-                            <TemplateColumn Title="Version detail" HeaderTooltip="How exact the version is tracked. With &quot;Major only&quot;, 126.0.1 and 126.0.3 are the same entry. Saved immediately, applies from the next sync." Width="230px">
-                                <FluentSelect TOption="VersionGranularity" TValue="VersionGranularity" Items="Enum.GetValues<VersionGranularity>()" OptionText="g => Display.Granularity(g)"
-                                              Value="Granularity(context.Entity.DisplayName)" ValueChanged="v => SetGranularity(context.Entity.DisplayName, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
+                            <TemplateColumn Title="Version detail" HeaderTooltip="How exact the version is tracked. With &quot;Major only&quot;, 126.0.1 and 126.0.3 are the same entry. &quot;Default&quot; follows the setting on the Names and settings tab. Saved immediately, applies from the next sync." Width="230px">
+                                <FluentSelect TOption="Opt" TValue="string" Items="GranularityOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                              Value="@Granularity(context.Entity.DisplayName)" ValueChanged="v => SetGranularity(context.Entity.DisplayName, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
                                               AriaLabel="@($"Version detail for {context.Entity.DisplayName}")" />
                             </TemplateColumn>
                             <TemplateColumn Title="Track in TOPdesk" HeaderTooltip="Whether TopFeed maintains software assets in TOPdesk for the product. Saved immediately, applies from the next sync." Width="140px">
@@ -90,6 +90,19 @@
             <SectionCard Title="When software is written to TOPdesk">
                 <NumberSetting Label="Minimum devices for agent-only software" Help="Software reported only by push agents is created in TOPdesk once it is installed on at least this many devices."
                                Unit="devices" Min="1" Max="10000" ReadOnly="!IsAdmin" @bind-Value="_v.PushOnlyMinDevices" @bind-Value:after="Changed" Default="_defaults.PushOnlySoftwareMinDevices" />
+                <div class="tf-setting">
+                    <div class="tf-setting-label">
+                        <span class="tf-label">Default version detail</span>
+                        <div class="tf-help">
+                            How exact the version is tracked for products without a choice of their own on the Products tab. Each version tracked is one software asset in TOPdesk.
+                            Changing this gives most products new versions: the next run creates their assets, and those of the versions before count as unused. Many at once wait for a review.
+                        </div>
+                    </div>
+                    <div class="tf-setting-control">
+                        <FluentSelect TOption="VersionGranularity" TValue="VersionGranularity" Items="Enum.GetValues<VersionGranularity>()" OptionText="g => Display.Granularity(g)"
+                                      @bind-Value="_v.DefaultGranularity" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="220px" AriaLabel="Default version detail" />
+                    </div>
+                </div>
                 <NumberSetting Label="Software unused after" Help="Software that no device has had for this long gets the status for unused software (TOPdesk mapping, Special fields). 0: as soon as no device has it."
                                Unit="days" Min="0" Max="3650" ReadOnly="!IsAdmin" @bind-Value="_v.UnusedAfterDays" @bind-Value:after="Changed" Default="_defaults.SoftwareUnusedAfterDays" />
             </SectionCard>
@@ -169,6 +182,7 @@
     {
         public List<PairListEditor.Pair> Aliases { get; set; } = [];
         public int PushOnlyMinDevices { get; set; }
+        public VersionGranularity DefaultGranularity { get; set; }
         public int UnusedAfterDays { get; set; }
         public SoftwareRemoval Removal { get; set; }
         public int RemoveAfterDays { get; set; }
@@ -270,6 +284,7 @@
             Exclusions = _rules.ExtraSoftwareExclusions.ToList(),
             PublisherExclusions = _rules.SoftwarePublisherExclusions.ToList(),
             PushOnlyMinDevices = _rules.PushOnlySoftwareMinDevices,
+            DefaultGranularity = _rules.SoftwareDefaultGranularity,
             UnusedAfterDays = _rules.SoftwareUnusedAfterDays,
             Removal = _rules.SoftwareRemoval,
             RemoveAfterDays = _rules.SoftwareRemoveAfterDays,
@@ -290,16 +305,21 @@
         catch (ArgumentException ex) { return "Not a valid pattern: " + ex.Message.Split('\n')[0]; }
     }
 
-    private VersionGranularity Granularity(string product) => _rules.SoftwareGranularity.TryGetValue(product, out var g) ? g : VersionGranularity.Full;
+    /// <summary>"" stands for the default, which the option names.</summary>
+    private IReadOnlyList<Opt> GranularityOptions =>
+        [new("", $"Default: {Display.Granularity(_rules.SoftwareDefaultGranularity)}"), .. Enum.GetValues<VersionGranularity>().Select(g => new Opt(g.ToString(), Display.Granularity(g)))];
 
-    private Task SetGranularity(string product, VersionGranularity g) => AdminAsync(async () =>
+    private string Granularity(string product) => _rules.GranularityByTitle().TryGetValue(product, out var g) ? g.ToString() : "";
+
+    private Task SetGranularity(string product, string? choice) => AdminAsync(async () =>
     {
         var rules = await Settings.RulesAsync();
-        var dict = new Dictionary<string, VersionGranularity>(rules.SoftwareGranularity, StringComparer.OrdinalIgnoreCase);
-        if (g == VersionGranularity.Full) dict.Remove(product); else dict[product] = g;
+        // Whatever spelling of the name the choice was made for before.
+        var dict = rules.SoftwareGranularity.Where(kv => !SoftwareNormalizer.Titles.Equals(kv.Key, product)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        if (Enum.TryParse<VersionGranularity>(choice, out var g)) dict[product] = g;
         await Settings.SetAsync(SettingKeys.Rules, rules with { SoftwareGranularity = dict }, UserName);
         _rules = await Settings.RulesAsync();
-    }, $"Version detail for {product}: {Display.Granularity(g)}.");
+    }, $"Version detail for {product}: {GranularityOptions.FirstOrDefault(o => o.Value == (choice ?? ""))?.Text}.");
 
     private Task SetExcluded(SoftwareProductEntity p, bool excluded) => AdminAsync(async () =>
     {
@@ -313,25 +333,34 @@
         await ToastInfo("Changes discarded.");
     }
 
+    private static object ListInputs(RulesConfig r) =>
+        new { r.SoftwareAliases, r.PublisherAliases, r.ExtraSoftwareExclusions, r.SoftwarePublisherExclusions, r.SoftwareDefaultGranularity };
+
     private Task Save() => AdminAsync(async () =>
     {
         var v = _v!;
         static Dictionary<string, string> ToMap(IEnumerable<PairListEditor.Pair> pairs) =>
             pairs.Where(p => !string.IsNullOrWhiteSpace(p.Key)).ToDictionary(p => p.Key.Trim(), p => p.Value.Trim(), StringComparer.OrdinalIgnoreCase);
         var rules = await Settings.RulesAsync();
-        await Settings.SetAsync(SettingKeys.Rules, rules with
+        var updated = rules with
         {
             SoftwareAliases = ToMap(v.Aliases),
             PublisherAliases = ToMap(v.Publishers),
             ExtraSoftwareExclusions = v.Exclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
             SoftwarePublisherExclusions = v.PublisherExclusions.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
             PushOnlySoftwareMinDevices = v.PushOnlyMinDevices,
+            SoftwareDefaultGranularity = v.DefaultGranularity,
             SoftwareUnusedAfterDays = v.UnusedAfterDays,
             SoftwareRemoval = v.Removal,
             SoftwareRemoveAfterDays = v.RemoveAfterDays,
             SoftwareRemoveOnlyMarked = v.OnlyMarked,
             SoftwareArchiveReasonId = v.ArchiveReasonId.Trim(),
-        }, UserName);
+        };
+        await Settings.SetAsync(SettingKeys.Rules, updated, UserName);
+        // Names, exclusions and version detail change what a device's list holds: every device is merged again in the
+        // next run instead of at the daily re-merge.
+        if (Json.Write(ListInputs(rules)) != Json.Write(ListInputs(updated)))
+            await Create<AdminActionsService>().RemergeAllAsync("software rules changed");
         await LoadRulesAsync();
     }, "Software rules saved. They apply from the next sync run.");
 }

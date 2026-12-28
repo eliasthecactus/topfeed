@@ -171,14 +171,23 @@ internal sealed class SyncRun(
         await MarkIntegrationAsync(_db, _topdeskConfig.Id, null, _read.Assets, _now, ct);
         // Columns added to a grid in TOPdesk get filled: the grids are written again when their columns change.
         await GridColumnWatch.CheckAsync(_db, _topdesk, _mapping, _now, log, ct);
-        // Products with the same name and publisher are one (an MSI and an EXE install of 7-Zip, say).
+        // Products with the same name and publisher are one (an MSI and an EXE install of 7-Zip, say). The publishers first:
+        // a rule added since the product was stored may be what makes them the same.
+        var publishers = await ProductCatalog.ApplyPublisherRulesAsync(_db, _rules.ToSoftwareRules(), ct);
+        if (publishers > 0) _summary.Add($"Software catalog: publisher name of {publishers} product(s) updated");
         var mergedProducts = await ProductCatalog.MergeSameNamedAsync(_db, ct);
         if (mergedProducts.Merged > 0)
         {
             _summary.Add($"Software catalog: {mergedProducts.Merged} product(s) merged into one of the same name");
             if (mergedProducts.LeftInTopdesk.Count > 0)
+            {
+                const int shown = 20;
+                var more = mergedProducts.LeftInTopdesk.Count - shown;
+                _summary.Add($"Software catalog: {mergedProducts.LeftInTopdesk.Count} software asset(s) in TOPdesk are left over from the merge and can be archived there: "
+                    + string.Join(", ", mergedProducts.LeftInTopdesk.Take(shown)) + (more > 0 ? $" and {more} more (all are in the log)" : ""));
                 log.LogWarning("Merging products left {Count} TOPdesk software asset(s) without a version in TopFeed: {Assets}",
                     mergedProducts.LeftInTopdesk.Count, string.Join(", ", mergedProducts.LeftInTopdesk));
+            }
         }
         _db.ReleaseSaved();
         if (_read.Delta is { } delta) _summary.Add($"TOPdesk incremental read: {delta} returned");
