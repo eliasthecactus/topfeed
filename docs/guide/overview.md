@@ -14,7 +14,7 @@ Navigation:
 | Inventory | Devices, Software catalog, Explore, Excel and Power BI |
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
-| Settings | Integrations, TOPdesk mapping, Rules, Fields, Notifications, Dry run |
+| Settings | Integrations, TOPdesk mapping, TOPdesk card, Rules, Fields, Notifications, Dry run |
 | System | API keys, Certificates, Syslog, Audit log, Reset |
 | Help | Documentation |
 

@@ -479,6 +479,7 @@ public static class Display
         "notifications" => "Notifications",
         "syslog" => "Syslog",
         "reporting" => "Excel and Power BI",
+        "topdesk_card" => "TOPdesk card",
         "agent" => "Agent deployment",
         "data" => "Data",
         "everything" => "Everything",

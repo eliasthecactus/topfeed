@@ -16,6 +16,7 @@ flowchart LR
         AD["Admins and viewers"]
         MON["Monitoring"]
         BI["Excel and Power BI"]
+        TD["Card inside TOPdesk"]
     end
     PX["HTTPS: the application itself,<br/>or a reverse proxy in front"]
     subgraph Stack["TopFeed stack"]
@@ -27,6 +28,7 @@ flowchart LR
     AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
     BI -->|"/odata/*"| PX
+    TD -->|"/embed/asset"| PX
     PX --> APP
     APP --> DB
     APP --- KEY
@@ -43,6 +45,7 @@ flowchart LR
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
 | Monitoring | API key with purpose `monitoring` | Details of `GET /api/v1/health` |
 | Excel and Power BI | API key with purpose `reporting`, as the password of a Basic sign-in or in `X-API-Key` | `GET /odata/v1/*` |
+| Card inside TOPdesk (off by default) | Card key of one asset in the address | `GET /embed/asset`, the card of this asset |
 | Anyone | None | `/health/live`, `/health/ready`, the state field of `/api/v1/health`, the agent script downloads, the sign-in page, and the setup page while no administrator exists |
 
 ### Admin UI
@@ -51,7 +54,7 @@ flowchart LR
 - Every page requires at least the viewer role.
 - Every change action checks the admin role in server-side code (Blazor Server runs page logic on the server). The read-only state of inputs is not the only protection.
 - The local administrator always has the admin role, local viewers always the viewer role. For Entra ID users the app role decides.
-- A content security policy allows scripts, fonts and connections only from TopFeed itself, no scripts written into a page, and no page of TopFeed inside another site's frame. Styles written into a page are allowed, because the interface library needs them.
+- A content security policy allows scripts, fonts and connections only from TopFeed itself, no scripts written into a page, and no page of TopFeed inside another site's frame. The one exception is the [card inside TOPdesk](#cards-inside-topdesk), while an admin has it switched on. Styles written into a page are allowed, because the interface library needs them.
 
 ### The local administrator
 
@@ -113,6 +116,18 @@ flowchart LR
 - Creating and revoking a key and every change of the fields is in the audit log. Single requests are not; the list of keys shows when a key was last used.
 - What was loaded into a file stays there after a key is revoked. Protect the reports like the data itself.
 
+### Cards inside TOPdesk
+
+Off by default. See [TOPdesk card](../admin/topdesk-card.md).
+
+- The widget in TOPdesk opens `/embed/asset?key=...`. The key is the ID of the asset and a signature (HMAC-SHA256, 128 bits) with a secret only TopFeed has. No key can be worked out from another one.
+- **Whoever has a key and can reach TopFeed sees this one card without signing in.** It is read-only and has personal data (the primary user and changes of it, IP addresses, open alerts), but no local accounts, no SSH keys, no settings for remote access and not the user who logged on last.
+- Keys do not expire. "New keys" replaces the secret and makes all of them useless at once. A single key cannot be revoked.
+- Only this page may be shown in a frame, and only by the TOPdesk addresses an admin entered. It has no script and no form, and its content security policy allows neither.
+- It is only served over HTTPS (except in Development), browsers do not store it, and it is limited to 600 requests per client address and minute.
+- TopFeed's log has only the path of a request, not the key. A reverse proxy may log the whole address: see [Reverse proxy](./reverse-proxy.md#card-inside-topdesk).
+- Switching the card on or off, every change of the addresses and new keys are in the audit log, without the secret.
+
 ## What a hostile sender can and cannot do
 
 | Attempt | Result |
@@ -134,6 +149,7 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 | Private key of the HTTPS certificate, and the key of a pending signing request | Encrypted with ASP.NET Data Protection in the database. Never shown and never written to the audit log. |
 | Passwords of the local administrator and the viewers | Salted hash only |
 | Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificatePath` or `DataProtection:CertificateThumbprint`). In production TopFeed writes a warning to the log at start while the key ring is not encrypted or lies in the default folder. |
+| Secret of the card keys | Encrypted with ASP.NET Data Protection in the database. Never shown and never written to the audit log. The keys themselves are in TOPdesk, and in the details of the changes TopFeed made there. |
 | Agent secrets | SHA-256 hash only |
 | API keys | SHA-256 hash and a visible prefix |
 | Database password | The `.env` file on the host. Keep it at mode 600. The all-in-one image has no database password: its PostgreSQL only accepts the container's own user on a unix socket. |
@@ -141,7 +157,7 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 Consequences:
 
 - A database dump alone does not reveal integration passwords or the HTTPS private key. A dump **plus** the key ring does. Protect the backup folder, which contains both.
-- If the key ring is lost, stored integration secrets cannot be decrypted. Enter them again. The HTTPS certificate cannot be read either: the application then creates a new self-signed one at start.
+- If the key ring is lost, stored integration secrets cannot be decrypted. Enter them again. The HTTPS certificate cannot be read either: the application then creates a new self-signed one at start. The card keys stop working, and the next sync run writes new ones.
 
 ## Network exposure
 
@@ -150,6 +166,7 @@ Consequences:
 - If forwarded headers are enabled, only the proxies and networks you list are trusted for `X-Forwarded-*`. Without that, rate limits and the recorded source address would see the proxy's address or a forged one.
 - If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Reverse proxy](./reverse-proxy.md#publish-only-what-agents-need).
 - Excel and Power BI need `/odata/v1/*` over HTTPS and nothing else. Open it only for the networks that use it. See [Excel and Power BI behind a reverse proxy](./reverse-proxy.md#excel-and-power-bi).
+- The card inside TOPdesk needs `/embed/asset` from the browsers of the people who work in TOPdesk, not from the TOPdesk server. See [Card inside TOPdesk](./reverse-proxy.md#card-inside-topdesk).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.
 
 Outbound connections go to TOPdesk, Microsoft Graph, Azure Resource Manager, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.

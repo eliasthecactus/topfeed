@@ -89,8 +89,8 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     }
 
     /// <summary>
-    /// Makes a saved change reach the next sync run. Rules and the TOPdesk mapping decide how devices are merged and
-    /// written, so every device is merged again. Matching rules are also applied again to records that are not linked
+    /// Makes a saved change reach the next sync run. Rules, the TOPdesk mapping and the card in TOPdesk decide how devices
+    /// are merged and written, so every device is merged again. Matching rules are also applied again to records that are not linked
     /// or only weakly linked; strong links and manual decisions stay as they are.
     /// </summary>
     private static async Task ApplyToExistingDataAsync(TopFeedDbContext db, string key, CancellationToken ct)
@@ -101,7 +101,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
             await ValueRuleService.ReapplyAsync(db, cfg.ValueRules, DateTimeOffset.UtcNow, ct);
             return;
         }
-        if (key is not (SettingKeys.Rules or SettingKeys.TopdeskMapping)) return;
+        if (key is not (SettingKeys.Rules or SettingKeys.TopdeskMapping or SettingKeys.TopdeskCard)) return;
         await db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "settings changed"), ct);
         if (key == SettingKeys.Rules)
             await db.SourceRecords.Where(r => !r.IsDeleted && (r.DeviceId == null || r.IsWeakLink))
@@ -114,6 +114,7 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     public Task<FieldsConfig> FieldsAsync(CancellationToken ct = default) => GetAsync<FieldsConfig>(SettingKeys.Fields, ct);
     public Task<NotificationConfig> NotificationsAsync(CancellationToken ct = default) => GetAsync<NotificationConfig>(SettingKeys.Notifications, ct);
     public Task<AgentConfig> AgentAsync(CancellationToken ct = default) => GetAsync<AgentConfig>(SettingKeys.Agent, ct);
+    public Task<TopdeskCardConfig> CardAsync(CancellationToken ct = default) => GetAsync<TopdeskCardConfig>(SettingKeys.TopdeskCard, ct);
     public Task<SyslogConfig> SyslogAsync(CancellationToken ct = default) => GetAsync<SyslogConfig>(SettingKeys.Syslog, ct);
     public Task<AgentExtensionsConfig> ExtensionsAsync(CancellationToken ct = default) => GetAsync<AgentExtensionsConfig>(SettingKeys.AgentExtensions, ct);
 }

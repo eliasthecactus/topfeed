@@ -1,0 +1,43 @@
+@* The whole page TOPdesk shows in a frame. Rendered once on the server: no script, no form, no Fluent component. *@
+@using TopFeed.Host.Card
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@(Card?.Name ?? "TopFeed")</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/card.css" />
+</head>
+<body>
+    @switch (Card)
+    {
+        case DeviceAssetCard device:
+            <DeviceCard Card="device" />
+            break;
+        case SoftwareAssetCard software:
+            <SoftwareCard Card="software" />
+            break;
+        default:
+            <main class="message">
+                @if (KeyValid)
+                {
+                    <h1>TopFeed does not know this asset any more</h1>
+                    <p>The card key is right, but the asset is not in the part of TOPdesk that TopFeed reads.</p>
+                }
+                else
+                {
+                    <h1>No card for this asset yet</h1>
+                    <p>TopFeed was reached, but this asset has no valid card key. TopFeed writes the key into the asset in one of the next sync runs.</p>
+                }
+            </main>
+            break;
+    }
+</body>
+</html>
+
+@code {
+    /// <summary>Null: a message instead of a card. It says nothing about the asset.</summary>
+    [Parameter] public AssetCard? Card { get; set; }
+    [Parameter] public bool KeyValid { get; set; }
+}

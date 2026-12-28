@@ -84,6 +84,7 @@
       "admin/asset-ids",
       "admin/special-fields",
       "admin/topdesk-grids",
+      "admin/topdesk-card",
       "admin/rules",
       "admin/fields",
       "admin/notifications",

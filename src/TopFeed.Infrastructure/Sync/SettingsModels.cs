@@ -55,6 +55,8 @@ public static class SettingKeys
     public const string ReverseProxy = "reverse_proxy";
     public const string Syslog = "syslog";
     public const string Reporting = "reporting";
+    /// <summary>The card inside TOPdesk (<see cref="TopdeskCardConfig"/>).</summary>
+    public const string TopdeskCard = "topdesk_card";
 }
 
 public enum SyslogProtocol { Udp, Tcp, Tls }
@@ -364,6 +366,17 @@ public sealed record TopdeskMappingConfig
     public string DrivesGridFieldId { get; init; } = "";
     /// <summary>Grid field on hardware assets that lists the local accounts of the device (push agent). Empty: not written.</summary>
     public string AccountsGridFieldId { get; init; } = "";
+    /// <summary>
+    /// Text field on hardware assets for the key of the asset's card (<see cref="TopdeskCardConfig"/>), which the address in
+    /// the Web content widget takes. Empty: no key is written.
+    /// </summary>
+    public string CardKeyFieldId { get; init; } = "";
+    /// <summary>The same on software assets.</summary>
+    public string SoftwareCardKeyFieldId { get; init; } = "";
+    /// <summary>TOPdesk fields that hold a card key: not shown among the values of a device, and in no list or report.</summary>
+    [JsonIgnore]
+    public IReadOnlySet<string> CardKeyFields => new[] { CardKeyFieldId, SoftwareCardKeyFieldId }.Select(f => f.Trim()).Where(f => f.Length > 0)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
     public string SoftwareUnusedStatus { get; init; } = "unused";
     /// <summary>
     /// A checkbox of the software template, for example "Delete if not in use". TopFeed ticks it on the software assets it

@@ -1,0 +1,53 @@
+using TopFeed.Core.Model;
+
+namespace TopFeed.Host.Card;
+
+/// <summary>What a card inside TOPdesk shows. Everything on it can be seen by whoever has the card key of the asset.</summary>
+public abstract record AssetCard(string Name);
+
+/// <summary>The card of a hardware asset.</summary>
+public sealed record DeviceAssetCard(string Name, Guid DeviceId) : AssetCard(Name)
+{
+    public string Kind { get; init; } = "";
+    public string Activity { get; init; } = "";
+    public DateTimeOffset? LastSeen { get; init; }
+    /// <summary>Label and value, only those with a value: first what a service desk needs at once, the frame is often low.</summary>
+    public IReadOnlyList<(string Label, string Value)> Facts { get; init; } = [];
+    public IReadOnlyList<CardSource> Sources { get; init; } = [];
+    /// <summary>When the push agent last asked for instructions, which it does more often than it reports.</summary>
+    public DateTimeOffset? AgentCheckIn { get; init; }
+    /// <summary>Protection or agent that is set up in TopFeed but does not know this device.</summary>
+    public IReadOnlyList<string> Missing { get; init; } = [];
+    public IReadOnlyList<CardVolume> Volumes { get; init; } = [];
+    public string? VolumesFrom { get; init; }
+    public IReadOnlyList<CardAlert> Alerts { get; init; } = [];
+    public IReadOnlyList<CardChange> Changes { get; init; } = [];
+    public CardPlacement? RunsOn { get; init; }
+    /// <summary>The first virtual machines on this host by name; <see cref="MachineCount"/> has all.</summary>
+    public IReadOnlyList<string> Machines { get; init; } = [];
+    public int MachineCount { get; init; }
+}
+
+public sealed record CardSource(SourceKind Source, DateTimeOffset? LastSeen);
+
+/// <param name="UsedPercent">Null when the source does not say how full it is.</param>
+public sealed record CardVolume(string Name, string? Size, int? UsedPercent);
+
+public sealed record CardAlert(string Title, DateTimeOffset Since, bool Acknowledged);
+
+public sealed record CardChange(string Field, string Old, string New, DateTimeOffset At);
+
+/// <param name="Host">Null when the host is not in TOPdesk.</param>
+public sealed record CardPlacement(string? Host, string? Cluster, DateTimeOffset Since);
+
+/// <summary>The card of a software asset: one version of a product.</summary>
+public sealed record SoftwareAssetCard(string Name, string Product, string Version) : AssetCard(Name)
+{
+    public string? Publisher { get; init; }
+    public int Devices { get; init; }
+    /// <summary>Devices per week, oldest first, without gaps; null for a week in which TopFeed recorded nothing.</summary>
+    public IReadOnlyList<(DateOnly Week, int? Devices)> Weeks { get; init; } = [];
+    /// <summary>The other versions of the product that devices have, the most used first; <see cref="OtherCount"/> has all.</summary>
+    public IReadOnlyList<(string Version, int Devices)> Others { get; init; } = [];
+    public int OtherCount { get; init; }
+}

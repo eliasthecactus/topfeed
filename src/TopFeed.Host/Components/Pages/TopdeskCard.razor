@@ -1,0 +1,162 @@
+@page "/topdesk-card"
+@inherits AppPage
+@using TopFeed.Host.Card
+@inject SettingsStore Settings
+@inject AssetCardKeys CardKeys
+@inject IntegrationStore Integrations
+@inject ServerCertificateService Certificates
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject IHostEnvironment HostEnvironment
+@inject NavigationManager Nav
+<PageTitle>TOPdesk card · TopFeed</PageTitle>
+
+<PageHeader Title="TOPdesk card" Docs="admin/topdesk-card" Description="Shows what TopFeed knows about an asset on the asset itself, inside TOPdesk: last seen, alerts, drives, IP addresses, latest changes. Always current, without writing these values to TOPdesk. Off by default." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (!Loaded)
+{
+    <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
+}
+else
+{
+    <SectionCard Title="1. Fields for the card key" Description="The widget in TOPdesk has to tell TopFeed which asset it is on. For that, TopFeed writes a key into a text field of each asset.">
+        <dl class="tf-props">
+            <div><dt>Hardware assets</dt><dd>@FieldText(_mapping.CardKeyFieldId)</dd></div>
+            <div><dt>Software assets</dt><dd>@FieldText(_mapping.SoftwareCardKeyFieldId)</dd></div>
+        </dl>
+        @if (_notRead.Count > 0)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Field not read" Class="tf-mt-s">
+                The TOPdesk integration reads only the fields listed under "Field IDs to read", and @string.Join(" and ", _notRead) is not among them. Add it there, or empty that setting to read all fields. Otherwise TopFeed cannot write the keys of hardware assets.
+            </FluentMessageBar>
+        }
+        <p class="tf-help tf-mt-s">Create a text field on every hardware template and on the software template in TOPdesk, then choose it under <a href="topdesk-mapping">TOPdesk mapping</a>, Special fields, "Card key". Leave one of them empty if you do not want a card there.</p>
+    </SectionCard>
+
+    <SectionCard Title="2. Switch on">
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Show the card inside TOPdesk" @bind-Value="_enabled" Disabled="!IsAdmin" />
+        </div>
+        <p class="tf-help">While this is on, TopFeed writes the card keys, and the TOPdesk addresses below may show the card in a frame. All other pages of TopFeed can never be shown in a frame.</p>
+        <h3 class="tf-h3 tf-mt">TOPdesk addresses</h3>
+        <p class="tf-help">What people have in the address bar when they work in TOPdesk, for example https://example.topdesk.net.</p>
+        <StringListEditor Items="_origins" Validate="OriginError" ItemLabel="TOPdesk address" Placeholder="https://example.topdesk.net" EmptyText="No address yet: the card cannot be shown anywhere." ReadOnly="!IsAdmin" Monospace="true" OnChange="StateHasChanged" />
+        @if (_enabled && _origins.Count == 0) { <FluentMessageBar Intent="MessageBarIntent.Warning" Class="tf-mt-s">Enter the address of your TOPdesk before you switch the card on.</FluentMessageBar> }
+        <FluentMessageBar Intent="MessageBarIntent.Info" Title="Who can see a card" Class="tf-mt-s">
+            Everyone who can read the card key of an asset in TOPdesk and can reach TopFeed sees the card of this asset, without signing in to TopFeed. It shows the primary user, IP addresses and open alerts, but no local accounts and no settings for remote access.
+        </FluentMessageBar>
+    </SectionCard>
+
+    <SectionCard Title="3. Widget in TOPdesk" Description="Do this on one template first and look at an asset that has its key.">
+        <CopyField Label="URL" Value="@AssetCardEndpoints.WidgetAddress(Nav.BaseUri)" />
+        @if (!Nav.BaseUri.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not HTTPS" Class="tf-mt-s">TOPdesk runs over HTTPS, and browsers show no page without HTTPS inside it. Open TopFeed through its HTTPS address and copy the URL there.</FluentMessageBar>
+        }
+        else if (Certificates.Enabled && Certificates.Info is { IsSelfSigned: true })
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Self-signed certificate" Class="tf-mt-s">
+                Inside TOPdesk the browser cannot ask whether to trust the certificate: the card stays empty. <a href="certificates">Install a trusted certificate</a> first, or open TopFeed through a reverse proxy that has one and copy the URL there.
+            </FluentMessageBar>
+        }
+        <ol class="tf-steps tf-mt-s">
+            <li>Open the template in the template designer of TOPdesk and add the widget <strong>Web content</strong>.</li>
+            <li>Paste the URL. Put the cursor at its end, right after <code>key=</code>, and choose the card key field under <strong>Insert URL part</strong>.</li>
+            <li>Set the height to about 500 pixels and save the template.</li>
+            <li>Open an asset of this template. If the card stays empty, see <a href="docs/admin/topdesk-card">Troubleshooting</a> in the documentation.</li>
+        </ol>
+    </SectionCard>
+
+    <SectionCard Title="4. Keys" Description="The keys go into TOPdesk with the next sync runs, one write per asset. Dry run holds them back like every other change.">
+        @if (_progress is { } p)
+        {
+            <dl class="tf-props">
+                <div><dt>Hardware assets with a key</dt><dd>@(p.HardwareAll == 0 ? "-" : $"{Fmt.Number(p.Hardware)} of {Fmt.Number(p.HardwareAll)}")</dd></div>
+                <div><dt>Software assets with a key</dt><dd>@(p.SoftwareAll == 0 ? "-" : $"{Fmt.Number(p.Software)} of {Fmt.Number(p.SoftwareAll)}")</dd></div>
+                <div><dt>Keys made</dt><dd>@Fmt.Time(_keysFrom)</dd></div>
+            </dl>
+        }
+        @if (IsAdmin)
+        {
+            <div class="tf-row tf-mt-s">
+                @if (_example is { } example)
+                {
+                    <a href="@example.Url" target="_blank" rel="noopener noreferrer">Show the card of @example.Name</a>
+                }
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="@(Busy || _keysFrom is null)" OnClick="NewKeys" Title="Makes all keys written so far useless and writes new ones, for example when keys got into the wrong hands.">New keys</FluentButton>
+            </div>
+        }
+    </SectionCard>
+}
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="LoadAsync" />
+
+@code {
+    private bool _enabled;
+    private List<string> _origins = [];
+    private string _snapshot = "";
+    private TopdeskMappingConfig _mapping = new();
+    private AssetCardProgress? _progress;
+    private DateTimeOffset? _keysFrom;
+    /// <summary>Card key fields the TOPdesk integration is told not to read.</summary>
+    private List<string> _notRead = [];
+    private (string Name, string Url)? _example;
+
+    private bool LocalHttp => HostEnvironment.IsDevelopment();
+    private TopdeskCardConfig Build() => new() { Enabled = _enabled, Origins = _origins.Select(o => TopdeskCardConfig.Origin(o, LocalHttp) ?? o.Trim()).Distinct().ToList() };
+    private bool IsDirty => Loaded && Json.Write(Build()) != _snapshot;
+    private bool CanSave => StringListEditor.IsValid(_origins) && _origins.All(o => OriginError(o) is null) && (!_enabled || _origins.Count > 0);
+
+    private string? OriginError(string address) => string.IsNullOrWhiteSpace(address) || TopdeskCardConfig.Origin(address, LocalHttp) is not null ? null
+        : "Not an address that can be allowed. It starts with https:// and has no wildcard, for example https://example.topdesk.net.";
+
+    private static string FieldText(string field) => string.IsNullOrWhiteSpace(field) ? "Not chosen: no card" : field;
+
+    protected override async Task LoadAsync()
+    {
+        var config = await Settings.CardAsync();
+        _enabled = config.Enabled;
+        _origins = config.Origins.ToList();
+        var topdesk = (await Integrations.GetConfigsAsync()).FirstOrDefault(c => c.Type == IntegrationType.Topdesk);
+        // Nothing entered yet: the address TopFeed itself uses is most often the right one.
+        if (_origins.Count == 0 && !config.Enabled && topdesk is { UseFake: false }
+            && TopdeskCardConfig.Origin(topdesk.Setting("baseUrl"), LocalHttp) is { } suggested)
+            _origins.Add(suggested);
+        _snapshot = Json.Write(Build());
+        _mapping = await Settings.MappingAsync();
+        var read = topdesk?.Setting("assetFields")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        _notRead = read.Length == 0 ? [] : _mapping.CardKeyFields.Except(read, StringComparer.OrdinalIgnoreCase).ToList();
+        await LoadKeysAsync(config);
+    }
+
+    private async Task LoadKeysAsync(TopdeskCardConfig config)
+    {
+        _progress = await CardKeys.ProgressAsync(_mapping);
+        _keysFrom = await CardKeys.CreatedAtAsync();
+        _example = null;
+        // Only for admins: the address opens the card without signing in.
+        if (!IsAdmin || !config.Enabled || await CardKeys.CurrentAsync() is not { } signer) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var device = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived).OrderByDescending(d => d.LastSeenAt != null).ThenByDescending(d => d.LastSeenAt)
+            .Select(d => new { d.TopdeskName, d.TopdeskAssetId }).FirstOrDefaultAsync();
+        if (device is not null && signer.KeyFor(device.TopdeskAssetId) is { } key) _example = (device.TopdeskName, $"{AssetCardEndpoints.Path}?key={key}");
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        var config = Build();
+        await Settings.SetAsync(SettingKeys.TopdeskCard, config, UserName);
+        if (config.Enabled) await CardKeys.EnsureAsync(UserName);
+        await LoadAsync();
+    }, "Saved. The keys are written from the next sync run on.");
+
+    private async Task NewKeys()
+    {
+        if (!await ConfirmAsync("New card keys", "Make new keys for all assets? The cards inside TOPdesk stop working at once and come back asset by asset, as the next sync runs write the new keys (one write per asset).", "New keys", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await CardKeys.ReplaceAsync(UserName);
+            await LoadKeysAsync(await Settings.CardAsync());
+        }, "New keys made. The next sync run writes them.");
+    }
+}

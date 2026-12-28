@@ -25,6 +25,7 @@ internal sealed class SyncRun(
     MatchResolutionService resolution,
     AgentEnrollmentService enrollments,
     ILogger<SyncOrchestrator> log,
+    AssetCardKeys cardKeys,
     Microsoft.Extensions.Configuration.IConfiguration? config,
     SyncProgress progress,
     string trigger, string? onlyIntegrationId, CancellationToken ct)
@@ -327,8 +328,11 @@ internal sealed class SyncRun(
         // Per integration: with two vCenters, one being down must not freeze the data of the other.
         var outage = _configs.Where(c => c.Enabled && c.Type != IntegrationType.Topdesk)
             .Where(c => IsInOutage(_db, c, _now)).Select(c => c.Id).ToHashSet();
+        // The keys of the cards in TOPdesk: only when the card is on and there is a field to write them to.
+        var signer = _mapping.CardKeyFields.Count > 0 && (await settings.CardAsync(ct)).Enabled ? await cardKeys.EnsureAsync("scheduler", ct) : null;
         _context = new ProcessContext(_topdesk!, _actions, _mapping, _rules, outage, _now)
         {
+            CardKeys = signer,
             Integrations = _configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
             DropdownOptions = await TopdeskReader.OptionsAsync(_db, ct),
             SoftwareImportOff = _softwareOff,
@@ -363,7 +367,7 @@ internal sealed class SyncRun(
         await CreateAssetsForApprovedAgentsAsync(simulation, preview, _now, ct);
         await new DeviceProcessor().ProcessDirtyAsync(simulation, _context with { Actions = preview, Progress = null }, ct);
         await UnlinkedSoftware.RebuildAsync(simulation, _rules, _softwareOff, ct);
-        await SoftwarePublisher.PublishAsync(simulation, _topdesk!, preview, _mapping, _rules, _softwareTemplate, _bySource, _now, ct);
+        await SoftwarePublisher.PublishAsync(simulation, _topdesk!, preview, _mapping, _rules, _softwareTemplate, _bySource, _now, ct, cardKeys: _context.CardKeys);
         var fleet = await simulation.Devices.CountAsync(x => x.TopdeskReadAt != null && !x.TopdeskArchived, ct);
         await tx.RollbackAsync(ct);
         var hold = _safety.Review(_review, preview, fleet, _empty, _dry, _topdeskConfig!, _softwareTemplate, _mapping, _now,
@@ -405,7 +409,7 @@ internal sealed class SyncRun(
         var unlinked = await UnlinkedSoftware.RebuildAsync(_db, _rules, _softwareOff, ct);
         if (unlinked > 0) _summary.Add($"Software of devices not in TOPdesk: {unlinked} device(s)");
         _actions.Cover(PendingSlot.SoftwareScope);
-        var sw = await SoftwarePublisher.PublishAsync(_db, _topdesk!, _actions, _mapping, _rules, _softwareTemplate, _bySource, _now, ct, progress);
+        var sw = await SoftwarePublisher.PublishAsync(_db, _topdesk!, _actions, _mapping, _rules, _softwareTemplate, _bySource, _now, ct, progress, _context.CardKeys);
         _summary.Add($"Software: {sw.Versions} versions, {sw.Created} assets created, {sw.GridsWritten} grids written" +
             (sw.Found > 0 ? $", {sw.Found} found in TOPdesk and used" : "") +
             (sw.Linked > 0 ? $", {sw.Linked} linked to devices" : "") +

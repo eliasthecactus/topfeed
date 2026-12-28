@@ -14,6 +14,7 @@ Fields in TOPdesk with a fixed purpose, chosen on the tab **Special fields** of 
 | Network (data grid, optional) | empty: not written |
 | Drives (data grid, optional) | empty: not written |
 | Local accounts (data grid, optional) | empty: not written |
+| Card key (text, optional) | empty: not written (see [TOPdesk card](./topdesk-card.md)) |
 | Software: product name | `product` |
 | Software: version | `version` |
 | Software: publisher | `publisher` |
@@ -22,6 +23,7 @@ Fields in TOPdesk with a fixed purpose, chosen on the tab **Special fields** of 
 | Software: remove when unused (checkbox, optional) | empty: no checkbox |
 | Software: status for unused software | `unused` |
 | Software: status for software in use again | empty (the status is left as it is) |
+| Software: card key (text, optional) | empty: not written |
 | Software: Asset-ID of new software assets | empty (see [Asset-ID of new assets](./asset-ids.md)) |
 
 ## Your own field IDs

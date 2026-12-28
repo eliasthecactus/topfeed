@@ -333,6 +333,7 @@
             @SpecialField("Network", "Optional. A grid field that lists the network adapters of the device. Columns: mac, type, description, network, ip_addresses, gateway, dns_servers, dhcp, source. Leave empty to write nothing.", HardwareFields(), () => _v.Special.NetworkGridFieldId, v => _v.Special.NetworkGridFieldId = v, optional: true)
             @SpecialField("Drives", "Optional. A grid field that lists the drives of the device. Columns: drive, model, type, size, volumes, used, encrypted, source. The used space is written in steps of 5 %. Leave empty to write nothing.", HardwareFields(), () => _v.Special.DrivesGridFieldId, v => _v.Special.DrivesGridFieldId = v, optional: true)
             @SpecialField("Local accounts", "Optional. A grid field that lists the local accounts of the device, from push agents that collect accounts and access (Agent deployment page). Columns: account, full_name, can_log_on, administrator, password_never_expires, password_set. The last logon is not written: it changes with every logon; the device page shows it. Leave empty to write nothing.", HardwareFields(), () => _v.Special.AccountsGridFieldId, v => _v.Special.AccountsGridFieldId = v, optional: true)
+            @SpecialField("Card key", "Optional. A text field for the key of the asset's TopFeed card inside TOPdesk (page TOPdesk card). The field must exist on every hardware template and take at least 60 characters. TopFeed writes it only while the card is switched on. Leave empty to write nothing.", HardwareFields(), () => _v.Special.CardKeyFieldId, v => _v.Special.CardKeyFieldId = v, optional: true)
         </SectionCard>
         <SectionCard Title="Software assets" Description="Fields of the software template.">
             @SpecialField("Product name", null, _softwareFields, () => _v.Special.SoftwareProductFieldId, v => _v.Special.SoftwareProductFieldId = v)
@@ -370,6 +371,7 @@
             }
             @SpecialField("Remove when unused", "Optional. A checkbox, for example \"Delete if not in use\". TopFeed ticks it on the software assets it creates (and once on those it created before); untick it in TOPdesk to keep an asset. Whether software is removed is set in the Software catalog.", _softwareFields, () => _v.Special.SoftwareRemovalFieldId, v => _v.Special.SoftwareRemovalFieldId = v, optional: true)
             @{ var swPatternError = PatternError(_v.Special.SoftwareAssetIdPattern, SoftwarePlaceholders); }
+            @SpecialField("Card key", "Optional. A text field for the key of the software asset's TopFeed card inside TOPdesk (page TOPdesk card), with at least 60 characters. A new software asset gets its key in the sync run after the one that creates it.", _softwareFields, () => _v.Special.SoftwareCardKeyFieldId, v => _v.Special.SoftwareCardKeyFieldId = v, optional: true)
             <div class="tf-setting">
                 <div class="tf-setting-label">
                     <span class="tf-label">Asset-ID of new software assets</span>
@@ -520,6 +522,8 @@
         public string NetworkGridFieldId { get; set; } = "";
         public string DrivesGridFieldId { get; set; } = "";
         public string AccountsGridFieldId { get; set; } = "";
+        public string CardKeyFieldId { get; set; } = "";
+        public string SoftwareCardKeyFieldId { get; set; } = "";
         public string SoftwareProductFieldId { get; set; } = "";
         public string SoftwareVersionFieldId { get; set; } = "";
         public string SoftwarePublisherFieldId { get; set; } = "";
@@ -591,6 +595,7 @@
             Special = new Special
             {
                 IgnoreFieldId = m.IgnoreFieldId, StatusFieldId = m.StatusFieldId, SuppressAlertsFieldId = m.SuppressAlertsFieldId, SourcesGridFieldId = m.SourcesGridFieldId, InstalledSoftwareGridFieldId = m.InstalledSoftwareGridFieldId, NetworkGridFieldId = m.NetworkGridFieldId, DrivesGridFieldId = m.DrivesGridFieldId, AccountsGridFieldId = m.AccountsGridFieldId,
+                CardKeyFieldId = m.CardKeyFieldId, SoftwareCardKeyFieldId = m.SoftwareCardKeyFieldId,
                 SoftwareProductFieldId = m.SoftwareProductFieldId, SoftwareVersionFieldId = m.SoftwareVersionFieldId, SoftwarePublisherFieldId = m.SoftwarePublisherFieldId,
                 SoftwareGridFieldId = m.SoftwareGridFieldId, SoftwareUnusedStatus = m.SoftwareUnusedStatus, SoftwareActiveStatus = m.SoftwareActiveStatus, SoftwareRemovalFieldId = m.SoftwareRemovalFieldId,
                 SoftwareAssetIdPattern = m.SoftwareAssetIdPattern, SoftwareLinkTypeId = m.SoftwareLinkTypeId,
@@ -840,6 +845,7 @@
             SourcesGridFieldId = v.Special.SourcesGridFieldId.Trim(), InstalledSoftwareGridFieldId = v.Special.InstalledSoftwareGridFieldId.Trim(), NetworkGridFieldId = v.Special.NetworkGridFieldId.Trim(), DrivesGridFieldId = v.Special.DrivesGridFieldId.Trim(), AccountsGridFieldId = v.Special.AccountsGridFieldId.Trim(), SoftwareProductFieldId = v.Special.SoftwareProductFieldId.Trim(), SoftwareVersionFieldId = v.Special.SoftwareVersionFieldId.Trim(),
             SoftwarePublisherFieldId = v.Special.SoftwarePublisherFieldId.Trim(), SoftwareGridFieldId = v.Special.SoftwareGridFieldId.Trim(), SoftwareUnusedStatus = v.Special.SoftwareUnusedStatus.Trim(), SoftwareActiveStatus = v.Special.SoftwareActiveStatus.Trim(), SoftwareRemovalFieldId = v.Special.SoftwareRemovalFieldId.Trim(),
             SoftwareAssetIdPattern = v.Special.SoftwareAssetIdPattern.Trim(), SoftwareLinkTypeId = v.Special.SoftwareLinkTypeId.Trim(),
+            CardKeyFieldId = v.Special.CardKeyFieldId.Trim(), SoftwareCardKeyFieldId = v.Special.SoftwareCardKeyFieldId.Trim(),
         };
     }
 

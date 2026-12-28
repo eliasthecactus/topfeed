@@ -427,6 +427,9 @@ public sealed record ProcessContext(
     /// <summary>Known options of TOPdesk dropdown fields, per field ID.</summary>
     public IReadOnlyDictionary<string, List<(string Id, string Name)>> DropdownOptions { get; init; } = new Dictionary<string, List<(string, string)>>();
 
+    /// <summary>Makes the card keys that go into <see cref="TopdeskMappingConfig.CardKeyFieldId"/>; null while the card in TOPdesk is off.</summary>
+    public AssetCardSigner? CardKeys { get; init; }
+
     /// <summary>What was different in TOPdesk, for the grids <see cref="DeviceProcessor.CheckGridsAsync"/> found changed in this run.</summary>
     internal Dictionary<(Guid DeviceId, string FieldId), string> GridDifferences { get; } = [];
     /// <summary>Grids TOPdesk still shows with other values right after they were written.</summary>
@@ -761,6 +764,7 @@ public sealed class DeviceProcessor
         d.ManualConflictsJson = null;
         // Dropdown fields take an option ID: translate the value by the mapping's translations or the option names.
         var mappings = template.Fields.Select(m => m.WithOptions(ctx.DropdownOptions.GetValueOrDefault(m.TopdeskFieldId))).ToList();
+        merged = WithCardKey(merged, d, mappings, ctx);
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
         var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
         d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
@@ -858,6 +862,24 @@ public sealed class DeviceProcessor
         d.TopdeskSerial = TopdeskSerial.Of(ctx.Mapping, d.TemplateKey, current, (field, value) =>
             ctx.DropdownOptions.GetValueOrDefault(field)?.FirstOrDefault(o => string.Equals(o.Id, value, StringComparison.OrdinalIgnoreCase)).Name);
         return true;
+    }
+
+    /// <summary>
+    /// The key of the asset's card in TOPdesk, as one more value to write. Only here: it is no value of the device, so it is
+    /// not kept with the merged ones and leaves no trace in the field history.
+    /// </summary>
+    private static MergedDevice WithCardKey(MergedDevice merged, DeviceEntity d, List<FieldMapping> mappings, ProcessContext ctx)
+    {
+        var field = ctx.Mapping.CardKeyFieldId.Trim();
+        if (field.Length == 0 || ctx.CardKeys?.KeyFor(d.TopdeskAssetId) is not { } key) return merged;
+        mappings.Add(new FieldMapping(AssetCardKeys.FieldKey, field, FieldOwnership.TopFeedOwns));
+        return merged with
+        {
+            Fields = new Dictionary<string, MergedField>(merged.Fields)
+            {
+                [AssetCardKeys.FieldKey] = new MergedField(key, SourceKind.Topdesk, d.TopdeskAssetId, null, "key of the TopFeed card of this asset"),
+            },
+        };
     }
 
     private static async Task CheckTargetAsync(DeviceEntity device, ProcessContext ctx, CancellationToken ct)

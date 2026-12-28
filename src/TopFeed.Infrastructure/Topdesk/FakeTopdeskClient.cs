@@ -28,6 +28,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     /// <summary>The checkbox of the software template that allows TopFeed to remove an unused asset.</summary>
     public const string RemovalField = "delete_if_unused";
     public const string InstalledOnGridField = "installed_on";
+    /// <summary>The text field for the key of the asset's card, on the hardware templates and the software template.</summary>
+    public const string CardKeyField = "topfeed_card_key";
 
     private static readonly Lazy<FakeTopdeskClient> SharedInstance = new(() => new FakeTopdeskClient(FakeFleet.Default));
 
@@ -523,6 +525,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T(NetworkGridField, "TopFeed: network", "grid"),
             T(DrivesGridField, "TopFeed: drives", "grid"),
             T(AccountsGridField, "TopFeed: local accounts", "grid"),
+            T(CardKeyField, "TopFeed: card key"),
             T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
             T("risk_score", "Risk score", "number"), T("risk_level", "Risk level"), T("zero_trust_score", "Zero Trust score", "number"),
         ];
@@ -539,7 +542,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             new(SoftwareTemplateId, "Software",
             [
                 T("product", "Product"), T("version", "Version"), T("publisher", "Publisher"),
-                T(InstalledOnGridField, "Installed on", "grid"), T(RemovalField, "Delete if not in use", "boolean"),
+                T(InstalledOnGridField, "Installed on", "grid"), T(RemovalField, "Delete if not in use", "boolean"), T(CardKeyField, "TopFeed: card key"),
             ]),
         ];
     }

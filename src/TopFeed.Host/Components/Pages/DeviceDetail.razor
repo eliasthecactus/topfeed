@@ -731,7 +731,8 @@
             return new FieldRow(kv.Key, kv.Value.Value, kv.Value.Source, kv.Value.RecordId, kv.Value.SourceUpdatedAt, kv.Value.Reason, cells, lastPushed);
         }).ToList();
         var mappedIds = fieldMap.Values.SelectMany(l => l).Select(m => m.TopdeskFieldId).ToHashSet();
-        _topdeskOnly = td.Where(kv => !mappedIds.Contains(kv.Key)).OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var cardKeys = mapping.CardKeyFields; // whoever has the key sees the card without signing in
+        _topdeskOnly = td.Where(kv => !mappedIds.Contains(kv.Key) && !cardKeys.Contains(kv.Key)).OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value);
 
         var recs = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == Id).OrderBy(r => r.Source).ThenByDescending(r => r.LastSeenAt).ToListAsync();
         _records = recs.Select(r => new RecordRow(r, Json.TryRead<SourceRecord>(r.NormalizedJson),

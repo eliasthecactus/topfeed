@@ -25,7 +25,7 @@ TOPdesk is both the starting point and the target, not a source of device facts.
 | `requestsPerSecond` | 5 | Throttle |
 | `maxConcurrency` | 4 | Parallel requests |
 | `pageSize` | 100 | Assets per page |
-| `assetFields` | | Extra asset fields to read |
+| `assetFields` | | Field IDs to read, separated by commas. Empty: all fields of the template except data grids. If you set it, include every mapped field and the [card key](../admin/topdesk-card.md): TopFeed cannot write a hardware field it does not read. |
 | `archiveReasonId` | | Archive reason to use |
 
 The status field is chosen on the [TOPdesk mapping](../admin/special-fields.md) page.

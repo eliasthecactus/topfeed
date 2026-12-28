@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using TopFeed.Host.Agent;
 using TopFeed.Host.Api;
+using TopFeed.Host.Card;
 using TopFeed.Host.Components;
 using TopFeed.Host.Jobs;
 using TopFeed.Host.Docs;
@@ -37,6 +38,7 @@ builder.Services.AddSingleton<AgentScripts>();
 builder.Services.AddSingleton<TopFeed.Host.Components.Shared.OptionNames>();
 builder.Services.AddSingleton<TopFeed.Host.Explore.ExploreService>();
 builder.Services.AddSingleton<ReportingService>();
+builder.Services.AddSingleton<AssetCardService>();
 // The feed is text that repeats itself, and a table can have several hundred thousand rows.
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 builder.Services.AddSingleton<AgentRateLimiter>();
@@ -193,6 +195,11 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(ReportingEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "reporting:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Reporting:RequestsPerAddressPerMinute", 1200), Window = TimeSpan.FromMinutes(1) }));
+    // Cards inside TOPdesk: one request per asset someone opens. Generous, because a proxy that is not trusted (or a
+    // terminal server) puts many people behind one address.
+    o.AddPolicy(AssetCardEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "asset-card:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("AssetCard:RequestsPerAddressPerMinute", 600), Window = TimeSpan.FromMinutes(1) }));
     // Anonymous enrolment: per client address.
     o.AddPolicy(Endpoints.EnrollRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -328,6 +335,7 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapTopFeedApi();
 app.MapReportingFeed();
+app.MapAssetCard();
 app.MapAgentScripts();
 app.MapDocsImages();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);
