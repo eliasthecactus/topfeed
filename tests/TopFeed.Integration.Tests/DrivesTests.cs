@@ -118,7 +118,8 @@ public sealed class DrivesTests
     public async Task The_system_drive_is_a_value_of_its_own_in_steps()
     {
         await using var p = await Pipeline.CreateAsync();
-        var now = DateTimeOffset.UtcNow;
+        // Midday: a record last seen on another day counts as changed, and one is stored an hour later below.
+        var now = new DateTimeOffset(DateTime.UtcNow.Date.AddHours(12), TimeSpan.Zero);
         async Task<(string? Value, DateTimeOffset? At, int Changed)> StoreAsync(DateTimeOffset? seen, IReadOnlyList<Drive>? drives, params string[] unread)
         {
             var r = new SourceRecord { Source = SourceKind.VCenter, RecordId = "vm", LastSeen = seen, Ids = new Identifiers { Hostname = "drv-vm" }, Drives = drives, UnreadFields = unread };
