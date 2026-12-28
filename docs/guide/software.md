@@ -6,7 +6,7 @@ TopFeed builds one **effective software list** per device from all sources that 
 
 | Source | How | Notes |
 | --- | --- | --- |
-| Push agent | Windows: uninstall entries of the machine and of logged-on users, plus Store apps. Linux: the package manager (dpkg, rpm, pacman or apk), plus snap and flatpak. macOS: application bundles, without the ones from the OS vendor. | The most complete list. At most 5'000 entries per report. |
+| Push agent | Windows: uninstall entries of the machine and of logged-on users, plus Store apps. Linux: the package manager (dpkg, rpm, pacman or apk), plus snap and flatpak. On Debian and Ubuntu, agents before 1.9 also list packages that were removed without their configuration files. macOS: application bundles, without the ones from the OS vendor. | The most complete list. At most 5'000 entries per report. |
 | Intune | Report export of discovered apps | Optional, switch `includeSoftware` on the integration. |
 | CrowdStrike | Falcon Discover applications | Optional, switch `includeSoftware` on the integration. |
 | SentinelOne | Installed applications of each agent | Optional, switch `includeSoftware` on the integration. One request per agent. |
@@ -73,6 +73,21 @@ A record that is superseded, linked by name only or unstable is not considered. 
 A source can only say "installed". It **cannot say "not installed"**: a product that is missing from one source's list may just be invisible to that source. So a product stays on the device as long as at least one non-stale source lists it.
 
 When **no** non-stale source lists a product any more, it is still not removed at once. It is removed only when both conditions hold:
+## How fast a change shows
+
+| Source | A new, updated or removed product reaches TopFeed |
+| --- | --- |
+| Push agent from 1.9 | At the next check-in, 10 minutes by default. The agent compares the installed software with its last report at every check-in and reports at once when it changed. |
+| Push agent before 1.9 | With the next regular report, every 4 hours by default |
+| Intune, CrowdStrike, SentinelOne | When TopFeed next reads the source (every 60 minutes by default), provided the source itself has noticed the change by then. TopFeed cannot make the source look sooner. |
+
+The next sync run then merges it (every 15 minutes by default). With the default settings, a change on a device with agent 1.9 is in TopFeed within about 25 minutes, plus the time the run takes. A longer check-in interval on the Agent deployment page makes it later.
+
+> [!NOTE]
+> **A removed product stays while another source lists it**
+>
+> A new or updated product shows as soon as the agent reports it. A product removed from the device is only marked as not reported when CrowdStrike, Intune or SentinelOne no longer list it either.
+
 
 - it was missing in at least **two reports**: the merge that first missed it, and a complete report made after that, and
 - it has been missing for at least **7 days**

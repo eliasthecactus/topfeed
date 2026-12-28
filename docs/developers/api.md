@@ -127,7 +127,7 @@ Answer (200):
 | Field | Meaning |
 | --- | --- |
 | `status` | `ok`, or `pending_approval` while the device waits for approval |
-| `report` | Collect and send the inventory now (no report received yet, report interval passed, data requested on the device page, or faster reports) |
+| `report` | Collect and send the inventory now (no report received yet, report interval passed, data requested on the device page, or faster reports). From 1.9 an approved agent also reports on `false` when the installed software changed since its last report |
 | `reason` | Why, for the agent's log |
 | `check_minutes` | The agent skips scheduled runs until this many minutes have passed |
 | `update` | Replace the script with the one from `GET /agent/windows` or `/agent/unix`, then report |

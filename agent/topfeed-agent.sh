@@ -77,7 +77,7 @@ CONFIGURED_COLLECT_ACCESS='__TOPFEED_COLLECT_ACCESS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.8.1"
+AGENT_VERSION="1.9.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -528,7 +528,9 @@ linux_volumes() {
 linux_software() {
     # Prints one "name<TAB>version<TAB>publisher" line per package.
     if have dpkg-query; then
-        dpkg-query -W -f='${binary:Package}\t${Version}\t${Maintainer}\n' 2>/dev/null
+        # dpkg still lists a removed package while its configuration files are there ("deinstall ok config-files").
+        dpkg-query -W -f='${Status}\t${binary:Package}\t${Version}\t${Maintainer}\n' 2>/dev/null \
+            | awk -F '\t' '$1 !~ / (config-files|not-installed)$/ { print $2 "\t" $3 "\t" $4 }'
     elif have rpm; then
         rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n' 2>/dev/null
     elif have pacman; then
@@ -1168,6 +1170,35 @@ access_json() {
     rm -rf "$dir"
 }
 
+# The installed software in a fixed order, whatever the language settings of the run are.
+software_list() {
+    local tmp rc=0
+    tmp="$(mktemp)" || return 1
+    if [ "$OS_KIND" = "Darwin" ]; then mac_software > "$tmp" || rc=1; else linux_software > "$tmp" || rc=1; fi
+    LC_ALL=C sort -u "$tmp"
+    rm -f "$tmp"
+    return "$rc"
+}
+
+# A short fingerprint of the list in the file (digits and a dot). Nothing for an empty list: that one could not be read.
+software_fingerprint() {
+    if grep -q . "$1"; then cksum < "$1" | awk '{ print $1 "." $2 }'; fi
+}
+
+# Succeeds when software was installed, updated or removed since the last report TopFeed accepted.
+software_changed() {
+    local before now tmp
+    [ "$WITH_SOFTWARE" = 1 ] || return 1
+    before="$(state_get_version SOFTWARE_SEEN)"
+    [ -n "$before" ] || return 1
+    tmp="$(mktemp)" || return 1
+    now=""
+    software_list > "$tmp" && now="$(software_fingerprint "$tmp")"
+    rm -f "$tmp"
+    [ -n "$now" ] && [ "$now" != "$before" ]
+}
+
+SOFTWARE_REPORTED=""   # the fingerprint of the software in the report of this run
 build_payload() {
     if [ "$OS_KIND" = "Darwin" ]; then mac_collect; else linux_collect; fi
 
@@ -1175,11 +1206,12 @@ build_payload() {
     if [ "$WITH_SOFTWARE" = 1 ]; then
         local tmp
         tmp="$(mktemp)"
-        if { if [ "$OS_KIND" = "Darwin" ]; then mac_software; else linux_software; fi; } > "$tmp"; then
+        if software_list > "$tmp"; then
             SW_COMPLETE=true
-            SW_COUNT="$(sort -u "$tmp" | grep -c .)"
+            SOFTWARE_REPORTED="$(software_fingerprint "$tmp")"
+            SW_COUNT="$(grep -c . "$tmp")"
             [ "$SW_COUNT" -gt 5000 ] && SW_COMPLETE=false
-            SOFTWARE_JSON="[$(sort -u "$tmp" | head -5000 | LC_ALL=C awk -F '\t' '
+            SOFTWARE_JSON="[$(head -5000 "$tmp" | LC_ALL=C awk -F '\t' '
                 function esc(v,   out, i, c, n) {
                     if (v == "") return "null"
                     out = ""; n = length(v)
@@ -1616,8 +1648,14 @@ scheduled_decision() {
                     fi
                 fi
             fi
-            if [ "$(json_raw report)" != true ]; then rm -f "$RESPONSE_FILE"; return 10; fi
-            log INFO "Report due: ${reason:-requested by TopFeed}."
+            if [ "$(json_raw report)" = true ]; then
+                log INFO "Report due: ${reason:-requested by TopFeed}."
+            # While the device waits for approval nothing is shown in TopFeed, so a change can wait as well.
+            elif [ "$(json_str status)" = ok ] && software_changed; then
+                log INFO "Report due: software was installed, updated or removed since the last report."
+            else
+                rm -f "$RESPONSE_FILE"; return 10
+            fi
             ;;
         401) log WARN "TopFeed does not know this agent (any more); registering again." ;;
         403) log ERROR "This device was rejected by an administrator. No inventory is accepted."; rm -f "$RESPONSE_FILE"; return 1 ;;
@@ -2073,3 +2111,4 @@ check_server_certificate
 [ -n "$LOCK_DIR" ] || acquire_lock
 send_payload "$PAYLOAD_FILE" "$(agent_id)" || exit 1
 state_set LAST_REPORT_AT "$(now_s)"
+[ -z "$SOFTWARE_REPORTED" ] || state_set SOFTWARE_SEEN "$SOFTWARE_REPORTED"

@@ -119,7 +119,7 @@ $ConfiguredCollectAccess = '__TOPFEED_COLLECT_ACCESS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.8.1'
+$AgentVersion = '1.9.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -705,6 +705,18 @@ function Get-IdentityInfo([object]$Cs) {
     }
 }
 
+# What kind of adapter a description stands for. LTE and 5G only as words of their own: "Realtek" contains "lte", and
+# "2.5G" or "5GbE" is the speed of a network card. $PhysicalMedium is NdisPhysicalMedium: 8 mobile broadband, 9 Wi-Fi.
+function Get-AdapterType([string]$Description, [object]$PhysicalMedium, [string]$Bus) {
+    if ($Description -match 'Bluetooth') { return 'bluetooth' }
+    if ($Description -match 'VPN|WAN Miniport|TAP-|Wintun|WireGuard|Fortinet|Cisco AnyConnect|GlobalProtect|Zscaler') { return 'vpn' }
+    if ($Description -match 'Hyper-V|VMware|VirtualBox|Virtual|Loopback|Docker|WSL') { return 'virtual' }
+    if ($PhysicalMedium -eq 9 -or $Description -match 'Wi-?Fi|Wireless|802\.11|WLAN') { return 'wifi' }
+    if ($PhysicalMedium -eq 8 -or $Description -match 'Mobile Broadband|\bLTE|(?<![\d.])5G(?!b)|WWAN') { return 'cellular' }
+    if ($Bus -eq 'usb' -and $Description -match 'Dock|USB.*(Ethernet|LAN)|Realtek USB') { return 'usb_dock' }
+    return 'ethernet'
+}
+
 function Get-NetworkInfo {
     $result = @()
     $adapters = Invoke-Safely { Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.MacAddress } }
@@ -717,20 +729,13 @@ function Get-NetworkInfo {
             $desc = [string]$a.InterfaceDescription
             $pnp = [string]$a.PnPDeviceID
             $bus = if ($pnp -like 'PCI\*') { 'pci' } elseif ($pnp -like 'USB\*') { 'usb' } elseif ($desc -match 'Thunderbolt') { 'thunderbolt' } elseif ($a.Virtual -or $pnp -like 'ROOT\*' -or $pnp -like 'SWD\*') { 'virtual' } else { $null }
-            $type = if ($desc -match 'Bluetooth') { 'bluetooth' }
-                    elseif ($desc -match 'VPN|WAN Miniport|TAP-|Wintun|WireGuard|Fortinet|Cisco AnyConnect|GlobalProtect|Zscaler') { 'vpn' }
-                    elseif ($desc -match 'Hyper-V|VMware|VirtualBox|Virtual|Loopback|Docker|WSL') { 'virtual' }
-                    elseif ($a.NdisPhysicalMedium -eq 9 -or $desc -match 'Wi-?Fi|Wireless|802\.11|WLAN') { 'wifi' }
-                    elseif ($a.NdisPhysicalMedium -eq 8 -or $desc -match 'Mobile Broadband|LTE|5G|WWAN') { 'cellular' }
-                    elseif ($bus -eq 'usb' -and $desc -match 'Dock|USB.*(Ethernet|LAN)|Realtek USB') { 'usb_dock' }
-                    else { 'ethernet' }
             $ips = @(Invoke-Safely { Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction Stop | Where-Object { $_.IPAddress -notlike 'fe80*' -and $_.IPAddress -ne '127.0.0.1' } | ForEach-Object { $_.IPAddress } })
             $ipInterface = $ipInterfaces | Where-Object { $_ -and $_.InterfaceIndex -eq $a.ifIndex } | Select-Object -First 1
             $gateways = @($routes | Where-Object { $_ -and $_.InterfaceIndex -eq $a.ifIndex } | ForEach-Object { [string]$_.NextHop } | Where-Object { $_ -and $_ -ne '0.0.0.0' -and $_ -ne '::' })
             $dns = @($dnsServers | Where-Object { $_ -and $_.InterfaceIndex -eq $a.ifIndex } | ForEach-Object { $_.ServerAddresses } | Where-Object { $_ -and $_ -notlike 'fec0:*' })
             $result += [ordered]@{
                 mac         = ([string]$a.MacAddress).Replace('-', ':').ToUpperInvariant()
-                type        = $type
+                type        = Get-AdapterType $desc $a.NdisPhysicalMedium $bus
                 bus         = $bus
                 physical    = [bool]($a.HardwareInterface -and -not $a.Virtual)
                 description = $desc
@@ -859,13 +864,14 @@ function Get-AppxDisplay($Package) {
     return @{ name = (Limit-Text $name 300); publisher = (Limit-Text $publisher 200) }
 }
 
-function Get-SoftwareInfo {
-    $complete = $true
+# What is installed, in parts that change independently of each other: "machine" (the computer), one part per logged-on
+# user (their SID) and the Store packages.
+function Get-InstalledSoftware {
     $allProfiles = $true
-    $software = @()
+    $parts = [ordered]@{}
     $machineCodes = Get-MsiUpgradeCodes 'HKLM:\SOFTWARE\Classes\Installer\UpgradeCodes'
-    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x64' $machineCodes
-    $software += Get-UninstallEntry 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x86' $machineCodes
+    $parts['machine'] = @(Get-UninstallEntry 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x64' $machineCodes) +
+        @(Get-UninstallEntry 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' 'machine' 'x86' $machineCodes)
 
     # Per-user installs: loaded hives (logged-on users). Profiles that are not loaded are not read (no hive loading).
     $profiles = @(Invoke-Safely { Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { -not $_.Special -and ($_.SID -like 'S-1-5-21-*' -or $_.SID -like 'S-1-12-1-*') } })
@@ -875,25 +881,86 @@ function Get-SoftwareInfo {
         if (Test-Path $hive) {
             $userCodes = Get-MsiUpgradeCodes "$hive\Software\Microsoft\Installer\UpgradeCodes"
             foreach ($c in $machineCodes.GetEnumerator()) { if (-not $userCodes.ContainsKey($c.Key)) { $userCodes[$c.Key] = $c.Value } }
-            $software += Get-UninstallEntry "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall" 'user' $null $userCodes
+            $parts[[string]$prof.SID] = @(Get-UninstallEntry "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall" 'user' $null $userCodes)
         } else {
             $allProfiles = $false
         }
     }
 
     # Store apps installed for any user (not frameworks, not system apps).
+    $store = @()
     if (Test-Admin) {
-        $appx = Invoke-Safely { Get-AppxPackage -AllUsers -ErrorAction Stop | Where-Object { -not $_.IsFramework -and $_.SignatureKind -eq 'Store' -and -not $_.NonRemovable } }
-        foreach ($a in @($appx)) {
-            if (-not $a) { continue }
-            $display = Get-AppxDisplay $a
-            $software += [ordered]@{
-                name = $display.name; version = [string]$a.Version; publisher = $display.publisher; scope = 'machine'
-                upgrade_code = $null; package_family_name = [string]$a.PackageFamilyName; architecture = ([string]$a.Architecture).ToLowerInvariant()
-            }
-        }
+        $store = @(Invoke-Safely { Get-AppxPackage -AllUsers -ErrorAction Stop | Where-Object { -not $_.IsFramework -and $_.SignatureKind -eq 'Store' -and -not $_.NonRemovable } } | Where-Object { $_ })
     } else {
         $allProfiles = $false
+    }
+    return @{ parts = $parts; store = $store; users = @($profiles | Where-Object { $_ } | ForEach-Object { [string]$_.SID }); all_profiles = $allProfiles }
+}
+
+# One short fingerprint per part of what Get-InstalledSoftware found, over the names and versions in a fixed order. An
+# empty list of the computer or of the Store packages is one that could not be read: it gets no fingerprint. A user
+# without software of their own is normal.
+function Get-SoftwareFingerprints([hashtable]$Installed) {
+    $lines = [ordered]@{}
+    foreach ($part in $Installed.parts.Keys) { $lines[$part] = @($Installed.parts[$part] | ForEach-Object { "$($_.name)|$($_.version)" }) }
+    $lines['store'] = @($Installed.store | ForEach-Object { "$($_.PackageFamilyName)|$($_.Version)" })
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $result = @{}
+    foreach ($part in $lines.Keys) {
+        [string[]]$sorted = @($lines[$part] | Select-Object -Unique)
+        if ($sorted.Count -eq 0) {
+            if ($part -ne 'machine' -and $part -ne 'store') { $result[$part] = 'none' }
+            continue
+        }
+        [Array]::Sort($sorted, [StringComparer]::Ordinal)
+        $result[$part] = (ConvertTo-Hex $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sorted -join "`n"))).Substring(0, 32)
+    }
+    return $result
+}
+
+# True when software was installed, updated or removed since the last report TopFeed accepted. Only what can be read now
+# is compared, so a user who logs on or off is no change; software of a user no report has covered yet is one.
+function Test-SoftwareChanged([object]$State, [hashtable]$Installed) {
+    if (-not $State.PSObject.Properties['software_seen'] -or -not $State.software_seen) { return $false }
+    $now = Get-SoftwareFingerprints $Installed
+    foreach ($part in $now.Keys) {
+        $before = if ($State.software_seen.PSObject.Properties[$part]) { [string]$State.software_seen.$part } else { 'none' }
+        if ($before -ne $now[$part]) { return $true }
+    }
+    return $false
+}
+
+# The fingerprints of the software in the report of this run, and the users with a profile (Get-SoftwareInfo).
+$script:SoftwareReported = $null
+
+# After an accepted report: its time, and the fingerprints of the software in it. Those of users who are logged off are
+# kept while the user has a profile on the device.
+function Save-ReportState {
+    $changes = @{ last_report_at = (Get-Now) }
+    if ($script:SoftwareReported) {
+        $seen = @{}
+        $state = Get-AgentState
+        if ($state.PSObject.Properties['software_seen'] -and $state.software_seen) {
+            foreach ($p in $state.software_seen.PSObject.Properties) { if (@('machine', 'store') + $script:SoftwareReported.users -contains $p.Name) { $seen[$p.Name] = [string]$p.Value } }
+        }
+        foreach ($part in $script:SoftwareReported.seen.Keys) { $seen[$part] = $script:SoftwareReported.seen[$part] }
+        $changes.software_seen = $seen
+    }
+    Save-AgentState $changes
+}
+
+function Get-SoftwareInfo {
+    $complete = $true
+    $installed = Get-InstalledSoftware
+    $script:SoftwareReported = @{ seen = (Get-SoftwareFingerprints $installed); users = $installed.users }
+    $software = @()
+    foreach ($part in $installed.parts.Keys) { $software += @($installed.parts[$part]) }
+    foreach ($a in $installed.store) {
+        $display = Get-AppxDisplay $a
+        $software += [ordered]@{
+            name = $display.name; version = [string]$a.Version; publisher = $display.publisher; scope = 'machine'
+            upgrade_code = $null; package_family_name = [string]$a.PackageFamilyName; architecture = ([string]$a.Architecture).ToLowerInvariant()
+        }
     }
 
     # One entry per name + version + scope.
@@ -906,7 +973,7 @@ function Get-SoftwareInfo {
         $unique += $s
     }
     if ($unique.Count -gt 5000) { $unique = $unique[0..4999]; $complete = $false }
-    return @{ items = $unique; complete = $complete; all_profiles = $allProfiles }
+    return @{ items = $unique; complete = $complete; all_profiles = $installed.all_profiles }
 }
 
 # Own values from the scripts in custom.d and managed.d. They run as SYSTEM, so the installation folder must be sealed
@@ -1674,8 +1741,8 @@ function Get-ResponseHeader([object]$Response, [string]$Name) {
 # Check-in and update
 # ---------------------------------------------------------------------------------------------------------------------
 
-# Small local state of the installed agent: when the next check-in is due and when the last report went out
-# (Unix seconds). Only used by scheduled runs.
+# Small local state of the installed agent: when the next check-in is due, when the last report went out (Unix seconds)
+# and the fingerprints of the software in it. Only used by scheduled runs.
 function Get-AgentState {
     $s = $null
     if (Test-Path $StatePath) { $s = Invoke-Safely { Get-Content $StatePath -Raw | ConvertFrom-Json } }
@@ -1768,7 +1835,8 @@ function Test-OwnScheduleDue([object]$State, [int]$Hours) {
     return ((Get-Now) - [long]$State.last_report_at) -ge ($Hours * 3600 - 300)
 }
 
-# Scheduled run: check in, then report only when TopFeed (or, without an answer, the agent's own interval) says so.
+# Scheduled run: check in, then report when TopFeed (or, without an answer, the agent's own interval) says so, or when
+# the installed software changed since the last report.
 # Returns $null when nothing was due, otherwise the result of Send-Inventory.
 function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]$SkipCertificateCheck) {
     $state = Get-AgentState
@@ -1806,8 +1874,12 @@ function Invoke-ScheduledRun([string]$BaseUrl, [string]$Key, [int]$Hours, [bool]
                         Write-AgentLog "The automatic update to agent $($a.latest_version) failed; the agent tries it again in 24 hours. -Update on the device tries at once." 'WARN'
                     }
                 }
-                if (-not $a.report) { return $null }
-                Write-AgentLog "Report due: $($a.reason)."
+                if ($a.report) { Write-AgentLog "Report due: $($a.reason)." }
+                # While the device waits for approval nothing is shown in TopFeed, so a change can wait as well.
+                elseif (-not $NoSoftware -and $a.status -eq 'ok' -and (Invoke-Safely { Test-SoftwareChanged $state (Get-InstalledSoftware) })) {
+                    Write-AgentLog 'Report due: software was installed, updated or removed since the last report.'
+                }
+                else { return $null }
             }
             401 { Write-AgentLog 'TopFeed does not know this agent (any more); registering again.' 'WARN' }
             403 { Write-AgentLog 'This device was rejected by an administrator. No inventory is accepted.' 'ERROR'; return $false }
@@ -2330,7 +2402,7 @@ try {
         'scheduled' {
             if (-not $Server) { throw 'The server is required: -Server https://... (or TOPFEED_SERVER).' }
             $result = Invoke-ScheduledRun $Server $EnrollmentKey $IntervalHours ([bool]$Insecure)
-            if ($result -eq $true) { Save-AgentState @{ last_report_at = (Get-Now) } }
+            if ($result -eq $true) { Save-ReportState }
             if ($result -eq $false) { exit 1 }
             return
         }
@@ -2350,7 +2422,7 @@ try {
     if ($Server -notmatch '^https://' -and $Server -notmatch '^http://(localhost|127\.0\.0\.1)(:|/|$)') {
         Write-AgentLog 'The server URL does not use HTTPS; the agent secret is sent unencrypted.' 'WARN'
     }
-    if (Send-Inventory $Server $EnrollmentKey $payload) { if (Test-Path $ConfigPath) { Save-AgentState @{ last_report_at = (Get-Now) } } }
+    if (Send-Inventory $Server $EnrollmentKey $payload) { if (Test-Path $ConfigPath) { Save-ReportState } }
     elseif ($PSCommandPath) { exit 1 }
 } catch {
     Write-AgentLog $_.Exception.Message 'ERROR'

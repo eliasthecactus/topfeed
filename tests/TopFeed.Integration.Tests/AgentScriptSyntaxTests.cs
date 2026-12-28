@@ -54,4 +54,15 @@ public sealed class AgentScriptSyntaxTests
         Assert.Contains("ssh-keygen -l -E sha256", sh);
         Assert.Contains("SHA256:", ps);
     }
+
+    [Fact]
+    public void Both_agents_report_a_change_of_the_software_between_two_reports()
+    {
+        // What they do is checked in tests/agent-windows-functions.ps1 and tests/agent-unix-changes.sh.
+        Assert.True(TopFeed.Infrastructure.Sync.AgentVersions.ReportsChanges(TopFeed.Host.Agent.AgentScripts.Version));
+        Assert.False(TopFeed.Infrastructure.Sync.AgentVersions.ReportsChanges("1.8.1"));
+        Assert.False(TopFeed.Infrastructure.Sync.AgentVersions.ReportsChanges(null));
+        Assert.Contains("Test-SoftwareChanged $state (Get-InstalledSoftware)", WindowsAgent());
+        Assert.Contains("&& software_changed; then", UnixAgent());
+    }
 }

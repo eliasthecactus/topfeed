@@ -99,6 +99,9 @@ jobs:
       - name: Collect the inventory of the runner
         run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/agent-windows.ps1
 
+      - name: Check single functions of the agent
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tests/agent-windows-functions.ps1
+
   agent-unix:
     name: Agent on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -119,3 +122,6 @@ jobs:
         run: |
           sudo bash agent/topfeed-agent.sh --dry-run | tee payload.json > /dev/null
           jq -e '(.hostname | length > 0) and (.network_adapters | length > 0) and (.software | length > 0)' payload.json
+
+      - name: Check that a change of the software is reported
+        run: bash tests/agent-unix-changes.sh

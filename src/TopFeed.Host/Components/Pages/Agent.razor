@@ -30,7 +30,7 @@
             <li><strong>Collects</strong> hardware, operating system, security settings, network adapters and installed software on the device itself. It is the most accurate source TopFeed has.</li>
             <li><strong>Registers</strong> the device with TopFeed on its first run. With an enrollment key the device is accepted at once; without one it waits on the <a href="agent-approvals">Agent approvals</a> page until an admin approves it.</li>
             <li><strong>Checks in</strong> every @_checkMinutes minutes through a scheduled task (Windows) or a systemd timer / launchd job (Linux, macOS). The check-in is a small request without any inventory: TopFeed answers whether a full report is due.</li>
-            <li><strong>Reports</strong> everything when TopFeed says so: every @_hours hours, or at the next check-in when you request data on the device page.</li>
+            <li><strong>Reports</strong> everything when TopFeed says so: every @_hours hours, or at the next check-in when you request data on the device page. From agent 1.9 also when software was installed, updated or removed since the last report.</li>
         </ol>
     </SectionCard>
 
@@ -284,7 +284,7 @@
             <FluentSelect TOption="Opt" TValue="string" Label="Agents check in every" Items="MinuteOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                           Value="@_checkMinutes.ToString()" ValueChanged="v => _checkMinutes = int.TryParse(v, out var m) ? m : AgentConfig.DefaultCheckMinutes" Disabled="!IsAdmin" Width="200px" title="How often agents ask TopFeed whether a report is due. The check-in sends no inventory." />
         </div>
-        <p class="tf-help">The schedule on the devices runs every 10 minutes; a longer check-in interval makes the agents skip runs. On a device page you can request data at once or switch a device to a report on every check-in for two hours, for example while you test a script in custom.d.</p>
+        <p class="tf-help">The schedule on the devices runs every 10 minutes; a longer check-in interval makes the agents skip runs. Agents from 1.9 compare the installed software at every check-in and report at once when it changed. On a device page you can request data at once or switch a device to a report on every check-in for two hours, for example while you test a script in custom.d.</p>
         <div class="tf-switch-row tf-mt-s">
             <FluentSwitch Label="Update older agents automatically" Value="_autoUpdate" ValueChanged="v => _autoUpdate = v" Disabled="!IsAdmin" />
         </div>

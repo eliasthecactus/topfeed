@@ -35,7 +35,10 @@ public sealed record CheckInRequest(string? AgentVersion, string? Server, string
 public sealed record CheckInAnswer(bool Report, string Reason, int CheckMinutes, bool Update, string LatestVersion, IReadOnlyList<string> Servers,
     string? Extensions = null, bool Access = false);
 
-/// <summary>Decides when an agent sends its full inventory. The agent asks often and cheaply; the server keeps the rhythm.</summary>
+/// <summary>
+/// Decides when an agent sends its full inventory. The agent asks often and cheaply; the server keeps the rhythm. Between
+/// two reports, an agent from 1.9 sends one on its own when the installed software changed.
+/// </summary>
 public static class AgentSchedule
 {
     public static readonly TimeSpan FastDuration = TimeSpan.FromHours(2);
@@ -83,6 +86,9 @@ public static class AgentVersions
 
     /// <summary>Agents from 1.8 collect accounts and access, and say whether the device allows it.</summary>
     public static bool HasAccess(string? version) => Version.TryParse(version, out var v) && v >= new Version(1, 8, 0);
+
+    /// <summary>Agents from 1.9 also report on their own when a check-in finds that the installed software changed.</summary>
+    public static bool ReportsChanges(string? version) => Version.TryParse(version, out var v) && v >= new Version(1, 9, 0);
 }
 
 public sealed partial class AgentEnrollmentService
