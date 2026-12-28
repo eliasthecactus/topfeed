@@ -339,9 +339,10 @@ public static class TopdeskReader
         if (seenAssets.Count > 0)
             await db.Devices.Where(d => seenAssets.Contains(d.Id)).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskReadAt, now), ct);
 
-        // New assets may match previously unlinked records. An asset that went away or was corrected can also settle an
-        // open decision between two assets (one serial number on both), whether the record kept its link or has none.
-        if (created > 0 || changed > 0 || absent.Count > 0)
+        // New assets may match previously unlinked records. A corrected asset can also settle an open decision between two
+        // assets (one serial number on both), whether the record kept its link or has none. Assets that went away:
+        // MatchingService looks at the decisions that name them.
+        if (created > 0 || changed > 0)
             await db.SourceRecords.Where(r => !r.IsDeleted && (r.DeviceId == null || r.MatchOutcome == nameof(MatchOutcome.Conflict)))
                 .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
         if (restored.Count > 0)

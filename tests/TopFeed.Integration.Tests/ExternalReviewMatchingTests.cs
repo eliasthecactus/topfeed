@@ -42,9 +42,11 @@ public sealed class ExternalReviewMatchingTests
     // ------------------------------------------------------------------ Two assets with one serial number
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_decision_between_two_assets_is_settled_when_one_of_them_goes_or_is_corrected_in_TOPdesk(bool delete)
+    [InlineData("deleted")]
+    [InlineData("deleted earlier")] // an earlier version took note of the deletion and left the decision open
+    [InlineData("deleted earlier, still linked")] // it left the inventory without its records being released
+    [InlineData("corrected")]
+    public async Task A_decision_between_two_assets_is_settled_when_one_of_them_goes_or_is_corrected_in_TOPdesk(string what)
     {
         await using var p = await Pipeline.CreateAsync(live: true);
         var known = KnownClients()[0];
@@ -63,12 +65,44 @@ public sealed class ExternalReviewMatchingTests
         var device = await DeviceIdAsync(p, known);
         await p.QueryAsync(db => db.SourceRecords.Where(r => r.Id == waiting[0]).ExecuteUpdateAsync(s => s.SetProperty(r => r.DeviceId, device)));
 
-        if (delete) await p.Topdesk.DeleteAssetAsync(twin, default);
-        else await p.Topdesk.UpdateAssetAsync(twin, new Dictionary<string, string?> { ["serial"] = "TWINSERIAL01" }, default);
+        if (what.StartsWith("deleted")) await p.Topdesk.DeleteAssetAsync(twin, default);
+        if (what == "deleted earlier, still linked")
+            await p.QueryAsync(db => db.SourceRecords.Where(r => r.Id == waiting[1]).ExecuteUpdateAsync(s => s.SetProperty(r => r.DeviceId, db.Devices.Where(d => d.TopdeskAssetId == twin).Select(d => (Guid?)d.Id).Single())));
+        if (what.StartsWith("deleted earlier")) await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskAssetId == twin).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskReadAt, (DateTimeOffset?)null)));
+        if (what == "corrected") await p.Topdesk.UpdateAssetAsync(twin, new Dictionary<string, string?> { ["serial"] = "TWINSERIAL01" }, default);
         await p.RunAsync();
 
         Assert.All((await RecordsAsync()).Where(r => waiting.Contains(r.Id)), r => Assert.Equal(("Linked", device), (r.MatchOutcome, r.DeviceId)));
         Assert.Equal(0, await OpenAsync(waiting));
+    }
+
+    [Fact]
+    public async Task A_decision_is_made_again_once_without_the_deleted_asset_and_then_waits()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var known = KnownClients()[0];
+        var original = (await p.Topdesk.GetAssetAsync(FakeTopdeskClient.AssetIdFor(known.Index), default))!;
+        var fields = original.Fields.Where(f => f.Key is "serial" or "manufacturer").ToDictionary(f => f.Key, f => f.Value);
+        await p.Topdesk.CreateAssetAsync(original.TemplateId, "TWIN-0001", fields, default);
+        var third = await p.Topdesk.CreateAssetAsync(original.TemplateId, "TWIN-0002", fields, default);
+        Task<List<(Guid Id, DateTimeOffset? At, string Named)>> DecisionsAsync() => p.QueryAsync(async db => (await db.MatchCandidates.Where(c => c.Status == "open")
+            .Join(db.SourceRecords.Where(r => r.Serial == known.Serial), c => c.SourceRecordEntityId, r => r.Id, (c, r) => new { r.Id, r.LastValidatedAt, c.CandidatesJson }).OrderBy(x => x.Id).ToListAsync())
+            .Select(x => (x.Id, x.LastValidatedAt, x.CandidatesJson)).ToList());
+
+        await p.RunAsync();
+        var before = await DecisionsAsync();
+        var gone = await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskAssetId == third).Select(d => d.Id).SingleAsync());
+        Assert.NotEmpty(before);
+        Assert.All(before, d => Assert.Contains(gone.ToString(), d.Named));
+
+        await p.Topdesk.DeleteAssetAsync(third, default);
+        await p.RunAsync();
+        var after = await DecisionsAsync();
+        Assert.Equal(before.Select(d => d.Id), after.Select(d => d.Id)); // two assets still have the serial number
+        Assert.All(after, d => Assert.DoesNotContain(gone.ToString(), d.Named));
+
+        await p.RunAsync();
+        Assert.Equal(after, await DecisionsAsync());
     }
 
     // ------------------------------------------------------------------ E1

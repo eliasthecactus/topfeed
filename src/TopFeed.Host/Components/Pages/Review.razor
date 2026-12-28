@@ -91,7 +91,8 @@
                         <div class="tf-candidate-head">
                             <a href="@($"inventory/{d}")"><strong>@Name(d)</strong></a>
                             <FluentSpacer />
-                            @if (IsAdmin) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, d)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
+                            @if (_gone.Contains(d)) { <span class="tf-muted" title="@GoneHelp">No longer in TOPdesk</span> }
+                            else if (IsAdmin) { <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, d)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
                         </div>
                     </div>
                 }
@@ -103,7 +104,8 @@
                             <span class="tf-muted" title="The sum of the evidence points below. The matching thresholds on the Rules page decide what a score leads to.">Score @score.Score</span>
                             @if (score.Veto is not null) { <span class="tf-danger tf-small" title="Evidence that excludes this asset, whatever the score.">Ruled out: @TopFeed.Core.Matching.MatchText.RuledOut(score.Veto)</span> }
                             <FluentSpacer />
-                            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, score.DeviceId)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
+                            @if (_gone.Contains(score.DeviceId)) { <span class="tf-muted" title="@GoneHelp">No longer in TOPdesk</span> }
+                            else if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" Disabled="Busy" OnClick="() => LinkTo(s, score.DeviceId)" Title="Links all records of this machine to this asset by hand, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link to this asset</FluentButton> }
                         </div>
                         <table class="tf-table tf-table-compact">
                             <thead><tr><th>Evidence</th><th title="The value of the record.">Record</th><th title="The value of the TOPdesk asset it was compared with.">Asset</th><th title="What this evidence adds to or takes from the score. A rule-out excludes the asset whatever the score.">Points</th></tr></thead>
@@ -283,6 +285,9 @@
     private List<ReviewRow> _rows = [];
     private List<ReviewRow> _outOfScope = [];
     private Dictionary<Guid, string> _names = [];
+    /// <summary>Assets a decision names that TOPdesk no longer has, or whose template is not read any more.</summary>
+    private HashSet<Guid> _gone = [];
+    private const string GoneHelp = "The asset was deleted in TOPdesk, or its template is not on the mapping page any more. The next sync run decides again without it.";
     private string _state = NeedsDecision;
     private string? _filter;
     private bool _paramHandled;
@@ -321,6 +326,7 @@
     {
         if (x.State == OutOfScope) return x.Candidates.Count == 0 ? "Nothing to do" : "-";
         var c = x.Candidates.FirstOrDefault();
+        if (c is not null && c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId)).Any(_gone.Contains)) return "The next sync run decides again";
         if (c is not null && c.Data.ConflictingDevices.Count > 0)
             return $"Choose one of {string.Join(", ", c.Data.ConflictingDevices.Take(3).Select(Name))}";
         if (c?.Data.Candidates.OrderByDescending(s => s.Score).FirstOrDefault() is { } best) return $"Confirm {Name(best.DeviceId)} (score {best.Score})";
@@ -378,7 +384,9 @@
         if (_state == OutOfScope) await LoadOutOfScope(db);
 
         var ids = candRows.SelectMany(c => c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId)).Concat(c.Record?.DeviceId is { } d ? [d] : [])).Distinct().ToList();
-        _names = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.TopdeskName);
+        var devices = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName, Gone = d.TopdeskReadAt == null }).ToListAsync();
+        _names = devices.ToDictionary(d => d.Id, d => d.TopdeskName);
+        _gone = devices.Where(d => d.Gone).Select(d => d.Id).ToHashSet();
 
         if (!_paramHandled && ClusterParam is { } cp && _rows.FirstOrDefault(x => x.ClusterId == cp) is { } pre)
         {

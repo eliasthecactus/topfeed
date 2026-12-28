@@ -44,6 +44,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         await db.SourceRecords.Where(r => !r.IsDeleted && r.MatchOutcome == "Conflict" && r.ManualIdentityHash == null &&
             !db.MatchCandidates.Any(c => c.SourceRecordEntityId == r.Id && c.Status == "open"))
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
+        await MarkOutdatedDecisionsAsync(db, ct);
         await MarkSupersededAsync(db, ct);
         await SeedMacsAsync(db, settings.MacOuiBlocklist, now, ct);
         await db.SaveChangesAsync(ct);
@@ -119,6 +120,31 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         await db.SourceRecords.Where(r => r.NeedsMatch && r.IsDeleted).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, false), ct);
         var clusters = await RebuildClustersAsync(db, now, ct);
         return new MatchStats(processed, linked, weak, conflicts, candidates, unmatched, oos, clusters);
+    }
+
+    /// <summary>
+    /// An open decision that names an asset TOPdesk no longer has is made again: the evidence may point to a single asset
+    /// now. By what is there, not by what the read of this run noticed: the asset may have gone long ago, and a run that
+    /// stopped after the read must not leave the decision behind. A link to such an asset is released with it: a record
+    /// that waits for a decision is not known to belong there, and a record linked to a missing asset is never matched.
+    /// Links without an open decision stay: their asset may only have left the scope and come back.
+    /// </summary>
+    private static async Task MarkOutdatedDecisionsAsync(TopFeedDbContext db, CancellationToken ct)
+    {
+        var open = await db.MatchCandidates.AsNoTracking().Where(c => c.Status == "open")
+            .Join(db.SourceRecords.Where(r => !r.IsDeleted), c => c.SourceRecordEntityId, r => r.Id, (c, r) => new { r.Id, r.DeviceId, c.CandidatesJson }).ToListAsync(ct);
+        var named = open.Select(o => (o.Id, Devices: Json.TryRead<AlertService.MatchData>(o.CandidatesJson) is { } m
+            ? (m.ConflictingDevices ?? []).Concat((m.Candidates ?? []).Select(c => c.DeviceId)).Concat(o.DeviceId is { } linked ? [linked] : []).ToList() : [])).ToList();
+        var ids = named.SelectMany(n => n.Devices).Distinct().ToList();
+        if (ids.Count == 0) return;
+        var present = (await db.Devices.Where(d => d.TopdeskReadAt != null && ids.Contains(d.Id)).Select(d => d.Id).ToListAsync(ct)).ToHashSet();
+        var outdated = named.Where(n => n.Devices.Any(d => !present.Contains(d))).Select(n => n.Id).ToList();
+        if (outdated.Count == 0) return;
+        await db.SourceRecords.Where(r => outdated.Contains(r.Id) && r.ManualIdentityHash == null && r.DeviceId != null
+                && !db.Devices.Any(d => d.Id == r.DeviceId && d.TopdeskReadAt != null))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeviceId, (Guid?)null).SetProperty(r => r.MatchMethod, (string?)null)
+                .SetProperty(r => r.MatchConfidence, (int?)null).SetProperty(r => r.IsWeakLink, false), ct);
+        await db.SourceRecords.Where(r => outdated.Contains(r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.NeedsMatch, true), ct);
     }
 
     /// <summary>

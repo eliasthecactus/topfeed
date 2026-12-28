@@ -400,7 +400,7 @@ public static class AlertService
     }
 
     /// <summary>What matching stored for an open decision (<see cref="MatchCandidateEntity.CandidatesJson"/>).</summary>
-    private sealed record MatchData(List<Guid>? ConflictingDevices, List<CandidateScore>? Candidates, List<string>? Hints);
+    internal sealed record MatchData(List<Guid>? ConflictingDevices, List<CandidateScore>? Candidates, List<string>? Hints);
     private sealed record DeviceData(string? Model, string? Manufacturer, string? Os, string? User);
 
     private static string DeviceText(string? json)
