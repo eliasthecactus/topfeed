@@ -15,7 +15,7 @@
 }
 
 <FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
-    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" title="Your own fields, filled by value rules, push agent scripts or Azure tags, and the values that have no field yet." IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
+    <FluentTab Id="custom" Header="@($"Custom fields ({_v.Fields.Count})")" Tooltip="Your own fields, filled by value rules, push agent scripts or Azure tags, and the values that have no field yet." IconStart="@(new Icons.Regular.Size20.TextBulletListSquare())">
         <SectionCard Description="A custom field holds a value per device, like the built-in fields. It is filled by a value rule (on the Value rules tab) or by a script of the push agent, and you can map it to a TOPdesk field on the TOPdesk mapping page, use it in assignment rules and in the source priority.">
             @if (_v.Fields.Count == 0)
             {
@@ -99,7 +99,7 @@ if ($risk) { "risk_score=$risk" }</pre>
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Id="rules" Header="@($"Value rules ({_v.Rules.Count})")" title="Rules that clean up or split the values a source sends, before matching and merging." IconStart="@(new Icons.Regular.Size20.Wand())">
+    <FluentTab Id="rules" Header="@($"Value rules ({_v.Rules.Count})")" Tooltip="Rules that clean up or split the values a source sends, before matching and merging." IconStart="@(new Icons.Regular.Size20.Wand())">
         <SectionCard Description="A value rule changes a value a source sends, before TopFeed matches and merges the records. The rules run from top to bottom, each on the result of the ones before. The record keeps the value as the source sent it; the device page shows both. Saving recalculates all records; the devices are merged again in the next sync run.">
             @for (var i = 0; i < _v.Rules.Count; i++)
             {

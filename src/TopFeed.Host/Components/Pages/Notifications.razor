@@ -14,7 +14,7 @@
 }
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="Alert types" title="Per alert type: whether it is raised, how it is sent and to whom." IconStart="@(new Icons.Regular.Size20.AlertBadge())">
+    <FluentTab Header="Alert types" Tooltip="Per alert type: whether it is raised, how it is sent and to whom." IconStart="@(new Icons.Regular.Size20.AlertBadge())">
         <SectionCard Description="&quot;Daily digest&quot; collects alerts of a type into one message per day instead of one message per alert.">
             <div class="tf-grid-scroll">
                 <table class="tf-table">
@@ -48,7 +48,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="Recipient groups" title="Named lists of e-mail addresses that alert types are sent to." IconStart="@(new Icons.Regular.Size20.Mail())">
+    <FluentTab Header="Recipient groups" Tooltip="Named lists of e-mail addresses that alert types are sent to." IconStart="@(new Icons.Regular.Size20.Mail())">
         <div class="tf-cols-2">
             @foreach (var g in _v.Groups)
             {
@@ -81,7 +81,7 @@
         }
     </FluentTab>
 
-    <FluentTab Header="E-mail and incidents" title="Mail server, the hour of the daily digest, and the fields of TOPdesk incidents." IconStart="@(new Icons.Regular.Size20.Settings())">
+    <FluentTab Header="E-mail and incidents" Tooltip="Mail server, the hour of the daily digest, and the fields of TOPdesk incidents." IconStart="@(new Icons.Regular.Size20.Settings())">
         <SectionCard Title="Mail server" Description="TopFeed sends e-mail through this SMTP server.">
             <div class="tf-form-grid">
                 <FluentTextInput Label="Server" @bind-Value="_v.Smtp.Host" @bind-Value:after="Changed" ReadOnly="!IsAdmin" Immediate="true" Placeholder="smtp.example.ch" />

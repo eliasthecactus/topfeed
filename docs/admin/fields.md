@@ -41,7 +41,7 @@ A rule reads one value of a record, runs it through its steps and writes the res
 | Source | All sources or one, for example only Intune |
 | Reads | The value the rule starts with |
 | Writes to | The same field (default) or another one, also a custom field |
-| Conditions | Optional, all must hold. They test the record's values, like the conditions of template routing. |
+| Conditions | Optional, all must hold. They test the record's values, like the conditions of template routing, but without groups. |
 | Steps | Run from top to bottom, each on the result of the one before |
 
 Steps:

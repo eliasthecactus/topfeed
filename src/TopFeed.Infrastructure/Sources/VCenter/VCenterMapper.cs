@@ -72,6 +72,7 @@ public static class VCenterMapper
         var lastSeen = power == "powered_on" ? now : (DateTimeOffset?)null;
         var guestHost = guest?.Str("host_name");
         var guestOs = guest?.Prop("full_name")?.Str("default_message") ?? guest?.Str("full_name");
+        var osName = guestOs ?? info.Str("guest_OS");
         var ip = guest?.Str("ip_address");
 
         var adapters = Adapters(info, network, networkNames, ip);
@@ -81,11 +82,12 @@ public static class VCenterMapper
             .Set(FieldKeys.PowerState, power)
             .Set(FieldKeys.Cluster, host.Cluster)
             .Set(FieldKeys.HypervisorHost, host.Name)
-            .Set(FieldKeys.OsName, guestOs ?? info.Str("guest_OS"))
+            .Set(FieldKeys.OsName, osName)
             .Set(FieldKeys.RamMb, info.Prop("memory")?.Long("size_MiB"))
             .Set(FieldKeys.CpuCores, info.Prop("cpu")?.Long("count"))
             .Set(FieldKeys.IsVirtual, true)
-            .Set(FieldKeys.ServerType, "virtual")
+            // Not for Windows 10, 11 and other versions for workstations: those are computers.
+            .Set(FieldKeys.ServerType, OsNormalizer.IsWindowsClient(osName) ? null : "virtual")
             .Set(FieldKeys.Manufacturer, VmManufacturer)
             .Set(FieldKeys.IpAddress, ip)
             .Set(FieldKeys.VmName, info.Str("name") ?? identity?.Str("name"));

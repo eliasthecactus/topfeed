@@ -137,7 +137,7 @@
 }
 
 <FluentTabs Class="tf-tabs">
-    <FluentTab Header="@($"Properties ({_fields.Count})")" title="Every merged field with its value, the source that supplied it and what TOPdesk shows.">
+    <FluentTab Header="@($"Properties ({_fields.Count})")" Tooltip="Every merged field with its value, the source that supplied it and what TOPdesk shows.">
         <SectionCard Description="The value TopFeed chose for each field, which source it came from and what TOPdesk currently shows. Highlighted values differ from TOPdesk.">
             @if (_fields.Count == 0)
             {
@@ -190,7 +190,7 @@
         }
     </FluentTab>
 
-    <FluentTab Header="@($"Sources ({_records.Count})")" title="The source records linked to this device and how they were matched. Admins link and unlink records here.">
+    <FluentTab Header="@($"Sources ({_records.Count})")" Tooltip="The source records linked to this device and how they were matched. Admins link and unlink records here.">
         @if (IsAdmin)
         {
             <CommandBar>
@@ -256,7 +256,7 @@
         }
     </FluentTab>
 
-    <FluentTab Header="Network" title="Network adapters with MAC and IP addresses, and whether each MAC address is used for matching.">
+    <FluentTab Header="Network" Tooltip="Network adapters with MAC and IP addresses, and whether each MAC address is used for matching.">
         <div class="tf-grid-card">
             @if (_adapters.Count == 0)
             {
@@ -290,7 +290,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="@(_drives is { } n ? $"Drives ({n.Drives.Count})" : "Drives")" title="The built-in drives of this device with their size, used space and encryption.">
+    <FluentTab Header="@(_drives is { } n ? $"Drives ({n.Drives.Count})" : "Drives")" Tooltip="The built-in drives of this device with their size, used space and encryption.">
         <div class="tf-grid-card">
             @if (_drives is not { } drives)
             {
@@ -333,7 +333,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="Accounts and access" title="Local accounts, administrators, user profiles, SSH keys and how the device can be reached, from the push agent.">
+    <FluentTab Header="Accounts and access" Tooltip="Local accounts, administrators, user profiles, SSH keys and how the device can be reached, from the push agent.">
         <SectionCard>
             @if (_access is { } access)
             {
@@ -348,7 +348,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="@($"Software ({_software.Count})")" title="The software list of this device with version and the source that reported it.">
+    <FluentTab Header="@($"Software ({_software.Count})")" Tooltip="The software list of this device with version and the source that reported it.">
         <CommandBar>
             <FluentTextInput Label="Filter" @bind-Value="_swFilter" Immediate="true" ImmediateDelay="200" Width="260px" Placeholder="Product or publisher">
                 <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
@@ -379,7 +379,7 @@
         </div>
     </FluentTab>
 
-    <FluentTab Header="Relations" title="The host of a virtual machine, or the virtual machines on a host.">
+    <FluentTab Header="Relations" Tooltip="The host of a virtual machine, or the virtual machines on a host.">
         <SectionCard>
             @if (_parent is null && _children.Count == 0)
             {
@@ -411,7 +411,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="History" title="Pending TOPdesk changes, value changes over time and what TopFeed wrote or planned in TOPdesk.">
+    <FluentTab Header="History" Tooltip="Pending TOPdesk changes, value changes over time and what TopFeed wrote or planned in TOPdesk.">
         @if (_pendingChanges.Count > 0)
         {
             <SectionCard Title="Pending in TOPdesk" Description="Changes TopFeed would make in TOPdesk for this device and has not made yet, as of the last sync run.">
@@ -457,7 +457,7 @@
         </SectionCard>
     </FluentTab>
 
-    <FluentTab Header="@($"Alerts ({_alerts.Count})")" title="The alerts raised for this device, open and closed.">
+    <FluentTab Header="@($"Alerts ({_alerts.Count})")" Tooltip="The alerts raised for this device, open and closed.">
         <div class="tf-grid-card">
             @if (_alerts.Count == 0)
             {

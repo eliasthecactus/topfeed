@@ -298,6 +298,15 @@ public static partial class OsNormalizer
     public static bool IsServerOs(string? osName) =>
         osName is not null && (osName.Contains("Server", StringComparison.OrdinalIgnoreCase) || Family(osName) == OsFamily.Esxi);
 
+    /// <summary>
+    /// A Windows version for workstations, by its name ("Microsoft Windows 11 (64-bit)") or by the code vCenter gives for a
+    /// VM without VMware Tools ("WINDOWS_11_64"; Windows 10 is "WINDOWS_9_64" there). A name that is not known is none.
+    /// </summary>
+    public static bool IsWindowsClient(string? osName) => osName is not null && !IsServerOs(osName) && WindowsClientRegex().IsMatch(osName);
+
+    [GeneratedRegex(@"\bwin(?:dows)?[ _]*(?:xp|vista|7|8|9|10|11|12)(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WindowsClientRegex();
+
     [GeneratedRegex(@"\((\d{4,6})\)")]
     private static partial Regex BuildRegex();
 

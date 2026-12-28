@@ -138,6 +138,26 @@ public sealed class TemplateAssignmentTests
         Assert.All(preview.WrongTemplate, w => Assert.Equal("Notebook", w.Suggested));
         Assert.True(preview.UnknownBySuggestion.ContainsKey("Notebook"));
         Assert.Equal(0, await db.Devices.CountAsync(d => d.SuggestedTemplateKey != null));
+
+        // "Or" with a group in it, saved and read again: the notebooks as before, and the desktops of one manufacturer.
+        string? Value(DeviceEntity d, string key) => (Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? []).GetValueOrDefault(key)?.Value;
+        var devices = await db.Devices.AsNoTracking().Where(d => !d.TopdeskArchived && d.TemplateKey != null).ToListAsync();
+        var maker = devices.Where(d => Value(d, FieldKeys.ChassisType) == "desktop").Select(d => Value(d, FieldKeys.Manufacturer)).First(m => m is not null)!;
+        var grouped = draft with
+        {
+            TemplateRules = [draft.TemplateRules[0] with
+            {
+                Mode = ConditionMode.Any,
+                Groups = [new ConditionGroup { Conditions = [new RuleCondition { Field = FieldKeys.ChassisType, Value = "desktop" }, new RuleCondition { Field = FieldKeys.Manufacturer, Value = maker }] }],
+            }],
+        };
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, grouped, "test");
+        var both = await TemplateAssignment.PreviewAsync(db, await settings.MappingAsync(), default);
+        var expected = devices.Count(d => Value(d, FieldKeys.ChassisType) == "notebook"
+            || Value(d, FieldKeys.ChassisType) == "desktop" && string.Equals(Value(d, FieldKeys.Manufacturer), maker, StringComparison.OrdinalIgnoreCase));
+        Assert.True(expected > preview.MatchedByRule);
+        Assert.Equal(expected, both.MatchedByRule);
     }
 }
 
@@ -175,6 +195,9 @@ public sealed class TemplateRoutingTests
         var computer = m.Choose(None, Is(DeviceType.Computer));
         Assert.Equal(("nb", false, false), (computer.Template!.Key, computer.ByRule, computer.Flag));
         Assert.Equal("pc", m.Choose(k => k == FieldKeys.ChassisType ? ["desktop"] : [], Is(DeviceType.Computer)).Template!.Key);
+
+        // Rules up to 0.18 are plain lists: all conditions must hold, as before.
+        Assert.All(m.TemplateRules, r => Assert.Equal((ConditionMode.All, 0), (r.Mode, r.Groups.Count)));
 
         // Read again after saving: nothing changes any more.
         Assert.Equal(Json.Write(m), Json.Write(Json.Read<TopdeskMappingConfig>(Json.Write(m)).Upgraded()));

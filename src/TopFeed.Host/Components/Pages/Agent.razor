@@ -24,7 +24,7 @@
 }
 
 <FluentTabs @bind-ActiveTabId="_tab" Class="tf-tabs">
-    <FluentTab Id="install" Header="Install" title="Enrollment key, server address, certificate and the commands that install the agent on a device." IconStart="@(new Icons.Regular.Size20.ArrowDownload())">
+    <FluentTab Id="install" Header="Install" Tooltip="Enrollment key, server address, certificate and the commands that install the agent on a device." IconStart="@(new Icons.Regular.Size20.ArrowDownload())">
     <SectionCard Title="How the push agent works">
         <ol class="tf-steps">
             <li><strong>Collects</strong> hardware, operating system, security settings, network adapters and installed software on the device itself. It is the most accurate source TopFeed has.</li>
@@ -276,7 +276,7 @@
     </SectionCard>
 
     </FluentTab>
-    <FluentTab Id="running" Header="Schedule and updates" title="How often agents check in and report, automatic updates, and the key that signs the agent script." IconStart="@(new Icons.Regular.Size20.ArrowSync())">
+    <FluentTab Id="running" Header="Schedule and updates" Tooltip="How often agents check in and report, automatic updates, and the key that signs the agent script." IconStart="@(new Icons.Regular.Size20.ArrowSync())">
     <SectionCard Title="Report schedule" Description="TopFeed keeps the rhythm, so you change it here without touching the devices. Agents before 1.3 report on their own timer until they are updated.">
         <div class="tf-row">
             <FluentSelect TOption="Opt" TValue="string" Label="Full report every" Items="HourOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"

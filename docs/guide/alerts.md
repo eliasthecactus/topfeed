@@ -30,7 +30,7 @@ An **alert** is a finding that a person should look at. A **notification** is th
 >
 > - **Security settings differ** compares only the agent's disk encryption state with Intune's encryption flag. Secure Boot and TPM are collected but not compared. Both reports must be current: each source must have seen the device within its merge timeout (14 days by default, set under Rules), and weak links do not count.
 > - **Missing security agent** uses fixed windows of 7 days. They cannot be changed in the UI yet. A device counts as Windows when a source reports a Windows OS family or OS name, so devices known only to Active Directory or Intune are covered too. A Windows VM that only vCenter sees counts as active as long as it is powered on.
-> - **A powered-off VM** keeps the date vCenter or Azure last saw it powered on. When it stays off longer than the virtual server threshold (30 days), it raises "Inactive device", not "Only in TOPdesk".
+> - **A powered-off VM** keeps the date vCenter or Azure last saw it powered on. When it stays off longer than its threshold (virtual server 30 days, a VM with Windows 10 or 11 60 days, as a computer), it raises "Inactive device", not "Only in TOPdesk".
 
 ### Inactivity thresholds
 

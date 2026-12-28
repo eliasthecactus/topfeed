@@ -80,6 +80,18 @@ public class VCenterAdapterTests
         .Status("GET", "/api/vcenter/vm/vm-5/guest/identity", HttpStatusCode.ServiceUnavailable);
 
     [Fact]
+    public async Task A_vm_with_a_windows_for_workstations_has_no_server_type()
+    {
+        var handler = Handler().Json("GET", "/api/vcenter/vm/vm-1", VmInfo.Replace("WINDOWS_9_SERVER_64", "WINDOWS_11_64"))
+            .Json("GET", "/api/vcenter/vm/vm-1/guest/identity", """{ "host_name": "vdi-01", "full_name": { "default_message": "Microsoft Windows 11 (64-bit)" } }""");
+        var result = await new VCenterAdapter(new FakeHttpClientFactory(handler), NullLogger<VCenterAdapter>.Instance).FetchAsync(Config(), CancellationToken.None);
+
+        var client = result.Records.Single(r => r.Field(FieldKeys.Hostname) == "vdi-01");
+        Assert.Equal(("true", null), (client.Field(FieldKeys.IsVirtual), client.Field(FieldKeys.ServerType)));
+        Assert.All(result.Records.Where(r => r.ParentRecordId is not null && r != client), r => Assert.Equal("virtual", r.Field(FieldKeys.ServerType)));
+    }
+
+    [Fact]
     public async Task Fetch_maps_hosts_and_vms()
     {
         var handler = Handler();

@@ -10,6 +10,8 @@
 | Disabled | Not available. |
 | Extra fields | Cluster, hypervisor host and power state. These fields come from vCenter only. They drive the relation between a VM asset and its host or cluster asset. |
 
+**Windows 10 and 11** and other Windows versions for workstations (virtual desktops) count as computers, everything else as virtual servers. Without VMware Tools, the operating system chosen in the settings of the VM decides.
+
 If reading a single VM fails, the result is marked incomplete and no record is deleted in that run.
 
 **"refused the user name or password" (HTTP 401)**: the usual causes are a user name without its domain, a locked account, or a user of an external identity provider (AD FS, Entra ID, Okta), who cannot sign in with a password through the API. Use a local `vsphere.local` user then.
