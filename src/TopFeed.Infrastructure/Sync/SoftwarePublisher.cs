@@ -8,7 +8,8 @@ public sealed record SoftwareStats(int Versions, int Created, int GridsWritten, 
     int GridsCompared = 0, string? GridCheckError = null, int UnsettledGrids = 0, int Found = 0, int Ambiguous = 0, string? ListError = null);
 
 /// <summary>A software asset as the list of the run shows it: archived, and whether its removal checkbox is ticked.</summary>
-internal sealed record SoftwareAssetState(bool Archived, bool Marked);
+/// <param name="CardKeyListed">The list has the field of the card key (it can be left out with the setting "Field IDs to read").</param>
+internal sealed record SoftwareAssetState(bool Archived, bool Marked, bool CardKeyListed = false, string? CardKey = null);
 
 /// <summary>The software assets TOPdesk has, as listed once per run. <see cref="Error"/> when the list could not be read.</summary>
 internal sealed record SoftwareAssetList(Dictionary<string, SoftwareAssetState>? InTopdesk, HashSet<Guid> Gone, SoftwareAssetFinder? Finder, string? Error);
@@ -26,9 +27,9 @@ public static class SoftwarePublisher
     public static Task<SoftwareStats> PublishAsync(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
         TopdeskMappingConfig mapping, RulesConfig rules, string? softwareTemplate,
         IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, CancellationToken ct,
-        SyncProgress? progress = null) =>
+        SyncProgress? progress = null, AssetCardSigner? cardKeys = null) =>
         softwareTemplate is null ? Task.FromResult(new SoftwareStats(0, 0, 0, 0))
-            : new SoftwarePublication(db, client, actions, mapping, rules, softwareTemplate, integrationsBySource, now, progress, ct).RunAsync();
+            : new SoftwarePublication(db, client, actions, mapping, rules, softwareTemplate, integrationsBySource, now, progress, cardKeys, ct).RunAsync();
 
     /// <summary>
     /// Lists the software assets once per run. Versions whose asset is no longer in TOPdesk (deleted there; an archived
@@ -43,13 +44,16 @@ public static class SoftwarePublisher
         if (!await db.SoftwareVersions.AnyAsync(ct)) return new(null, [], null, null);
         var linked = await db.SoftwareVersions.Where(v => v.TopdeskAssetId != null).Select(v => new { v.Id, v.TopdeskAssetId }).ToListAsync(ct);
         var markField = mapping.SoftwareRemovalFieldId.Trim();
+        var keyField = mapping.SoftwareCardKeyFieldId.Trim();
         var inTopdesk = new Dictionary<string, SoftwareAssetState>(StringComparer.OrdinalIgnoreCase);
         var finder = new SoftwareAssetFinder(mapping);
         try
         {
             await foreach (var a in client.GetAssetsAsync([softwareTemplate], null, ct))
             {
-                inTopdesk[a.Id] = new SoftwareAssetState(a.Archived, markField.Length > 0 && IsTicked(a.Fields.GetValueOrDefault(markField)));
+                string? key = null;
+                var keyListed = keyField.Length > 0 && a.Fields.TryGetValue(keyField, out key);
+                inTopdesk[a.Id] = new SoftwareAssetState(a.Archived, markField.Length > 0 && IsTicked(a.Fields.GetValueOrDefault(markField)), keyListed, key);
                 finder.Add(a);
             }
         }

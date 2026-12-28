@@ -7,7 +7,7 @@ Path `/reset`, for admins (viewers only see what is stored). It starts TopFeed a
 | | |
 | --- | --- |
 | Cleared | Devices, source records and all links between them (also the ones you confirmed or removed by hand), software versions, alerts, sync runs, changes, history, the trends for Excel and Power BI, waiting agent reports |
-| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator and the viewers, saved views, the choice of fields for Excel and Power BI, syslog forwarding, the audit log |
+| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, the TOPdesk card, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator and the viewers, saved views, the choice of fields for Excel and Power BI, syslog forwarding, the audit log |
 | Afterwards | All integrations are off and dry run is on. Check the settings, switch the integrations on, start a sync, look at the planned changes, then go live. |
 
 TOPdesk assets are found again by serial number, MAC address and name as at the first sync, and existing software assets are [used again](../guide/software.md#software-assets-in-topdesk). Agents from version 1.3 send everything again at their next check-in, older ones with their next report.
@@ -16,7 +16,7 @@ You can tick more to reset at the same time:
 
 | Choice | What else goes |
 | --- | --- |
-| TOPdesk connection and mapping | The TOPdesk integration, templates and fields, the Asset-ID counters and the archiving reason. For [moving to another TOPdesk](#move-to-another-topdesk). |
+| TOPdesk connection and mapping | The TOPdesk integration, templates and fields, the TOPdesk card and its keys, the Asset-ID counters and the archiving reason. For [moving to another TOPdesk](#move-to-another-topdesk). |
 | Other integrations | All other integrations with addresses and passwords, the push agent integration included |
 | Rules and fields | Rules, software settings, own fields and value rules go back to the defaults; software that is not tracked is tracked again |
 | Notifications | Mail server, recipients and templates |

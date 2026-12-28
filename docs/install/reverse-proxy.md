@@ -187,3 +187,19 @@ curl -sS -w '\n%{http_code}\n' https://topfeed.example.ch/odata/v1/
 | 404 | The proxy does not pass on `/odata/v1/` |
 | An error about the certificate | This computer does not trust the certificate of the proxy |
 | No answer | A firewall blocks port 443, or the name leads to another address |
+
+## Card inside TOPdesk
+
+A proxy that passes everything on needs no extra path. If yours passes only certain paths, open these for the [TOPdesk card](../admin/topdesk-card.md):
+
+| From | To | Open |
+| --- | --- | --- |
+| Computers of the people who work in TOPdesk | The proxy | HTTPS (TCP 443), the paths `/embed/asset`, `/card.css` and `/favicon.svg`, method `GET` |
+
+- The browser loads the card, not the TOPdesk server: nothing has to be open from TOPdesk to TopFeed.
+- **Do not add headers against framing for this path.** A proxy that sets `X-Frame-Options` or a `Content-Security-Policy` of its own keeps the card empty. TopFeed sets the right ones itself.
+- TopFeed must trust the proxy and get `X-Forwarded-Proto: https`, or the card answers 403.
+- The link "Open in TopFeed" on the card leads to the web interface and works only where that is open.
+
+> [!WARNING]
+> The access log of the proxy can contain the card keys, because they are in the query of the address. Whoever reads it can open the cards. Protect the log, or leave out the query for this path: in nginx, log `$uri` instead of `$request` in a `log_format` of its own.

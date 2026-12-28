@@ -50,7 +50,9 @@ public static class ExploreLoader
             .GroupBy(r => r.DeviceId).ToDictionary(g => g.Key, g => AccessValues(Json.TryRead<AccessReport>(g.OrderByDescending(r => r.LastSeenAt).First().AccessJson)));
 
         // The TOPdesk fields: every field the assets have a value for, named as in TOPdesk (else as in the mapping).
-        var parsed = rows.Select(r => (Row: r, Fields: Parse(r.TopdeskFieldsJson))).ToList();
+        // Not the card keys: whoever has one sees the card without signing in, and these values go to Excel and Power BI too.
+        var hidden = mapping.CardKeyFields;
+        var parsed = rows.Select(r => (Row: r, Fields: Without(Parse(r.TopdeskFieldsJson), hidden))).ToList();
         var mapped = mapping.HardwareTemplates.SelectMany(t => t.Fields).GroupBy(f => f.TopdeskFieldId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().FieldKey, StringComparer.OrdinalIgnoreCase);
         var fieldIds = parsed.SelectMany(p => p.Fields.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -115,6 +117,12 @@ public static class ExploreLoader
         if (report is null) return values;
         foreach (var (key, value) in report.Fields()) values[key] = value switch { "true" => "yes", "false" => "no", _ => value };
         if (report.Accounts.Count > 0) values[ExploreFields.AccessAccountNames] = string.Join(", ", report.Accounts.Select(a => a.Name).Order(StringComparer.OrdinalIgnoreCase));
+        return values;
+    }
+
+    private static Dictionary<string, string?> Without(Dictionary<string, string?> values, IReadOnlySet<string> hidden)
+    {
+        foreach (var id in hidden) values.Remove(id);
         return values;
     }
 

@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddSingleton<AdminActionsService>();
         services.AddSingleton<AgentEnrollmentService>();
         services.AddSingleton<AgentSigning>();
+        services.AddSingleton<AssetCardKeys>();
 
         services.AddTopFeedSources();
         services.AddTopFeedTopdesk();

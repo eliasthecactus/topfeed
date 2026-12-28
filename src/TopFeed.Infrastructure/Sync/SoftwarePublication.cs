@@ -16,7 +16,7 @@ namespace TopFeed.Infrastructure.Sync;
 /// </summary>
 internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient client, ActionDispatcher actions,
     TopdeskMappingConfig mapping, RulesConfig rules, string softwareTemplate,
-    IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, SyncProgress? progress, CancellationToken ct)
+    IReadOnlyDictionary<string, IReadOnlyList<string>> integrationsBySource, DateTimeOffset now, SyncProgress? progress, AssetCardSigner? cardKeys, CancellationToken ct)
 {
     /// <summary>Software assets whose links are compared with TOPdesk in one run: one request each.</summary>
     private const int LinkChecksPerRun = 200;
@@ -35,6 +35,11 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
     private string? _listError;
 
     private readonly string _markField = mapping.SoftwareRemovalFieldId.Trim();
+    private readonly string _keyField = mapping.SoftwareCardKeyFieldId.Trim();
+    // Why TOPdesk refused the first card key of this run: a field the template does not have refuses all of them.
+    private string? _keyRefused;
+    /// <summary>Asset ID → the card key TopFeed knows to be on it.</summary>
+    private Dictionary<string, string?> _keysOnAssets = [];
     private Dictionary<Guid, SoftwareProductEntity> _products = [];
     private Dictionary<Guid, PublishedDevice> _devices = [];
     private Dictionary<Guid, string?> _hosts = [];
@@ -63,6 +68,8 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
         await db.SaveChangesAsync(ct);
         db.ReleaseSaved();
         (_inTopdesk, _recreate, _finder, _listError) = await SoftwarePublisher.ListAssetsAsync(db, client, softwareTemplate, mapping, ct);
+        if (_keyField.Length > 0 && cardKeys is not null)
+            _keysOnAssets = await db.PushedState.AsNoTracking().Where(p => p.FieldId == _keyField).ToDictionaryAsync(p => p.TopdeskAssetId, p => p.Value, ct);
         _products = await db.SoftwareProducts.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);
         var versionIds = await db.SoftwareVersions.OrderBy(v => v.Id).Select(v => v.Id).ToListAsync(ct);
         _devices = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null)
@@ -149,6 +156,7 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
             if (!await CreateMissingAsync(v, product, name, rows.Count, causing, undecided)) return;
         }
 
+        await WriteCardKeyAsync(v, name, causing);
         await WriteGridAsync(v, name, rows, causing);
         if (rows.Count > 0) await WriteLinksAsync(v, name, rows, causing);
     }
@@ -318,6 +326,44 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
                 () => client.UpdateAssetAsync(assetId, new Dictionary<string, string?> { [_markField] = "true" }, ct),
                 PendingSlot.Software(v.Id, "mark"), ct))
             v.RemovalMarkField = _markField;
+    }
+
+    // The key of the asset's card in TOPdesk. An asset created in this run is not in the list yet: it gets its key in the
+    // next one. What TOPdesk has decides, so a key someone changed or emptied there is written again; only where the list
+    // leaves the field out does the key written last count, or every run would write it once more.
+    private async Task WriteCardKeyAsync(SoftwareVersionEntity v, string name, List<string> causing)
+    {
+        if (_keyField.Length == 0 || v.TopdeskAssetId is not { } assetId || cardKeys?.KeyFor(assetId) is not { } key) return;
+        if (_inTopdesk?.GetValueOrDefault(assetId) is not { Archived: false } listed) return;
+        var known = _keysOnAssets.TryGetValue(assetId, out var last);
+        if (listed.CardKeyListed ? listed.CardKey?.Trim() == key : last == key)
+        {
+            if (!known || last != key) RememberCardKey(assetId, key, known);
+            return;
+        }
+        var plan = new PlannedAction(WriteKind.TopdeskFieldUpdate, assetId, $"Update {name}: {AssetCardKeys.FieldKey}",
+            Json.Write(new Dictionary<string, string?> { [_keyField] = listed.CardKey }), Json.Write(new Dictionary<string, string?> { [_keyField] = key }),
+            "key of the TopFeed card of this asset", CausingIntegrations: causing);
+        var slot = PendingSlot.Software(v.Id, "cardkey");
+        if (_keyRefused is not null && !actions.IsDry(plan.Kind, causing))
+        {
+            await actions.HoldAsync(plan, slot, "Not tried in this run: TOPdesk refused the card key of another software asset. " + _keyRefused);
+            return;
+        }
+        if (!await actions.RunAsync(plan, async () =>
+            {
+                try { await client.UpdateAssetAsync(assetId, new Dictionary<string, string?> { [_keyField] = key }, ct); }
+                catch (TopdeskApiException ex) when (ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden) { _keyRefused = ex.Message; throw; }
+            }, slot, ct))
+            return;
+        RememberCardKey(assetId, key, known);
+    }
+
+    private void RememberCardKey(string assetId, string key, bool known)
+    {
+        var state = new TopdeskPushedStateEntity { TopdeskAssetId = assetId, FieldId = _keyField, Value = key, PushedAt = now };
+        if (known) db.PushedState.Update(state); else db.PushedState.Add(state);
+        _keysOnAssets[assetId] = key;
     }
 
     // Archives or deletes the asset of a version no device has had for the configured days. True when it is gone.

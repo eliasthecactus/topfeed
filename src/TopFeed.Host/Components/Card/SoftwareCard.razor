@@ -1,0 +1,98 @@
+@using System.Globalization
+@using TopFeed.Host.Card
+<header>
+    <h1>@Card.Name</h1>
+    <span class="sub">@(Card.Publisher is null ? "" : $"{Card.Publisher}, ")installed on @Fmt.Number(Card.Devices) @(Card.Devices == 1 ? "device" : "devices")</span>
+    <a class="open" href="/software" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
+</header>
+<main class="flow">
+    <section>
+        <h2>Devices per week</h2>
+        @if (Card.Weeks.Count < 2)
+        {
+            <p class="sub">TopFeed counts once a week. The chart appears from the second week on.</p>
+        }
+        else
+        {
+            <svg class="weeks" width="@Px(Width)" height="@Px(Height)" viewBox="@($"0 0 {Px(Width)} {Px(Height)}")" role="img" aria-label="@Summary">
+                <line class="axis" x1="0" x2="@Px(Width)" y1="@Px(Base + 0.5)" y2="@Px(Base + 0.5)" />
+                @for (var i = 0; i < Card.Weeks.Count; i++)
+                {
+                    var (week, devices) = Card.Weeks[i];
+                    var x = i * Slot;
+                    @* The whole slot reacts to the pointer, not only the bar. *@
+                    <g>
+                        <title>@($"Week of {Date(week)}: {(devices is { } n ? $"{Fmt.Number(n)} {(n == 1 ? "device" : "devices")}" : "not counted")}")</title>
+                        <rect class="hit" x="@Px(x)" y="0" width="@Px(Slot)" height="@Px(Base)" />
+                        @if (devices > 0) { <path class="bar" d="@Bar(x + (Slot - Thick) / 2, devices.Value)" /> }
+                    </g>
+                    @if (i == Card.Weeks.Count - 1 && devices is { } latest)
+                    {
+                        @Label(x + Slot, Base - Tall(latest) - 5, Fmt.Number(latest), end: true, "value")
+                    }
+                }
+                @Label(0, Height - 3, Date(Card.Weeks[0].Week))
+                @if (Card.Weeks.Count >= 8) { @Label(Width, Height - 3, Date(Card.Weeks[^1].Week), end: true) }
+            </svg>
+            <details>
+                <summary>As a table</summary>
+                <table>
+                    <thead><tr><th scope="col">Week of</th><th scope="col" class="num">Devices</th></tr></thead>
+                    <tbody>
+                        @foreach (var (week, devices) in Card.Weeks.Reverse()) { <tr><td>@Date(week)</td><td class="num">@(devices is { } n ? Fmt.Number(n) : "Not counted")</td></tr> }
+                    </tbody>
+                </table>
+            </details>
+            <p class="sub">All devices in TOPdesk, also those that are not in use any more.</p>
+        }
+    </section>
+    <section class="rest">
+        <h2>Other versions in use@(Card.OtherCount > 0 ? $" ({Fmt.Number(Card.OtherCount)})" : "")</h2>
+        @if (Card.Others.Count == 0) { <p class="sub">No device has another version of @Card.Product.</p> }
+        else
+        {
+            <table class="narrow">
+                <thead><tr><th scope="col">Version</th><th scope="col" class="num">Devices</th></tr></thead>
+                <tbody>
+                    @foreach (var (version, devices) in Card.Others) { <tr><td>@version</td><td class="num">@Fmt.Number(devices)</td></tr> }
+                </tbody>
+            </table>
+            @if (Card.OtherCount > Card.Others.Count) { <p class="sub">+ @Fmt.Number(Card.OtherCount - Card.Others.Count) more</p> }
+        }
+    </section>
+</main>
+
+@code {
+    [Parameter, EditorRequired] public SoftwareAssetCard Card { get; set; } = null!;
+
+    // One bar per week, always the same width: with few weeks the chart is short instead of wide.
+    private const double Slot = 20, Thick = 14, Base = 84, Height = 102, Top = 20, MinWidth = 90;
+    private double Width => Math.Max(MinWidth, Card.Weeks.Count * Slot);
+    private int Max => Math.Max(1, Card.Weeks.Max(w => w.Devices ?? 0));
+    private double Tall(int devices) => devices <= 0 ? 0 : Math.Max(2, (Base - Top) * devices / Max);
+
+    private string Summary => $"Devices per week from {Date(Card.Weeks[0].Week)} to {Date(Card.Weeks[^1].Week)}, at most {Fmt.Number(Max)}. The table below has every week.";
+
+    /// <summary>Round at the top, square on the line it stands on.</summary>
+    private string Bar(double x, int devices)
+    {
+        var top = Base - Tall(devices);
+        var r = Math.Min(4, Tall(devices));
+        return $"M{Px(x)} {Px(Base)}V{Px(top + r)}Q{Px(x)} {Px(top)} {Px(x + r)} {Px(top)}H{Px(x + Thick - r)}Q{Px(x + Thick)} {Px(top)} {Px(x + Thick)} {Px(top + r)}V{Px(Base)}Z";
+    }
+
+    /// <summary>Text in the drawing. Razor keeps the tag "text" for itself, so the element is made by hand.</summary>
+    private static RenderFragment Label(double x, double y, string text, bool end = false, string? css = null) => builder =>
+    {
+        builder.OpenElement(0, "text");
+        builder.AddAttribute(1, "x", Px(x));
+        builder.AddAttribute(2, "y", Px(y));
+        if (end) builder.AddAttribute(3, "text-anchor", "end");
+        if (css is not null) builder.AddAttribute(4, "class", css);
+        builder.AddContent(5, text);
+        builder.CloseElement();
+    };
+
+    private static string Px(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    private static string Date(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+}

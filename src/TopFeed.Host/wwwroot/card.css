@@ -1,0 +1,75 @@
+/* The card inside TOPdesk (Web content widget). Its own small style sheet: TOPdesk's pages are light, the frame is often only
+   300 pixels high, and nothing of the admin UI is loaded here. */
+
+:root {
+    color-scheme: light;
+    --text: #242424; --quiet: #5c5c5c; --line: #e0e0e0; --accent: #0f6cbd; --track: #cfe4fa; --surface: #ffffff;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--surface); color: var(--text); font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+body { padding: 10px 14px 14px; }
+h1 { font-size: 16px; line-height: 1.3; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 12px; line-height: 1.4; font-weight: 600; margin: 0 0 4px; color: var(--quiet); }
+p { margin: 4px 0 0; }
+a { color: var(--accent); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sub { color: var(--quiet); font-size: 12px; }
+
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+header .open { margin-left: auto; white-space: nowrap; }
+
+.badge { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: currentColor; }
+.badge.good { color: #0e700e; }
+.badge.muted { color: var(--quiet); }
+
+main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px 28px; padding-top: 10px; }
+section { min-width: 0; }
+.wide { grid-column: 1 / -1; }
+/* A drawing with a width of its own, and beside it what still fits. */
+.flow { display: flex; flex-wrap: wrap; }
+.flow .rest { flex: 1 1 220px; }
+
+.attention { border-left: 3px solid #bc4b09; padding: 1px 0 1px 10px; }
+.attention h2 { color: #8a3707; }
+.attention ul { margin: 0; padding: 0; list-style: none; }
+.attention strong { font-weight: 600; }
+
+dl { margin: 0; }
+dl > div { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px; padding: 1px 0; }
+dt { color: var(--quiet); }
+dd { margin: 0; overflow-wrap: anywhere; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 1px 10px 1px 0; text-align: left; vertical-align: baseline; font-weight: 400; overflow-wrap: anywhere; }
+th:last-child, td:last-child { padding-right: 0; }
+thead th { color: var(--quiet); font-size: 12px; border-bottom: 1px solid var(--line); }
+.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.changes td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.narrow { width: auto; min-width: min(100%, 260px); }
+
+.meter { width: 40%; vertical-align: middle; }
+.meter svg { display: block; width: 100%; min-width: 40px; height: 8px; border-radius: 4px; overflow: hidden; }
+.track { fill: var(--track); }
+.fill, .bar { fill: var(--accent); }
+
+.names { margin: 0; padding: 0; list-style: none; columns: 2 120px; column-gap: 16px; }
+.names li { overflow-wrap: anywhere; break-inside: avoid; }
+
+.weeks { display: block; max-width: 100%; height: auto; }
+.weeks text { font-size: 11px; fill: var(--quiet); }
+.weeks .value { font-size: 12px; font-weight: 600; fill: var(--text); }
+.weeks .hit { fill: transparent; }
+.weeks g:hover .bar { fill: #0c3b5e; }
+.axis { stroke: #c7c7c7; stroke-width: 1; }
+details { margin-top: 4px; }
+summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+details table { width: auto; min-width: 200px; margin-top: 4px; }
+
+.message { display: block; max-width: 60ch; }
+
+@media (forced-colors: active) {
+    .fill, .bar { fill: CanvasText; }
+    .track { fill: GrayText; }
+}

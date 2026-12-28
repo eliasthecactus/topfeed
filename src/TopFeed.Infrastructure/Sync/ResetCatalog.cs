@@ -62,6 +62,8 @@ public static class ResetCatalog
         [SettingKeys.TopdeskMapping] = ResetGroup.Topdesk,
         // Numbers already given in TOPdesk: kept with the data, so a deleted asset's number is not given again.
         [AssetIdNumbering.Setting] = ResetGroup.Topdesk,
+        [SettingKeys.TopdeskCard] = ResetGroup.Topdesk,
+        [AssetCardKeys.SettingKey] = ResetGroup.Topdesk,
 
         [SettingKeys.Rules] = ResetGroup.Rules,
         [SettingKeys.Fields] = ResetGroup.Rules,

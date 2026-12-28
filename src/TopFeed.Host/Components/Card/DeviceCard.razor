@@ -1,0 +1,115 @@
+@using TopFeed.Host.Card
+<header>
+    <h1>@Card.Name</h1>
+    <span class="@("badge " + (Card.Activity == "active" ? "good" : "muted"))">@Display.Activity(Card.Activity)</span>
+    <span class="sub">@Card.Kind@if (Card.LastSeen is not null) { <text>, last seen <time title="@Fmt.Time(Card.LastSeen)">@Fmt.Ago(Card.LastSeen)</time></text> }</span>
+    <a class="open" href="@($"/inventory/{Card.DeviceId}")" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
+</header>
+<main>
+    @if (Card.Alerts.Count > 0 || Card.Missing.Count > 0)
+    {
+        <section class="wide attention">
+            <h2>Needs attention</h2>
+            <ul>
+                @foreach (var a in Card.Alerts)
+                {
+                    <li><strong>@a.Title</strong> <span class="sub">alert from @Fmt.Date(a.Since)@(a.Acknowledged ? ", acknowledged" : "")</span></li>
+                }
+                @foreach (var m in Card.Missing) { <li><strong>@m</strong></li> }
+            </ul>
+        </section>
+    }
+    <section>
+        <h2>Device</h2>
+        @if (Card.Facts.Count == 0) { <p class="sub">No source reports any data.</p> }
+        <dl>
+            @foreach (var (label, value) in Card.Facts) { <div><dt>@label</dt><dd>@value</dd></div> }
+        </dl>
+    </section>
+    @if (Card.RunsOn is { } on)
+    {
+        <section>
+            <h2>Runs on</h2>
+            <dl>
+                <div><dt>Host</dt><dd>@(on.Host ?? "Not in TOPdesk")</dd></div>
+                @if (!string.IsNullOrWhiteSpace(on.Cluster)) { <div><dt>Cluster</dt><dd>@on.Cluster</dd></div> }
+                <div><dt>On this host since</dt><dd>@Fmt.Date(on.Since)</dd></div>
+            </dl>
+        </section>
+    }
+    @if (Card.MachineCount > 0)
+    {
+        <section>
+            <h2>Virtual machines (@Fmt.Number(Card.MachineCount))</h2>
+            <ul class="names">
+                @foreach (var name in Card.Machines) { <li>@name</li> }
+            </ul>
+            @if (Card.MachineCount > Card.Machines.Count) { <p class="sub">+ @Fmt.Number(Card.MachineCount - Card.Machines.Count) more</p> }
+        </section>
+    }
+    @if (Card.Volumes.Count > 0)
+    {
+        <section>
+            <h2>Drives</h2>
+            <table>
+                <tbody>
+                    @foreach (var v in Card.Volumes)
+                    {
+                        <tr>
+                            <th scope="row">@v.Name</th>
+                            @if (v.UsedPercent is { } used)
+                            {
+                                @* The width is an attribute of the drawing: the page allows no style on an element. *@
+                                <td class="meter"><svg viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="@($"{used} % used")"><rect class="track" width="100" height="8" /><rect class="fill" width="@used" height="8" /></svg></td>
+                                <td class="num">@used % used@(v.Size is null ? "" : $" of {v.Size}")</td>
+                            }
+                            else
+                            {
+                                <td colspan="2" class="num">@(v.Size ?? "-")</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <p class="sub">From @Card.VolumesFrom</p>
+        </section>
+    }
+    <section>
+        <h2>Seen by</h2>
+        @if (Card.Sources.Count == 0) { <p class="sub">No source reports this device.</p> }
+        else
+        {
+            <table>
+                <tbody>
+                    @foreach (var s in Card.Sources)
+                    {
+                        <tr><th scope="row">@Display.Source(s.Source)</th><td class="num"><time title="@Fmt.Time(s.LastSeen)">@(s.LastSeen is null ? "Time not known" : Fmt.Ago(s.LastSeen))</time></td></tr>
+                    }
+                    @if (Card.AgentCheckIn is { } checkIn)
+                    {
+                        <tr><th scope="row">Push agent check-in</th><td class="num"><time title="@Fmt.Time(checkIn)">@Fmt.Ago(checkIn)</time></td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+    @if (Card.Changes.Count > 0)
+    {
+        <section class="wide">
+            <h2>Latest changes</h2>
+            <table class="changes">
+                <thead><tr><th scope="col">Date</th><th scope="col">Value</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+                <tbody>
+                    @foreach (var c in Card.Changes)
+                    {
+                        <tr><td><time title="@Fmt.Time(c.At)">@Fmt.Date(c.At)</time></td><td>@c.Field</td><td>@c.Old</td><td>@c.New</td></tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+</main>
+
+@code {
+    [Parameter, EditorRequired] public DeviceAssetCard Card { get; set; } = null!;
+}
