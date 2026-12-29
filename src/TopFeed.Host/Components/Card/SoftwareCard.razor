@@ -3,7 +3,7 @@
 <header>
     <h1>@Card.Name</h1>
     <span class="sub">@(Card.Publisher is null ? "" : $"{Card.Publisher}, ")installed on @Fmt.Number(Card.Devices) @(Card.Devices == 1 ? "device" : "devices")</span>
-    <a class="open" href="/software" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
+    <a class="open" href="/@TopFeed.Host.Components.Pages.SoftwareDetail.Href(Card.ProductId, Card.Version)" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
 </header>
 <main class="flow">
     <section>

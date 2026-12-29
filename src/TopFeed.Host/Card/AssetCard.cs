@@ -45,7 +45,7 @@ public sealed record CardChange(string Field, string Old, string New, DateTimeOf
 public sealed record CardPlacement(string? Host, string? Cluster, DateTimeOffset Since);
 
 /// <summary>The card of a software asset: one version of a product.</summary>
-public sealed record SoftwareAssetCard(string Name, string Product, string Version) : AssetCard(Name)
+public sealed record SoftwareAssetCard(string Name, Guid ProductId, string Product, string Version) : AssetCard(Name)
 {
     public string? Publisher { get; init; }
     public int Devices { get; init; }

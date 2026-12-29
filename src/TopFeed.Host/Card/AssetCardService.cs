@@ -197,7 +197,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             .FirstOrDefaultAsync(ct);
         if (sw is null) return null;
         var others = db.SoftwareVersions.AsNoTracking().Where(v => v.ProductId == sw.ProductId && v.Id != sw.Id && v.InstallCount > 0);
-        return new SoftwareAssetCard($"{sw.DisplayName} {sw.Version}".Trim(), sw.DisplayName, sw.Version)
+        return new SoftwareAssetCard($"{sw.DisplayName} {sw.Version}".Trim(), sw.ProductId, sw.DisplayName, sw.Version)
         {
             Publisher = sw.Publisher,
             Devices = sw.InstallCount,

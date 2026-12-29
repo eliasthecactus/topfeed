@@ -1,0 +1,223 @@
+@page "/software/{Id:guid}"
+@inherits AppPage
+@using System.Globalization
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+<PageTitle>@(_data?.Product.DisplayName ?? "Software") · TopFeed</PageTitle>
+
+@if (_data is not { } data)
+{
+    @if (Loaded)
+    {
+        <PageHeader Title="Product not found"><Breadcrumb><a href="software">Software catalog</a></Breadcrumb></PageHeader>
+        <EmptyState Title="This product is not in the catalog" Text="No device reports it any more, or it was merged with another product of the same name. Search for it in the catalog.">
+            <FluentAnchorButton Href="software" Appearance="ButtonAppearance.Primary">Back to the software catalog</FluentAnchorButton>
+        </EmptyState>
+    }
+    else
+    {
+        <SectionCard><LoadingSkeleton Rows="8" /></SectionCard>
+    }
+    return;
+}
+
+<PageHeader Title="@data.Product.DisplayName" Docs="guide/software#one-product" Description="@Summary(data)">
+    <Breadcrumb><a href="software">Software catalog</a> <span aria-hidden="true">›</span> @data.Product.DisplayName</Breadcrumb>
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" Disabled="_reloading" OnClick="Refresh" Title="Reloads this product from TopFeed's database. It does not read the sources or TOPdesk.">Refresh</FluentButton>
+    </Actions>
+    <ChildContent>
+        <div class="tf-badges tf-mt-s">
+            @if (data.Product.Excluded) { <StatusBadge Text="Not tracked in TOPdesk" Color="BadgeColor.Subtle" Tip="TopFeed maintains no software assets for this product in TOPdesk. Switch it on with &quot;Track in TOPdesk&quot; in the software catalog." /> }
+            else { <StatusBadge Text="Tracked in TOPdesk" Color="BadgeColor.Success" Tip="TopFeed maintains a software asset in TOPdesk for each version of this product." /> }
+        </div>
+    </ChildContent>
+</PageHeader>
+
+<div class="tf-grid-card tf-block">
+    <div class="tf-grid-scroll">
+        <table class="tf-table tf-explore-table">
+            <thead>
+                <tr>
+                    <th>Version</th>
+                    <th class="tf-num" title="TOPdesk assets with this version. A device with two versions is in both.">Devices</th>
+                    <th title="The devices with this version as a share of all devices with the product. Shares can add up to more than 100 %.">Share</th>
+                    <th class="tf-num" title="Machines that report this version but have no TOPdesk asset yet.">Not in TOPdesk</th>
+                    <th title="Whether a TOPdesk software asset exists for this version.">Software asset</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var v in _allVersions ? data.Versions : data.Versions.Take(ShownVersions))
+                {
+                    var share = data.Devices == 0 ? 0 : v.Devices * 100.0 / data.Devices;
+                    var chosen = v.Version == Chosen;
+                    <tr class="@(chosen ? "tf-row-chosen" : null)">
+                        <td><button class="tf-link-button" aria-pressed="@(chosen ? "true" : "false")" title="@(chosen ? "Show the devices with every version again" : "Show only the devices with this version")" @onclick="() => Choose(chosen ? null : v.Version)"><strong>@v.Version</strong></button></td>
+                        <td class="tf-num">@Fmt.Number(v.Devices)</td>
+                        <td class="tf-nowrap">
+                            <span class="tf-explore-share"><span style="width:@(share.ToString("0.#", CultureInfo.InvariantCulture))%"></span></span> @share.ToString("0.#", CultureInfo.InvariantCulture) %
+                            @if (v.Missing > 0) { <StatusBadge Status="missing" Color="BadgeColor.Warning" Text="@($"{Fmt.Number(v.Missing)} not reported")" Tip="@($"On {Fmt.Number(v.Missing)} of these devices the newest reports no longer list this version. The list below shows since when.")" /> }
+                        </td>
+                        <td class="tf-num">@if (v.Unlinked > 0) { @Fmt.Number(v.Unlinked) } else { <span class="tf-muted">0</span> }</td>
+                        <td>@(v.InTopdesk ? "Yes" : "No")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (data.Versions.Count == 0) { <EmptyState Title="No versions" Text="The product is in the catalog because of a choice made for it, but nothing reports it now." /> }
+    <div class="tf-grid-footer">
+        <span>Newest version first. Click a version to see only its devices.</span>
+        @if (data.Versions.Count > ShownVersions)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="() => _allVersions = !_allVersions">@(_allVersions ? $"Show only the newest {ShownVersions}" : $"Show all {Fmt.Number(data.Versions.Count)} versions")</FluentButton>
+        }
+    </div>
+</div>
+
+<CommandBar>
+    <ChildContent>
+        <FluentTextInput Label="Filter" Value="@_filter" ValueChanged="FilterBy" Immediate="true" ImmediateDelay="200" Width="260px" Placeholder="Device, template or status">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+        </FluentTextInput>
+        <FluentSelect TOption="Opt" TValue="string" Label="Version" title="Show the devices with every version, or only those with one." Items="_versionOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                      Value="@(Chosen ?? "")" ValueChanged="v => Choose(string.IsNullOrEmpty(v) ? null : v)" Width="220px" />
+    </ChildContent>
+    <End>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowDownload())" Disabled="@(_exporting || _shown.Count == 0)" OnClick="Export" Title="Downloads the list as shown, with all pages, as a CSV file.">Export CSV</FluentButton>
+    </End>
+</CommandBar>
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        <FluentDataGrid TGridItem="ProductInstall" Items="_shown.AsQueryable()" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+            <ChildContent>
+                <TemplateColumn Title="Device" HeaderTooltip="The name of the asset in TOPdesk, or of the machine when it has no asset yet." SortBy="_byName" IsDefaultSortColumn="true">
+                    @if (context.DeviceId is { } id) { <a href="@($"inventory/{id}")"><strong>@context.Name</strong></a> }
+                    else
+                    {
+                        <a href="@($"inventory/review?cluster={context.ClusterId}")"><strong>@context.Name</strong></a>
+                        <div><StatusBadge Text="Not in TOPdesk" Color="BadgeColor.Informative" Tip="This machine reports the product but is not linked to a TOPdesk asset yet." /></div>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="Version" SortBy="_byVersion">@context.Version</TemplateColumn>
+                <TemplateColumn Title="Template" HeaderTooltip="The TOPdesk template the asset is in." SortBy="_byTemplate">@TemplateName(context)</TemplateColumn>
+                <TemplateColumn Title="Status" HeaderTooltip="The status of the asset in TOPdesk." SortBy="_byStatus">@StatusText(context)</TemplateColumn>
+                <TemplateColumn Title="Installation" HeaderTooltip="Whether the newest reports still list the software. If not, it stays for a grace period before it is removed." SortBy="_byMissing">
+                    @if (context.MissingSince is { } since)
+                    {
+                        <StatusBadge Status="missing" Color="BadgeColor.Warning" Text="@($"Not reported since {Fmt.Time(since)}")" Tip="@Display.MissingSoftware(since, context.MissingCount)" />
+                    }
+                    else { @InstallStatus.Installed }
+                </TemplateColumn>
+                <TemplateColumn Title="Reported by" HeaderTooltip="The source whose report the entry comes from." SortBy="_bySource">@Display.Source(context.Source)</TemplateColumn>
+                <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_bySeen"><SeenAt At="context.LastSeen" None="-" /></TemplateColumn>
+            </ChildContent>
+            <EmptyContent><EmptyState Title="No devices" Text="@(data.Installs.Count == 0 ? data.Product.Excluded ? "The product is not tracked, so TopFeed keeps no list of its devices." : "No device has this product now." : "No device matches the filter.")" /></EmptyContent>
+        </FluentDataGrid>
+    </div>
+    <div class="tf-grid-footer"><span>@Footer()</span><FluentPaginator State="_page" /></div>
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [SupplyParameterFromQuery(Name = "version")] public string? Version { get; set; }
+
+    /// <summary>Address of a product, or of one version of it.</summary>
+    public static string Href(Guid productId, string? version = null) => $"software/{productId}" + (version is null ? "" : "?version=" + Uri.EscapeDataString(version));
+
+    private const int ShownVersions = 10;
+    private ProductInstallations? _data;
+    private TopdeskMappingConfig _mapping = new();
+    private List<ProductInstall> _shown = [];
+    private List<Opt> _versionOptions = [];
+    private string? _filter;
+    private bool _allVersions, _exporting, _reloading;
+    private Guid _loadedId;
+    private readonly PaginationState _page = new() { ItemsPerPage = 25 };
+
+    private static readonly GridSort<ProductInstall> _byName = GridSort<ProductInstall>.ByAscending(i => i.Name).ThenAscending(i => i.VersionOrder);
+    // The first click puts the newest version on top.
+    private static readonly GridSort<ProductInstall> _byVersion = GridSort<ProductInstall>.ByAscending(i => i.VersionOrder).ThenAscending(i => i.Name);
+    private GridSort<ProductInstall> _byTemplate = null!;
+    private static readonly GridSort<ProductInstall> _byStatus = GridSort<ProductInstall>.ByAscending(i => i.Status).ThenAscending(i => i.Name);
+    private static readonly GridSort<ProductInstall> _byMissing = GridSort<ProductInstall>.ByDescending(i => i.MissingSince != null).ThenDescending(i => i.MissingSince);
+    private static readonly GridSort<ProductInstall> _bySource = GridSort<ProductInstall>.ByAscending(i => i.Source).ThenAscending(i => i.Name);
+    private static readonly GridSort<ProductInstall> _bySeen = GridSort<ProductInstall>.ByDescending(i => i.LastSeen);
+
+    protected override void OnInitialized() => _byTemplate = GridSort<ProductInstall>.ByAscending(i => TemplateName(i)).ThenAscending(i => i.Name);
+
+    protected override async Task LoadAsync()
+    {
+        _loadedId = Id;
+        _mapping = await Settings.MappingAsync();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _data = await ProductInstallations.LoadAsync(db, Id);
+        _versionOptions = [new("", "All versions"), .. _data?.Versions.Select(v => new Opt(v.Version, v.Version)) ?? []];
+        Show();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Loaded) return;
+        if (_loadedId != Id) await LoadAsync();
+        else Show();
+    }
+
+    /// <summary>The version in the address. One that is gone (an old link) shows all devices, not an empty list nobody can explain.</summary>
+    private string? Chosen => _data?.Versions.FirstOrDefault(v => v.Version == Version)?.Version;
+
+    private void Show()
+    {
+        _shown = (_data?.Installs ?? []).Where(i => (Chosen is null || i.Version == Chosen) && (string.IsNullOrWhiteSpace(_filter)
+            || new[] { i.Name, TemplateName(i), StatusText(i) }.Any(t => t.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase)))).ToList();
+        // Not the last page of the longer list before.
+        if (_page.CurrentPageIndex > 0) _ = InvokeAsync(() => _page.SetCurrentPageIndexAsync(0));
+    }
+
+    private void FilterBy(string? text) { _filter = text; Show(); }
+
+    private void Choose(string? version) => Nav.NavigateTo(Href(Id, version), replace: true);
+
+    private async Task Refresh()
+    {
+        _reloading = true;
+        try { await LoadAsync(); }
+        finally { _reloading = false; }
+    }
+
+    private string TemplateName(ProductInstall i) => i.DeviceId is null ? "-" : _mapping.Template(i.TemplateKey)?.Name ?? i.TemplateKey ?? "-";
+    private static string StatusText(ProductInstall i) => i.Archived ? "Archived" : string.IsNullOrWhiteSpace(i.Status) ? "-" : i.Status;
+
+    private static string Summary(ProductInstallations d) =>
+        (string.IsNullOrWhiteSpace(d.Product.Publisher) ? "" : d.Product.Publisher + " · ")
+        + $"{Count(d.Devices, "device")} · {Count(d.Versions.Count, "version")}" + (d.Unlinked > 0 ? $" · {Count(d.Unlinked, "machine")} not in TOPdesk" : "");
+
+    private static string Count(int n, string what) => $"{Fmt.Number(n)} {what}{(n == 1 ? "" : "s")}";
+
+    private string Footer()
+    {
+        var machines = _shown.Select(i => i.DeviceId ?? i.ClusterId).Distinct().Count();
+        return Count(machines, "device") + (machines == _shown.Count ? "." : $" in {Count(_shown.Count, "row")}: a device with several versions has a row for each.");
+    }
+
+    private async Task Export()
+    {
+        if (_exporting || _data is null) return;
+        _exporting = true;
+        try
+        {
+            var result = await CsvExport.WriteAsync(_shown.ToAsyncEnumerable(), "device,in_topdesk,product,version,publisher,template,status,archived,installation,not_reported_since,reported_by,last_seen",
+                i => [i.Name, i.DeviceId is null ? "no" : "yes", _data.Product.DisplayName, i.Version, _data.Product.Publisher, i.DeviceId is null ? "" : TemplateName(i), i.Status, i.Archived ? "yes" : "no",
+                    i.MissingSince is null ? InstallStatus.Installed : "No longer reported", i.MissingSince?.ToString("u"), Display.Source(i.Source), i.LastSeen?.ToString("u")]);
+            var file = new DotNetStreamReference(result.Content);
+            try { await JS.InvokeVoidAsync("topFeed.downloadStream", $"topfeed-software-{DateTime.Now:yyyyMMdd-HHmm}.csv", file, "text/csv;charset=utf-8"); }
+            catch { file.Dispose(); throw; }
+            if (result.Capped) await ToastWarning($"The export is limited to {Fmt.Number(CsvExport.MaxRows)} rows. Narrow the filter to export the rest.");
+            else await ToastSuccess($"Exported {Count(result.Rows, "row")}.");
+        }
+        catch (Exception ex) { await ToastError("Export failed: " + ex.Message); }
+        finally { _exporting = false; }
+    }
+}

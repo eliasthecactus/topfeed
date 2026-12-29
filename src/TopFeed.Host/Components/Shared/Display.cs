@@ -276,6 +276,11 @@ public static class Display
         _ => o.ToString(),
     };
 
+    /// <summary>What happens to software the newest reports of a device no longer list.</summary>
+    public static string MissingSoftware(DateTimeOffset since, int count) => since.AddDays(InstallStatus.GraceDays) is var end && end > DateTimeOffset.UtcNow
+        ? $"The newest reports no longer list this software. It is removed from the device after {Fmt.Date(end)}, once {InstallStatus.GraceReports} reports in a row did not list it ({count} so far)."
+        : $"The newest reports no longer list this software. The {InstallStatus.GraceDays} days are over: it is removed with the next report that does not list it.";
+
     public static string Granularity(VersionGranularity g) => g switch
     {
         VersionGranularity.Full => "Every version (1.2.3.4)",

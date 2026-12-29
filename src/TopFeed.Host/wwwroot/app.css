@@ -792,6 +792,7 @@ fluent-field.tf-script { display: grid; width: 100%; }
 .tf-link-button:focus-visible { outline: 2px solid var(--colorStrokeFocus2); border-radius: 2px; }
 .tf-explore-table th { white-space: nowrap; }
 .tf-explore-table td { max-width: 420px; overflow-wrap: anywhere; }
+.tf-table .tf-row-chosen, .tf-table tbody .tf-row-chosen:hover { background: var(--colorBrandBackground2, #ebf3fc); }
 .tf-explore-sort { font-weight: 600; padding: 0; }
 .tf-num { text-align: right; font-variant-numeric: tabular-nums; }
 .tf-explore-share { display: inline-block; width: 80px; height: 8px; border-radius: 4px; background: var(--colorNeutralBackground3); vertical-align: middle; overflow: hidden; }

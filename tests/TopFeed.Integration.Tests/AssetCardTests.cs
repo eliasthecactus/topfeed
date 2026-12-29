@@ -578,6 +578,7 @@ public sealed class AssetCardPageTests
         });
         var (_, first) = await CardAsync(browser, key);
         Assert.Contains("installed on", first, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/software/{sw.Version.ProductId}?version={Uri.EscapeDataString(sw.Version.Version)}\"", first, StringComparison.Ordinal);
         Assert.Contains("99.8.7", first, StringComparison.Ordinal);
         Assert.DoesNotContain("99.0.0-unused", first, StringComparison.Ordinal);
         Assert.Contains("from the second week on", first, StringComparison.Ordinal);

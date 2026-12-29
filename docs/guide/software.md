@@ -210,9 +210,20 @@ All these writes are separate kinds in the [dry run](./dry-run.md) settings: cre
 
 Path `/software`. Two tabs.
 
-**Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. Opening a product shows the versions and the devices. **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity of a product is set here too; "Default" follows the setting under Names and settings.
+**Products.** All products found, with publisher, number of versions and devices. **Not in TOPdesk** counts the machines that report the product but have no TOPdesk asset yet (for example a push agent approved without creating its asset): their software is in the catalog at once, and the TOPdesk software asset lists them once their asset exists. A click on a product opens [its own page](#one-product). **Track in TOPdesk** decides whether software assets are maintained for the product. The version granularity of a product is set here too; "Default" follows the setting under Names and settings.
 
 **Names and settings.** Product name aliases, publisher names ("publisher contains ... is stored as ...") and exclusion patterns, added to the built-in lists. Below them, when software goes to TOPdesk: the minimum number of devices for software only push agents report, the default version detail, after how long software no device reports counts as unused, and whether such software is archived or deleted in TOPdesk ([Software no device has any more](#software-no-device-has-any-more)).
+
+### One product
+
+Path `/software/<id>`. Everything about one product: click its name in the catalog, in the Software tab of a device, or "Open in TopFeed" on a software card in TOPdesk.
+
+- **Versions**, the newest first: how many devices have each one, their share, how many machines report it that are not in TOPdesk, and whether a software asset exists. Versions that only TOPdesk still has are listed with 0 devices.
+- **Devices**: every device with the product, with version, template, status in TOPdesk, whether the newest reports still list the software, the source that reports it and when it was last seen. Machines without a TOPdesk asset are in the list too, marked "Not in TOPdesk".
+
+Click a version to see only its devices. The address then contains the version, so you can keep it as a bookmark or send it to a colleague. **Export CSV** downloads the list as shown, with all pages.
+
+A device with two versions of the product has two rows and counts once. To ask more, for example for two products at once, use [Explore](./explore.md).
 
 ## Settings and defaults
 
