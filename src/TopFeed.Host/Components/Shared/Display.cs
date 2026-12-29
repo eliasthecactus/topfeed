@@ -473,6 +473,8 @@ public static class Display
         "local_admin" => "Local administrator",
         "local_viewer" => "Local viewers",
         "reset" => "Reset",
+        "dashboard" => "Dashboards",
+        "dashboard_link" => "Dashboard links",
         null or "" => "-",
         _ => Sentence(a.Replace('_', ' ')),
     };

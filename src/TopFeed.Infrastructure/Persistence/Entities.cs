@@ -344,7 +344,41 @@ public sealed class TrendCountEntity
     public string Measure { get; set; } = "";
     /// <summary>For sources and alerts the kind as TopFeed stores it. Empty for the devices without a value.</summary>
     public string Value { get; set; } = "";
+    /// <summary>Key of the TOPdesk template whose devices are counted. Empty for all devices together, which is what reports get.</summary>
+    public string Template { get; set; } = "";
     public int Count { get; set; }
+}
+
+/// <summary>A dashboard: which devices count and its tiles.</summary>
+public sealed class DashboardEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string ConfigJson { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}
+
+/// <summary>
+/// A link that opens dashboards without signing in. Whoever has it sees them, so only a hash of its token is stored.
+/// Revoking a link deletes the row; the audit log says who did it.
+/// </summary>
+public sealed class DashboardLinkEntity
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>In the order they are shown.</summary>
+    public List<Guid> DashboardIds { get; set; } = [];
+    /// <summary>How long each dashboard stays when there are several.</summary>
+    public int Seconds { get; set; }
+    public bool Dark { get; set; }
+    public string TokenHash { get; set; } = "";
+    public string Prefix { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? LastUsedAt { get; set; }
 }
 
 /// <summary>

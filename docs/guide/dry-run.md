@@ -65,7 +65,7 @@ Before a live sync writes to TOPdesk, TopFeed calculates the planned changes in 
 While the review is open, the pending changes show **Paused**; the badge's tooltip and the change's details give the review summary. "Fewer installations" counts the installations that would leave the TOPdesk software lists, against all installations TopFeed lists. Unlinking or removing a source from a device that has most of the software TopFeed knows (early on, when only a few devices send software) can therefore reach the threshold (`Safety__RemovalPercent`, 50 % by default) and needs an approval.
 
 1. Check the summary, affected devices and sources. Check for source errors and unexpected mapping changes before approving.
-2. An administrator can select **Approve once** on the Changes page or the Dashboard while global dry run is off. The approval lasts one hour and covers one sync. Run a manual sync to use it immediately.
+2. An administrator can select **Approve once** on the Changes page or on Home while global dry run is off. The approval lasts one hour and covers one sync. Run a manual sync to use it immediately.
 3. The sources are read again before the approved run, so its plan is rarely the exact one you saw. The approval holds while the plan is not larger than the reviewed one (serial replacements, creations and removed installations) and the setup is the same (TOPdesk target, mapping, dry run switches, empty sources). A larger plan or a changed setup requires a new review. The per-source and per-kind dry run switches still apply. The global switch stays as configured throughout the review. An approval given while a sync run is calculating its preview is kept: that run writes nothing, and the next run decides on the approved review.
 4. If the review names an empty source and that source really has no records any more, approving accepts its empty result. The planned figures do not show this loss, because the records are still stored while the empty result is refused. The review summary therefore states for each empty source how many records it has and how many devices they are linked to. After the approval the records are removed two runs later (deletion guard), with what the devices have from them. In global dry run the second empty pull in a row is accepted without a review.
 
@@ -127,7 +127,7 @@ Switching an integration from dry run to live also asks for confirmation.
 Path `/changes`. What TopFeed changes in TOPdesk, in dry run and live.
 
 - A banner says whether TopFeed writes (live, dry run, writes paused, approved), with a link to the dry run settings.
-- **Writes paused for review**: the review summary and, for admins, **Approve once** (also on the Dashboard).
+- **Writes paused for review**: the review summary and, for admins, **Approve once** (also on Home).
 - **Pending changes** tab: what TopFeed would change in TOPdesk now, one entry per change, with why it is still pending, filters, a before and after view and **Export CSV**.
 - **History** tab: the planned, executed and failed actions per sync run, with filters, a before and after view and **Export CSV**. It opens with the newest sync run; runs that planned nothing are listed as "no changes".
 

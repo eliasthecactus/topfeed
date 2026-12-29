@@ -203,3 +203,18 @@ A proxy that passes everything on needs no extra path. If yours passes only cert
 
 > [!WARNING]
 > The access log of the proxy can contain the card keys, because they are in the query of the address. Whoever reads it can open the cards. Protect the log, or leave out the query for this path: in nginx, log `$uri` instead of `$request` in a `log_format` of its own.
+
+## Dashboards behind a link
+
+The same holds for [dashboards on a screen](../guide/dashboards.md#links):
+
+| From | To | Open |
+| --- | --- | --- |
+| Screens and browsers that open a link | The proxy | HTTPS (TCP 443), the paths `/view`, `/dashboard.css`, `/dashboard.js` and `/favicon.svg`, method `GET` |
+
+- TopFeed must trust the proxy and get `X-Forwarded-Proto: https`. Otherwise it sees plain HTTP and answers with an empty 404, also for a valid link. The Dashboards page shows a notice then.
+- The proxy must pass on the query (`?key=...`) and must not store the answers.
+- Open the path only for the networks that need it. A link does not have to work from the internet to be on a screen in the office.
+
+> [!WARNING]
+> The access log of the proxy can contain the keys of the links, as for the TOPdesk card. Protect the log, or leave out the query for this path.

@@ -36,6 +36,9 @@ public static class ResetCatalog
         [typeof(IngestQueueEntity)] = ResetGroup.Data,
         [typeof(AgentEnrollmentEntity)] = ResetGroup.Agents,
         [typeof(ConfigAuditEntity)] = ResetGroup.Kept,
+        // A screen in the office keeps its link; its dashboards fill again with the next sync runs.
+        [typeof(DashboardEntity)] = ResetGroup.Kept,
+        [typeof(DashboardLinkEntity)] = ResetGroup.Kept,
     };
 
     /// <summary>Tables whose rows belong to different groups; <see cref="ResetService"/> says which.</summary>

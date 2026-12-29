@@ -76,6 +76,8 @@ public sealed class ExploreDevice
     public string AssetId { get; init; } = "";
     public string Name { get; init; } = "";
     public string? Template { get; init; }
+    /// <summary>Key of the template in the mapping, which stays when the template gets another name.</summary>
+    public string? TemplateKey { get; init; }
     public string? Status { get; init; }
     public bool Archived { get; init; }
     /// <summary>TOPdesk field values by field ID; dropdown options as their names.</summary>

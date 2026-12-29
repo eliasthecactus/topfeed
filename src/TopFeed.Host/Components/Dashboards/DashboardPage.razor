@@ -1,0 +1,52 @@
+@* The whole page behind a dashboard link. Rendered on the server, without Fluent components and without a way into the admin
+   UI. dashboard.js asks for the page again and puts the new "view" in the place of the old one. *@
+@using TopFeed.Host.Dashboards
+<!DOCTYPE html>
+<html lang="en" class="db-screen">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>@View.Name</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/dashboard.css?v=@Version" />
+</head>
+<body data-theme="@(Link.Dark ? "dark" : "light")">
+    <div id="view" class="db-page" data-number="@Number" data-count="@Names.Count" data-seconds="@Link.Seconds" data-stay="@(Stay ? "1" : "0")" data-version="@Version">
+        <header class="db-head">
+            <h1>@View.Name</h1>
+            @if (Names.Count > 1)
+            {
+                <nav>
+                    @for (var i = 1; i <= Names.Count; i++)
+                    {
+                        <a href="@Address(i, stay: true)" title="Show this dashboard and stay on it" aria-current="@(i == Number ? "page" : null)">@Names[i - 1]</a>
+                    }
+                    @if (Stay) { <a class="db-rotate" href="@Address(Number, stay: false)" title="@($"Show the next one every {Link.Seconds} seconds")">Rotate</a> }
+                </nav>
+            }
+            <span class="db-time">@(View.SyncedAt is { } at ? $"Data from {(at.ToLocalTime().Date == DateTime.Now.Date ? at.ToLocalTime().ToString("HH:mm") : Fmt.Time(at))}" : "No data yet")</span>
+        </header>
+        <DashboardBoard View="View" />
+    </div>
+    <p id="stale" role="status" hidden></p>
+    <script src="/dashboard.js?v=@Version"></script>
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired] public required TopFeed.Infrastructure.Persistence.DashboardLinkEntity Link { get; set; }
+    [Parameter, EditorRequired] public required DashboardView View { get; set; }
+    /// <summary>All dashboards of the link, in their order.</summary>
+    [Parameter, EditorRequired] public required IReadOnlyList<string> Names { get; set; }
+    /// <summary>Which one this is, from 1 on.</summary>
+    [Parameter] public int Number { get; set; }
+    /// <summary>Somebody chose this one: no change to the next.</summary>
+    [Parameter] public bool Stay { get; set; }
+    [Parameter, EditorRequired] public required string Key { get; set; }
+
+    /// <summary>A screen that is on for weeks loads itself again once after an update, so script, style and content belong together.</summary>
+    private static readonly string Version = typeof(DashboardPage).Assembly.ManifestModule.ModuleVersionId.ToString("N")[..12];
+
+    private string Address(int number, bool stay) => $"{DashboardEndpoints.Path}?key={Uri.EscapeDataString(Key)}&n={number}{(stay ? "&stay=1" : "")}";
+}

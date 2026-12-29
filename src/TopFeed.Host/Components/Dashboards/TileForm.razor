@@ -1,0 +1,78 @@
+@* Title, form and width of a tile: on the dashboard, and on the Explore page when a question becomes a tile. *@
+@using TopFeed.Host.Dashboards
+@using TopFeed.Infrastructure.Explore
+<FluentTextInput Label="Title" Value="@Tile.Title" ValueChanged="v => Set(Tile with { Title = v ?? string.Empty })" Immediate="true" Width="100%" />
+@if (Tile.Source == DashboardSource.Explore && !Tile.OneProduct)
+{
+    <FluentSelect TOption="Opt" TValue="string" Label="Show as" Items="Kinds(Tile.Query)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@KindValue(Tile)" ValueChanged="SetKind" Width="280px" />
+    @if (Tile.Kind == DashboardTileKind.Share)
+    {
+        <div>
+            <span class="tf-label">Values that count</span>
+            <p class="tf-help">The share is of the devices that have a value. The tile says how many have none.</p>
+            @foreach (var v in ValueChoices())
+            {
+                <div @key="v"><FluentCheckbox Label="@v" Value="@Tile.Values.Contains(v, StringComparer.OrdinalIgnoreCase)" ValueChanged="on => ToggleValue(v, on)" /></div>
+            }
+        </div>
+    }
+}
+@if (Tile.OneProduct)
+{
+    <FluentSelect TOption="Opt" TValue="string" Label="Product" Items="Products()" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@(Tile.Product ?? "")" ValueChanged="@(v => Set(Tile with { Product = string.IsNullOrEmpty(v) ? null : v }))" Width="100%" />
+}
+@if (Tile.Kind == DashboardTileKind.Line)
+{
+    <FluentSelect TOption="Opt" TValue="string" Label="Period" Items="Periods" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@(Tile.Days.ToString())" ValueChanged="@(v => { if (int.TryParse(v, out var days)) Set(Tile with { Days = days }); })" Width="220px" />
+}
+<FluentSelect TOption="Opt" TValue="string" Label="Width" Items="Widths" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+              Value="@Tile.Width.ToString()" ValueChanged="@(v => { if (Enum.TryParse<DashboardWidth>(v, out var width)) Set(Tile with { Width = width }); })" Width="220px" />
+
+@code {
+    [Parameter, EditorRequired] public required DashboardTile Tile { get; set; }
+    [Parameter] public EventCallback<DashboardTile> TileChanged { get; set; }
+    [Parameter] public ExploreSnapshot? Data { get; set; }
+
+    private const string Rows = "Rows";
+    private static readonly List<Opt> Widths = [new(nameof(DashboardWidth.Small), "A quarter"), new(nameof(DashboardWidth.Medium), "A third"), new(nameof(DashboardWidth.Wide), "Half")];
+    private static readonly List<Opt> Periods = [new("30", "30 days"), new("90", "90 days"), new("180", "Half a year"), new("365", "A year"), new("1095", "3 years")];
+
+    private Task Set(DashboardTile tile) => TileChanged.InvokeAsync(Tile = tile);
+
+    /// <summary>What a question can be shown as: bars and a share need a field to group by.</summary>
+    public static List<Opt> Kinds(ExploreQuery? q)
+    {
+        List<Opt> kinds = [];
+        if (q is { GroupBy.Count: > 0 }) kinds.AddRange([new(nameof(DashboardTileKind.Bars), "Bars"), new(nameof(DashboardTileKind.Share), "Share in percent")]);
+        kinds.Add(new(nameof(DashboardTileKind.Number), "Number of devices"));
+        if (q?.View == ExploreView.Software) kinds.Add(new(Rows, "Number of versions"));
+        if (q?.View == ExploreView.Installations) kinds.Add(new(Rows, "Number of installations"));
+        kinds.Add(new(nameof(DashboardTileKind.List), "List"));
+        return kinds;
+    }
+
+    private static string KindValue(DashboardTile t) => t is { Kind: DashboardTileKind.Number, CountRows: true } ? Rows : t.Kind.ToString();
+
+    private Task SetKind(string? v) => v == Rows ? Set(Tile with { Kind = DashboardTileKind.Number, CountRows = true })
+        : Enum.TryParse<DashboardTileKind>(v, out var kind) ? Set(Tile with { Kind = kind, CountRows = false }) : Task.CompletedTask;
+
+    private Task ToggleValue(string value, bool on) =>
+        Set(Tile with { Values = [.. Tile.Values.Where(v => !string.Equals(v, value, StringComparison.OrdinalIgnoreCase)), .. on ? new[] { value } : []] });
+
+    /// <summary>The values there are, most frequent first, and the chosen ones that no device has at the moment.</summary>
+    private List<string> ValueChoices()
+    {
+        if (Tile.Query is not { GroupBy: [var field, ..] } q) return [];
+        var found = Data is null ? [] : ExploreEngine.Suggestions(Data, q, field, null, DateTimeOffset.UtcNow, 40).Select(s => s.Value).ToList();
+        return [.. found, .. Tile.Values.Where(v => !found.Contains(v, StringComparer.OrdinalIgnoreCase))];
+    }
+
+    private List<Opt> Products() =>
+    [
+        new("", "The product on the most devices"),
+        .. (Data?.Devices ?? []).SelectMany(d => d.Installs).Select(i => i.Product).Concat(Tile.Product is null ? [] : [Tile.Product]).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(p => new Opt(p, p)),
+    ];
+}

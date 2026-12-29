@@ -277,6 +277,7 @@ public static class ReportingTables
 
     private static ReportTable Trends(ReportingInput input)
     {
+        // The counts per template are for the dashboards only: the measures here would add up to twice the devices.
         // Counts by operating system tell its values, so they go together with the field.
         List<string> hidden = [];
         if (SwitchedOff(input, FieldKeys.OsName)) hidden.AddRange([TrendRecorder.OperatingSystem, TrendRecorder.OperatingSystemVersion]);
@@ -293,7 +294,7 @@ public static class ReportingTables
                 new("Value", ReportType.Text, "For example the name of the operating system"),
                 new("Count", ReportType.Whole, "Number of devices without archived ones, or of open alerts"),
             ],
-            Read) { Counter = Counted(input, db => db.TrendCounts.Where(t => !hidden.Contains(t.Measure))) };
+            Read) { Counter = Counted(input, db => db.TrendCounts.Where(t => t.Template == "" && !hidden.Contains(t.Measure))) };
 
         async IAsyncEnumerable<object?[]> Read(object?[]? after, [EnumeratorCancellation] CancellationToken ct)
         {
@@ -311,7 +312,7 @@ public static class ReportingTables
                 List<TrendCountEntity> rows;
                 var until = from.AddDays(TrendDays);
                 await using (var db = await input.Db.CreateDbContextAsync(ct))
-                    rows = await db.TrendCounts.AsNoTracking().Where(t => t.Day >= from && t.Day < until && !hidden.Contains(t.Measure)).ToListAsync(ct);
+                    rows = await db.TrendCounts.AsNoTracking().Where(t => t.Day >= from && t.Day < until && t.Template == "" && !hidden.Contains(t.Measure)).ToListAsync(ct);
                 var sorted = rows.GroupBy(t => (t.Day, t.Measure, Value: Shown(t))).OrderBy(g => g.Key.Day).ThenBy(g => g.Key.Measure, StringComparer.Ordinal)
                     .ThenBy(g => g.Key.Value, StringComparer.Ordinal);
                 foreach (var g in sorted)

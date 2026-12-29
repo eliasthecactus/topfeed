@@ -236,7 +236,7 @@ internal sealed class SyncRun(
                 var accepted = _acceptEmpty.Contains(cfg.Id) || _dry.Global && emptyBefore.Contains(cfg.Id);
                 if (!accepted)
                     throw new InvalidOperationException("Empty snapshot after nonempty inventory. Retaining last good records. " +
-                        (_dry.Global ? "The next empty result is accepted." : "Approve the write review on the Changes page or the Dashboard if the source is really empty."));
+                        (_dry.Global ? "The next empty result is accepted." : "Approve the write review on the Changes page or on Home if the source is really empty."));
                 _summary.Add($"{cfg.Name}: empty result accepted");
             }
             if (result.Records.Count > 0) _empty.Remove(cfg.Id);

@@ -1,0 +1,191 @@
+@* The content of a tile. Plain HTML and SVG without inline styles: the page behind a link allows none, and the browsers of
+   screens are often years old. Widths are attributes in percent, so nothing has to be measured in the browser. *@
+@using System.Globalization
+@using TopFeed.Host.Dashboards
+@switch (Data)
+{
+    case ProblemData problem:
+        <p class="db-problem">@problem.Text</p>
+        break;
+
+    case NumberData number:
+        <div class="db-value">@number.Value</div>
+        break;
+
+    case ShareData share:
+        <div class="db-value">@Percent(share)</div>
+        <svg class="db-meter" width="100%" height="100%" role="img" aria-label="@($"{Label}: {Percent(share)}")">
+            <rect class="db-track" width="100%" height="100%" />
+            @if (share.Part > 0) { <rect class="db-s1" width="@Pct(share.Part, share.Of)" height="100%" /> }
+        </svg>
+        <p class="db-note">@ShareText(share)</p>
+        break;
+
+    case BarsData bars:
+        @if (bars.Legend.Count > 0)
+        {
+            <ul class="db-legend">
+                @foreach (var l in bars.Legend) { <li><svg class="db-key" width="10" height="10"><rect class="db-s@(l.Slot)" width="10" height="10" rx="2" /></svg>@l.Name</li> }
+            </ul>
+        }
+        {
+            var room = Math.Max(2, Lines - bars.Legend.Count switch { 0 => 0, <= 4 => 1, _ => 2 });
+            var shown = bars.Bars.Count <= room ? bars.Bars : bars.Bars.Take(room - Below).ToList();
+            var max = Math.Max(1, shown.Select(b => b.Count).DefaultIfEmpty(1).Max());
+            <div class="db-bars">
+                @foreach (var bar in shown)
+                {
+                    <div class="db-bar" title="@BarText(bar, bars.Unit)">
+                        <span class="db-name">@Short(bar.Name, bars)</span>
+                        <svg class="db-draw" width="100%" height="100%" aria-hidden="true">
+                            @if (bar.Parts.Count == 0)
+                            {
+                                <svg width="@Pct(bar.Count, max)" height="100%"><rect class="@(bar.Name == TileAnswers.NotReported ? "db-s0" : "db-s1")" width="100%" height="100%" rx="4" /><rect class="@(bar.Name == TileAnswers.NotReported ? "db-s0" : "db-s1")" width="4" height="100%" /></svg>
+                            }
+                            else
+                            {
+                                var sum = Math.Max(1, bar.Parts.Sum(p => p.Count));
+                                var before = 0;
+                                @foreach (var part in bar.Parts)
+                                {
+                                    <svg x="@Pct((double)before / sum * bar.Count, max)" width="@Pct((double)part.Count / sum * bar.Count, max)" height="100%"><title>@part.Name: @Fmt.Number(part.Count)</title><rect class="db-s@(part.Slot)" width="100%" height="100%" /><rect class="db-gap" x="100%" width="2" height="100%" transform="translate(-2 0)" /></svg>
+                                    before += part.Count;
+                                }
+                            }
+                        </svg>
+                        <span class="db-count">@Fmt.Number(bar.Count)</span>
+                    </div>
+                }
+            </div>
+            @if (shown.Count < bars.Bars.Count) { <p class="db-more" title="@string.Join("\n", bars.Bars.Skip(shown.Count).Take(40).Select(b => BarText(b, bars.Unit)))">+ @Fmt.Number(bars.Bars.Count - shown.Count) more</p> }
+        }
+        break;
+
+    case LineData lines:
+        {
+            var top = Top(lines.Series.SelectMany(s => s.Values).DefaultIfEmpty(0).Max());
+            @if (lines.Series.Count > 1)
+            {
+                <ul class="db-legend">
+                    @foreach (var s in lines.Series) { <li><svg class="db-key" width="14" height="10"><line class="@Stroke(s)" x1="0" x2="14" y1="5" y2="5" /></svg>@s.Name <b>@Fmt.Number(s.Values[^1])</b></li> }
+                </ul>
+            }
+            else
+            {
+                <p class="db-legend">@Fmt.Number(lines.Series[0].Values[^1]) @lines.Unit on @Day(lines.Days[^1])</p>
+            }
+            <div class="db-chart">
+                <div class="db-axis" aria-hidden="true"><span>@Fmt.Number(top)</span><span>@(top % 2 == 0 ? Fmt.Number(top / 2) : "")</span><span>0</span></div>
+                <div class="db-plot">
+                    <svg width="100%" height="100%" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="@($"{Label}, {Day(lines.Days[0])} to {Day(lines.Days[^1])}")">
+                        <line class="db-grid" x1="0" x2="1000" y1="0" y2="0" /><line class="db-grid" x1="0" x2="1000" y1="50" y2="50" /><line class="db-grid" x1="0" x2="1000" y1="100" y2="100" />
+                        @foreach (var s in lines.Series.Reverse())
+                        {
+                            <polyline class="@Stroke(s)" points="@string.Join(' ', s.Values.Select((v, i) => $"{N(X(lines, i) * 10)},{N(100 - v * 100.0 / top)}"))" />
+                        }
+                        @for (var i = 0; i < lines.Days.Count; i++)
+                        {
+                            var (from, to) = Around(lines, i);
+                            <rect class="db-hit" x="@N(from * 10)" width="@N((to - from) * 10)" height="100"><title>@DayText(lines, i)</title></rect>
+                        }
+                    </svg>
+                    @* The ends of the lines, in a drawing of their own: the one above is stretched, and a circle in it would be too. *@
+                    <svg class="db-dots" width="100%" height="100%" aria-hidden="true">
+                        @foreach (var s in lines.Series.Reverse()) { <circle class="db-s@(s.Slot)" cx="@N(X(lines, lines.Days.Count - 1))%" cy="@N(100 - s.Values[^1] * 100.0 / top)%" r="4" /> }
+                    </svg>
+                </div>
+                <div class="db-days" aria-hidden="true"><span>@Day(lines.Days[0])</span>@if (lines.Days.Count > 1) { <span>@Day(lines.Days[^1])</span> }</div>
+            </div>
+        }
+        break;
+
+    case ListData list:
+        {
+            var room = Math.Max(2, Lines - 1);
+            var shown = list.Total <= room ? list.Rows : list.Rows.Take(room - Below).ToList();
+            @if (list.Total == 0)
+            {
+                <p class="db-none">None</p>
+            }
+            else
+            {
+                <table class="db-list">
+                    <thead><tr>@foreach (var c in list.Columns) { <th>@c</th> }</tr></thead>
+                    <tbody>
+                        @foreach (var row in shown)
+                        {
+                            <tr>
+                                @for (var i = 0; i < row.Cells.Count; i++)
+                                {
+                                    <td title="@row.Cells[i]">@if (i == 1 && row.Tone is not null) { <svg class="db-key" width="10" height="10"><circle class="db-@row.Tone" cx="5" cy="5" r="5" /></svg> }@row.Cells[i]</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                @if (shown.Count < list.Total) { <p class="db-more">+ @Fmt.Number(list.Total - shown.Count) more</p> }
+            }
+        }
+        break;
+}
+@if (Data.Note is not null) { <p class="db-note">@Data.Note</p> }
+
+@code {
+    [Parameter, EditorRequired] public required TileData Data { get; set; }
+    /// <summary>How many bars or table rows there is room for.</summary>
+    [Parameter] public int Lines { get; set; }
+    /// <summary>The title of the tile, for screen readers.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    /// <summary>Below the rows there is room for one text: "+ 12 more" or the note. With both, a row goes.</summary>
+    private int Below => Data.Note is null ? 0 : 1;
+
+    /// <summary>100 % and 0 % only when it is all or none.</summary>
+    private static string Percent(ShareData s)
+    {
+        if (s.Of == 0) return "-";
+        var percent = Math.Round(s.Part * 100.0 / s.Of);
+        return percent >= 100 && s.Part < s.Of ? "> 99 %" : percent < 1 && s.Part > 0 ? "< 1 %" : $"{percent.ToString("0", CultureInfo.InvariantCulture)} %";
+    }
+
+    private static string ShareText(ShareData s)
+    {
+        var missing = s.NotReported == 1 ? "1 reports nothing" : $"{Fmt.Number(s.NotReported)} report nothing";
+        return s.Of == 0 ? (s.NotReported == 0 ? "No devices" : "No device reports this") : $"{Fmt.Number(s.Part)} of {Fmt.Number(s.Of)} devices" + (s.NotReported > 0 ? $", {missing}" : "");
+    }
+
+    /// <summary>"Windows 11 Enterprise" instead of "Microsoft Windows 11 Enterprise", whose end would be cut off. The full name is under the mouse.</summary>
+    private static string Short(string name, BarsData bars) =>
+        name.StartsWith("Microsoft Windows ", StringComparison.Ordinal) && bars.Bars.All(b => b.Name != name["Microsoft ".Length..]) ? name["Microsoft ".Length..] : name;
+
+    private static string BarText(Bar b, string unit) =>
+        $"{b.Name}: {Fmt.Number(b.Count)} {(b.Count == 1 ? unit.TrimEnd('s') : unit)}" + string.Concat(b.Parts.Select(p => $"\n{p.Name}: {Fmt.Number(p.Count)}"));
+
+    private static string DayText(LineData l, int i) =>
+        l.Days[i].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + string.Concat(l.Series.Select(s => $"\n{s.Name}: {Fmt.Number(s.Values[i])}"));
+
+    private static string Stroke(LineSeries s) => s.Name == TileAnswers.NotReported ? "db-l0 db-dash" : $"db-l{s.Slot}";
+
+    /// <summary>Where a day is, in percent of the width: by the calendar, so days without a sync leave their room.</summary>
+    private static double X(LineData l, int i)
+    {
+        var days = l.Days[^1].DayNumber - l.Days[0].DayNumber;
+        return days == 0 ? 50 : (l.Days[i].DayNumber - l.Days[0].DayNumber) * 100.0 / days;
+    }
+
+    /// <summary>The part of the width that belongs to a day, for the numbers under the mouse.</summary>
+    private static (double From, double To) Around(LineData l, int i) =>
+        (i == 0 ? 0 : (X(l, i - 1) + X(l, i)) / 2, i == l.Days.Count - 1 ? 100 : (X(l, i) + X(l, i + 1)) / 2);
+
+    /// <summary>The next round number, for the top of the axis.</summary>
+    private static int Top(int max)
+    {
+        for (long step = 1; ; step *= 10)
+            foreach (var m in new[] { 1, 2, 4, 5, 6, 8 })
+                if (m * step >= max && m * step >= 2) return (int)Math.Min(m * step, int.MaxValue);
+    }
+
+    private static string Day(DateOnly d) => d.ToString("d MMM", CultureInfo.InvariantCulture);
+    private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    private static string Pct(double part, double of) => N(of == 0 ? 0 : part * 100 / of) + "%";
+}

@@ -322,7 +322,7 @@
   "audit-log": "admin/audit-log",
   "certificates": "admin/certificates",
   "changes": "guide/dry-run#the-changes-page",
-  "dashboard": "guide/overview#dashboard",
+  "dashboard": "guide/overview#home",
   "device-page": "guide/devices#device-page",
   "devices": "guide/devices",
   "dry-run": "guide/dry-run#the-dry-run-page",

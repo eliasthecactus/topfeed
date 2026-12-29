@@ -1,0 +1,24 @@
+@* The tiles of a dashboard in rows. The same for the page behind a link and for the signed-in page, which adds buttons. *@
+@using TopFeed.Host.Dashboards
+<div class="db">
+    @foreach (var row in DashboardLayout.Rows(View))
+    {
+        <div class="db-row @(row.Low ? "db-low" : "")">
+            @foreach (var (tile, data) in row.Tiles)
+            {
+                <section @key="tile.Id" class="db-tile db-w@((int)tile.Width)">
+                    <div class="db-title">
+                        <h2>@tile.Title</h2>
+                        @Actions?.Invoke(tile)
+                    </div>
+                    <TileView Data="data" Lines="row.Lines" Label="@tile.Title" />
+                </section>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public required DashboardView View { get; set; }
+    [Parameter] public RenderFragment<DashboardTile>? Actions { get; set; }
+}

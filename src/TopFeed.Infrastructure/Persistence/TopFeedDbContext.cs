@@ -29,6 +29,8 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<ConfigAuditEntity> ConfigAudit => Set<ConfigAuditEntity>();
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
     public DbSet<TrendCountEntity> TrendCounts => Set<TrendCountEntity>();
+    public DbSet<DashboardEntity> Dashboards => Set<DashboardEntity>();
+    public DbSet<DashboardLinkEntity> DashboardLinks => Set<DashboardLinkEntity>();
     public DbSet<SoftwareTrendEntity> SoftwareTrends => Set<SoftwareTrendEntity>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) =>
@@ -213,7 +215,21 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.Property(x => x.PayloadJson).HasColumnType("jsonb");
         });
         b.Entity<ConfigAuditEntity>(e => e.HasKey(x => x.Id));
-        b.Entity<TrendCountEntity>(e => e.HasKey(x => new { x.Day, x.Measure, x.Value }));
+        b.Entity<TrendCountEntity>(e =>
+        {
+            e.HasKey(x => new { x.Day, x.Measure, x.Value, x.Template });
+            e.Property(x => x.Template).HasDefaultValue("");
+        });
+        b.Entity<DashboardEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ConfigJson).HasColumnType("jsonb");
+        });
+        b.Entity<DashboardLinkEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.Prefix);
+        });
         b.Entity<SoftwareTrendEntity>(e => e.HasKey(x => new { x.Week, x.VersionId }));
         b.Entity<ApiKeyEntity>(e =>
         {

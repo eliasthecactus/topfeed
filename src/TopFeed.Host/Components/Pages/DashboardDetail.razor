@@ -1,0 +1,247 @@
+@page "/dashboards/{Id:guid}"
+@inherits AppPage
+@using TopFeed.Host.Components.Dashboards
+@using TopFeed.Host.Dashboards
+@using TopFeed.Host.Explore
+@using TopFeed.Infrastructure.Explore
+@inject DashboardService Boards
+@inject ExploreService Data
+@inject SettingsStore Settings
+@inject NavigationManager Nav
+<PageTitle>@(_board?.Name ?? "Dashboard") · TopFeed</PageTitle>
+<HeadContent><link rel="stylesheet" href="dashboard.css" /></HeadContent>
+
+@if (_view is null || _board is null)
+{
+    @if (!Loaded) { <LoadingSkeleton Rows="10" /> }
+    else
+    {
+        <EmptyState Title="This dashboard does not exist" Text="It may have been deleted."><FluentAnchorButton Href="dashboards" Appearance="ButtonAppearance.Primary">All dashboards</FluentAnchorButton></EmptyState>
+    }
+}
+else
+{
+    <PageHeader Title="@_board.Name" Docs="guide/dashboards" Description="@Description">
+        <Breadcrumb><a href="dashboards">Dashboards</a> › @_board.Name</Breadcrumb>
+        <Actions>
+            @if (_editing)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" OnClick="() => (_addOpen, _search) = (true, null)" Title="Choose a ready tile, or build one on the Explore page.">Add tile</FluentButton>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Settings())" OnClick="OpenSettings" Title="Name, and which devices count.">Settings</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _editing = false" Title="Every change is saved already.">Done</FluentButton>
+            }
+            else
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" Disabled="Busy" OnClick="RefreshAsync" Title="Reads the numbers again. Starts no sync.">Refresh</FluentButton>
+                @if (IsAdmin) { <FluentButton IconStart="@(new Icons.Regular.Size20.Edit())" OnClick="() => _editing = true" Title="Add, change, move and remove tiles.">Edit</FluentButton> }
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (_editing && !DashboardLayout.Fits(_board.Config.Tiles))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" Title="More than one screen" Class="tf-block">
+            On a screen behind a link the last rows are below the edge. Make tiles smaller, or spread them over two dashboards and show both with one link.
+        </FluentMessageBar>
+    }
+    @if (_board.Config.Tiles.Count == 0)
+    {
+        <EmptyState Title="No tiles yet" Text="@(IsAdmin ? "Add a ready tile, or build your own question on the Explore page and choose Add to dashboard there." : "An admin can add some.")">
+            @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => (_editing, _addOpen) = (true, true)">Add tile</FluentButton> }
+        </EmptyState>
+    }
+    <DashboardBoard View="_view">
+        <Actions Context="tile">
+            <span class="tf-tile-actions">
+                @if (_editing)
+                {
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size16.ArrowLeft())" Disabled="@(Busy || At(tile) == 0)" Title="Move forward" aria-label="@($"Move {tile.Title} forward")" OnClick="() => Move(tile, -1)" />
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size16.ArrowRight())" Disabled="@(Busy || At(tile) == _board.Config.Tiles.Count - 1)" Title="Move back" aria-label="@($"Move {tile.Title} back")" OnClick="() => Move(tile, 1)" />
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size16.Edit())" Disabled="Busy" Title="Title, form and width" aria-label="@($"Change {tile.Title}")" OnClick="() => OpenTile(tile)" />
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size16.Delete())" Disabled="Busy" Title="Remove from this dashboard" aria-label="@($"Remove {tile.Title}")" OnClick="() => Remove(tile)" />
+                }
+                else if (PageOf(tile) is { } address)
+                {
+                    <a href="@address" title="Open the page with the details" aria-label="@($"Details of {tile.Title}")"><FluentIcon Value="@(new Icons.Regular.Size16.Open())" /></a>
+                }
+            </span>
+        </Actions>
+    </DashboardBoard>
+}
+
+<SidePanel @bind-Open="_addOpen" Title="Add tile" Width="560px">
+    <ChildContent>
+        <p class="tf-help">Your own question to the data: build it on the <a href="explore">Explore page</a> and choose <strong>Add to dashboard</strong> there.</p>
+        <FluentTextInput @bind-Value="_search" Immediate="true" ImmediateDelay="150" Placeholder="Search ready tiles" Width="100%" AriaLabel="Search ready tiles" />
+        @foreach (var group in DashboardCatalog.Tiles.Where(t => string.IsNullOrWhiteSpace(_search) || $"{t.Value.Tile.Title} {t.Value.Help}".Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(t => t.Value.Group))
+        {
+            <h3 class="tf-h3 tf-mt">@group.Key</h3>
+            @foreach (var (key, ready) in group)
+            {
+                <div class="tf-order-row" @key="key">
+                    <span><strong>@ready.Tile.Title</strong> <span class="tf-muted">· @KindText(ready.Tile.Kind)</span><span class="tf-help">@ready.Help</span></span>
+                    <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => Add(key)" aria-label="@($"Add {ready.Tile.Title}")">Add</FluentButton>
+                </div>
+            }
+        }
+    </ChildContent>
+    <Footer><FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _addOpen = false">Done</FluentButton></Footer>
+</SidePanel>
+
+<SidePanel @bind-Open="_tileOpen" Title="Change tile" Subtitle="@_tile?.Title" Width="480px">
+    <ChildContent>
+        @if (_tile is { } tile)
+        {
+            <div class="tf-form-stack">
+                <TileForm @bind-Tile="_tile" Data="_data" />
+                @if (tile is { Source: DashboardSource.Explore, Query: not null, OneProduct: false })
+                {
+                    <div>
+                        <span class="tf-label">Question</span>
+                        <p class="tf-help">Filters, fields and grouping are changed on the Explore page. Save other changes here first.</p>
+                        <FluentButton IconStart="@(new Icons.Regular.Size16.Edit())" OnClick="@(() => Nav.NavigateTo($"explore?q={ExploreService.Encode(tile.Query)}&dashboard={Id}&tile={tile.Id}"))">Change in Explore</FluentButton>
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_tile?.Title))" OnClick="SaveTile">Save</FluentButton>
+        <FluentButton OnClick="() => _tileOpen = false">Cancel</FluentButton>
+    </Footer>
+</SidePanel>
+
+<SidePanel @bind-Open="_settingsOpen" Title="Settings" Subtitle="@_board?.Name" Width="480px">
+    <ChildContent>
+        <div class="tf-form-stack">
+            <FluentTextInput Label="Name" @bind-Value="_name" Immediate="true" Width="100%" />
+            <div>
+                <span class="tf-label">Devices that count</span>
+                <p class="tf-help">Only the devices of the ticked TOPdesk templates are on this dashboard. Without a tick, all. Phones and hypervisors, for example, report no drive encryption and would only add to the devices without a value.</p>
+                @foreach (var t in _templates)
+                {
+                    <div @key="t.Value"><FluentCheckbox Label="@t.Text" Value="@_chosen.Contains(t.Value)" ValueChanged="on => { if (on) _chosen.Add(t.Value); else _chosen.Remove(t.Value); }" /></div>
+                }
+            </div>
+        </div>
+    </ChildContent>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name))" OnClick="SaveSettings">Save</FluentButton>
+        <FluentButton OnClick="() => _settingsOpen = false">Cancel</FluentButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [SupplyParameterFromQuery(Name = "edit")] public string? Edit { get; set; }
+
+    private Dashboard? _board;
+    private DashboardView? _view;
+    private ExploreSnapshot? _data;
+    private DashboardTile? _tile;
+    private List<Opt> _templates = [];
+    private HashSet<string> _chosen = new(StringComparer.OrdinalIgnoreCase);
+    private bool _editing, _addOpen, _tileOpen, _settingsOpen;
+    private string? _name, _search;
+
+    private string Description => $"{(_view!.SyncedAt is { } at ? $"Data from {Fmt.Time(at)}" : "No data yet")}. "
+        + (_board!.Config.Templates.Count == 0 ? "Devices of all TOPdesk templates." : $"Only devices of {string.Join(", ", _board.Config.Templates.Select(k => _templates.FirstOrDefault(t => string.Equals(t.Value, k, StringComparison.OrdinalIgnoreCase))?.Text ?? k))}.");
+
+    protected override async Task LoadAsync()
+    {
+        _templates = (await Settings.MappingAsync()).HardwareTemplates.Select(t => new Opt(t.Key, t.Name)).ToList();
+        _data = await Data.GetAsync();
+        await ShowAsync();
+        _editing = IsAdmin && Edit == "1";
+    }
+
+    private async Task ShowAsync()
+    {
+        _board = await Boards.GetAsync(Id);
+        _view = _board is null ? null : await Boards.ViewAsync(_board, fresh: true);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _data = await Data.GetAsync(reload: true);
+        await ShowAsync();
+        await ToastInfo("Dashboard updated.");
+    }
+
+    private Task Change(Func<DashboardConfig, DashboardConfig> change, string what) => AdminAsync(async () =>
+    {
+        await Boards.ChangeAsync(Id, d => d with { Config = change(d.Config) }, what, UserName);
+        await ShowAsync();
+    });
+
+    private int At(DashboardTile tile) => _board!.Config.Tiles.FindIndex(t => t.Id == tile.Id);
+
+    private Task Move(DashboardTile tile, int by) => Change(c =>
+    {
+        var tiles = c.Tiles.ToList();
+        var at = tiles.FindIndex(t => t.Id == tile.Id);
+        if (at >= 0 && at + by >= 0 && at + by < tiles.Count) (tiles[at], tiles[at + by]) = (tiles[at + by], tiles[at]);
+        return c with { Tiles = tiles };
+    }, $"tile \"{tile.Title}\" moved");
+
+    private async Task Remove(DashboardTile tile)
+    {
+        if (!await ConfirmAsync("Remove tile", $"Remove \"{tile.Title}\" from this dashboard?", "Remove")) return;
+        await Change(c => c with { Tiles = c.Tiles.Where(t => t.Id != tile.Id).ToList() }, $"tile \"{tile.Title}\" removed");
+    }
+
+    private async Task Add(string key)
+    {
+        var tile = DashboardCatalog.New(key);
+        await Change(c => c with { Tiles = [.. c.Tiles, tile] }, $"tile \"{tile.Title}\" added");
+        await ToastSuccess($"\"{tile.Title}\" added at the end.");
+    }
+
+    private void OpenTile(DashboardTile tile) => (_tile, _tileOpen) = (tile, true);
+
+    private async Task SaveTile()
+    {
+        var tile = _tile! with { Title = _tile.Title.Trim() };
+        await Change(c => c with { Tiles = c.Tiles.Select(t => t.Id == tile.Id ? tile : t).ToList() }, $"tile \"{tile.Title}\" changed");
+        _tileOpen = false;
+    }
+
+    private void OpenSettings()
+    {
+        _name = _board!.Name;
+        _chosen = _board.Config.Templates.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _settingsOpen = true;
+    }
+
+    private Task SaveSettings() => AdminAsync(async () =>
+    {
+        // In the order of the mapping; a template that is no longer there is dropped.
+        var templates = _templates.Select(t => t.Value).Where(_chosen.Contains).ToList();
+        await Boards.ChangeAsync(Id, d => d with { Name = _name!, Config = d.Config with { Templates = templates } }, "settings changed", UserName);
+        await ShowAsync();
+        _settingsOpen = false;
+    }, "Saved.");
+
+    private static string KindText(DashboardTileKind k) => k switch
+    {
+        DashboardTileKind.Number => "number", DashboardTileKind.Share => "share", DashboardTileKind.Bars => "bars", DashboardTileKind.Line => "over time", _ => "list",
+    };
+
+    /// <summary>Where the numbers of a tile can be looked at one by one. The device choice of the dashboard goes along as a filter.</summary>
+    private string? PageOf(DashboardTile t) => t.Source switch
+    {
+        DashboardSource.Explore when t.Query is { } q => $"explore?q={ExploreService.Encode(q with { Filters = [.. q.Filters, .. Only(t)] })}",
+        DashboardSource.Alerts => "alerts",
+        DashboardSource.Integrations => IsAdmin ? "integrations" : null,
+        DashboardSource.NotInTopdesk => "inventory/review?state=unknown",
+        DashboardSource.LastSync => "runs",
+        _ => null,
+    };
+
+    private IEnumerable<ExploreFilter> Only(DashboardTile t)
+    {
+        if (t.OneProduct && (t.Product ?? (_data is null ? null : TileAnswers.MostInstalled(_data))) is { } product) yield return new ExploreFilter(ExploreFields.Product, ExploreOp.Is, [product]);
+        if (_board!.Config.Templates is { Count: > 0 } keys)
+            yield return new ExploreFilter(ExploreFields.Template, ExploreOp.Is, keys.Select(k => _templates.FirstOrDefault(x => string.Equals(x.Value, k, StringComparison.OrdinalIgnoreCase))?.Text ?? k).ToList());
+    }
+}

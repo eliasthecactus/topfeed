@@ -87,7 +87,7 @@ public static class ExploreLoader
             return new ExploreDevice
             {
                 Id = p.Row.Id, AssetId = p.Row.TopdeskAssetId, Name = p.Row.TopdeskName,
-                Template = mapping.Template(p.Row.TemplateKey)?.Name ?? p.Row.TemplateKey,
+                Template = mapping.Template(p.Row.TemplateKey)?.Name ?? p.Row.TemplateKey, TemplateKey = p.Row.TemplateKey,
                 Status = p.Row.TopdeskStatus, Archived = p.Row.TopdeskArchived, Fields = values, Dates = dates,
                 LastSeen = p.Row.LastSeenAt, Activity = p.Row.ActivityState,
                 Sources = sources[p.Row.Id].Distinct().Order(StringComparer.OrdinalIgnoreCase).ToList(),

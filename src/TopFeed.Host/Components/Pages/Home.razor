@@ -3,9 +3,9 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
 @inject SyncOrchestrator Orchestrator
-<PageTitle>Dashboard · TopFeed</PageTitle>
+<PageTitle>Home · TopFeed</PageTitle>
 
-<PageHeader Title="Dashboard" Docs="guide/overview#dashboard" Description="Overview of devices, open work and the health of all connected systems.">
+<PageHeader Title="Home" Docs="guide/overview#home" Description="Overview of devices, open work and the health of all connected systems.">
     <Actions>
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the figures on this page. Starts no sync.">Refresh</FluentButton>
         @if (IsAdmin)
@@ -205,7 +205,7 @@
     private async Task Refresh()
     {
         await LoadAsync();
-        await ToastInfo("Dashboard updated.");
+        await ToastInfo("Figures updated.");
     }
 
     private Task RunNow() => AdminAsync(async () =>

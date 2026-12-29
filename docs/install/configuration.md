@@ -93,5 +93,6 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Reporting__PageSize` | `5000` | Rows per answer of the feed for [Excel and Power BI](../guide/excel-and-power-bi.md). The programs load the next rows by themselves. |
 | `Reporting__RequestsPerAddressPerMinute` | `1200` | Requests to that feed per client address and minute |
 | `AssetCard__RequestsPerAddressPerMinute` | `600` | Requests to the [card inside TOPdesk](../admin/topdesk-card.md) per client address and minute |
+| `Dashboards__RequestsPerAddressPerMinute` | `300` | Requests to [dashboards behind a link](../guide/dashboards.md#links) per client address and minute. A screen needs one to six. |
 | `Seed__Demo` | `false` | Create demo integrations at start. Keep `false` in production. |
 | `Serilog__MinimumLevel__Default` | `Information` | Log level |

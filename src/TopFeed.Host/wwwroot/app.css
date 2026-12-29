@@ -180,6 +180,7 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 
 .tf-section { padding: 16px 20px 20px 20px; margin-bottom: 16px; }
 
+.tf-section-actions { flex: none; }
 .tf-section-head {
     display: flex;
     justify-content: space-between;
@@ -735,6 +736,16 @@ fluent-drawer:has(.tf-nav) { --drawer-width: min(300px, 85vw); }
 .tf-file-label { display: block; font-size: 14px; margin-bottom: 4px; }
 .tf-file { display: block; max-width: 100%; font: inherit; font-size: 13px; color: inherit; }
 .tf-form-stack { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+/* A choice with an explanation below its name. */
+.tf-radio { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.tf-radio input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--colorCompoundBrandBackground, #0f6cbd); }
+.tf-radio .tf-help { display: block; margin: 0; }
+/* A name on the left and what can be done with it on the right. */
+.tf-order-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--colorNeutralStroke3); }
+.tf-order-row .tf-help { display: block; margin: 0; }
+.tf-order-row > :last-child:not(:first-child) { flex: none; }
+.tf-tile-actions { display: inline-flex; flex: none; margin: -4px -6px 0 8px; color: var(--colorNeutralForeground3); }
+.tf-tile-actions a { padding: 4px 6px; }
 .tf-plain-button {
     font: inherit;
     padding: 5px 12px;

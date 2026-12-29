@@ -10,7 +10,7 @@ Navigation:
 
 | Section | Pages |
 | --- | --- |
-| Overview | Dashboard |
+| Overview | Home, Dashboards |
 | Inventory | Devices, Software catalog, Explore, Excel and Power BI |
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
@@ -22,7 +22,7 @@ The pages have a **Help** link at the top right that opens the matching page of 
 
 Hold the mouse over a button, badge, number or column header, or move to it with the keyboard, to see what it means or does.
 
-## Dashboard
+## Home
 
 Path `/`. The starting point.
 
@@ -33,9 +33,11 @@ Path `/`. The starting point.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
 - **Sync is running**: while a sync runs, also a scheduled one, the page shows what it does now ("Reading Intune (source 3 of 7)", "Updating software: 340 of 2'000"), for how long it has been running and a bar. The percentage is an estimate from how long each step took in earlier runs: it can jump, and the first run after an update guesses. The figures of the page reload when the sync ends.
 
+Charts and lists you put together yourself, also for a screen in the office, are on the [Dashboards](./dashboards.md) page.
+
 ## Roles
 
 | Role | Can do |
 | --- | --- |
-| Viewer (`TopFeed.Viewer`) | See every page. All inputs are read-only and a notice says so. For Entra ID users with this role and for [local viewers](../install/first-sign-in.md#viewers). |
-| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, start runs. The local administrator is always an admin. |
+| Viewer (`TopFeed.Viewer`) | See every page and dashboard. All inputs are read-only and a notice says so. For Entra ID users with this role and for [local viewers](../install/first-sign-in.md#viewers). |
+| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, build dashboards and create links to them, start runs. The local administrator is always an admin. |

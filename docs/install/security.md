@@ -46,6 +46,7 @@ flowchart LR
 | Monitoring | API key with purpose `monitoring` | Details of `GET /api/v1/health` |
 | Excel and Power BI | API key with purpose `reporting`, as the password of a Basic sign-in or in `X-API-Key` | `GET /odata/v1/*` |
 | Card inside TOPdesk (off by default) | Card key of one asset in the address | `GET /embed/asset`, the card of this asset |
+| Dashboards behind a link (none until an admin creates one) | Key of the link in the address | `GET /view`, the dashboards of this link |
 | Anyone | None | `/health/live`, `/health/ready`, the state field of `/api/v1/health`, the agent script downloads, the sign-in page, and the setup page while no administrator exists |
 
 ### Admin UI
@@ -128,6 +129,19 @@ Off by default. See [TOPdesk card](../admin/topdesk-card.md).
 - TopFeed's log has only the path of a request, not the key. A reverse proxy may log the whole address: see [Reverse proxy](./reverse-proxy.md#card-inside-topdesk).
 - Switching the card or its remote access on or off, every change of the addresses and new keys are in the audit log, without the secret.
 
+### Dashboard links
+
+No link exists until an admin creates one. See [Dashboards](../guide/dashboards.md#links).
+
+- The address is `/view?key=...`. The key has 256 random bits. TopFeed stores its SHA-256 hash, shows the key once and compares in constant time.
+- Without a valid key the answer is an empty 404, the same for no key, a wrong, a revoked and an expired one, and over plain HTTP (except in Development).
+- **Whoever has a link sees its dashboards without signing in.** They are read-only. What is on them is up to the admins: numbers only, or lists with names of devices and users. The page for new links says when a dashboard has such names. A list of devices without encryption is useful to an attacker as well, so think about who walks past the screen.
+- A link opens only the dashboards chosen for it. It gives no session, no cookie and no way to another page or to the API.
+- Each link can expire and can be revoked by itself. A page that is open goes blank within a minute.
+- The page may load only TopFeed's own script and style sheet, has no form and cannot be shown in a frame. Browsers do not store it.
+- TopFeed's log has only the path of a request, not the key. A reverse proxy may log the whole address, and the browser of the screen keeps it in its history: see [Reverse proxy](./reverse-proxy.md#dashboards-behind-a-link).
+- Creating, changing and revoking a link and every change of a dashboard are in the audit log, without the key.
+
 ## What a hostile sender can and cannot do
 
 | Attempt | Result |
@@ -151,7 +165,7 @@ Inventory data is **claims made by a device**. TopFeed treats it accordingly: ma
 | Data Protection key ring | Files in `DataProtection:KeyDirectory` (`/keys` volume, `/data/keys` in the all-in-one image). Optionally encrypted with a certificate (`DataProtection:CertificatePath` or `DataProtection:CertificateThumbprint`). In production TopFeed writes a warning to the log at start while the key ring is not encrypted or lies in the default folder. |
 | Secret of the card keys | Encrypted with ASP.NET Data Protection in the database. Never shown and never written to the audit log. The keys themselves are in TOPdesk, and in the details of the changes TopFeed made there. |
 | Agent secrets | SHA-256 hash only |
-| API keys | SHA-256 hash and a visible prefix |
+| API keys, keys of dashboard links | SHA-256 hash and a visible prefix |
 | Database password | The `.env` file on the host. Keep it at mode 600. The all-in-one image has no database password: its PostgreSQL only accepts the container's own user on a unix socket. |
 
 Consequences:
@@ -167,6 +181,7 @@ Consequences:
 - If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Reverse proxy](./reverse-proxy.md#publish-only-what-agents-need).
 - Excel and Power BI need `/odata/v1/*` over HTTPS and nothing else. Open it only for the networks that use it. See [Excel and Power BI behind a reverse proxy](./reverse-proxy.md#excel-and-power-bi).
 - The card inside TOPdesk needs `/embed/asset` from the browsers of the people who work in TOPdesk, not from the TOPdesk server. See [Card inside TOPdesk](./reverse-proxy.md#card-inside-topdesk).
+- Dashboards behind a link need `/view` from the screens and browsers that show them. See [Dashboards behind a link](./reverse-proxy.md#dashboards-behind-a-link).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.
 
 Outbound connections go to TOPdesk, Microsoft Graph, Azure Resource Manager, the Falcon API, Splashtop, vCenter, your domain controllers (LDAPS) and your mail server. TOPdesk is only accepted over HTTPS. vCenter certificate validation is on by default.

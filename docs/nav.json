@@ -28,6 +28,7 @@
     "title": "Using TopFeed",
     "pages": [
       "guide/overview",
+      "guide/dashboards",
       "guide/sync-cycle",
       "guide/devices",
       "guide/matching",

@@ -150,4 +150,4 @@ If a run is requested while another is active, it is skipped with the message "a
 
 ## The Sync runs page
 
-Path `/runs`. Every run with start, duration, trigger, status and counters. Opening a run shows its log, including the error of a failed source. Filters by result and integration. While a sync runs, the top of the page shows its current step and a progress bar, as on the Dashboard.
+Path `/runs`. Every run with start, duration, trigger, status and counters. Opening a run shows its log, including the error of a failed source. Filters by result and integration. While a sync runs, the top of the page shows its current step and a progress bar, as on Home.

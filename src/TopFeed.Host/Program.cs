@@ -3,6 +3,7 @@ using TopFeed.Host.Agent;
 using TopFeed.Host.Api;
 using TopFeed.Host.Card;
 using TopFeed.Host.Components;
+using TopFeed.Host.Dashboards;
 using TopFeed.Host.Jobs;
 using TopFeed.Host.Docs;
 using TopFeed.Host.Reporting;
@@ -39,6 +40,8 @@ builder.Services.AddSingleton<TopFeed.Host.Components.Shared.OptionNames>();
 builder.Services.AddSingleton<TopFeed.Host.Explore.ExploreService>();
 builder.Services.AddSingleton<ReportingService>();
 builder.Services.AddSingleton<AssetCardService>();
+builder.Services.AddSingleton<DashboardService>();
+builder.Services.AddSingleton<DashboardLinkService>();
 // The feed is text that repeats itself, and a table can have several hundred thousand rows.
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 builder.Services.AddSingleton<AgentRateLimiter>();
@@ -200,6 +203,11 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(AssetCardEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "asset-card:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("AssetCard:RequestsPerAddressPerMinute", 600), Window = TimeSpan.FromMinutes(1) }));
+    // Dashboards behind a link: a screen asks up to six times a minute, and a proxy that is not trusted puts all of them
+    // behind one address.
+    o.AddPolicy(DashboardEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "dashboard:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Dashboards:RequestsPerAddressPerMinute", 300), Window = TimeSpan.FromMinutes(1) }));
     // Anonymous enrolment: per client address.
     o.AddPolicy(Endpoints.EnrollRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -319,8 +327,10 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 // Health checks stay on plain HTTP (container health check, load balancers). The feed refuses plain HTTP itself: after a
-// redirect a program would send its key over HTTP again at the next refresh.
-app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/health") && !ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root), b => b.UseHttpsRedirection());
+// redirect a program would send its key over HTTP again at the next refresh. A dashboard link answers over plain HTTP as if
+// it did not exist, and a redirect would say that it does.
+app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/health") && !ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root)
+                   && !ctx.Request.Path.StartsWithSegments(DashboardEndpoints.Path), b => b.UseHttpsRedirection());
 app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root), b => b.UseResponseCompression());
 app.UseSerilogRequestLogging();
 app.UseRequestDecompression();
@@ -336,6 +346,7 @@ app.MapStaticAssets();
 app.MapTopFeedApi();
 app.MapReportingFeed();
 app.MapAssetCard();
+app.MapDashboardLinks();
 app.MapAgentScripts();
 app.MapDocsImages();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);

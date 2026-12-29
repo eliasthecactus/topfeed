@@ -517,6 +517,11 @@ public sealed class ReportingFeedTests
         Assert.DoesNotContain("Ubuntu Linux 24.04 24.04", versions);
         Assert.Equal(await p.QueryAsync(db => db.Alerts.CountAsync(a => a.Status == "open")), trends.Where(t => Text(t, "Measure") == TrendRecorder.OpenAlerts).Sum(t => t.GetProperty("Count").GetInt32()));
 
+        // The dashboards also get the numbers per template, whose sum is that of the feed; the feed does not have them twice.
+        var perTemplate = await p.QueryAsync(db => db.TrendCounts.Where(t => t.Template != "").GroupBy(t => new { t.Measure, t.Value }).Select(g => new { g.Key.Measure, g.Key.Value, Count = g.Sum(t => t.Count) }).ToListAsync());
+        var together = await p.QueryAsync(db => db.TrendCounts.Where(t => t.Template == "" && t.Measure != TrendRecorder.OpenAlerts).ToListAsync());
+        Assert.Equal(together.Select(t => (t.Measure, t.Value, t.Count)).Order(), perTemplate.Select(t => (t.Measure, t.Value, t.Count)).Order());
+
         // Another day, months later, adds its own set; days in between without a sync are simply missing.
         var later = DateTimeOffset.UtcNow.AddDays(200);
         await using (var db = await p.DbFactory.CreateDbContextAsync()) await TrendRecorder.RecordAsync(db, await p.Services.GetRequiredService<SettingsStore>().MappingAsync(), later, default);

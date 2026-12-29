@@ -1,0 +1,124 @@
+/* Dashboards: the tiles (.db ...), used on the signed-in page and behind a link, and the page behind a link (.db-screen).
+   Written for the browsers of screens too, which are often years old: no custom properties, no grid, no gap in flex rows. */
+
+/* ---------- Tiles ---------- */
+
+.db { color: #242424; }
+.db-row { display: -webkit-flex; display: flex; margin: 0 -0.5rem; }
+.db-tile {
+    box-sizing: border-box; min-width: 0; margin: 0.5rem; padding: 0.9rem 1.1rem;
+    display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column;
+    background: #fff; border: 1px solid #e0e0e0; border-radius: 8px;
+}
+.db-w3 { -webkit-flex: 3 1 0; flex: 3 1 0; }
+.db-w4 { -webkit-flex: 4 1 0; flex: 4 1 0; }
+.db-w6 { -webkit-flex: 6 1 0; flex: 6 1 0; }
+.db-title { display: -webkit-flex; display: flex; -webkit-align-items: flex-start; align-items: flex-start; -webkit-justify-content: space-between; justify-content: space-between; }
+.db-title h2 { margin: 0 0 0.5rem; font-size: 0.95rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
+.db-value { font-size: 2.5rem; line-height: 1.1; font-weight: 600; white-space: nowrap; }
+.db-note, .db-more, .db-none, .db-problem { margin: 0.35rem 0 0; font-size: 0.85rem; line-height: 1.35; color: #5c5c5c; }
+.db-none { font-size: 0.95rem; }
+.db-problem { color: #8a3707; }
+
+.db-meter { display: block; height: 0.55rem; margin: 0.45rem 0 0.1rem; border-radius: 0.3rem; overflow: hidden; }
+.db-track { fill: #cfe4fa; }
+
+.db-legend { margin: 0 0 0.35rem; padding: 0; list-style: none; font-size: 0.85rem; line-height: 1.5; color: #424242; }
+.db-legend li { display: inline-block; margin-right: 1rem; white-space: nowrap; }
+.db-legend b { font-weight: 600; }
+.db-key { margin-right: 0.4rem; vertical-align: -0.05em; overflow: visible; }
+
+.db-bar { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; height: 1.75rem; font-size: 0.9rem; }
+.db-name { -webkit-flex: 0 0 42%; flex: 0 0 42%; padding-right: 0.7rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.db-draw { -webkit-flex: 1 1 0; flex: 1 1 0; min-width: 0; width: 0; height: 1rem; display: block; }
+.db-count { -webkit-flex: 0 0 auto; flex: 0 0 auto; min-width: 2.6rem; padding-left: 0.6rem; text-align: right; font-variant-numeric: tabular-nums; }
+
+.db-chart { position: relative; -webkit-flex: 1 1 auto; flex: 1 1 auto; min-height: 9rem; }
+.db-axis, .db-plot, .db-days { position: absolute; font-size: 0.8rem; line-height: 1; color: #5c5c5c; }
+.db-axis {
+    left: 0; top: 0; bottom: 1.1rem; width: 2.8rem; text-align: right;
+    display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-justify-content: space-between; justify-content: space-between;
+}
+.db-plot { left: 3.3rem; right: 0.4rem; top: 0.4rem; bottom: 1.5rem; }
+.db-plot svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.db-plot .db-dots { pointer-events: none; }
+.db-days { left: 3.3rem; right: 0; bottom: 0; display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; }
+.db-plot line, .db-plot polyline { vector-effect: non-scaling-stroke; }
+.db-grid { stroke: #e0e0e0; stroke-width: 1; }
+.db-plot polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.db-key line { stroke-width: 2; }
+.db-dash { stroke-dasharray: 2 5; }
+.db-hit { fill: #000; fill-opacity: 0; }
+.db-hit:hover { fill-opacity: 0.07; }
+.db-dots circle { stroke: #fff; stroke-width: 2; }
+
+.db-list { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.9rem; }
+.db-list th, .db-list td { height: 1.75rem; padding: 0 0.8rem 0 0; box-sizing: border-box; text-align: left; vertical-align: middle; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A text and a date: the text needs the room. */
+.db-list th:first-child:nth-last-child(2) { width: 70%; }
+.db-list th { font-size: 0.8rem; font-weight: 600; color: #5c5c5c; border-bottom: 1px solid #e0e0e0; }
+.db-list td { border-bottom: 1px solid #f0f0f0; }
+
+/* Colours in a fixed order, the same as on the Explore page; 0 is gray: not reported, or everything else together. */
+.db-s0 { fill: #a3a3a3; } .db-s1 { fill: #257de0; } .db-s2 { fill: #f47230; } .db-s3 { fill: #00b894; } .db-s4 { fill: #f2a600; } .db-s5 { fill: #ee7fac; } .db-s6 { fill: #008a17; } .db-s7 { fill: #6a4ce2; }
+.db-l0 { stroke: #a3a3a3; } .db-l1 { stroke: #257de0; } .db-l2 { stroke: #f47230; } .db-l3 { stroke: #00b894; } .db-l4 { stroke: #f2a600; } .db-l5 { stroke: #ee7fac; } .db-l6 { stroke: #008a17; } .db-l7 { stroke: #6a4ce2; }
+.db-gap { fill: #fff; }
+.db-good { fill: #0e700e; } .db-warning { fill: #f2a600; } .db-bad { fill: #c50f1f; }
+
+body[data-theme="dark"] .db { color: #fff; }
+body[data-theme="dark"] .db-tile { background: #292929; border-color: #3d3d3d; }
+body[data-theme="dark"] .db-note, body[data-theme="dark"] .db-more, body[data-theme="dark"] .db-none,
+body[data-theme="dark"] .db-axis, body[data-theme="dark"] .db-days, body[data-theme="dark"] .db-list th { color: #b8b8b8; }
+body[data-theme="dark"] .db-legend { color: #d6d6d6; }
+body[data-theme="dark"] .db-problem { color: #f7a37a; }
+body[data-theme="dark"] .db-track { fill: #123a63; }
+body[data-theme="dark"] .db-grid { stroke: #474747; }
+body[data-theme="dark"] .db-hit { fill: #fff; }
+body[data-theme="dark"] .db-dots circle { stroke: #292929; }
+body[data-theme="dark"] .db-list th { border-color: #474747; }
+body[data-theme="dark"] .db-list td { border-color: #383838; }
+body[data-theme="dark"] .db-s0 { fill: #7a7a7a; } body[data-theme="dark"] .db-s1 { fill: #338ced; } body[data-theme="dark"] .db-s2 { fill: #e76624; } body[data-theme="dark"] .db-s3 { fill: #00a888; }
+body[data-theme="dark"] .db-s4 { fill: #d28e05; } body[data-theme="dark"] .db-s5 { fill: #e24d8b; } body[data-theme="dark"] .db-s6 { fill: #0aac23; } body[data-theme="dark"] .db-s7 { fill: #9887ef; }
+body[data-theme="dark"] .db-l0 { stroke: #7a7a7a; } body[data-theme="dark"] .db-l1 { stroke: #338ced; } body[data-theme="dark"] .db-l2 { stroke: #e76624; } body[data-theme="dark"] .db-l3 { stroke: #00a888; }
+body[data-theme="dark"] .db-l4 { stroke: #d28e05; } body[data-theme="dark"] .db-l5 { stroke: #e24d8b; } body[data-theme="dark"] .db-l6 { stroke: #0aac23; } body[data-theme="dark"] .db-l7 { stroke: #9887ef; }
+body[data-theme="dark"] .db-gap { fill: #292929; }
+body[data-theme="dark"] .db-good { fill: #54b054; } body[data-theme="dark"] .db-bad { fill: #e37d80; }
+
+/* A phone: one tile per row, the numbers two beside each other. */
+@media (max-width: 999px) {
+    .db-row { display: block; margin: 0; }
+    .db-tile { margin: 0 0 0.75rem; }
+    .db-low { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; margin: 0 -0.375rem; }
+    .db-low .db-tile { -webkit-flex: 1 1 40%; flex: 1 1 40%; margin: 0 0.375rem 0.75rem; }
+    .db-low .db-value { font-size: 2rem; }
+}
+
+/* ---------- The page behind a link ---------- */
+
+.db-screen body { margin: 0; background: #f5f5f5; color: #242424; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
+.db-screen body[data-theme="dark"] { background: #1a1a1a; color: #fff; }
+.db-page { box-sizing: border-box; padding: 0.75rem; }
+.db-head { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-align-items: baseline; align-items: baseline; padding: 0 0.1rem 0.4rem; }
+.db-head h1 { margin: 0 1.6rem 0 0; font-size: 1.5rem; line-height: 1.3; font-weight: 600; }
+.db-head nav { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
+.db-head nav a { margin-right: 1.1rem; font-size: 0.9rem; line-height: 1.8; color: #5c5c5c; text-decoration: none; }
+.db-head nav a:hover, .db-head nav a:focus { text-decoration: underline; }
+.db-head nav a[aria-current] { color: #242424; font-weight: 600; }
+.db-head nav .db-rotate { color: #0f6cbd; }
+.db-time { margin-left: auto; font-size: 0.9rem; color: #5c5c5c; }
+body[data-theme="dark"] .db-head nav a, body[data-theme="dark"] .db-time { color: #b8b8b8; }
+body[data-theme="dark"] .db-head nav a[aria-current] { color: #fff; }
+body[data-theme="dark"] .db-head nav .db-rotate { color: #62abf5; }
+#stale { position: fixed; right: 1rem; bottom: 1rem; margin: 0; padding: 0.4rem 0.9rem; border-radius: 6px; font-size: 1rem; background: #f2a600; color: #1a1a1a; }
+#stale[hidden] { display: none; }
+
+/* A screen shows everything at once. The text grows with it, so the same number of lines fits on every size:
+   DashboardLayout counts with a height of 100 / 1.8 = 55.5 times the text size. */
+@media (min-width: 1000px) and (min-height: 560px) {
+    .db-screen { font-size: 1.8vmin; }
+    .db-page { min-height: 100vh; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+    .db-page .db { -webkit-flex: 1 1 auto; flex: 1 1 auto; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+    .db-page .db-row { -webkit-flex: 1 0 14rem; flex: 1 0 14rem; }
+    .db-page .db-low { -webkit-flex: 0 0 auto; flex: 0 0 auto; min-height: 10rem; }
+    .db-page .db-chart { min-height: 5rem; }
+}

@@ -2,8 +2,11 @@
 @inherits AppPage
 @using System.Globalization
 @using TopFeed.Infrastructure.Explore
+@using TopFeed.Host.Components.Dashboards
+@using TopFeed.Host.Dashboards
 @using TopFeed.Host.Explore
 @inject ExploreService Data
+@inject DashboardService Boards
 @inject TopFeed.Host.Reporting.ReportingService Reporting
 @inject SyncOrchestrator Orchestrator
 @inject NavigationManager Nav
@@ -27,6 +30,11 @@ else
                           Title="Run a sync now: it reads TOPdesk (and writes what is due, as every sync run)">Read TOPdesk now</FluentButton>
         }
         <FluentSpacer />
+        @if (IsAdmin && _result is not null)
+        {
+            <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.Board())" Disabled="Busy" OnClick="OpenTile"
+                          Title="@(_editedTile is null ? "Shows this question as a tile on a dashboard, always with the current numbers." : "Puts this question into the tile it was opened from.")">@(_editedTile is null ? "Add to dashboard" : "Save to dashboard")</FluentButton>
+        }
         <FluentButton Appearance="ButtonAppearance.Transparent" IconStart="@(new Icons.Regular.Size16.Link())" OnClick="CopyLink" Title="Copy a link to exactly this view">Copy link</FluentButton>
     </div>
 
@@ -313,6 +321,28 @@ else
     </Footer>
 </SidePanel>
 
+@* A tile of a dashboard *@
+<SidePanel @bind-Open="_tileOpen" Title="@(_editedTile is null ? "Add to dashboard" : "Save to dashboard")" Subtitle="@(_editedTile is null ? null : _boards.FirstOrDefault(b => b.Value == _board)?.Text)" Width="480px">
+    <ChildContent>
+        @if (_tile is not null)
+        {
+            <div class="tf-form-stack">
+                @if (_editedTile is null)
+                {
+                    <FluentSelect TOption="Opt" TValue="string" Label="Dashboard" Items="_boards" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_board" Width="100%" />
+                    @if (_board == NewBoard) { <FluentTextInput Label="Name of the new dashboard" @bind-Value="_boardName" Immediate="true" Width="100%" /> }
+                }
+                <TileForm @bind-Tile="_tile" Data="_data" />
+                <p class="tf-help">The tile keeps this question. Changing or deleting a saved view does not change it. The devices that count on the dashboard are chosen there.</p>
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_tile?.Title) || (_board == NewBoard && string.IsNullOrWhiteSpace(_boardName)))" OnClick="SaveTile">@(_editedTile is null ? "Add" : "Save")</FluentButton>
+        <FluentButton OnClick="() => _tileOpen = false">Cancel</FluentButton>
+    </Footer>
+</SidePanel>
+
 @* Columns *@
 <SidePanel @bind-Open="_columnsOpen" Title="Columns" Subtitle="Added after the columns the view always has" Width="480px">
     <ChildContent>
@@ -339,6 +369,9 @@ else
 
 @code {
     [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+    /// <summary>The page was opened from this tile of a dashboard, to change its question.</summary>
+    [SupplyParameterFromQuery(Name = "dashboard")] public string? BoardParam { get; set; }
+    [SupplyParameterFromQuery(Name = "tile")] public string? TileParam { get; set; }
 
     private const int PageSize = 50;
     private ExploreSnapshot? _data;
@@ -384,6 +417,8 @@ else
     {
         _views = await Data.SavedViewsAsync();
         _data = await Data.GetAsync();
+        if (IsAdmin && Guid.TryParse(BoardParam, out var board) && Guid.TryParse(TileParam, out var tile))
+            _editedTile = (await Boards.GetAsync(board))?.Config.Tiles.FirstOrDefault(t => t.Id == tile);
         _tables = (await Reporting.GetAsync()).Config.Views;
     }
 
@@ -415,8 +450,57 @@ else
         _page = 0;
         _encoded = ExploreService.Encode(q);
         Run();
-        Nav.NavigateTo($"explore?q={_encoded}", replace: true);
+        Nav.NavigateTo($"explore?q={_encoded}{(_editedTile is null ? "" : $"&dashboard={BoardParam}&tile={TileParam}")}", replace: true);
     }
+
+    // ---------- Dashboards ----------
+
+    private const string NewBoard = "new";
+    private DashboardTile? _editedTile, _tile;
+    private List<Opt> _boards = [];
+    private string _board = NewBoard;
+    private string? _boardName;
+    private bool _tileOpen;
+
+    private async Task OpenTile()
+    {
+        _boards = [.. (await Boards.ListAsync()).Select(b => new Opt(b.Id.ToString(), b.Name)), new Opt(NewBoard, "New dashboard")];
+        if (_editedTile is not null) _board = BoardParam!;
+        else if (_boards.All(b => b.Value != _board) || _board == NewBoard) _board = _boards[0].Value;
+        // The search of the page is part of the question, the sorting too.
+        var tile = (_editedTile ?? new DashboardTile { Title = TileTitle() }) with { Query = _q };
+        // As it is shown now, or as the tile was, when the question still allows it.
+        if (_editedTile is null) tile = tile with { Kind = _q.Display == "table" ? DashboardTileKind.List : DashboardTileKind.Bars, Width = _q.Display == "table" ? DashboardWidth.Wide : DashboardWidth.Medium };
+        if (tile.Kind is DashboardTileKind.Bars or DashboardTileKind.Share && _q.GroupBy.Count == 0) tile = tile with { Kind = DashboardTileKind.List };
+        if (_q.View == ExploreView.Devices) tile = tile with { CountRows = false };
+        if (_editedTile?.Query?.GroupBy.FirstOrDefault() != _q.GroupBy.FirstOrDefault()) tile = tile with { Values = [] };
+        _tile = tile;
+        _tileOpen = true;
+    }
+
+    private string TileTitle()
+    {
+        if (_views.FirstOrDefault(v => ExploreService.Encode(v.Query) == _encoded) is { } view) return view.Name;
+        var by = _q.Display == "table" ? [] : _q.GroupBy.Select(k => _data?.FieldsByKey.GetValueOrDefault(k)?.Name ?? k).ToList();
+        return by.Count > 0 ? string.Join(" by ", by.AsEnumerable().Reverse()) : _q.View switch { ExploreView.Software => "Software", ExploreView.Installations => "Installations", _ => "Devices" };
+    }
+
+    private Task SaveTile() => AdminAsync(async () =>
+    {
+        var tile = _tile! with { Title = _tile.Title.Trim() };
+        if (_editedTile is not null)
+        {
+            await Boards.ChangeAsync(Guid.Parse(_board), d => d.Config.Tiles.Any(t => t.Id == tile.Id) ? d with { Config = d.Config with { Tiles = d.Config.Tiles.Select(t => t.Id == tile.Id ? tile : t).ToList() } }
+                : throw new InvalidOperationException("This tile was removed in the meantime."), $"tile \"{tile.Title}\" changed", UserName);
+            Nav.NavigateTo($"dashboards/{_board}?edit=1");
+            return;
+        }
+        if (_board == NewBoard) _board = (await Boards.CreateAsync(_boardName!, new DashboardConfig { Tiles = [tile] }, UserName)).ToString();
+        else await Boards.ChangeAsync(Guid.Parse(_board), d => d with { Config = d.Config with { Tiles = [.. d.Config.Tiles, tile] } }, $"tile \"{tile.Title}\" added", UserName);
+        _tileOpen = false;
+        _boardName = null;
+        await ToastSuccess($"\"{tile.Title}\" is on the dashboard now.");
+    });
 
     private void Apply(ExploreQuery q) => Change(q);
 

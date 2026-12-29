@@ -2,7 +2,7 @@
 
 TopFeed keeps the hardware and software assets in TOPdesk in line with what your device sources report. It collects inventory from several systems, works out which records describe the same device, merges the values field by field, writes the result to TOPdesk and raises an alert where a person should look. A new installation starts in **dry run**: TopFeed records what it would do and changes nothing.
 
-![Dashboard with demo data](./assets/dashboard.png)
+![Home page with demo data](./assets/dashboard.png)
 
 > [!WARNING]
 > **Read this first**

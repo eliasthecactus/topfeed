@@ -1,0 +1,294 @@
+@page "/dashboards"
+@inherits AppPage
+@using TopFeed.Host.Dashboards
+@inject DashboardService Boards
+@inject DashboardLinkService Links
+@inject SettingsStore Settings
+@inject NavigationManager Nav
+<PageTitle>Dashboards · TopFeed</PageTitle>
+
+<PageHeader Title="Dashboards" Docs="guide/dashboards" Description="Charts, numbers and lists about your devices, here or behind a link for a browser or a screen in the office. Read-only: nothing on a dashboard can change TopFeed or TOPdesk.">
+    <Actions>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="OpenNew" Title="Starts a dashboard from a template or empty.">New dashboard</FluentButton>
+        }
+    </Actions>
+</PageHeader>
+
+@if (!Loaded)
+{
+    <LoadingSkeleton Rows="6" />
+}
+else
+{
+    <SectionCard Title="Dashboards" Description="Everyone who can sign in sees them. Only admins change them.">
+        @if (_boards.Count == 0)
+        {
+            <EmptyState Title="No dashboards yet" Text="@(IsAdmin ? "Start with a template, for example Security, and change its tiles afterwards." : "An admin can create one.")" Icon="@(new Icons.Regular.Size32.Board())">
+                @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" OnClick="OpenNew">New dashboard</FluentButton> }
+            </EmptyState>
+        }
+        else
+        {
+            <div class="tf-grid-scroll">
+                <table class="tf-table">
+                    <thead><tr><th>Name</th><th class="tf-num">Tiles</th><th title="The TOPdesk templates whose devices count.">Devices of</th><th>Changed</th>@if (IsAdmin) { <th>Links</th><th></th> }</tr></thead>
+                    <tbody>
+                        @foreach (var d in _boards)
+                        {
+                            <tr @key="d.Id">
+                                <td><a href="dashboards/@d.Id"><strong>@d.Name</strong></a></td>
+                                <td class="tf-num">@d.Config.Tiles.Count</td>
+                                <td>@TemplateNames(d.Config)</td>
+                                <td title="@($"{Fmt.Time(d.UpdatedAt)} by {d.UpdatedBy}")">@Fmt.Date(d.UpdatedAt)</td>
+                                @if (IsAdmin)
+                                {
+                                    <td>@(string.Join(", ", LinksOf(d.Id).Select(l => l.Name)) is { Length: > 0 } names ? names : "-")</td>
+                                    <td class="tf-nowrap">
+                                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => Copy(d)" Title="Creates a second dashboard with the same tiles.">Copy</FluentButton>
+                                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => Delete(d)" Title="Deletes the dashboard and takes it out of its links.">Delete</FluentButton>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </SectionCard>
+
+    <SectionCard Title="Links" Description="A link opens dashboards without signing in, for example on a screen in the office. Whoever has the link sees them, so give each screen its own: then you can take back one without the others.">
+        <Actions>
+            @if (IsAdmin)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(Busy || _boards.Count == 0)" OnClick="() => OpenLink(null)" Title="@(_boards.Count == 0 ? "Create a dashboard first." : "Creates a link and shows it once.")">New link</FluentButton>
+            }
+        </Actions>
+        <ChildContent>
+            @if (!Nav.BaseUri.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not HTTPS" Class="tf-block">
+                    TopFeed sees this page as plain HTTP. Links answer only over HTTPS and show an empty page otherwise. Open TopFeed through its HTTPS address; behind a reverse proxy, let TopFeed <a href="certificates">trust the proxy</a>.
+                </FluentMessageBar>
+            }
+            @if (_newAddress is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Success" Title="@System.Net.WebUtility.HtmlEncode($"Link \"{_newName}\" created")" Class="tf-block">
+                    Copy it now. TopFeed keeps only a hash of it, so it cannot be shown again. <a href="@_newAddress" target="_blank" rel="noopener">Open it</a>
+                </FluentMessageBar>
+                <CopyField Label="New link" Value="@_newAddress" />
+            }
+            @if (!IsAdmin)
+            {
+                <p class="tf-help">Ask an admin for a link. Only admins can create and revoke them.</p>
+            }
+            else if (_links.Count == 0)
+            {
+                <p class="tf-help">No links yet. Without a link, dashboards are only visible to people who sign in.</p>
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table">
+                        <thead><tr><th>Name</th><th>Shows</th><th>Starts with</th><th>Valid until</th><th title="When a browser or screen last asked for it. Updated at most every 5 minutes.">Last used</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var l in _links)
+                            {
+                                var shown = l.DashboardIds.Select(id => _boards.FirstOrDefault(b => b.Id == id)?.Name).OfType<string>().ToList();
+                                <tr @key="l.Id">
+                                    <td><strong>@l.Name</strong></td>
+                                    <td>@if (shown.Count == 0) { <span class="tf-warning-text">Nothing: its dashboards were deleted</span> } else { @($"{string.Join(", ", shown)}{(shown.Count > 1 ? $" (every {Seconds(l.Seconds)})" : "")}") }</td>
+                                    <td><code>tfd_@(l.Prefix)_…</code></td>
+                                    <td>@if (l.ExpiresAt is null) { <span>No limit</span> } else if (l.ExpiresAt <= DateTimeOffset.UtcNow) { <span class="tf-warning-text">Expired @Fmt.Date(l.ExpiresAt)</span> } else { @Fmt.Date(l.ExpiresAt) }</td>
+                                    <td>@if (l.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(l.LastUsedAt)">@Fmt.Ago(l.LastUsedAt)</span> }</td>
+                                    <td class="tf-nowrap">
+                                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => OpenLink(l)" Title="Change what the link shows. Its address stays the same.">Edit</FluentButton>
+                                        <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(l)" Title="Stops the link from working. A screen that shows it goes blank within a minute.">Revoke</FluentButton>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </ChildContent>
+    </SectionCard>
+}
+
+<SidePanel @bind-Open="_newOpen" Title="New dashboard" Width="520px">
+    <ChildContent>
+        <div class="tf-form-stack">
+            <FluentTextInput Label="Name" @bind-Value="_name" Immediate="true" Width="100%" Placeholder="@(DashboardCatalog.Templates.First(t => t.Key == _template).Name)" />
+            <div>
+                <span class="tf-label" id="template-label">Start with</span>
+                <div role="radiogroup" aria-labelledby="template-label">
+                    @foreach (var t in DashboardCatalog.Templates)
+                    {
+                        <label class="tf-radio"><input type="radio" name="template" checked="@(_template == t.Key)" @onchange="() => _template = t.Key" /><span><strong>@t.Name</strong><span class="tf-help">@t.Help</span></span></label>
+                    }
+                </div>
+            </div>
+        </div>
+    </ChildContent>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="CreateBoard">Create</FluentButton>
+        <FluentButton OnClick="() => _newOpen = false">Cancel</FluentButton>
+    </Footer>
+</SidePanel>
+
+<SidePanel @bind-Open="_linkOpen" Title="@(_editing is null ? "New link" : "Edit link")" Subtitle="@_editing?.Name" Width="520px">
+    <ChildContent>
+        <div class="tf-form-stack">
+            <FluentTextInput Label="Name" @bind-Value="_name" Immediate="true" Width="100%" Placeholder="e.g. Screen in the IT office" />
+            <div>
+                <span class="tf-label">Dashboards</span>
+                <p class="tf-help">Several are shown one after the other, from top to bottom.</p>
+                @for (var i = 0; i < _chosen.Count; i++)
+                {
+                    var (at, id) = (i, _chosen[i]);
+                    <div class="tf-order-row" @key="id">
+                        <FluentCheckbox Value="true" ValueChanged="_ => _chosen.Remove(id)" Label="@(_boards.FirstOrDefault(b => b.Id == id)?.Name)" />
+                        <span>
+                            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size16.ArrowUp())" Disabled="@(at == 0)" Title="Show earlier" aria-label="Show earlier" OnClick="() => Move(at, -1)" />
+                            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size16.ArrowDown())" Disabled="@(at == _chosen.Count - 1)" Title="Show later" aria-label="Show later" OnClick="() => Move(at, 1)" />
+                        </span>
+                    </div>
+                }
+                @foreach (var b in _boards.Where(b => !_chosen.Contains(b.Id)))
+                {
+                    <div class="tf-order-row" @key="b.Id"><FluentCheckbox Value="false" ValueChanged="_ => _chosen.Add(b.Id)" Label="@b.Name" /></div>
+                }
+            </div>
+            @if (NamesShown() is { Count: > 0 } names)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" Title="@($"Shows names of {string.Join(" and ", names)}")">Everyone who has the link, or walks past the screen, can read them.</FluentMessageBar>
+            }
+            @if (_chosen.Count > 1)
+            {
+                <FluentSelect TOption="Opt" TValue="string" Label="Change every" Items="SecondOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_seconds" Width="220px" />
+            }
+            <FluentSelect TOption="Opt" TValue="string" Label="Appearance" Items="ThemeOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_theme" Width="220px" />
+            <FluentSelect TOption="Opt" TValue="string" Label="Valid" Items="ExpiryOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_expiry" Width="220px" />
+        </div>
+    </ChildContent>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name) || _chosen.Count == 0)" OnClick="SaveLink">@(_editing is null ? "Create link" : "Save")</FluentButton>
+        <FluentButton OnClick="() => _linkOpen = false">Cancel</FluentButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    private List<Dashboard> _boards = [];
+    private List<DashboardLinkEntity> _links = [];
+    private Dictionary<string, string> _templates = [];
+    /// <summary>By dashboard what kind of names are on it, for the hint in the panel.</summary>
+    private Dictionary<Guid, IReadOnlyList<string>> _names = [];
+    private bool _newOpen, _linkOpen;
+    private string? _name, _newAddress, _newName;
+    private string _template = DashboardCatalog.Templates[0].Key, _seconds = "", _theme = "", _expiry = "";
+    private List<Guid> _chosen = [];
+    private DashboardLinkEntity? _editing;
+
+    private const string Dark = "dark", Unchanged = "unchanged";
+    private static readonly List<Opt> ThemeOptions = [new("light", "Light"), new(Dark, "Dark")];
+
+    private List<Opt> SecondOptions => new[] { 15, 30, 60, 120, 300, 900 }.Append(_editing?.Seconds ?? 30).Distinct().Order().Select(s => new Opt(s.ToString(), Seconds(s))).ToList();
+
+    private List<Opt> ExpiryOptions =>
+    [
+        .. _editing?.ExpiresAt is { } at ? new[] { new Opt(Unchanged, $"Until {Fmt.Date(at)}, as now") } : [],
+        new("", "Without a limit"), new("30", "For 30 days"), new("90", "For 90 days"), new("365", "For a year"),
+    ];
+
+    private static string Seconds(int s) => s < 60 ? $"{s} seconds" : s == 60 ? "minute" : s % 60 == 0 ? $"{s / 60} minutes" : $"{s} seconds";
+
+    protected override async Task LoadAsync()
+    {
+        _boards = await Boards.ListAsync();
+        _templates = (await Settings.MappingAsync()).HardwareTemplates.ToDictionary(t => t.Key, t => t.Name, StringComparer.OrdinalIgnoreCase);
+        if (!IsAdmin) return;
+        _links = await Links.ListAsync();
+        _names = [];
+        foreach (var b in _boards) _names[b.Id] = await Boards.NamesAsync(b.Config);
+    }
+
+    private string TemplateNames(DashboardConfig c) => c.Templates.Count == 0 ? "All templates" : string.Join(", ", c.Templates.Select(t => _templates.GetValueOrDefault(t, t)));
+
+    private IEnumerable<DashboardLinkEntity> LinksOf(Guid id) => _links.Where(l => l.DashboardIds.Contains(id));
+
+    private List<string> NamesShown() => _chosen.SelectMany(id => _names.GetValueOrDefault(id) ?? []).Distinct().Order().ToList();
+
+    private void OpenNew()
+    {
+        (_name, _template, _newOpen) = (null, DashboardCatalog.Templates[0].Key, true);
+    }
+
+    private Task CreateBoard() => AdminAsync(async () =>
+    {
+        var name = string.IsNullOrWhiteSpace(_name) ? DashboardCatalog.Templates.First(t => t.Key == _template).Name : _name;
+        var id = await Boards.CreateAsync(name, DashboardCatalog.Config(_template), UserName);
+        Nav.NavigateTo($"dashboards/{id}?edit=1");
+    });
+
+    private Task Copy(Dashboard d) => AdminAsync(async () =>
+    {
+        await Boards.CreateAsync($"{d.Name} (copy)", d.Config with { Tiles = d.Config.Tiles.Select(t => t with { Id = Guid.CreateVersion7() }).ToList() }, UserName);
+        await LoadAsync();
+    }, "Dashboard copied.");
+
+    private async Task Delete(Dashboard d)
+    {
+        var links = LinksOf(d.Id).ToList();
+        var text = $"Delete \"{d.Name}\"? This cannot be undone." + (links.Count == 0 ? "" : $" It is shown by {string.Join(", ", links.Select(l => l.Name))}. A link without another dashboard shows an empty page.");
+        if (!await ConfirmAsync("Delete dashboard", text, "Delete", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Boards.DeleteAsync(d.Id, UserName);
+            await LoadAsync();
+        }, "Dashboard deleted.");
+    }
+
+    private void OpenLink(DashboardLinkEntity? link)
+    {
+        _editing = link;
+        _name = link?.Name;
+        _chosen = link?.DashboardIds.Where(id => _boards.Any(b => b.Id == id)).ToList() ?? [];
+        _seconds = (link?.Seconds ?? DashboardLinkService.DefaultSeconds).ToString();
+        _theme = link is { Dark: true } ? Dark : "light";
+        _expiry = link?.ExpiresAt is null ? "" : Unchanged;
+        _linkOpen = true;
+    }
+
+    private void Move(int at, int by) => (_chosen[at], _chosen[at + by]) = (_chosen[at + by], _chosen[at]);
+
+    private Task SaveLink() => AdminAsync(async () =>
+    {
+        var until = _expiry == Unchanged ? _editing?.ExpiresAt : int.TryParse(_expiry, out var days) ? DateTimeOffset.Now.Date.AddDays(days + 1).AddSeconds(-1) : (DateTimeOffset?)null;
+        var options = new DashboardLinkOptions(_name!, _chosen, int.TryParse(_seconds, out var s) ? s : DashboardLinkService.DefaultSeconds, _theme == Dark, until);
+        if (_editing is { } link)
+        {
+            await Links.ChangeAsync(link.Id, options, UserName);
+            await ToastSuccess("Link changed. Screens that show it follow within a minute.");
+        }
+        else
+        {
+            _newAddress = DashboardEndpoints.Address(Nav.BaseUri, await Links.CreateAsync(options, UserName));
+            _newName = _name!.Trim();
+            await ToastSuccess("Link created. Copy it now.");
+        }
+        _linkOpen = false;
+        await LoadAsync();
+    });
+
+    private async Task Revoke(DashboardLinkEntity l)
+    {
+        if (!await ConfirmAsync("Revoke link", $"Revoke \"{l.Name}\"? This cannot be undone. A screen that shows it goes blank within a minute.", "Revoke", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Links.RevokeAsync(l.Id, UserName);
+            if (_newName == l.Name) _newAddress = null;
+            await LoadAsync();
+        }, "Link revoked.");
+    }
+}

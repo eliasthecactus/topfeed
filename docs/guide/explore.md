@@ -79,6 +79,8 @@ All filters must hold. The values of one filter are alternatives: "Operating sys
 
 Every saved view is also a table for [Excel and Power BI](./excel-and-power-bi.md#saved-views), with a refresh button instead of a new export. Hover the button of a view to see the name of its table.
 
+**Add to dashboard** (admins) puts the question on a [dashboard](./dashboards.md), as bars, a share, a number or a list, always with the current numbers. Such a tile keeps its own copy: a saved view can change or go without changing it.
+
 ## Examples
 
 | Question | How |
