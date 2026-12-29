@@ -26,9 +26,22 @@ There are hardware templates and one software template.
 
 **Software template.** By default `Software`. Leave it empty to write no software.
 
-**What a device is** (computer, server, phone, tablet, OT device, network device or IoT device) TopFeed takes from its data, whatever template the asset is in: the operating system, the form factor, vCenter (a host or a VM; a VM with Windows 10, 11 or another Windows for workstations is a computer) and the device type Intune reports. The last three come only from [Tenable OT Security](../sources/tenable-ot.md). It decides the [inactivity threshold](./rules.md#inactivity) and whether server type and server role are set, and routing can test it as "Type (TopFeed)". The Devices page filters by it. A physical server whose data look like a desktop (a Linux tower without a server form factor, say) counts as a computer.
+**What a device is** (computer, server, phone, tablet, OT device, network device or IoT device) TopFeed takes from its data, whatever template the asset is in: the operating system, the form factor, vCenter (a host or a VM; a VM with Windows 10, 11 or another Windows for workstations is a computer) and, for phones and tablets, the device type or the [model](#phones-and-tablets). The last three come only from [Tenable OT Security](../sources/tenable-ot.md). It decides the [inactivity threshold](./rules.md#inactivity) and whether server type and server role are set, and routing can test it as "Type (TopFeed)". The Devices page filters by it. A physical server whose data look like a desktop (a Linux tower without a server form factor, say) counts as a computer.
 
 Earlier mappings are converted on first read, and where assets go does not change: up to 0.12 every template had a type and a device without a matching rule went in the first template of its type. That becomes routing ("Type (TopFeed) is server: Server"), after your own rules and without flagging, and the first computer template becomes the fallback template. A mapping of 0.2 (one template per type) is converted the same way.
+
+### Phones and tablets
+
+A device with iOS or Android is a phone, unless a source names it a tablet or its model is one of these:
+
+| Tablet | Model |
+| --- | --- |
+| iPad | contains `iPad`: "iPad Air (5th generation)", "iPad13,16" |
+| Samsung | a model number that starts with `SM-X`, `SM-T` or `SM-P`, for example "SM-X306B", or a name with "Galaxy Tab" |
+
+The model is needed because Intune reports an iPad as iOS and an Android tablet as Android, [without saying that it is a tablet](../sources/intune.md#device-type-and-form-factor). Tablets of other makers have no common pattern in their model and count as phones. The inactivity threshold is the same for both. To put them in the template for tablets, [add their models to its routing rule](./template-routing.md#tablets-of-other-makers).
+
+Their operating system family (`os_family`) is iOS or Android, for an iPad iOS.
 
 ## Field mapping
 

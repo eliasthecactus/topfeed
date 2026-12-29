@@ -17,6 +17,8 @@ public sealed record FakeDevice
     public required string OsVersion { get; init; }
     /// <summary>What VMware Tools call the system, for a virtual machine in vCenter.</summary>
     public string? VmwareOsName { get; init; }
+    /// <summary>A virtual machine without VMware Tools: vCenter knows its name, but no hostname and no address.</summary>
+    public bool NoVmwareTools { get; init; }
     public string? User { get; init; }
     public long RamMb { get; init; }
     public long DiskGb { get; init; }
@@ -124,17 +126,23 @@ public sealed class FakeFleet
         list[7] = list[7] with { DaysSinceSeen = 95, Scenario = "inactive for 95 days" };
         list[8] = list[8] with { Serial = list[9].Serial, Scenario = "serial conflict with device 9" };
 
-        // Phones (one personal)
+        // Phones (one personal), an Android tablet and an iPad
         for (var i = 0; i < 6; i++)
         {
+            var (kind, label, maker, model, os, version) = i switch
+            {
+                3 => (FakeKind.Tablet, "Tab", "samsung", "SM-X306B", "Android", "16"),
+                5 => (FakeKind.Tablet, "iPad", "Apple", "iPad (10th generation)", "iOS", "18.2"),
+                _ => (FakeKind.Phone, "iPhone", "Apple", "iPhone 15", "iOS", "18.2"),
+            };
             list.Add(new FakeDevice
             {
-                Index = list.Count, Kind = i == 5 ? FakeKind.Tablet : FakeKind.Phone, Hostname = $"user{i:000}_iPhone", Manufacturer = "Apple",
-                Model = i == 5 ? "iPad (10th generation)" : "iPhone 15", Serial = i == 4 ? null : "F" + Hex(10), SmbiosUuid = Guid(),
-                OsName = i == 5 ? "iPadOS" : "iOS", OsVersion = "18.2", User = $"user{i:000}@example.ch",
+                Index = list.Count, Kind = kind, Hostname = $"user{i:000}_{label}", Manufacturer = maker,
+                Model = model, Serial = i == 4 ? null : "F" + Hex(10), SmbiosUuid = Guid(),
+                OsName = os, OsVersion = version, User = $"user{i:000}@example.ch",
                 DirectoryId = Guid(), IntuneId = Guid(), FalconAid = Hex(32).ToLowerInvariant(), SplashtopId = $"st-{Hex(8)}", AgentId = Guid(),
                 InIntune = true, PersonalPhone = i == 4, InTopdesk = i != 4,
-                Scenario = i == 4 ? "personal phone: out of scope" : "corporate phone",
+                Scenario = i == 4 ? "personal phone: out of scope" : kind == FakeKind.Tablet ? "corporate tablet" : "corporate phone",
             });
         }
 
@@ -209,6 +217,16 @@ public sealed class FakeFleet
                 Scenario = last ? "unknown Azure VM: not in TOPdesk" : "Azure virtual machine",
             });
         }
+
+        // An appliance vCenter knows only by the name of its virtual machine.
+        list.Add(new FakeDevice
+        {
+            Index = list.Count, Kind = FakeKind.VirtualServer, Hostname = "Appliance (old)", NoVmwareTools = true, Manufacturer = "VMware, Inc.", Model = "VMware7,1",
+            Serial = "VMware-42 2a 3b 4c 5d 6e 7f 80-91 a2 b3 c4 d5 e6 f7 08", SmbiosUuid = "422a3b4c-5d6e-7f80-91a2-b3c4d5e6f708", VmInstanceUuid = "502a3b4c-5d6e-7f80-91a2-b3c4d5e6f708",
+            OsName = "OTHER", OsVersion = "", VmwareOsName = "OTHER", RamMb = 4096, DiskGb = 40,
+            DirectoryId = Guid(), IntuneId = Guid(), FalconAid = Hex(32).ToLowerInvariant(), SplashtopId = $"st-{Hex(8)}", AgentId = Guid(),
+            InVCenter = true, HostIndex = hostIdx[0], Cluster = "cl-prod", InTopdesk = false, Scenario = "unknown VM without VMware Tools: no hostname",
+        });
 
         return new FakeFleet(list, now);
     }

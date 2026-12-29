@@ -77,6 +77,6 @@ The push agent integration is never in outage as a whole. A single silent agent 
 
 ## Demo data
 
-Every integration has a "Demo data" switch. With it on, the integration does not contact the real system and delivers a generated fleet instead: 120 clients named `nb-1000` and up or `pc-1000` and up, 6 mobile devices, 3 ESXi hosts `esx-01` to `esx-03`, 18 virtual machines and one bare-metal server. The fleet contains deliberate problem cases: an unknown device, a device with a dummy serial number, a retired device that is still active, an asset that exists only in TOPdesk, a device that has been inactive for 95 days, two assets with the same serial number, a personal phone and an unknown VM.
+Every integration has a "Demo data" switch. With it on, the integration does not contact the real system and delivers a generated fleet instead: 120 clients named `nb-1000` and up or `pc-1000` and up, 6 mobile devices, 3 ESXi hosts `esx-01` to `esx-03`, 19 virtual machines and one bare-metal server. The fleet contains deliberate problem cases: an unknown device, a device with a dummy serial number, a retired device that is still active, an asset that exists only in TOPdesk, a device that has been inactive for 95 days, two assets with the same serial number, a personal phone, an unknown VM and a VM without VMware Tools, which has no hostname.
 
 In the Production environment you cannot switch demo data on for an integration. You can only switch it off.

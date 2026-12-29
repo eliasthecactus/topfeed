@@ -138,7 +138,7 @@ The step stops early when:
 
 | Situation | Result |
 | --- | --- |
-| The record has no hostname | No match |
+| The record has no hostname | No match. The reason says which identifiers were looked for and not found |
 | The hostname is a generic default (for example `DESKTOP-AB12CD3`, `WIN-...`, `localhost`, `ubuntu`) | Out of scope for name matching |
 | The record is a mobile device | No match (mobile device names are not unique) |
 | More than one active asset has this hostname | Conflict |

@@ -68,7 +68,12 @@ public class FakeSourceAdapterTests
         Assert.Equal(3, hosts.Count);
         Assert.All(hosts, h => Assert.Equal("hypervisor", h.Field(FieldKeys.ServerRole)));
         var vms = vc.Where(r => r.ParentRecordId is not null).ToList();
-        Assert.Equal(18, vms.Count);
+        Assert.Equal(19, vms.Count);
+        // One without VMware Tools: a name in vCenter, but no hostname and no network adapter.
+        var noTools = Assert.Single(vms, v => v.Ids.Hostname is null);
+        Assert.Equal("Appliance (old)", noTools.Field(FieldKeys.VmName));
+        Assert.NotNull(noTools.Ids.Serial);
+        Assert.Empty(noTools.Adapters);
         Assert.All(vms, v =>
         {
             Assert.Contains(hosts, h => h.RecordId == v.ParentRecordId);

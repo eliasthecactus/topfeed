@@ -36,7 +36,9 @@ Buttons at the top of the device page, and on the [TOPdesk card](../admin/topdes
 | --- | --- |
 | Start session | The device is in Splashtop, and the Splashtop integration has a [link that starts a session](../sources/splashtop.md#a-button-that-starts-a-session). Opens the Splashtop app on your computer. |
 | Splashtop web console | The device is in Splashtop. Opens the console, not the device: the help text of the button says what the computer is called there. |
-| Lenovo page | A Lenovo device with a serial number. Opens Lenovo's support page of exactly this device: warranty, drivers, parts. Needs no integration. |
+| Lenovo page | A Lenovo device with a serial number. Opens Lenovo's support page of this device by its serial number: warranty, drivers, parts. Needs no integration. |
+
+Lenovo does not document the address of these pages, so it is [not confirmed](../status.md#source-adapters): try it with one device.
 
 ### Panels
 
@@ -65,6 +67,8 @@ The other tabs of the Devices page (path `/inventory/review`) list machines that
 | Needs a decision | A likely asset in TOPdesk that needs confirmation (for example a hostname match without supporting evidence), or identifiers that point to more than one asset (a conflict). The column "State" tells which. |
 | Not in TOPdesk | No asset matches. Support usually creates it, and the records link by themselves in the next sync. |
 | Out of scope | Records TopFeed leaves out on purpose, for example personal phones. Nothing to do. |
+
+The list names a machine by its hostname. A virtual machine without one is listed with its name in vCenter or Azure, and "VM name, no hostname reported" below it. This happens when [VMware Tools do not run](../sources/vcenter.md#virtual-machines-without-a-hostname) in it. The search finds both names.
 
 Opening a machine shows its values, its records, its software (already in the software catalog, see [Software](./software.md)) and, for a likely asset or a conflict, the assets with the evidence and points. Actions:
 

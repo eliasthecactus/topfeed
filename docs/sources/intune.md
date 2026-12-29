@@ -14,6 +14,12 @@
 | Notes | Optional (`includeNotes`, off by default). The notes from the device's properties become the field `description` and win over the description in Active Directory. Graph returns notes only for one device at a time, so TopFeed asks for them in batches of 20: about 50 more calls per 1'000 devices in every run, with no further permission. Personal devices are left out. When notes cannot be read, the run shows a warning and the last known notes stay. |
 | Risk level | The field `risk_level`: `secured`, `low`, `medium`, `high` or `compromised`, as the security partner connected to Intune reports it (Mobile Threat Defense, for example Microsoft Defender for Endpoint). Empty without such a partner. No additional permission. |
 
+## Device type and form factor
+
+TopFeed asks Graph for the device type (iPhone, iPad, Android) and the form factor (notebook, desktop, tablet). Microsoft lists both only for the beta version of Graph, not for v1.0, which TopFeed uses. In the real tenant TopFeed was used with, a tablet had neither. What Graph refuses is named in a warning of the sync run ("Graph does not support ..."), and everything else is read as usual.
+
+So TopFeed tells a tablet from a phone [by the model](../admin/topdesk-mapping.md#phones-and-tablets). The form factor of notebooks and desktops comes from the push agent, CrowdStrike or SentinelOne.
+
 ## Settings
 
 | Setting | Default | Meaning |

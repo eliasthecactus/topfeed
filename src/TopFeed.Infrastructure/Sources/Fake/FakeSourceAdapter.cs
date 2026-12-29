@@ -73,7 +73,6 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
         var personal = d.PersonalPhone;
         var serial = personal ? null : d.Serial;
         var wifi = d.Macs.Where(m => m.Type == "wifi").Select(m => new NetworkAdapter(m.Mac, AdapterType.Wifi, Description: "Wi-Fi")).Take(1).ToList();
-        var deviceType = d.Kind switch { FakeKind.Phone => "iPhone", FakeKind.Tablet => "iPad", _ => "windowsRT" };
         return new SourceRecord
         {
             Source = SourceKind.Intune,
@@ -100,7 +99,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.ComplianceState, "compliant")
                 .Set(FieldKeys.IsEncrypted, d.Kind is not (FakeKind.Phone or FakeKind.Tablet) ? true : null)
                 .Set(FieldKeys.RiskLevel, (d.Index % 12) switch { 0 => "high", 1 or 2 => "medium", 3 or 4 or 5 => "low", _ => "secured" })
-                .Set(FieldKeys.DeviceType, deviceType)
+                // No device type and no form factor: Microsoft Graph v1.0 does not deliver them, so a tablet shows only in its model.
                 .Build(),
             Adapters = wifi,
         };
@@ -190,14 +189,15 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 {
                     SmbiosUuid = vm.SmbiosUuid,
                     VCenterVmInstanceUuid = vm.VmInstanceUuid,
-                    Hostname = poweredOn ? vm.Hostname : null,
+                    Hostname = poweredOn && !vm.NoVmwareTools ? vm.Hostname : null,
                     Manufacturer = vm.Manufacturer,
                     Serial = vm.Serial,
                 },
                 Fields = new FieldBag(seen)
-                    .Set(FieldKeys.Hostname, poweredOn ? vm.Hostname : null)
+                    .Set(FieldKeys.Hostname, poweredOn && !vm.NoVmwareTools ? vm.Hostname : null)
                     .Set(FieldKeys.PowerState, poweredOn ? "powered_on" : "powered_off")
                     .Set(FieldKeys.Cluster, vm.Cluster)
+                    .Set(FieldKeys.VmName, vm.Hostname)
                     .Set(FieldKeys.HypervisorHost, host.Hostname)
                     .Set(FieldKeys.OsName, vm.VmwareOsName)
                     .Set(FieldKeys.RamMb, vm.RamMb)

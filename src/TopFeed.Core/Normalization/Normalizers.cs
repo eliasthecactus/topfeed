@@ -266,6 +266,21 @@ public static partial class OsNormalizer
         return OsFamily.Other;
     }
 
+    /// <summary>
+    /// The family as people write it, for a device whose sources name none: Intune, Active Directory and vCenter give only
+    /// the name of the system. Null when the name says none.
+    /// </summary>
+    public static string? FamilyName(string? osName) => Family(osName) switch
+    {
+        OsFamily.Windows => "Windows",
+        OsFamily.Linux => "Linux",
+        OsFamily.MacOs => "macOS",
+        OsFamily.Ios => "iOS",
+        OsFamily.Android => "Android",
+        OsFamily.Esxi => "ESXi",
+        _ => null,
+    };
+
     /// <summary>Extracts the build number: "10.0 (26100)" → 26100, "10.0.26100.2605" → 26100, "26100.2605" → 26100, "26100" → 26100.</summary>
     public static string? Build(string? version)
     {

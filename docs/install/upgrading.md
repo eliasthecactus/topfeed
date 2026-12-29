@@ -62,6 +62,14 @@ Versions after 0.21.1 keep [when a report first listed a product](../guide/softw
 
 Versions after 0.22.0 fill a field again that someone [cleared in TOPdesk](../guide/merging.md#protection-of-manual-changes). Until then it stayed empty with "Respect manual edits". So fields that were cleared in the past, also those meant to stay empty, get their value within a day of the upgrade. With dry run on, they are listed as pending changes first.
 
+## Tablets recognised by their model
+
+Versions after 0.22.0 recognise iPads and Samsung tablets [by their model](../admin/topdesk-mapping.md#phones-and-tablets). Until then those from Intune counted as phones. The first sync run after the upgrade merges every device again, so it takes longer than usual, and corrects their type. If your routing rules flag assets, "Wrong template" closes for tablets that are in the template for tablets, and opens for tablets that someone filed as phones. A rule you made for these tablets by their model can stay.
+
+## Operating system family for every device
+
+Versions after 0.22.0 fill the [operating system family](../guide/merging.md#operating-system) (`os_family`) from the name of the operating system when no source names it. Until then it stayed empty for phones, tablets and all other devices known only from Intune, Active Directory or as a VM in vCenter. If the field is on your TOPdesk mapping page, the first sync run after the upgrade writes it to these assets. With dry run on, it is listed as pending changes first.
+
 ## Links and warranty on the devices
 
 Versions after 0.22.0 show links to Splashtop and Lenovo on the device page and on the TOPdesk card. You do not have to set up anything for them. The button that starts a session and the warranty stay off until you [enter a link](../sources/splashtop.md#a-button-that-starts-a-session) and [add the Lenovo integration](../sources/lenovo.md).

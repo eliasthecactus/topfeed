@@ -16,7 +16,10 @@ public static class IntuneMapper
         "complianceState", "isEncrypted",
     ];
 
-    /// <summary>Properties whose availability on v1.0 is not verified; dropped automatically if Graph rejects the $select.</summary>
+    /// <summary>
+    /// Properties whose availability on v1.0 is not certain; dropped automatically if Graph rejects the $select. A tablet in
+    /// a real tenant had a managementState, but no deviceType and no chassisType.
+    /// </summary>
     public static readonly string[] SelectOptional = ["joinType", "deviceType", "managementState", "chassisType", "partnerReportedThreatState"];
 
     /// <summary>

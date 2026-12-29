@@ -71,13 +71,14 @@
                             <ChildContent>
                                 @* The row opens the machine: a click or key press on the checkbox must not. *@
                                 <span class="tf-select" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                    <FluentCheckbox Value="@_selected.Contains(context.Id)" ValueChanged="on => Select(context.Id, on)" Disabled="_bulkRunning" aria-label="@($"Select {context.Hostname ?? context.Serial ?? "this machine"}")" />
+                                    <FluentCheckbox Value="@_selected.Contains(context.Id)" ValueChanged="on => Select(context.Id, on)" Disabled="_bulkRunning" aria-label="@($"Select {context.Name ?? context.Serial ?? "this machine"}")" />
                                 </span>
                             </ChildContent>
                         </TemplateColumn>
                     }
-                    <TemplateColumn Title="Machine" SortBy="_byHost">
-                        <strong>@(context.Hostname ?? "No hostname")</strong>
+                    <TemplateColumn Title="Machine" HeaderTooltip="The hostname. A virtual machine without one is listed with its name in vCenter or Azure." SortBy="_byName">
+                        <strong>@(context.Name ?? "No hostname")</strong>
+                        @if (context.Hostname is null && context.Name is not null) { <div class="tf-muted tf-small">VM name, no hostname reported</div> }
                         <div class="tf-muted tf-small">Serial @(context.Serial ?? "-")</div>
                     </TemplateColumn>
                     <TemplateColumn Title="Model" SortBy="_byModel">@(context.Details?.Model ?? "-")</TemplateColumn>
@@ -99,7 +100,7 @@
     }
 </div>
 
-<SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : _sel.Hostname ?? _sel.Serial ?? "Unknown machine")"
+<SidePanel @bind-Open="_panelOpen" Title="@(_sel is null ? "" : _sel.Name ?? _sel.Serial ?? "Unknown machine")"
            Subtitle="@(_sel is null ? null : $"{StateText(_sel.State)} · reported by {Display.Sources(_sel.Sources)} · last seen {(_sel.LastSeen is null ? "never" : Fmt.Time(_sel.LastSeen))}")" Width="860px">
     <ChildContent>
         @if (_sel is { } s)
@@ -110,6 +111,7 @@
                 <div><dt>Operating system</dt><dd>@(s.Details?.Os ?? "-")</dd></div>
                 <div><dt>User</dt><dd>@(s.Details?.User ?? "-")</dd></div>
                 <div><dt>Serial number</dt><dd>@(s.Serial ?? "-")</dd></div>
+                @if (s.Details?.VmName is { } vmName) { <div title="The name of the virtual machine in vCenter or Azure. It can differ from the hostname, so matching does not use it."><dt>VM name</dt><dd>@vmName</dd></div> }
                 <div><dt>MAC addresses</dt><dd class="tf-mono">@(s.Details?.Macs is { Count: > 0 } m ? string.Join(", ", m) : "-")</dd></div>
             </dl>
             @foreach (var h in (s.Details?.Hints ?? []).Where(h => s.Candidates.All(c => c.Entity.Reason != h)))
@@ -171,7 +173,7 @@
                     {
                         <tr>
                             <td>@Display.Source(rec.Source)<div class="tf-muted tf-small">@rec.IntegrationId</div></td>
-                            <td>@rec.Hostname</td>
+                            <td>@if (rec.Hostname is { } host) { @host } else if (_vmNames.GetValueOrDefault(rec.Id) is { } vm) { @vm<div class="tf-muted tf-small">VM name</div> } else { <span class="tf-muted">-</span> }</td>
                             <td>@rec.Serial</td>
                             <td>@Display.Outcome(rec.MatchOutcome)<div class="tf-muted tf-small">@rec.MatchReason</div></td>
                             <td>@if (rec.DeviceId is { } cur) { <a href="@($"inventory/{cur}")">@Name(cur)</a> } else { <span class="tf-muted">Nothing</span> }</td>
@@ -312,13 +314,17 @@
 @code {
     private const string NeedsDecision = "open", PossibleMatch = "candidate", Conflict = "conflict", NotInTopdesk = "unknown", OutOfScope = "outofscope";
 
-    private sealed record ClusterDetails(string? Model, string? Manufacturer, string? Os, string? User, List<string>? Macs, List<string>? Hints, string? TemplateReason);
+    private sealed record ClusterDetails(string? Model, string? Manufacturer, string? Os, string? User, List<string>? Macs, List<string>? Hints, string? TemplateReason, string? VmName = null);
     private sealed record CandidateData(List<Guid> ConflictingDevices, List<CandidateScore> Candidates, List<string> Hints);
     private sealed record CandidateRow(MatchCandidateEntity Entity, SourceRecordEntity? Record, CandidateData Data);
 
     /// <summary>One machine (an unknown cluster), or a single record that is not part of one (a conflict on a linked record, or out of scope).</summary>
     private sealed record ReviewRow(Guid Id, Guid? ClusterId, Guid? RecordId, string? Hostname, string? Serial, string Sources, DateTimeOffset? FirstSeen, DateTimeOffset? LastSeen,
-        string State, string? SuggestedTemplate, ClusterDetails? Details, List<CandidateRow> Candidates);
+        string State, string? SuggestedTemplate, ClusterDetails? Details, List<CandidateRow> Candidates)
+    {
+        /// <summary>What to call it: the hostname, or the name a virtual machine has in vCenter or Azure.</summary>
+        public string? Name => Hostname ?? Details?.VmName;
+    }
 
     public sealed record DeviceOption(Guid Id, string Label);
     private sealed class FieldValueRow
@@ -335,7 +341,7 @@
     [SupplyParameterFromQuery(Name = "cluster")] public Guid? ClusterParam { get; set; }
     [SupplyParameterFromQuery(Name = "state")] public string? StateParam { get; set; }
 
-    private readonly GridSort<ReviewRow> _byHost = GridSort<ReviewRow>.ByAscending(c => c.Hostname);
+    private readonly GridSort<ReviewRow> _byName = GridSort<ReviewRow>.ByAscending(c => c.Name);
     private readonly GridSort<ReviewRow> _byModel = GridSort<ReviewRow>.ByAscending(c => c.Details == null ? null : c.Details.Model);
     private readonly GridSort<ReviewRow> _byState = GridSort<ReviewRow>.ByAscending(c => c.State);
     private readonly GridSort<ReviewRow> _bySources = GridSort<ReviewRow>.ByAscending(c => c.Sources);
@@ -357,6 +363,8 @@
     private bool _panelOpen;
     private int _openSeq;
     private List<SourceRecordEntity> _records = [];
+    /// <summary>Names of the virtual machines among <see cref="_records"/>.</summary>
+    private Dictionary<Guid, string> _vmNames = [];
     private sealed record SoftwareLine(string Product, string Version, string Source);
     private List<SoftwareLine> _software = [];
     private DeviceOption? _bindDevice;
@@ -414,6 +422,7 @@
         _ => _rows.Where(x => x.State == _state).ToList(),
     }).Where(x => string.IsNullOrWhiteSpace(_filter)
         || (x.Hostname?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
+        || (x.Details?.VmName?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
         || (x.Serial?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
         || (x.Details?.Model?.Contains(_filter, StringComparison.OrdinalIgnoreCase) ?? false)
         || Display.Sources(x.Sources).Contains(_filter, StringComparison.OrdinalIgnoreCase)).AsQueryable();
@@ -449,9 +458,13 @@
                 Json.TryRead<ClusterDetails>(c.DetailsJson), list);
         }).ToList();
         // Decisions on records outside an unknown machine, for example a linked record whose serial number now points elsewhere.
-        rows.AddRange(candRows.Where(c => c.Record is not null && !(c.Record.ClusterId is { } id && clusterIds.Contains(id))).Select(c =>
-            new ReviewRow(c.Entity.Id, null, c.Record!.Id, c.Record.Hostname ?? c.Record.RecordId, c.Record.Serial, c.Record.Source, c.Entity.CreatedAt, c.Record.LastSeenAt,
-                StateOf([c]), null, new ClusterDetails(null, null, null, null, null, c.Data.Hints, null), [c])));
+        var vmNames = await VmNames.OfAsync(db.SourceRecords.Where(x => recIds.Contains(x.Id) && x.Hostname == null));
+        rows.AddRange(candRows.Where(c => c.Record is not null && !(c.Record.ClusterId is { } id && clusterIds.Contains(id))).Select(c => (Row: c, VmName: vmNames.GetValueOrDefault(c.Record!.Id))).Select(x =>
+        {
+            var (c, vmName) = x;
+            return new ReviewRow(c.Entity.Id, null, c.Record!.Id, c.Record.Hostname ?? (vmName is null ? c.Record.RecordId : null), c.Record.Serial, c.Record.Source, c.Entity.CreatedAt, c.Record.LastSeenAt,
+                StateOf([c]), null, new ClusterDetails(null, null, null, null, null, c.Data.Hints, null, vmName), [c]);
+        }));
         _rows = rows;
         _selected.IntersectWith(_rows.Select(r => r.Id));
 
@@ -564,7 +577,7 @@
     }
 
     /// <summary>The Asset-ID without a pattern, as <see cref="MatchResolutionService.ProposeAssetAsync"/> makes it.</summary>
-    private static string? ProposedName(ReviewRow r) => (r.Hostname ?? r.Serial)?.ToUpperInvariant();
+    private static string? ProposedName(ReviewRow r) => (r.Name ?? r.Serial)?.ToUpperInvariant();
 
     private void BulkTemplateChanged(string? key)
     {
@@ -579,9 +592,9 @@
             .Select(r => (Row: r, Likely: MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity)))).Where(x => x.Likely.Asset is not null)
             .ToLookup(x => x.Likely.Asset!.DeviceId);
         var given = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        _bulkItems = _bulkRows.OrderBy(r => r.Hostname ?? r.Serial, StringComparer.OrdinalIgnoreCase).Select(r =>
+        _bulkItems = _bulkRows.OrderBy(r => r.Name ?? r.Serial, StringComparer.OrdinalIgnoreCase).Select(r =>
         {
-            var item = new BulkItem(r.Id, r.Hostname ?? "No hostname", (r.Serial is null ? "" : $"Serial {r.Serial} · ") + Display.Sources(r.Sources), null);
+            var item = new BulkItem(r.Id, r.Name ?? "No hostname", (r.Serial is null ? "" : $"Serial {r.Serial} · ") + Display.Sources(r.Sources), null);
             return _bulk switch
             {
                 BulkAction.Link => PlanLink(item, r, claimed),
@@ -726,6 +739,7 @@
         _sel = row;
         _bindDevice = null;
         _records = [];
+        _vmNames = [];
         _software = [];
         _newFields = [];
         _newName = null;
@@ -739,8 +753,10 @@
             Id = x.Id, Source = x.Source, IntegrationId = x.IntegrationId, RecordId = x.RecordId, Hostname = x.Hostname, Serial = x.Serial,
             MatchOutcome = x.MatchOutcome, MatchReason = x.MatchReason, LastSeenAt = x.LastSeenAt, DeviceId = x.DeviceId,
         }).ToListAsync();
+        var vmNames = await VmNames.OfAsync(q.Where(x => x.Hostname == null));
         if (seq != _openSeq) return;
         _records = records;
+        _vmNames = vmNames;
         var linked = _records.Select(x => x.DeviceId).OfType<Guid>().Where(id => !_names.ContainsKey(id)).ToList();
         var deviceNames = await db.Devices.AsNoTracking().Where(d => linked.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync();
         if (seq != _openSeq) return;

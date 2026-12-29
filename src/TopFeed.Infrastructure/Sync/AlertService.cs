@@ -195,7 +195,7 @@ public static class AlertService
         foreach (var c in clusters.Where(c => now - c.FirstSeenAt >= TimeSpan.FromDays(rules.UnknownDeviceGraceDays) && now - c.LastSeenAt <= ActiveWindow(c)))
         {
             candidates.Add(new AlertCandidate(AlertType.UnknownDevice, $"unknown:{c.ClusterKey}",
-                $"Unknown device {c.Hostname ?? c.Serial ?? c.ClusterKey}",
+                $"Unknown device {c.Hostname ?? Json.TryRead<DeviceData>(c.DetailsJson)?.VmName ?? c.Serial ?? c.ClusterKey}",
                 $"Not found in TOPdesk. Sources: {c.Sources}. Serial: {c.Serial ?? "-"}. Suggested template: {MatchResolutionService.SuggestedTemplate(mapping, c.SuggestedTemplate)?.Name ?? "-"}. {DeviceText(c.DetailsJson)}"));
         }
 
@@ -204,6 +204,7 @@ public static class AlertService
         var recIds = open.Select(o => o.SourceRecordEntityId).ToList();
         var recInfo = await db.SourceRecords.AsNoTracking().Where(r => !r.IsDeleted && recIds.Contains(r.Id))
             .Select(r => new { r.Id, r.IntegrationId, r.Source, r.RecordId, r.Hostname, r.Serial, r.LastSeenAt, r.DeviceId }).ToDictionaryAsync(r => r.Id, ct);
+        var vmNames = await VmNames.OfAsync(db.SourceRecords.Where(r => !r.IsDeleted && r.Hostname == null && recIds.Contains(r.Id)), ct);
         var matches = open.ToDictionary(m => m.Id, m => Json.TryRead<MatchData>(m.CandidatesJson) ?? new MatchData(null, null, null));
         var named = matches.Values.SelectMany(m => (m.ConflictingDevices ?? []).Concat((m.Candidates ?? []).Select(c => c.DeviceId))).Distinct().ToList();
         var names = await db.Devices.AsNoTracking().Where(d => named.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToDictionaryAsync(d => d.Id, d => d.TopdeskName, ct);
@@ -212,7 +213,7 @@ public static class AlertService
         foreach (var m in open)
         {
             if (!recInfo.TryGetValue(m.SourceRecordEntityId, out var r)) continue;
-            var label = r.Hostname ?? r.Serial ?? r.RecordId;
+            var label = r.Hostname ?? vmNames.GetValueOrDefault(r.Id) ?? r.Serial ?? r.RecordId;
             if (m.Outcome == "Conflict")
                 candidates.Add(new AlertCandidate(AlertType.MatchConflict, $"conflict:{r.IntegrationId}:{r.RecordId}", $"Matching conflict: {label} ({r.Source})", MatchDetails(m), r.DeviceId));
             else if (r.LastSeenAt is { } seen && now - seen <= TimeSpan.FromDays(14))
@@ -401,12 +402,12 @@ public static class AlertService
 
     /// <summary>What matching stored for an open decision (<see cref="MatchCandidateEntity.CandidatesJson"/>).</summary>
     internal sealed record MatchData(List<Guid>? ConflictingDevices, List<CandidateScore>? Candidates, List<string>? Hints);
-    private sealed record DeviceData(string? Model, string? Manufacturer, string? Os, string? User);
+    private sealed record DeviceData(string? Model, string? Manufacturer, string? Os, string? User, string? VmName = null);
 
     private static string DeviceText(string? json)
     {
         if (Json.TryRead<DeviceData>(json) is not { } d) return "";
-        return string.Join(" ", new[] { ("Manufacturer", d.Manufacturer), ("Model", d.Model), ("Operating system", d.Os), ("User", d.User) }
+        return string.Join(" ", new[] { ("VM name", d.VmName), ("Manufacturer", d.Manufacturer), ("Model", d.Model), ("Operating system", d.Os), ("User", d.User) }
             .Where(x => !string.IsNullOrWhiteSpace(x.Item2)).Select(x => $"{x.Item1}: {x.Item2}."));
     }
 }

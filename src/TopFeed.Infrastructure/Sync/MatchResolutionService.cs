@@ -279,15 +279,16 @@ public sealed class MatchResolutionService(
         var mapping = await settings.MappingAsync(ct);
         var template = templateKey is null ? SuggestedTemplate(mapping, c.SuggestedTemplate) : mapping.Template(templateKey);
         var (fields, value) = await ProposeAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), template, ct);
-        // The template's own Asset-ID pattern ("PC-{serial}", "PC-{counter:5}"), else the hostname. A counter shows the
-        // next free number; it is only taken when the asset is created.
+        // The template's own Asset-ID pattern ("PC-{serial}", "PC-{counter:5}"), else the hostname, or the name of a virtual
+        // machine without one: a serial number tells nobody which machine it is. A counter shows the next free number; it is
+        // only taken when the asset is created.
         string? own = null;
         if (!string.IsNullOrWhiteSpace(template?.AssetIdPattern))
         {
             var tdCfg = (await integrations.GetConfigsAsync(ct)).Active(IntegrationType.Topdesk);
             own = await new AssetIdNumbering(db, tdCfg is null ? null : topdeskFactory.Create(tdCfg)).PeekAsync(template.AssetIdPattern, value, null, ct);
         }
-        var name = own ?? (c.Hostname ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
+        var name = own ?? (c.Hostname ?? VmNames.Of(c) ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
         return (name, template, fields);
     }
 
@@ -531,7 +532,7 @@ public sealed class MatchResolutionService(
         (payload, notes) = await DropdownPayloadAsync(db, template, t, fields, live);
         executed = await actions.RunAsync(new PlannedAction(
                 WriteKind.TopdeskAssetCreate, $"new {template.Name} asset",
-                $"Create {template.Name} asset {name} for unknown device {cluster.Hostname ?? cluster.Serial ?? cluster.ClusterKey}",
+                $"Create {template.Name} asset {name} for unknown device {cluster.Hostname ?? VmNames.Of(cluster) ?? cluster.Serial ?? cluster.ClusterKey}",
                 null, Json.Write(new { template = t.Name, name, fields = payload }), $"manual action by {user}", null, causing),
             async () =>
             {

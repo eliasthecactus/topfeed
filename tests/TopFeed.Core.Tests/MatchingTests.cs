@@ -16,6 +16,15 @@ public class MatchingTests
         Assert.Equal(MatchOutcome.WeakLinked, Matcher.Match(rec, index, Ctx(A) with { ExistingIsWeak = true }).Outcome);
     }
 
+    [Fact]
+    public void A_record_without_a_hostname_says_what_was_not_found()
+    {
+        string? Reason(Action<RecBuilder> b) => Matcher.Match(Rec(SourceKind.VCenter, "vm", b), new MatchIndex([], []), Ctx()) is { Outcome: MatchOutcome.Unmatched } r ? r.Reason : "matched";
+        Assert.Equal("serial number not found, and no hostname reported", Reason(b => b.Serial("VMware-42 2a 3b 4c 5d 6e 7f 80-91 a2 b3 c4 d5 e6 f7 08", "VMware, Inc.")));
+        Assert.Equal("identifiers not found, and no hostname reported", Reason(b => b.Ids(i => i with { VCenterVmInstanceUuid = "502a3b4c-5d6e-7f80-91a2-b3c4d5e6f708" })));
+        Assert.Equal("no usable identifier", Reason(_ => { }));
+    }
+
     [Theory]
     [InlineData("Mac", "Sonoma (14)", OsFamily.MacOs)] // CrowdStrike
     [InlineData("Windows", "Windows 11", OsFamily.Windows)]

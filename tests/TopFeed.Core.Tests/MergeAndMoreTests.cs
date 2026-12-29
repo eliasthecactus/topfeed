@@ -494,6 +494,40 @@ public class ClassificationTests
     [Fact]
     public void Iphone_is_phone() =>
         Assert.Equal(DeviceType.Phone, DeviceClassifier.Classify(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.OsName, "iOS 18.2"))).Type);
+
+    [Theory]
+    // As Intune reports them: "iOS" for an iPad too, and no device type.
+    [InlineData("iOS", "iPad Air (5th generation)", null, DeviceType.Tablet)]
+    [InlineData("iOS", "iPad13,16", null, DeviceType.Tablet)]
+    [InlineData("iOS", "iPad", null, DeviceType.Tablet)]
+    [InlineData("iOS", "iPhone 15", null, DeviceType.Phone)]
+    [InlineData("iOS", null, null, DeviceType.Phone)]
+    [InlineData("Android", "SM-X306B", null, DeviceType.Tablet)]
+    [InlineData("Android", "SM-T636B", null, DeviceType.Tablet)]
+    [InlineData("Android", "SM-P613", null, DeviceType.Tablet)]
+    [InlineData("AndroidEnterprise", "samsung sm-x306b", null, DeviceType.Tablet)]
+    [InlineData("Android", "Galaxy Tab Active5", null, DeviceType.Tablet)]
+    [InlineData("Android", "SM-S921B", null, DeviceType.Phone)]
+    [InlineData("Android", "SM-A556B", null, DeviceType.Phone)]
+    [InlineData("Android", "SM-G556B", null, DeviceType.Phone)]
+    [InlineData("Android", "Pixel 9", null, DeviceType.Phone)]
+    [InlineData("Android", null, null, DeviceType.Phone)]
+    // A source that names the type is believed before the model.
+    [InlineData("Android", "Pixel 9", "tablet", DeviceType.Tablet)]
+    [InlineData("Android", "SM-X306B", "phone", DeviceType.Phone)]
+    [InlineData("iOS", "iPad Air (5th generation)", "iPad", DeviceType.Tablet)]
+    // The model decides only between phone and tablet.
+    [InlineData("Windows 11 Pro", "SM-X306B", null, DeviceType.Computer)]
+    public void A_tablet_is_recognised_by_its_model(string os, string? model, string? deviceType, DeviceType expected)
+    {
+        Assert.Equal(expected, DeviceClassifier.Classify(Rec(SourceKind.Intune, "i", b => b.F(FieldKeys.OsName, os).F(FieldKeys.Model, model).F(FieldKeys.DeviceType, deviceType))).Type);
+
+        MergedField V(string value) => new(value, SourceKind.Intune, "i", Now, "priority");
+        var fields = new Dictionary<string, MergedField> { [FieldKeys.OsName] = V(os) };
+        if (model is not null) fields[FieldKeys.Model] = V(model);
+        if (deviceType is not null) fields[FieldKeys.DeviceType] = V(deviceType);
+        Assert.Equal(expected, DeviceClassifier.Classify(new MergedDevice(fields, Now)).Type);
+    }
 }
 
 public class DiffAndDryRunTests

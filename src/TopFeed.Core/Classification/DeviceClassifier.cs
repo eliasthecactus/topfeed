@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
@@ -22,12 +23,13 @@ public enum DeviceType
 
 public sealed record Classification(DeviceType Type, ServerType ServerType, ServerRole ServerRole, string Reason);
 
-public static class DeviceClassifier
+public static partial class DeviceClassifier
 {
     /// <summary>Classifies from a single record (used for unknown-device template suggestions).</summary>
     public static Classification Classify(SourceRecord r) => Classify(
         r.Source,
         r.Field(FieldKeys.OsName),
+        r.Field(FieldKeys.Model),
         r.Field(FieldKeys.ChassisType),
         r.Field(FieldKeys.DeviceType),
         deviceTypeFromOt: r.Source == SourceKind.TenableOt,
@@ -41,6 +43,7 @@ public static class DeviceClassifier
     public static Classification Classify(MergedDevice d) => Classify(
         d.Fields.TryGetValue(FieldKeys.ServerRole, out var role) ? role.Source : SourceKind.PushAgent,
         d.Get(FieldKeys.OsName),
+        d.Get(FieldKeys.Model),
         d.Get(FieldKeys.ChassisType),
         SeenOnNetworkOnly(d) ? d.Get(FieldKeys.DeviceType) : null,
         deviceTypeFromOt: d.Fields.TryGetValue(FieldKeys.DeviceType, out var type) && type.Source == SourceKind.TenableOt,
@@ -59,7 +62,7 @@ public static class DeviceClassifier
         || !d.Fields.TryGetValue(FieldKeys.OsName, out var os) || os.Source == SourceKind.TenableOt;
 
     private static Classification Classify(
-        SourceKind source, string? osName, string? chassis, string? deviceType, bool deviceTypeFromOt, string? manufacturer,
+        SourceKind source, string? osName, string? model, string? chassis, string? deviceType, bool deviceTypeFromOt, string? manufacturer,
         string? isVirtual, string? serverRole, bool isVCenterVm, bool isVCenterHost)
     {
         var dt = deviceType?.ToLowerInvariant();
@@ -67,9 +70,13 @@ public static class DeviceClassifier
         // Before the operating system: "IOS 15.2" is a Cisco switch here, not a phone.
         if (deviceTypeFromOt && dt is "ot" or "network" or "iot")
             return new(dt switch { "ot" => DeviceType.Ot, "network" => DeviceType.Network, _ => DeviceType.Iot }, ServerType.Unknown, ServerRole.Unknown, "Tenable OT Security");
-        if (dt is "phone" or "smartphone" || fam == OsFamily.Android && dt is not "tablet") return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
+        if (dt is "phone" or "smartphone") return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "device type");
         if (dt is "tablet" or "ipad" || osName?.Contains("iPadOS", StringComparison.OrdinalIgnoreCase) == true) return new(DeviceType.Tablet, ServerType.Unknown, ServerRole.Unknown, "device type / OS");
-        if (fam == OsFamily.Ios) return new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "iOS");
+        // Intune reports an iPad as "iOS" and every Android device as "Android", without a device type: only the model tells a tablet.
+        if (fam is OsFamily.Ios or OsFamily.Android)
+            return model is not null && TabletModel().IsMatch(model)
+                ? new(DeviceType.Tablet, ServerType.Unknown, ServerRole.Unknown, "model")
+                : new(DeviceType.Phone, ServerType.Unknown, ServerRole.Unknown, "OS");
 
         var virt = isVCenterVm
                    || string.Equals(isVirtual, "true", StringComparison.OrdinalIgnoreCase)
@@ -92,4 +99,11 @@ public static class DeviceClassifier
         }
         return new(DeviceType.Computer, ServerType.Unknown, ServerRole.Unknown, "client OS");
     }
+
+    /// <summary>
+    /// iPads ("iPad Air (5th generation)", "iPad13,16") and Samsung tablets, whose model numbers start with SM-X, SM-T or
+    /// SM-P; Samsung's phones have other letters (SM-S, SM-A, SM-G). Other makers have no such pattern: a routing rule by model.
+    /// </summary>
+    [GeneratedRegex(@"\b(?:iPad|SM-[PTX][0-9]|Galaxy Tab)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TabletModel();
 }

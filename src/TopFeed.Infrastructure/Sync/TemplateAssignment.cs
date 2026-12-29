@@ -16,6 +16,17 @@ public sealed record TemplatePreview(int Devices, int MatchedByRule, IReadOnlyLi
 /// <summary>Template assignment for devices that exist in TOPdesk.</summary>
 public static class TemplateAssignment
 {
+    /// <summary>
+    /// The value of a machine that is not in TOPdesk, from one of its records. The family of the operating system comes
+    /// from its name when the source names none, as in the merge: a rule then holds before and after the asset exists.
+    /// </summary>
+    public static string? ValueOf(Core.Model.SourceRecord r, string field) => field switch
+    {
+        Core.Model.FieldKeys.Manufacturer => r.Ids.Manufacturer ?? r.Field(field),
+        Core.Model.FieldKeys.OsFamily => r.Field(field) ?? Core.Normalization.OsNormalizer.FamilyName(r.Field(Core.Model.FieldKeys.OsName)),
+        _ => r.Field(field),
+    };
+
     /// <summary>The template the rules put a merged device in. <paramref name="sources"/> are the sources that report it.</summary>
     public static TemplateChoice ForDevice(TopdeskMappingConfig mapping, MergedDevice merged, IReadOnlyList<string> sources, Classification? cls = null)
     {
@@ -66,7 +77,7 @@ public static class TemplateAssignment
             var cls = DeviceClassifier.Classify(recs[0]);
             IReadOnlyList<string> Values(string field) => field == RuleFields.Source
                 ? recs.Select(r => r.Source.ToString()).Distinct().ToList()
-                : recs.Select(r => field == Core.Model.FieldKeys.Manufacturer ? r.Ids.Manufacturer ?? r.Field(field) : r.Field(field))
+                : recs.Select(r => ValueOf(r, field))
                     .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var name = mapping.Choose(Values, cls).Template?.Name ?? "-";
             unknown[name] = unknown.GetValueOrDefault(name) + 1;

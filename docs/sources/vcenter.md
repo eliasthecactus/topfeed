@@ -9,9 +9,17 @@
 | Identifiers for matching | VM: instance UUID, BIOS UUID, a serial of the form `VMware-<bytes>` derived from the BIOS UUID, MAC addresses of the virtual adapters, guest hostname. Host: serial number and hostname. |
 | Last seen | VM: now if powered on. Host: now if connected. |
 | Disabled | Not available. |
-| Extra fields | Cluster, hypervisor host and power state. These fields come from vCenter only. They drive the relation between a VM asset and its host or cluster asset. |
+| Extra fields | The name of the VM (`vm_name`), also when it has [no hostname](#virtual-machines-without-a-hostname). Cluster, hypervisor host and power state. These fields come from vCenter only. They drive the relation between a VM asset and its host or cluster asset. |
 
 **Windows 10 and 11** and other Windows versions for workstations (virtual desktops) count as computers, everything else as virtual servers. Without VMware Tools, the operating system chosen in the settings of the VM decides.
+
+## Virtual machines without a hostname
+
+vCenter knows the hostname and the IP addresses of a VM only from VMware Tools. In a VM where they are not installed or do not run, for example an appliance, TopFeed gets no hostname. It then matches the VM by its serial number and IDs only. If TOPdesk has no asset with them, the VM is listed under **Not in TOPdesk** with its name in vCenter.
+
+The name in vCenter is the field `vm_name`. It can differ from the hostname, so TopFeed never matches the VM by it and does not write it as the hostname. When you create an asset for the VM on the Devices page, it is the proposed asset name, in capitals like every other. To link the VM to an asset that exists, enter its serial number (`VMware-42 1a ...`) in the TOPdesk asset, or link it by hand on the Devices page.
+
+## Errors
 
 If reading a single VM fails, the result is marked incomplete and no record is deleted in that run.
 

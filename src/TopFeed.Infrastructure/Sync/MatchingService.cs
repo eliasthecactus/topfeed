@@ -691,7 +691,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var ordered = members.OrderBy(m => m.Entity == best.Entity ? 0 : 1).ToList();
             IReadOnlyList<string> Values(string field) => field == RuleFields.Source
                 ? ordered.Select(m => m.Record.Source.ToString()).Distinct().ToList()
-                : ordered.Select(m => field == FieldKeys.Manufacturer ? m.Record.Ids.Manufacturer ?? m.Record.Field(field) : m.Record.Field(field))
+                : ordered.Select(m => TemplateAssignment.ValueOf(m.Record, field))
                     .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var choice = mapping.Choose(Values, cls);
             existing.SuggestedTemplate = choice.Template?.Key;
@@ -701,6 +701,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             {
                 Model = best.Record.Field(FieldKeys.Model), Manufacturer = best.Record.Ids.Manufacturer ?? best.Record.Field(FieldKeys.Manufacturer),
                 Os = best.Record.Field(FieldKeys.OsName), User = best.Record.Field(FieldKeys.PrimaryUser) ?? best.Record.Field(FieldKeys.LastLoggedOnUser),
+                VmName = ordered.Select(m => m.Record.Field(FieldKeys.VmName)).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)),
                 Macs = members.SelectMany(m => m.Record.Adapters.Select(a => a.Mac)).Distinct(),
                 Records = members.Select(m => new { m.Entity.Source, m.Entity.RecordId, m.Entity.MatchReason }),
                 Hints = members.Select(m => m.Entity.MatchReason).Where(x => x is not null).Distinct(),

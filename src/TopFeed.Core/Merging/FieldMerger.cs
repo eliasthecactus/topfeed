@@ -130,10 +130,11 @@ public sealed record MergedDevice(IReadOnlyDictionary<string, MergedField> Field
 public sealed class FieldMerger(MergePolicy policy)
 {
     /// <summary>
-    /// Goes up when the same records give other values than before, so that every device is merged again in the first
-    /// sync after an update. 2: one spelling for operating systems.
+    /// Goes up when the same records give other values or another type of device than before, so that every device is
+    /// merged again in the first sync after an update. 2: one spelling for operating systems. 3: tablets by their model, and
+    /// the family of the operating system from its name.
     /// </summary>
-    public const int Rules = 2;
+    public const int Rules = 3;
 
     public MergedDevice Merge(
         IReadOnlyList<LinkedRecord> records,
@@ -302,6 +303,9 @@ public sealed class FieldMerger(MergePolicy policy)
     private static void CompleteOperatingSystem(Dictionary<string, MergedField> result, IReadOnlyList<SourceRecord> eligible, IReadOnlyList<SourceRecord> byName)
     {
         if (!result.TryGetValue(FieldKeys.OsName, out var name)) return;
+        // Phones and tablets come from Intune, which names no family.
+        if (!result.ContainsKey(FieldKeys.OsFamily) && OsNormalizer.FamilyName(name.Value) is { } family)
+            result[FieldKeys.OsFamily] = name with { Value = family, Reason = "from the name of the operating system" };
         // Some sources have the version only in the name: "RHEL 9.4".
         if (!result.ContainsKey(FieldKeys.OsVersion) && eligible.Concat(byName).FirstOrDefault(r => r.Source == name.Source && r.RecordId == name.RecordId) is { } own
             && OsNames.Read(own.Field(FieldKeys.OsName))?.Version is { } inName)

@@ -1,6 +1,8 @@
 using TopFeed.Core.Classification;
+using TopFeed.Core.Matching;
 using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
+using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 using Microsoft.EntityFrameworkCore;
@@ -47,6 +49,79 @@ public sealed class TemplateAssignmentTests
         Assert.Equal("skip_me", m.IgnoreFieldId);
         Assert.Null(m.Templates);
         Assert.DoesNotContain("\"templates\"", Json.Write(m));
+    }
+
+    /// <summary>An iPad and a Samsung tablet, as Intune reports them, filed as phones by the version before.</summary>
+    [Fact]
+    public async Task Tablets_are_recognised_by_their_model_and_no_longer_flagged_after_the_update()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping with { TemplateRules = [.. mapping.TemplateRules.Select(r => r with { Flag = true })] }, "test");
+        await p.RunAsync();
+
+        Task<List<string>> TabletsAsync() => p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.TemplateKey == "tablet")
+            .OrderBy(d => d.TopdeskName).Select(d => d.TopdeskName + ": " + d.DeviceType + ", " + (d.SuggestedTemplateKey ?? "-")).ToListAsync());
+        Task<int> AlertsAsync() => p.QueryAsync(db => db.Alerts.CountAsync(a => a.Type == "WrongTemplate" && (a.Status == "open" || a.Status == "acknowledged")));
+        string[] right = ["USER003_TAB: Tablet, -", "USER005_IPAD: Tablet, -"];
+        Assert.Equal(right, await TabletsAsync());
+        Assert.Equal(0, await AlertsAsync());
+
+        // As the version before left them, with a merge an hour ago by its rules.
+        await p.QueryAsync(async db =>
+        {
+            foreach (var d in await db.Devices.Where(d => d.TemplateKey == "tablet").ToListAsync())
+                (d.DeviceType, d.SuggestedTemplateKey, d.SuggestedTemplateReason) = (nameof(DeviceType.Phone), "phone", "routing rule 2");
+            var s = await db.Settings.SingleAsync(x => x.Key == SyncOrchestrator.RemergeStateKey);
+            s.ValueJson = Json.Write(new { LastRemerge = DateTimeOffset.UtcNow.AddHours(-1), Rules = 2 });
+            return await db.SaveChangesAsync();
+        });
+        Assert.Contains("Merge after the update", (await p.RunAsync()).Summary);
+        Assert.Equal(right, await TabletsAsync());
+        Assert.Equal(0, await AlertsAsync());
+    }
+
+    /// <summary>Intune, where phones and tablets come from, gives no family: it follows from the name of the system.</summary>
+    [Fact]
+    public async Task Phones_and_tablets_get_the_family_of_their_operating_system()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        // A text field that is empty on every demo asset, so that the value has to be written.
+        const string field = "risk_level";
+        AssetTemplate WithFamily(AssetTemplate t) => t.Key is not ("phone" or "tablet") ? t
+            : t with { Fields = [.. t.Fields, new FieldMapping(FieldKeys.OsFamily, field)] };
+        var rule = new TemplateRule { Template = "phone", Conditions = [new RuleCondition { Field = FieldKeys.OsFamily, Operator = ConditionOperator.Is, Value = "iOS" }] };
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping with { HardwareTemplates = [.. mapping.HardwareTemplates.Select(WithFamily)], TemplateRules = [rule, .. mapping.TemplateRules] }, "test");
+        // One of the phones is not in TOPdesk yet.
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            var now = DateTimeOffset.UtcNow;
+            await RecordStore.UpsertAsync(db, "intune-extra",
+                [new SourceRecord
+                {
+                    Source = SourceKind.Intune, RecordId = "new-phone", LastSeen = now, Ids = new Identifiers { Serial = "NEWPHONE01", Manufacturer = "Apple" },
+                    Fields = new Dictionary<string, FieldValue> { [FieldKeys.OsName] = new("iOS", now), [FieldKeys.OsVersion] = new("18.2", now) },
+                }], true, true, new MatchSettings(), now, default);
+            await db.SaveChangesAsync();
+        }
+        await p.RunAsync();
+
+        var mobile = await p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => (d.TemplateKey == "phone" || d.TemplateKey == "tablet") && db.SourceRecords.Any(r => r.DeviceId == d.Id)).ToListAsync());
+        Assert.NotEmpty(mobile);
+        foreach (var d in mobile)
+        {
+            var family = Json.Read<Dictionary<string, MergedField>>(d.MergedJson).GetValueOrDefault(FieldKeys.OsFamily)?.Value;
+            Assert.True(family is "iOS" or "Android", $"{d.TopdeskName}: {family}");
+            Assert.Contains(p.Topdesk.Writes, w => w.Kind == "update" && w.Target == d.TopdeskAssetId && w.Payload.GetValueOrDefault(field) == family);
+        }
+
+        // A rule for the family holds for the phone that has no asset yet, and the asset gets the value from the start.
+        var unknown = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().SingleAsync(c => c.Serial == "NEWPHONE01"));
+        Assert.Contains("routing rule 1", unknown.DetailsJson);
+        Assert.Equal("iOS", (await p.Resolution.ProposeAssetAsync(unknown.Id)).Fields[field]);
     }
 
     [Fact]

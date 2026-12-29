@@ -118,9 +118,9 @@
 
     private static string? FieldHelp(string? key) => key switch
     {
-        RuleFields.Type => "What TopFeed derives from the data: computer, server, phone, tablet, OT device, network device or IoT device, whatever template the asset is in. A virtual machine with Windows 10 or 11 is a computer.",
+        RuleFields.Type => "What TopFeed derives from the data: computer, server, phone, tablet, OT device, network device or IoT device, whatever template the asset is in. A virtual machine with Windows 10 or 11 is a computer. iPads and Samsung tablets are recognised by their model.",
         RuleFields.Source => "A source that reports the device, for example Intune.",
-        FieldKeys.ChassisType => "The kind of case: notebook, desktop, tablet, phone, server or virtual. Reported by the push agent, CrowdStrike, SentinelOne and Intune; empty for a device that none of them reports.",
+        FieldKeys.ChassisType => "The kind of case: notebook, desktop, tablet, phone, server or virtual. Reported by the push agent, CrowdStrike and SentinelOne, and by Intune if Microsoft Graph delivers it; empty for a device without one.",
         FieldKeys.IsVirtual => "Whether the device is a virtual machine, client or server. Reported by vCenter, Azure, the push agent and Tenable OT Security.",
         FieldKeys.DeviceType => "The device type Intune or Tenable OT Security reports.",
         FieldKeys.ServerType => "For servers: virtual or bare metal.",

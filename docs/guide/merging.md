@@ -156,6 +156,8 @@ Known are Windows and Windows Server, macOS, iOS, iPadOS, Android, VMware ESXi, 
 
 `os_release` ("OS release") is what Microsoft calls the build of a Windows 10 or 11. A build TopFeed does not know yet has none, and shows with its number in charts. The field is not in the default mapping: add it on the [TOPdesk mapping](../admin/topdesk-mapping.md) page if you want it in TOPdesk.
 
+`os_family` ("OS family") is `Windows`, `Linux`, `macOS`, `iOS`, `Android` or `ESXi`. The push agent, CrowdStrike, SentinelOne, Azure, Splashtop and vCenter (for its hosts) name it, and their word counts, also when they write it in their own way ("Mac" from CrowdStrike). When none of them knows the device, it follows from the name of the operating system, with the reason "from the name of the operating system". This is so for phones and tablets, which come from Intune. An iPad has the family `iOS`. This field is not in the default mapping either: add it to each template that should have it.
+
 What a source sent stays visible in its record on the device page.
 
 ### Hostname with a domain

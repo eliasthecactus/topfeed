@@ -11,7 +11,7 @@ TopFeed is a middleware between your device sources and TOPdesk asset management
 ![TopFeed dashboard with demo data](docs/assets/dashboard.png)
 
 > [!WARNING]
-> **Young software.** TopFeed has been used in one real environment, with TOPdesk, Intune, Active Directory, CrowdStrike, vCenter, a Splashtop On-Prem gateway and the push agent, and worked there. SentinelOne, Tenable OT Security, Azure and the Splashtop cloud have only been tested with sample data. Keep dry run on until you have reviewed the planned changes. [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) says what was tested and what was not.
+> **Young software.** TopFeed has been used in one real environment, with TOPdesk, Intune, Active Directory, CrowdStrike, vCenter, a Splashtop On-Prem gateway and the push agent, and worked there. SentinelOne, Tenable OT Security, Azure, the Splashtop cloud and the Lenovo warranty lookup have only been tested with sample data. Keep dry run on until you have reviewed the planned changes. [Status and known limitations](https://eliasthecactus.github.io/topfeed/status/) says what was tested and what was not.
 
 ## What it does
 
@@ -59,6 +59,7 @@ One sync cycle reads TOPdesk, pulls the sources, processes agent reports, matche
 | Microsoft Azure | Pull | Virtual machines with size, region, subscription, tags and power state |
 | Active Directory | Pull | Computer accounts, hostname, last logon, disabled state |
 | Splashtop | Pull | Online state and hardware details of remote support clients |
+| Lenovo | Pull | Warranty of Lenovo devices, by serial number |
 | TOPdesk | Target | Hardware assets, software assets, optional incidents for alerts |
 
 More connectors will follow. Details for each one are in [Sources](https://eliasthecactus.github.io/topfeed/sources/overview).

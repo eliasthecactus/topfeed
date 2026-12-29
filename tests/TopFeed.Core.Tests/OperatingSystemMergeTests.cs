@@ -33,6 +33,31 @@ public class OperatingSystemMergeTests
         Assert.Equal("from the build", m.Fields[FieldKeys.OsRelease].Reason);
     }
 
+    [Theory]
+    [InlineData("iOS", "18.2", "iOS")]
+    [InlineData("iPadOS", "18.2", "iOS")]
+    [InlineData("Android", "16", "Android")]
+    [InlineData("Windows", "10.0.26200.1742", "Windows")]
+    [InlineData("macOS", "15.2", "macOS")]
+    [InlineData("Linux (ubuntu)", "24.04", "Linux")]
+    [InlineData("OTHER", null, null)] // a virtual machine without VMware Tools
+    [InlineData("Cisco IOS XE 17.9", null, null)]
+    public void The_family_follows_from_the_name_when_no_source_names_one(string name, string? version, string? family)
+    {
+        var m = Merge(Os(SourceKind.Intune, name, version));
+        Assert.Equal(family, m.Get(FieldKeys.OsFamily));
+        if (family is not null) Assert.Equal((SourceKind.Intune, "from the name of the operating system"), (m.Fields[FieldKeys.OsFamily].Source, m.Fields[FieldKeys.OsFamily].Reason));
+    }
+
+    [Fact]
+    public void The_family_a_source_names_stays_as_it_is()
+    {
+        var falcon = new LinkedRecord(Rec(SourceKind.CrowdStrike, "f", b => b.F(FieldKeys.OsName, "Sonoma (14)").F(FieldKeys.OsFamily, "Mac")));
+        Assert.Equal("Mac", Merge(Os(SourceKind.Intune, "macOS", "14.5"), falcon).Get(FieldKeys.OsFamily));
+        var unknown = new LinkedRecord(Rec(SourceKind.CrowdStrike, "f", b => b.F(FieldKeys.OsFamily, "Unknown")));
+        Assert.Equal("iOS", Merge(Os(SourceKind.Intune, "iOS", "18.2"), unknown).Get(FieldKeys.OsFamily));
+    }
+
     [Fact]
     public void The_edition_comes_from_the_next_source_with_the_same_release()
     {

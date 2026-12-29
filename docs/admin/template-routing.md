@@ -18,7 +18,7 @@ A condition tests one value of the device:
 
 Comparisons: is, is not, contains, does not contain, starts with, matches (regular expression), is empty, is not empty. They ignore upper and lower case. An operating system can be written as TopFeed [names it](../guide/merging.md#operating-system) ("Windows 11 Enterprise") or as a source does ("Microsoft Windows 11 Enterprise"). For an unknown device a condition holds when one of its records has the value.
 
-The form factor (chassis type) is reported by the push agent, CrowdStrike, SentinelOne and Intune, as far as they know it. TopFeed brings them to one vocabulary: notebook, desktop, tablet, phone, server, virtual. "Laptop" (CrowdStrike, Intune) becomes notebook, "Mini Tower" becomes desktop. A device that only other sources report has no form factor.
+The form factor (chassis type) is reported by the push agent, CrowdStrike and SentinelOne, as far as they know it, and by Intune if Microsoft Graph [delivers it](../sources/intune.md#device-type-and-form-factor). TopFeed brings them to one vocabulary: notebook, desktop, tablet, phone, server, virtual. "Laptop" (CrowdStrike, Intune) becomes notebook, "Mini Tower" becomes desktop. A device that only other sources report has no form factor.
 
 **Type (TopFeed)** of a virtual machine: with Windows 10, 11 or another Windows for workstations it is a computer, otherwise a server.
 
@@ -52,6 +52,17 @@ The *group* is for devices without a form factor, by their model: "all of: Form 
 - desktops: `OptiPlex|ThinkCentre|EliteDesk|ProDesk|Mac mini|iMac`
 
 Use the names of your own models. The filter "Form factor is empty" in a rule, with **Try the routing**, shows how many devices need the group at all.
+
+### Tablets of other makers
+
+TopFeed recognises iPads and Samsung tablets [by their model](./topdesk-mapping.md#phones-and-tablets). For other Android tablets, add their models to the rule for tablets and move it above the rule for phones, because the first rule that holds decides:
+
+| Rule | Conditions | Template |
+| --- | --- | --- |
+| Tablets | at least one of: Type (TopFeed) is Tablet, Model contains *part of the model name* | Tablet |
+| Phones | Type (TopFeed) is Phone | Phone |
+
+"Type (TopFeed)" of such a tablet stays Phone.
 
 ## Where routing is used
 

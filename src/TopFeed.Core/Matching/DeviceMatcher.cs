@@ -162,7 +162,9 @@ public sealed class DeviceMatcher(MatchSettings settings)
 
     private MatchResult MatchHostname(RecordFacts f, SourceCapabilities caps, MatchIndex index, MatchContext ctx)
     {
-        if (f.Hostname is null) return Unmatched("no usable identifier");
+        if (f.Hostname is null)
+            return Unmatched(f.Serial is not null ? "serial number not found, and no hostname reported"
+                : f.Anchors.Count + f.CandidateMacs.Count > 0 ? "identifiers not found, and no hostname reported" : "no usable identifier");
         if (HostnameNormalizer.IsBlocked(f.Hostname, _s.HostnameBlocklist))
         {
             // A default name (DESKTOP-XXXXXXX, ubuntu) says nothing, but a machine with a valid serial number is still
