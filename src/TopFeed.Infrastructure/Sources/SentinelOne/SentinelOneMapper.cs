@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
+using TopFeed.Core.Software;
 using TopFeed.Infrastructure.Sources.Common;
 
 namespace TopFeed.Infrastructure.Sources.SentinelOne;
@@ -67,7 +68,7 @@ public static class SentinelOneMapper
     }
 
     public static SoftwareItem? MapApplication(JsonElement a) =>
-        a.Str("name") is { } name ? new SoftwareItem(name, a.Str("version"), a.Str("publisher")) : null;
+        a.Str("name") is { } name ? new SoftwareItem(name, a.Str("version"), a.Str("publisher"), InstalledOn: InstallDate.Read(a.Str("installedDate"))) : null;
 
     /// <summary>"LENOVO - 20XW004AMZ" is manufacturer and model. Only a known vendor is split off: a wrong manufacturer blocks a match by serial number.</summary>
     private static (string? Manufacturer, string? Model) Model(string? raw)

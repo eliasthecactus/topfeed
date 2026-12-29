@@ -9,7 +9,7 @@
 | Identifiers for matching | Agent ID, serial number, hostname. The type of a network interface is unknown, so its MAC address alone never links. |
 | Last seen | The agent's last active date. |
 | Disabled | Not used. SentinelOne can decommission agents by itself when they are offline for a while, so this says no more than the last active date. Decommissioned agents keep their record, marked in the sources grid; "Decommissioned agents: Leave out" drops them. They are queried separately. If that query fails, the result is marked incomplete, so no record is deleted in that run. Uninstalled agents are left out. |
-| Software | Optional (`includeSoftware`), one request per agent in every run, 4 at a time. After 5 failed requests the rest is skipped with a warning, and the last known software stays. |
+| Software | Optional (`includeSoftware`), one request per agent in every run, 4 at a time. After 5 failed requests the rest is skipped with a warning, and the last known software stays. The date of installation comes along. |
 
 The last logged-on user is not taken over: SentinelOne reports it without its domain, and the value in TOPdesk would change between two spellings.
 

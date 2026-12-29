@@ -88,6 +88,34 @@ The next sync run then merges it (every 15 minutes by default). With the default
 >
 > A new or updated product shows as soon as the agent reports it. A product removed from the device is only marked as not reported when CrowdStrike, Intune or SentinelOne no longer list it either.
 
+## Since when a product is installed
+
+The Software tab of a device and the [page of a product](#one-product) show two dates.
+
+| Column | What it says | Where it comes from |
+| --- | --- | --- |
+| **Installed or updated** | The day the program was installed, or last updated or repaired. Every update brings a new one. | The source, if it knows the day. Otherwise "-". |
+| **First reported** | When a report first listed the product on this device. An update does not change it. | TopFeed, for every source |
+
+Who knows the day:
+
+| Source | Day |
+| --- | --- |
+| Push agent from 1.10, Windows | The date in the uninstall entry. Windows Installer replaces it with every patch and repair. Some setup programs write none, or write it in the format of a language, which is left out because 03/11 can be two days. Store apps have none. |
+| Push agent from 1.10, Linux | rpm keeps the time of installation. For dpkg it is the day the list of the package's files was last written, which happens with every version. pacman, apk, snap and flatpak: none. |
+| Push agent, macOS | None. macOS does not record it, and the dates of the files do not say it reliably. |
+| CrowdStrike | The installation time in Falcon Discover, which Falcon does not have for every application |
+| SentinelOne | The installation date |
+| Intune | None |
+
+When the source that decides the version has no day, the day comes from another source that lists the same version.
+
+**"Before 2026-12-29"** under First reported means that the product was already in the first list TopFeed got of the device, or of this source on the device. It was installed on that day or at any time before. The same goes for all software TopFeed knew before it kept these dates.
+
+First reported starts anew when a product was gone and [removed from the device](#when-a-product-disappears) in between, and when it gets another name, for example by a product name rule of yours. A machine that is not in TOPdesk yet has no first report; it starts when its asset exists.
+
+Both dates are shown in TopFeed and are part of the CSV export of the product page. They are not written to TOPdesk.
+
 ## When a product disappears
 
 A source can only say "installed". It **cannot say "not installed"**: a product that is missing from one source's list may just be invisible to that source. So a product stays on the device as long as at least one non-stale source lists it.
@@ -219,7 +247,7 @@ Path `/software`. Two tabs.
 Path `/software/<id>`. Everything about one product: click its name in the catalog, in the Software tab of a device, or "Open in TopFeed" on a software card in TOPdesk.
 
 - **Versions**, the newest first: how many devices have each one, their share, how many machines report it that are not in TOPdesk, and whether a software asset exists. Versions that only TOPdesk still has are listed with 0 devices.
-- **Devices**: every device with the product, with version, template, status in TOPdesk, whether the newest reports still list the software, the source that reports it and when it was last seen. Machines without a TOPdesk asset are in the list too, marked "Not in TOPdesk".
+- **Devices**: every device with the product, with version, template, status in TOPdesk, [since when it is installed](#since-when-a-product-is-installed), whether the newest reports still list the software, the source that reports it and when it was last seen. Machines without a TOPdesk asset are in the list too, marked "Not in TOPdesk".
 
 Click a version to see only its devices. The address then contains the version, so you can keep it as a bookmark or send it to a colleague. **Export CSV** downloads the list as shown, with all pages.
 

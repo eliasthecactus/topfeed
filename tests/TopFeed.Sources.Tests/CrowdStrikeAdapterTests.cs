@@ -100,7 +100,7 @@ public class CrowdStrikeAdapterTests
         var handler = Handler()
             .Json("GET", "/discover/combined/applications/v1", """
                 { "meta": { "pagination": { "after": "next-1" } }, "resources": [
-                  { "id": "a", "name": "Google Chrome", "version": "131.0", "vendor": "Google LLC", "host": { "aid": "aid1" } } ] }
+                  { "id": "a", "name": "Google Chrome", "version": "131.0", "vendor": "Google LLC", "installation_timestamp": "2026-11-03T00:00:00Z", "host": { "aid": "aid1" } } ] }
                 """)
             .Json("GET", "/discover/combined/applications/v1?limit=1000&facet=host_info&after=next-1", """
                 { "meta": { "pagination": {} }, "resources": [
@@ -114,6 +114,7 @@ public class CrowdStrikeAdapterTests
         Assert.True(sw.IsComplete);
         Assert.Equal(["Google Chrome", "7-Zip"], sw.Items.Select(i => i.Name));
         Assert.Equal(["131.0", "24.08"], sw.Items.Select(i => i.Version)); // NUL characters after the version are left out
+        Assert.Equal([new DateOnly(2026, 11, 3), null], sw.Items.Select(i => i.InstalledOn));   // Falcon does not have it for every application
         Assert.Null(result.Records.Single(r => r.RecordId == "aid2").Software);
     }
 

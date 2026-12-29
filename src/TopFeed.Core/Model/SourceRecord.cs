@@ -80,6 +80,7 @@ public sealed record Identifiers
 
 public enum SoftwareScope { Machine, User }
 
+/// <param name="InstalledOn">When it was installed or last updated, as far as the source says so (<see cref="Software.InstallDate"/>).</param>
 public sealed record SoftwareItem(
     string Name,
     string? Version,
@@ -87,7 +88,8 @@ public sealed record SoftwareItem(
     SoftwareScope Scope = SoftwareScope.Machine,
     string? UpgradeCode = null,
     string? PackageFamilyName = null,
-    string? Architecture = null);
+    string? Architecture = null,
+    DateOnly? InstalledOn = null);
 
 /// <summary>Full software state of one record. <see cref="IsComplete"/> must be true for an empty list to count.</summary>
 public sealed record SoftwareReport(IReadOnlyList<SoftwareItem> Items, bool IsComplete, bool AllUserProfilesEnumerated = true);

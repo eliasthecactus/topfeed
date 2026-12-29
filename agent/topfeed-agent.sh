@@ -551,13 +551,29 @@ linux_volumes() {
 }
 
 linux_software() {
-    # Prints one "name<TAB>version<TAB>publisher" line per package.
+    # Prints one "name<TAB>version<TAB>publisher<TAB>day" line per package. The day (2026-11-03) is that of the installation
+    # or the last update, where the package manager knows it.
     if have dpkg-query; then
-        # dpkg still lists a removed package while its configuration files are there ("deinstall ok config-files").
-        dpkg-query -W -f='${Status}\t${binary:Package}\t${Version}\t${Maintainer}\n' 2>/dev/null \
-            | awk -F '\t' '$1 !~ / (config-files|not-installed)$/ { print $2 "\t" $3 "\t" $4 }'
+        # dpkg still lists a removed package while its configuration files are there ("deinstall ok config-files"). It keeps
+        # no date, but writes the list of a package's files anew with every version. The name of that list can have the
+        # architecture ("libc6:amd64.list"), as the name of the package can.
+        {
+            find "${DPKG_INFO:-/var/lib/dpkg/info}" -maxdepth 1 -name '*.list' -printf 'day\t%f\t%TY-%Tm-%Td\n' 2>/dev/null
+            dpkg-query -W -f='${Status}\t${binary:Package}\t${Version}\t${Maintainer}\n' 2>/dev/null
+        } | awk -F '\t' '
+            $1 == "day" { sub(/\.list$/, "", $2); day[$2] = $3; next }
+            $1 !~ / (config-files|not-installed)$/ {
+                own = $2; sub(/:[^:]*$/, "", own)
+                print $2 "\t" $3 "\t" $4 "\t" ($2 in day ? day[$2] : day[own])
+            }'
     elif have rpm; then
-        rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n' 2>/dev/null
+        # The time as a number, because rpm writes dates in the language of the run. Not every awk can turn it into a day.
+        if awk 'BEGIN { exit (strftime("%Y", 86400 * 366) != "1971") }' 2>/dev/null; then
+            rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\t%{INSTALLTIME}\n' 2>/dev/null \
+                | awk -F '\t' '{ print $1 "\t" $2 "\t" $3 "\t" ($4 ~ /^[1-9][0-9]*$/ ? strftime("%Y-%m-%d", $4) : "") }'
+        else
+            rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n' 2>/dev/null
+        fi
     elif have pacman; then
         pacman -Q 2>/dev/null | awk '{ printf "%s\t%s\t\n", $1, $2 }'
     elif have apk; then
@@ -704,7 +720,8 @@ EOF
 }
 
 mac_software() {
-    # Prints one "name<TAB>version<TAB>publisher" line per application bundle.
+    # Prints one "name<TAB>version<TAB>publisher" line per application bundle. Without a day: macOS keeps none, and the dates
+    # of the files are those of the maker or change on their own.
     local app plist name version bid
     find /Applications /Library/Application\ Support -maxdepth 3 -name '*.app' -type d -prune 2>/dev/null | while IFS= read -r app; do
         plist="$app/Contents/Info.plist"
@@ -1195,19 +1212,23 @@ access_json() {
     rm -rf "$dir"
 }
 
-# The installed software in a fixed order, whatever the language settings of the run are.
+# The installed software in a fixed order, whatever the language settings of the run are. Of equal entries (one application
+# in two folders) the one with the newest day.
 software_list() {
     local tmp rc=0
     tmp="$(mktemp)" || return 1
     if [ "$OS_KIND" = "Darwin" ]; then mac_software > "$tmp" || rc=1; else linux_software > "$tmp" || rc=1; fi
-    LC_ALL=C sort -u "$tmp"
+    LC_ALL=C sort -u "$tmp" | LC_ALL=C awk -F '\t' '
+        { entry = $1 FS $2 FS $3; if (NR > 1 && entry != last) print line; last = entry; line = $0 }
+        END { if (NR) print line }'
     rm -f "$tmp"
     return "$rc"
 }
 
 # A short fingerprint of the list in the file (digits and a dot). Nothing for an empty list: that one could not be read.
+# Without the days: a repair is no change, and an update from an agent before 1.10, which had none, is no change either.
 software_fingerprint() {
-    if grep -q . "$1"; then cksum < "$1" | awk '{ print $1 "." $2 }'; fi
+    if grep -q . "$1"; then cut -f 1-3 < "$1" | cksum | awk '{ print $1 "." $2 }'; fi
 }
 
 # Succeeds when software was installed, updated or removed since the last report TopFeed accepted.
@@ -1251,7 +1272,7 @@ build_payload() {
                 }
                 $1 != "" {
                     pub = $3; sub(/ *<[^>]*>/, "", pub); if (length(pub) <= 2) pub = ""
-                    printf "%s{\"name\":%s,\"version\":%s,\"publisher\":%s,\"scope\":\"machine\",\"upgrade_code\":null,\"package_family_name\":null,\"architecture\":null}", (n++ ? "," : ""), esc($1), esc($2), esc(pub)
+                    printf "%s{\"name\":%s,\"version\":%s,\"publisher\":%s,\"scope\":\"machine\",\"upgrade_code\":null,\"package_family_name\":null,\"architecture\":null,\"installed_on\":%s}", (n++ ? "," : ""), esc($1), esc($2), esc(pub), esc($4)
                 }')]"
         fi
         rm -f "$tmp"

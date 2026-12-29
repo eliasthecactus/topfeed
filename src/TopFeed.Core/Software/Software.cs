@@ -260,7 +260,8 @@ public static partial class SoftwareNormalizer
 }
 
 /// <summary>Installed version of one product on one device, mastered across sources.</summary>
-public sealed record EffectiveInstall(ProductKey Product, string Version, SourceKind Source, DateTimeOffset? LastSeen);
+/// <param name="InstalledOn">When it was installed or last updated, for a source that says so (<see cref="InstallDate"/>).</param>
+public sealed record EffectiveInstall(ProductKey Product, string Version, SourceKind Source, DateTimeOffset? LastSeen, DateOnly? InstalledOn = null);
 
 /// <summary>Input per source record for the effective software calculation.</summary>
 public sealed record SoftwareInput(SourceKind Source, DateTimeOffset? LastSeen, SoftwareReport Report, bool IsStale = false);
@@ -300,8 +301,27 @@ public static class EffectiveSoftwareCalculator
             overruled = reports.Where(r => IsAgent(r.Input)).ToList();
         }
         var dropped = decisive is null ? [] : overruled.SelectMany(r => r.Installs).Where(decisive.Contradicts).ToHashSet(ReferenceEqualityComparer.Instance);
-        return Best(reports.SelectMany(r => r.Installs).Where(i => !dropped.Contains(i)))
-            .Values.OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+        var counted = reports.SelectMany(r => r.Installs).Where(i => !dropped.Contains(i)).ToList();
+        return WithDates(Best(counted).Values, counted).OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Not every source knows the day, and the one that decides the version may not: it then comes from another source with
+    /// the same version of the product, also when that one knows the product only by its name.
+    /// </summary>
+    private static IEnumerable<EffectiveInstall> WithDates(IReadOnlyCollection<EffectiveInstall> installs, List<EffectiveInstall> counted)
+    {
+        if (installs.All(i => i.InstalledOn is not null) || counted.All(i => i.InstalledOn is null)) return installs;
+        var days = new Dictionary<(string Product, string Version), DateOnly>();
+        foreach (var i in counted)
+        {
+            if (i.InstalledOn is not { } day) continue;
+            foreach (var key in Keys(i)) if (!days.TryGetValue((key, i.Version), out var known) || day > known) days[(key, i.Version)] = day;
+        }
+        return installs.Select(i => i.InstalledOn is null && Keys(i).Select(k => days.TryGetValue((k, i.Version), out var day) ? day : (DateOnly?)null).FirstOrDefault(d => d is not null) is { } found
+            ? i with { InstalledOn = found } : i);
+
+        static string[] Keys(EffectiveInstall i) => [i.Product.Key, SoftwareNormalizer.NameKey(i.Product.Publisher, i.Product.DisplayName)];
     }
 
     private static IEnumerable<EffectiveInstall> Installs(SoftwareInput input, SoftwareRules rules)
@@ -313,7 +333,7 @@ public static class EffectiveSoftwareCalculator
             var g = rules.GranularityOf(product.DisplayName);
             var version = SoftwareNormalizer.NormalizeVersion(item.Version, g)
                           ?? SoftwareNormalizer.NormalizeVersion(SoftwareNormalizer.VersionFromName(item.Name), g) ?? UnknownVersion;
-            yield return new EffectiveInstall(product, version, input.Source, input.LastSeen);
+            yield return new EffectiveInstall(product, version, input.Source, input.LastSeen, item.InstalledOn);
         }
     }
 

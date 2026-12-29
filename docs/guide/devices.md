@@ -37,7 +37,7 @@ Devices with a push agent have a **Push agent** panel: agent version (and whethe
 | Network | Adapters with MAC and IP addresses, gateway, DNS servers, DHCP and the vCenter network, one row per MAC address with all sources that report it, and whether the address is used for matching. |
 | Drives | The built-in drives with model, type, size, used space and encryption, and how full each volume is. From one source: see [the Drives grid](../admin/topdesk-grids.md#the-drives-grid). |
 | Accounts and access | From the push agent when it collects them: how the device can be reached (Remote Desktop, SSH, WinRM, firewall, Screen Sharing), the local accounts with last logon and password settings, the groups that give rights, the user profiles and the SSH keys with their fingerprints. Notes say when a list was cut or something could not be read. See [Accounts and access](../agent/accounts-and-access.md). |
-| Software | The effective software list with version, status (installed, or no longer reported and waiting to be removed) and reporting source. |
+| Software | The effective software list with version, the day of installation or last update, when it was [first reported](./software.md#since-when-a-product-is-installed), status (installed, or no longer reported and waiting to be removed) and reporting source. |
 | Relations | Host or cluster of a virtual machine, VMs of a host. |
 | History | The pending changes in TOPdesk for this device (if any), field changes over time with old value, new value and source, and the TOPdesk changes TopFeed wrote or planned. |
 | Alerts | Alerts of this device. |

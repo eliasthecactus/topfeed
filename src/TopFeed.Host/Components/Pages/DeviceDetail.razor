@@ -355,12 +355,14 @@
             </FluentTextInput>
         </CommandBar>
         <div class="tf-grid-card">
-            <div class="tf-grid-scroll">
+            <div class="tf-grid-scroll tf-grid-wide">
                 <FluentDataGrid TGridItem="SoftwareRow" Items="FilteredSoftware" Pagination="_swPage" DisplayMode="DataGridDisplayMode.Table">
                     <ChildContent>
                         <TemplateColumn Title="Product" SortBy="_swByProduct"><a href="@SoftwareDetail.Href(context.ProductId)" title="Show every device with this product, and its versions.">@context.Product</a></TemplateColumn>
-                        <PropertyColumn Title="Version" Property="@(s => s.Version)" Sortable="true" />
+                        <PropertyColumn Title="Version" Property="@(s => s.Version)" Sortable="true" Width="150px" />
                         <PropertyColumn Title="Publisher" Property="@(s => s.Publisher)" Sortable="true" />
+                        <TemplateColumn Title="@InstalledOn.Title" HeaderTooltip="@InstalledOn.Tip" SortBy="_swByInstalled" Width="175px"><InstalledOn Day="context.InstalledOn" /></TemplateColumn>
+                        <TemplateColumn Title="@FirstReported.Title" HeaderTooltip="@FirstReported.Tip" SortBy="_swByFirst" Width="155px"><FirstReported At="context.FirstReportedAt" AlreadyThere="context.AlreadyThere" /></TemplateColumn>
                         <TemplateColumn Title="Status" HeaderTooltip="Whether the newest reports still list the software. If not, it stays for a grace period before it is removed." SortBy="_swByStatus">
                             @if (context.MissingSince is { } since)
                             {
@@ -369,8 +371,8 @@
                             else { @InstallStatus.Installed }
                         </TemplateColumn>
                         <TemplateColumn Title="Reported by" HeaderTooltip="The source whose report the entry comes from." SortBy="_swBySource">@Display.Source(context.Source)</TemplateColumn>
-                        <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_swBySeen"><SeenAt At="context.LastSeen" None="-" /></TemplateColumn>
-                        <TemplateColumn Title="In TOPdesk" HeaderTooltip="Whether a TOPdesk software asset exists for this product and version." SortBy="_swByTopdesk">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
+                        <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_swBySeen" Width="145px"><SeenAt At="context.LastSeen" None="-" /></TemplateColumn>
+                        <TemplateColumn Title="In TOPdesk" HeaderTooltip="Whether a TOPdesk software asset exists for this product and version." SortBy="_swByTopdesk" Width="120px">@(context.TopdeskAssetId is null ? "No" : "Yes")</TemplateColumn>
                     </ChildContent>
                     <EmptyContent><EmptyState Title="No software" Text="No software is reported for this device, or nothing matches the filter." /></EmptyContent>
                 </FluentDataGrid>
@@ -628,7 +630,8 @@
         };
         return why is null ? "" : $": {why}";
     }
-    private sealed record SoftwareRow(Guid ProductId, string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, string? TopdeskAssetId, DateTimeOffset? MissingSince, int MissingCount);
+    private sealed record SoftwareRow(Guid ProductId, string Product, string Version, string? Publisher, string Source, DateTimeOffset? LastSeen, string? TopdeskAssetId, DateTimeOffset? MissingSince, int MissingCount,
+        DateOnly? InstalledOn, DateTimeOffset FirstReportedAt, bool AlreadyThere);
     public sealed record RecordOption(Guid Id, string Label);
 
     private DeviceEntity? _d;
@@ -656,6 +659,9 @@
     private readonly PaginationState _histPage = new() { ItemsPerPage = 15 };
     private readonly PaginationState _actPage = new() { ItemsPerPage = 15 };
     private readonly GridSort<SoftwareRow> _swByStatus = GridSort<SoftwareRow>.ByDescending(s => s.MissingSince != null).ThenDescending(s => s.MissingSince);
+    private readonly GridSort<SoftwareRow> _swByInstalled = GridSort<SoftwareRow>.ByDescending(s => s.InstalledOn).ThenAscending(s => s.Product);
+    // The newest first, and what was there already after all with a date of their own.
+    private readonly GridSort<SoftwareRow> _swByFirst = GridSort<SoftwareRow>.ByAscending(s => s.AlreadyThere).ThenDescending(s => s.FirstReportedAt).ThenAscending(s => s.Product);
     private readonly GridSort<SoftwareRow> _swBySeen = GridSort<SoftwareRow>.ByDescending(s => s.LastSeen);
     private RecordRow? _record;
     private bool _recordOpen;
@@ -773,7 +779,7 @@
                            join p in db.SoftwareProducts.AsNoTracking() on v.ProductId equals p.Id
                            where s.DeviceId == Id
                            orderby p.DisplayName, v.Version
-                           select new SoftwareRow(p.Id, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, v.TopdeskAssetId, s.MissingSince, s.MissingCount)).ToListAsync();
+                           select new SoftwareRow(p.Id, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, v.TopdeskAssetId, s.MissingSince, s.MissingCount, s.InstalledOn, s.FirstReportedAt, s.AlreadyThere)).ToListAsync();
 
         _parent = await db.Relations.AsNoTracking().FirstOrDefaultAsync(r => r.ChildDeviceId == Id);
         _children = await db.Relations.AsNoTracking().Where(r => r.ParentDeviceId == Id).ToListAsync();

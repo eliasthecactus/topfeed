@@ -836,6 +836,16 @@ function Get-MsiUpgradeCodes([string]$Root) {
     return $map
 }
 
+# "20261103" as "2026-11-03". The day of the installation or of the last update or repair. Some setup programs write it in
+# the format of their language, where 03/11 can be two days: those are left out, as is a text that is no date.
+function Get-InstallDay($Value) {
+    $day = [datetime]::MinValue
+    if ([datetime]::TryParseExact(([string]$Value).Trim(), 'yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$day)) {
+        return $day.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    }
+    return $null
+}
+
 function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch, [hashtable]$UpgradeCodes = @{}) {
     $items = @()
     $key = Invoke-Safely { Get-ChildItem $Root -ErrorAction Stop }
@@ -855,6 +865,7 @@ function Get-UninstallEntry([string]$Root, [string]$Scope, [string]$Arch, [hasht
             upgrade_code = $upgrade
             package_family_name = $null
             architecture = $Arch
+            installed_on = (Get-InstallDay $p.InstallDate)
         }
     }
     return $items
@@ -1010,6 +1021,7 @@ function Get-SoftwareInfo {
         $software += [ordered]@{
             name = $display.name; version = [string]$a.Version; publisher = $display.publisher; scope = 'machine'
             upgrade_code = $null; package_family_name = [string]$a.PackageFamilyName; architecture = ([string]$a.Architecture).ToLowerInvariant()
+            installed_on = $null
         }
     }
 

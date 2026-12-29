@@ -25,7 +25,7 @@ There are two scripts:
 | IDs in other systems | Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID, domain |
 | User | Last logged-on user |
 | Network | Adapters with MAC address, type, bus, physical flag, description, IP addresses, default gateways, DNS servers and whether the address comes from DHCP |
-| Software | Installed software with name, version, publisher, scope, MSI upgrade code or package family name, architecture |
+| Software | Installed software with name, version, publisher, scope, MSI upgrade code or package family name, architecture and (from agent 1.10) the day it was [installed or last updated](../guide/software.md#since-when-a-product-is-installed), on Windows and on Linux with dpkg or rpm |
 | Accounts and access | Only when the device and TopFeed both allow it (agent 1.8): local accounts, administrators, user profiles, fingerprints of SSH keys, Remote Desktop, SSH, WinRM and the firewall. See [Accounts and access](./accounts-and-access.md). |
 
 Software collection can be switched off with `-NoSoftware` or `--no-software`. Anything else can be added with your own scripts, see [Own values](./own-values.md).

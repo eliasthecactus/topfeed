@@ -61,8 +61,10 @@ public sealed record PushIdentity(
 public sealed record PushAdapter([property: MaxLength(PushIngest.MaxMacLength)] string Mac, [property: MaxLength(20)] string? Type, [property: MaxLength(20)] string? Bus, bool? Physical,
     [property: MaxLength(200)] string? Description, [property: MaxLength(16)] List<string>? Ips,
     [property: MaxLength(8)] List<string>? Gateways = null, [property: MaxLength(8)] List<string>? DnsServers = null, bool? Dhcp = null);
+/// <param name="InstalledOn">The day it was installed or last updated, "2026-11-03": agent 1.10 and later.</param>
 public sealed record PushSoftware([property: MaxLength(300)] string Name, [property: MaxLength(100)] string? Version, [property: MaxLength(200)] string? Publisher,
-    [property: MaxLength(10)] string? Scope, [property: MaxLength(64)] string? UpgradeCode, [property: MaxLength(200)] string? PackageFamilyName, [property: MaxLength(10)] string? Architecture);
+    [property: MaxLength(10)] string? Scope, [property: MaxLength(64)] string? UpgradeCode, [property: MaxLength(200)] string? PackageFamilyName, [property: MaxLength(10)] string? Architecture,
+    [property: MaxLength(40)] string? InstalledOn = null);
 
 /// <summary>
 /// Reads text in an agent payload also when Windows PowerShell 5.1 wrote it as an object: a value taken out of the
@@ -326,7 +328,7 @@ public static class PushIngest
             Software = p.Software is null ? null : new SoftwareReport(
                 p.Software.Where(s => !string.IsNullOrWhiteSpace(s?.Name)).Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher,
                     string.Equals(s.Scope, "user", StringComparison.OrdinalIgnoreCase) ? SoftwareScope.User : SoftwareScope.Machine,
-                    s.UpgradeCode, s.PackageFamilyName, s.Architecture)).ToList(),
+                    s.UpgradeCode, s.PackageFamilyName, s.Architecture, Core.Software.InstallDate.Read(s.InstalledOn))).ToList(),
                 p.SoftwareInventoryComplete, p.AllUserProfilesEnumerated),
             Access = access,
             Ownership = Ownership.Corporate,

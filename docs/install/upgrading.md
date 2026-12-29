@@ -54,6 +54,10 @@ Versions after 0.21.1 write the operating system in [one spelling](../guide/merg
 
 Dropdown options, value translations and routing rules with the old names go on working. Selections and reports of your own, in TOPdesk, Excel or Power BI, that look for an old name need the new one. So do filters on the operating system in saved Explore views.
 
+## Since when software is installed
+
+Versions after 0.21.1 keep [when a report first listed a product](../guide/software.md#since-when-a-product-is-installed) on a device. For the software they find at the upgrade nobody knows it: it shows "Before" and the day of the upgrade. The day of installation appears once the push agent is on 1.10, or with the next sync of CrowdStrike or SentinelOne when their software import is on.
+
 > [!WARNING]
 > **One application container only**
 >

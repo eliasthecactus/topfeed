@@ -71,6 +71,15 @@ foreach ($x in @(
 }
 Set-Item function:Get-Cim $getCim
 
+# --- Day of installation ----------------------------------------------------------------------------------------------
+foreach ($x in @(
+        @('a day', '20261103', '2026-11-03'), @('a day with spaces', ' 20261103 ', '2026-11-03'), @('a number', 20261103, '2026-11-03'),
+        @('a day in the format of a language', '03/11/2026', $null), @('a day that does not exist', '20261332', $null), @('zeros', '00000000', $null),
+        @('seconds', '1793664000', $null), @('an empty text', '', $null), @('no value', $null, $null))) {
+    $found = Get-InstallDay $x[1]
+    Check "day of installation: $($x[0])" ($found -eq $x[2]) "(found $found)"
+}
+
 # --- Changes of the software list -------------------------------------------------------------------------------------
 $dir = Join-Path ([IO.Path]::GetTempPath()) "topfeed-agent-test-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $dir | Out-Null

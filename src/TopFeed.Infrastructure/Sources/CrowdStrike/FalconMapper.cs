@@ -1,6 +1,7 @@
 using TopFeed.Core.Normalization;
 using System.Text.Json;
 using TopFeed.Core.Model;
+using TopFeed.Core.Software;
 using TopFeed.Infrastructure.Sources.Common;
 
 namespace TopFeed.Infrastructure.Sources.CrowdStrike;
@@ -87,6 +88,6 @@ public static class FalconMapper
         if (aid is null || name is null) return null;
         var arch = a.Str("architectures")
             ?? a.Array("architectures").Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-        return (aid, new SoftwareItem(name, a.Str("version"), a.Str("vendor"), Architecture: arch));
+        return (aid, new SoftwareItem(name, a.Str("version"), a.Str("vendor"), Architecture: arch, InstalledOn: InstallDate.Read(a.Str("installation_timestamp"))));
     }
 }

@@ -6,6 +6,7 @@ namespace TopFeed.Host.Components.Shared;
 public static partial class Fmt
 {
     public static string Time(DateTimeOffset? t) => t is null ? "-" : t.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    public static string Date(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public static string Date(DateTimeOffset? t) => t is null ? "-" : t.Value.ToLocalTime().ToString("yyyy-MM-dd");
 
     public static string Ago(DateTimeOffset? t)

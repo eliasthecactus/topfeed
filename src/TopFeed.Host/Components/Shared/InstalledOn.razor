@@ -1,0 +1,10 @@
+@* The day a program was installed or last updated, as the source says. Not every source knows it. *@
+<time class="tf-nowrap" title="@(Day is null ? "No source of this device gives a date for this program." : null)">@(Day is { } day ? Fmt.Date(day) : "-")</time>
+
+@code {
+    /// <summary>Header and explanation of the column, the same on every page.</summary>
+    public const string Title = "Installed or updated";
+    public const string Tip = "The day the source gives for the program: when it was installed, or last updated or repaired. Not every source knows it.";
+
+    [Parameter, EditorRequired] public DateOnly? Day { get; set; }
+}

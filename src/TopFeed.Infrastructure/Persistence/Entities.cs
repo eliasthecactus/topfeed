@@ -239,6 +239,15 @@ public sealed class DeviceSoftwareEntity
     /// <summary>Hysteresis (spec 11.4): first time the install was missing from a report, and how many reports in a row.</summary>
     public DateTimeOffset? MissingSince { get; set; }
     public int MissingCount { get; set; }
+    /// <summary>When this version was installed or last updated, for a source that says so.</summary>
+    public DateOnly? InstalledOn { get; set; }
+    /// <summary>When a report first listed the product on the device. An update hands it on to the new version.</summary>
+    public DateTimeOffset FirstReportedAt { get; set; }
+    /// <summary>
+    /// The product was in the first list TopFeed got of the device, or of this source on the device: it was installed at
+    /// <see cref="FirstReportedAt"/> or at any time before.
+    /// </summary>
+    public bool AlreadyThere { get; set; }
 }
 
 /// <summary>
@@ -252,6 +261,8 @@ public sealed class ClusterSoftwareEntity
     public Guid VersionId { get; set; }
     public string Source { get; set; } = "";
     public DateTimeOffset? LastSeenAt { get; set; }
+    /// <summary>As <see cref="DeviceSoftwareEntity.InstalledOn"/>.</summary>
+    public DateOnly? InstalledOn { get; set; }
 }
 
 public sealed class DeviceRelationEntity

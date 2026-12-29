@@ -160,9 +160,18 @@ public static class ProductCatalog
                     foreach (var row in deviceRows.Where(r => r.VersionId == v.Id).ToList())
                     {
                         db.DeviceSoftware.Remove(row);
-                        if (!deviceRows.Any(r => r.VersionId == same.Id && r.DeviceId == row.DeviceId))
+                        if (deviceRows.FirstOrDefault(r => r.VersionId == same.Id && r.DeviceId == row.DeviceId) is { } both)
                         {
-                            var moved = new DeviceSoftwareEntity { DeviceId = row.DeviceId, VersionId = same.Id, Source = row.Source, LastSeenAt = row.LastSeenAt, MissingSince = row.MissingSince, MissingCount = row.MissingCount };
+                            both.InstalledOn ??= row.InstalledOn;
+                            if (row.FirstReportedAt < both.FirstReportedAt) (both.FirstReportedAt, both.AlreadyThere) = (row.FirstReportedAt, row.AlreadyThere);
+                        }
+                        else
+                        {
+                            var moved = new DeviceSoftwareEntity
+                            {
+                                DeviceId = row.DeviceId, VersionId = same.Id, Source = row.Source, LastSeenAt = row.LastSeenAt, MissingSince = row.MissingSince, MissingCount = row.MissingCount,
+                                InstalledOn = row.InstalledOn, FirstReportedAt = row.FirstReportedAt, AlreadyThere = row.AlreadyThere,
+                            };
                             db.DeviceSoftware.Add(moved);
                             deviceRows.Add(moved);
                         }
@@ -172,7 +181,7 @@ public static class ProductCatalog
                         db.ClusterSoftware.Remove(row);
                         if (!clusterRows.Any(r => r.VersionId == same.Id && r.ClusterId == row.ClusterId))
                         {
-                            var moved = new ClusterSoftwareEntity { ClusterId = row.ClusterId, VersionId = same.Id, Source = row.Source, LastSeenAt = row.LastSeenAt };
+                            var moved = new ClusterSoftwareEntity { ClusterId = row.ClusterId, VersionId = same.Id, Source = row.Source, LastSeenAt = row.LastSeenAt, InstalledOn = row.InstalledOn };
                             db.ClusterSoftware.Add(moved);
                             clusterRows.Add(moved);
                         }

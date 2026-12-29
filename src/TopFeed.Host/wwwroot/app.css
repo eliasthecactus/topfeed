@@ -657,6 +657,8 @@ body[data-theme="dark"] .tf-header { border-bottom-color: rgba(255, 255, 255, .0
 .tf-grid-card .fluent-data-grid th { white-space: nowrap; }
 /* On narrow screens the table keeps a readable width and scrolls sideways inside its card. */
 .tf-grid-scroll > .fluent-data-grid, .tf-grid-scroll table.fluent-data-grid { min-width: 900px; }
+/* Nine columns, three of them dates: narrower than this, names and versions break after a few letters. */
+.tf-grid-wide > .fluent-data-grid, .tf-grid-wide table.fluent-data-grid { min-width: 1130px; }
 .tf-grid-card td .tf-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .tf-grid-card td .tf-pill + .tf-pill { margin-left: 4px; }
 .tf-grid-card td fluent-field, .tf-grid-card td fluent-field[class] { margin-block: 0; max-width: 100%; }

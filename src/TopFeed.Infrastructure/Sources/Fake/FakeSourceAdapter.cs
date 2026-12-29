@@ -400,10 +400,14 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Build(),
             Adapters = adapters,
             Drives = Drives(d, isVm),
-            Software = new SoftwareReport(d.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher)).ToList(), IsComplete: true),
+            Software = new SoftwareReport(d.Software.Select(s => new SoftwareItem(s.Name, s.Version, s.Publisher, InstalledOn: InstalledOn(f, d, s.Name))).ToList(), IsComplete: true),
             Access = access,
         };
     }
+
+    /// <summary>A made-up day within the last year. Notepad++ gives none, as some setup programs do.</summary>
+    private static DateOnly? InstalledOn(FakeFleet f, FakeDevice d, string name) =>
+        name.StartsWith("Notepad++", StringComparison.Ordinal) ? null : DateOnly.FromDateTime(f.Now.UtcDateTime).AddDays(-(d.Index * 7 + name.Length * 13) % 360 - 1);
 
     /// <summary>
     /// Accounts and access as agent 1.8 reports them with -CollectAccess, on most devices with an agent (every seventh

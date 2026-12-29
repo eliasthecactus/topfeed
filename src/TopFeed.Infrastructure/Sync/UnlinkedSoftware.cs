@@ -62,7 +62,7 @@ public static class UnlinkedSoftware
                 var src = i.Source.ToString();
                 if (!version.SourcesCsv.Split(',').Contains(src))
                     db.Tracked(version).SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
-                rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen };
+                rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen, InstalledOn = i.InstalledOn };
             }
         }
         // A record that cannot be read is left out, as before.
@@ -81,10 +81,11 @@ public static class UnlinkedSoftware
                 db.ClusterSoftware.Remove(old);
                 continue;
             }
-            if (old.Source == current.Source && old.LastSeenAt == current.LastSeenAt) continue;
+            if (old.Source == current.Source && old.LastSeenAt == current.LastSeenAt && old.InstalledOn == current.InstalledOn) continue;
             db.Tracked(old);
             old.Source = current.Source;
             old.LastSeenAt = current.LastSeenAt;
+            old.InstalledOn = current.InstalledOn;
         }
         db.ClusterSoftware.AddRange(rows.Values);
         await db.SaveChangesAsync(ct);

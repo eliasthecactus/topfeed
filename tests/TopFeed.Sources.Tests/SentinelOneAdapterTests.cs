@@ -96,7 +96,7 @@ public class SentinelOneAdapterTests
     public async Task Software_is_read_per_agent_and_one_that_fails_keeps_what_is_known()
     {
         var h = Handler()
-            .Json("GET", Apps + "101", """{ "data": [ { "name": "7-Zip", "version": "24.08", "publisher": "Igor Pavlov" }, { "version": "1" } ] }""")
+            .Json("GET", Apps + "101", """{ "data": [ { "name": "7-Zip", "version": "24.08", "publisher": "Igor Pavlov", "installedDate": "2026-11-03T07:44:25Z" }, { "version": "1" } ] }""")
             .Status("GET", Apps + "102", HttpStatusCode.BadRequest);
         var result = await Adapter(h).FetchAsync(Config(software: true), CancellationToken.None);
 
@@ -104,6 +104,7 @@ public class SentinelOneAdapterTests
         var sw = result.Records.Single(r => r.RecordId == "101").Software!;
         Assert.True(sw.IsComplete);
         Assert.Equal(("7-Zip", "24.08"), (Assert.Single(sw.Items).Name, sw.Items[0].Version));
+        Assert.Equal(new DateOnly(2026, 11, 3), sw.Items[0].InstalledOn);
         Assert.Null(result.Records.Single(r => r.RecordId == "102").Software);
         Assert.DoesNotContain(h.Requests, r => r.RequestUri!.Query.Contains("ids=109")); // decommissioned
         Assert.Contains("1 of 2 agents", Assert.Single(result.Warnings!));

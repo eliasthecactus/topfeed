@@ -225,7 +225,8 @@ No API key is needed or used.
       "scope": "machine",
       "upgrade_code": null,
       "package_family_name": null,
-      "architecture": "x64"
+      "architecture": "x64",
+      "installed_on": "2026-11-03"
     }
   ],
   "custom_values": {
@@ -258,7 +259,7 @@ No API key is needed or used.
 | `hardware.disks` | At most 16, each with at most 32 `volumes`. `name` and `volumes` are optional (agents before 1.7 do not send them). `volumes` is null when the agent cannot tell which volumes are on the drive; `size_mb`, `used_mb` (MiB) and `encrypted` are null when unknown. |
 | `security.*` | Each value at most 4'000 characters as JSON |
 | `network_adapters` | At most 32, each with at most 16 `ips`, 8 `gateways` and 8 `dns_servers`. `gateways`, `dns_servers` and `dhcp` are optional (agents before 1.6 do not send them). An adapter without a `mac`, or with one of more than 40 characters, is left out and does not refuse the inventory. |
-| `software` | At most 5'000 |
+| `software` | At most 5'000. `installed_on` is optional (agent 1.10 and later): the day of the installation or the last update. A text that is no date counts as unknown. |
 | `custom_values` | Optional. At most 50 entries; names of 1 to 40 lower-case letters, digits or underscores; values text, a number, true or false, at most 1'000 characters. Stored as custom fields (`custom_` plus the name), see [Custom fields](../admin/fields.md). |
 | `access` | Optional (agent 1.8 and later, only with "Collect accounts and access" on the device and in TopFeed). Lists `accounts`, `groups`, `profiles`, `ssh_keys`, the object `remote` (`rdp`, `rdp_nla`, `rdp_port`, `ssh_server`, `ssh_running`, `ssh_password_login`, `ssh_root_login`, `ssh_port`, `winrm`, `firewall_enabled`, `firewall_profiles_off`, `screen_sharing`, `remote_management`), `complete` and `unread`. Never refuses the inventory: a value of the wrong kind counts as unknown, an entry without a name is left out, lists are cut at 500 entries and 50 SSH keys per account. Dropped unless TopFeed takes accounts and access. See [Accounts and access](../agent/accounts-and-access.md). |
 | `agent_notes` | Optional (agent 1.8 and later). The warnings and errors the agent logged since its last accepted report: `level` `warn` or `error`, `message`, `first_at`, `last_at`, `count`. Never refuses the inventory: TopFeed keeps the 20 newest, errors first, with messages cut to 500 characters, and leaves out empty ones. See [Warnings and errors in TopFeed](../agent/troubleshooting.md#warnings-and-errors-in-topfeed). |

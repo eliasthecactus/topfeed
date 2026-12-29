@@ -8,7 +8,7 @@
 | Identifiers for matching | AID, serial number, hostname. |
 | Last seen | The sensor's last-seen time. |
 | Disabled | The host is hidden in Falcon. Hidden hosts are queried separately. If that query fails, the result is marked incomplete, so no record is deleted in that run. |
-| Software | Optional (`includeSoftware`), through Falcon Discover applications, with an optional filter (`softwareFilter`). With a filter the list counts as a part of what is installed: applications are added and updated, but nothing is removed from a device because the filter leaves it out. Without a filter the list counts as complete. It is read every time the integration is synced; how soon Falcon itself notices a change on the device is up to Falcon (see [How fast a change shows](../guide/software.md#how-fast-a-change-shows)). |
+| Software | Optional (`includeSoftware`), through Falcon Discover applications, with an optional filter (`softwareFilter`). With a filter the list counts as a part of what is installed: applications are added and updated, but nothing is removed from a device because the filter leaves it out. Without a filter the list counts as complete. The time of installation comes along where Falcon has it. The list is read every time the integration is synced; how soon Falcon itself notices a change on the device is up to Falcon (see [How fast a change shows](../guide/software.md#how-fast-a-change-shows)). |
 
 ## Settings
 

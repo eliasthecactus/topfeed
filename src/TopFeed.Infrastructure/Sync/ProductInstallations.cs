@@ -12,8 +12,12 @@ public sealed record ProductVersion(string Version, int Devices, int Unlinked, i
 
 /// <summary>One version of the product on one machine: a TOPdesk asset, or a machine that is not linked to one yet.</summary>
 /// <param name="VersionOrder">Position of the version, newest first: 24.10 before 24.9, which sorting as text gets wrong.</param>
+/// <param name="InstalledOn">When the version was installed or last updated, where a source says so.</param>
+/// <param name="FirstReportedAt">Since when TopFeed knows the product on the device; null for a machine without an asset, whose list is made anew in every run.</param>
+/// <param name="AlreadyThere">It was installed then or at any time before.</param>
 public sealed record ProductInstall(Guid? DeviceId, Guid? ClusterId, string Name, string Version, int VersionOrder, string? TemplateKey, string? Status, bool Archived,
-    string Source, DateTimeOffset? LastSeen, DateTimeOffset? MissingSince, int MissingCount);
+    string Source, DateTimeOffset? LastSeen, DateTimeOffset? MissingSince, int MissingCount,
+    DateOnly? InstalledOn = null, DateTimeOffset? FirstReportedAt = null, bool AlreadyThere = false);
 
 /// <summary>
 /// Everything about one product of the software catalog: its versions and where they are installed. Counted like the
@@ -37,18 +41,19 @@ public sealed record ProductInstallations(SoftwareProductEntity Product, IReadOn
                             join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id
                             join d in db.Devices.AsNoTracking() on s.DeviceId equals d.Id
                             where v.ProductId == productId
-                            select new { s.VersionId, v.Version, s.DeviceId, d.TopdeskName, d.TemplateKey, d.TopdeskStatus, d.TopdeskArchived, s.Source, s.LastSeenAt, s.MissingSince, s.MissingCount }).ToListAsync(ct);
+                            select new { s.VersionId, v.Version, s.DeviceId, d.TopdeskName, d.TemplateKey, d.TopdeskStatus, d.TopdeskArchived, s.Source, s.LastSeenAt, s.MissingSince, s.MissingCount,
+                                         s.InstalledOn, s.FirstReportedAt, s.AlreadyThere }).ToListAsync(ct);
         var unlinked = await (from s in db.ClusterSoftware.AsNoTracking()
                               join v in db.SoftwareVersions.AsNoTracking() on s.VersionId equals v.Id
                               join c in db.UnknownClusters.AsNoTracking() on s.ClusterId equals c.Id
                               where v.ProductId == productId
-                              select new { s.VersionId, v.Version, s.ClusterId, c.Hostname, c.Serial, s.Source, s.LastSeenAt }).ToListAsync(ct);
+                              select new { s.VersionId, v.Version, s.ClusterId, c.Hostname, c.Serial, s.Source, s.LastSeenAt, s.InstalledOn }).ToListAsync(ct);
 
         // A version that appeared between the two questions has no place yet: it goes last.
         var installs = linked.Select(i => new ProductInstall(i.DeviceId, null, i.TopdeskName, i.Version, order.GetValueOrDefault(i.VersionId, versions.Count), i.TemplateKey, i.TopdeskStatus, i.TopdeskArchived,
-                i.Source, i.LastSeenAt, i.MissingSince, i.MissingCount))
+                i.Source, i.LastSeenAt, i.MissingSince, i.MissingCount, i.InstalledOn, i.FirstReportedAt, i.AlreadyThere))
             .Concat(unlinked.Select(i => new ProductInstall(null, i.ClusterId, NullIfEmpty(i.Hostname) ?? NullIfEmpty(i.Serial) ?? "Unnamed machine", i.Version, order.GetValueOrDefault(i.VersionId, versions.Count), null, null, false,
-                i.Source, i.LastSeenAt, null, 0)))
+                i.Source, i.LastSeenAt, null, 0, i.InstalledOn)))
             .OrderBy(i => i.Name, Comparer<string>.Create(ExploreEngine.NaturalCompare)).ThenBy(i => i.VersionOrder).ToList();
 
         var onDevices = linked.ToLookup(i => i.VersionId);

@@ -90,7 +90,7 @@
     </End>
 </CommandBar>
 <div class="tf-grid-card">
-    <div class="tf-grid-scroll">
+    <div class="tf-grid-scroll tf-grid-wide">
         <FluentDataGrid TGridItem="ProductInstall" Items="_shown.AsQueryable()" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
             <ChildContent>
                 <TemplateColumn Title="Device" HeaderTooltip="The name of the asset in TOPdesk, or of the machine when it has no asset yet." SortBy="_byName" IsDefaultSortColumn="true">
@@ -101,9 +101,11 @@
                         <div><StatusBadge Text="Not in TOPdesk" Color="BadgeColor.Informative" Tip="This machine reports the product but is not linked to a TOPdesk asset yet." /></div>
                     }
                 </TemplateColumn>
-                <TemplateColumn Title="Version" SortBy="_byVersion">@context.Version</TemplateColumn>
+                <TemplateColumn Title="Version" SortBy="_byVersion" Width="150px">@context.Version</TemplateColumn>
                 <TemplateColumn Title="Template" HeaderTooltip="The TOPdesk template the asset is in." SortBy="_byTemplate">@TemplateName(context)</TemplateColumn>
                 <TemplateColumn Title="Status" HeaderTooltip="The status of the asset in TOPdesk." SortBy="_byStatus">@StatusText(context)</TemplateColumn>
+                <TemplateColumn Title="@InstalledOn.Title" HeaderTooltip="@InstalledOn.Tip" SortBy="_byInstalled" Width="175px"><InstalledOn Day="context.InstalledOn" /></TemplateColumn>
+                <TemplateColumn Title="@FirstReported.Title" HeaderTooltip="@FirstReported.Tip" SortBy="_byFirst" Width="155px"><FirstReported At="context.FirstReportedAt" AlreadyThere="context.AlreadyThere" /></TemplateColumn>
                 <TemplateColumn Title="Installation" HeaderTooltip="Whether the newest reports still list the software. If not, it stays for a grace period before it is removed." SortBy="_byMissing">
                     @if (context.MissingSince is { } since)
                     {
@@ -112,7 +114,7 @@
                     else { @InstallStatus.Installed }
                 </TemplateColumn>
                 <TemplateColumn Title="Reported by" HeaderTooltip="The source whose report the entry comes from." SortBy="_bySource">@Display.Source(context.Source)</TemplateColumn>
-                <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_bySeen"><SeenAt At="context.LastSeen" None="-" /></TemplateColumn>
+                <TemplateColumn Title="Last seen" HeaderTooltip="When the source last reported this software on the device." SortBy="_bySeen" Width="145px"><SeenAt At="context.LastSeen" None="-" /></TemplateColumn>
             </ChildContent>
             <EmptyContent><EmptyState Title="No devices" Text="@(data.Installs.Count == 0 ? data.Product.Excluded ? "The product is not tracked, so TopFeed keeps no list of its devices." : "No device has this product now." : "No device matches the filter.")" /></EmptyContent>
         </FluentDataGrid>
@@ -144,6 +146,9 @@
     private static readonly GridSort<ProductInstall> _byStatus = GridSort<ProductInstall>.ByAscending(i => i.Status).ThenAscending(i => i.Name);
     private static readonly GridSort<ProductInstall> _byMissing = GridSort<ProductInstall>.ByDescending(i => i.MissingSince != null).ThenDescending(i => i.MissingSince);
     private static readonly GridSort<ProductInstall> _bySource = GridSort<ProductInstall>.ByAscending(i => i.Source).ThenAscending(i => i.Name);
+    private static readonly GridSort<ProductInstall> _byInstalled = GridSort<ProductInstall>.ByDescending(i => i.InstalledOn).ThenAscending(i => i.Name);
+    // The newest first, then what was there already, then machines without a date.
+    private static readonly GridSort<ProductInstall> _byFirst = GridSort<ProductInstall>.ByAscending(i => i.FirstReportedAt == null).ThenAscending(i => i.AlreadyThere).ThenDescending(i => i.FirstReportedAt).ThenAscending(i => i.Name);
     private static readonly GridSort<ProductInstall> _bySeen = GridSort<ProductInstall>.ByDescending(i => i.LastSeen);
 
     protected override void OnInitialized() => _byTemplate = GridSort<ProductInstall>.ByAscending(i => TemplateName(i)).ThenAscending(i => i.Name);
@@ -208,8 +213,9 @@
         _exporting = true;
         try
         {
-            var result = await CsvExport.WriteAsync(_shown.ToAsyncEnumerable(), "device,in_topdesk,product,version,publisher,template,status,archived,installation,not_reported_since,reported_by,last_seen",
+            var result = await CsvExport.WriteAsync(_shown.ToAsyncEnumerable(), "device,in_topdesk,product,version,publisher,template,status,archived,installed_or_updated,first_reported,installed_before_first_report,installation,not_reported_since,reported_by,last_seen",
                 i => [i.Name, i.DeviceId is null ? "no" : "yes", _data.Product.DisplayName, i.Version, _data.Product.Publisher, i.DeviceId is null ? "" : TemplateName(i), i.Status, i.Archived ? "yes" : "no",
+                    i.InstalledOn is { } day ? Fmt.Date(day) : "", i.FirstReportedAt?.ToString("u"), i.FirstReportedAt is null ? "" : i.AlreadyThere ? "yes" : "no",
                     i.MissingSince is null ? InstallStatus.Installed : "No longer reported", i.MissingSince?.ToString("u"), Display.Source(i.Source), i.LastSeen?.ToString("u")]);
             var file = new DotNetStreamReference(result.Content);
             try { await JS.InvokeVoidAsync("topFeed.downloadStream", $"topfeed-software-{DateTime.Now:yyyyMMdd-HHmm}.csv", file, "text/csv;charset=utf-8"); }

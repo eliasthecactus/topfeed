@@ -1,0 +1,15 @@
+@* Since when TopFeed knows a program on a device. "Before" when it was in the first list of the device or of the source. *@
+<time class="tf-nowrap" title="@Hint">@(At is null ? "-" : AlreadyThere ? "Before " + Fmt.Date(At) : Fmt.Time(At))</time>
+
+@code {
+    /// <summary>Header and explanation of the column, the same on every page.</summary>
+    public const string Title = "First reported";
+    public const string Tip = "When a report first listed the program on the device. An update does not change it.";
+
+    [Parameter, EditorRequired] public DateTimeOffset? At { get; set; }
+    [Parameter, EditorRequired] public bool AlreadyThere { get; set; }
+
+    private string Hint => At is null ? "Kept once the machine has an asset in TOPdesk."
+        : AlreadyThere ? $"It was already installed on {Fmt.Date(At)}, when TopFeed started to keep the date for this device or source."
+        : Fmt.Ago(At);
+}

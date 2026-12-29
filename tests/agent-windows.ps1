@@ -36,6 +36,8 @@ Check 'operating system' ($p.os -and ($p.os | ConvertTo-Json -Compress) -match '
 Check 'hardware' ($p.hardware -and ($p.hardware | ConvertTo-Json -Compress -Depth 5) -match '\d')
 Check 'network adapters' (@($p.network_adapters).Count -gt 0)
 Check 'software' (@($p.software).Count -gt 5) "$(@($p.software).Count) entries"
+$days = @($p.software | Where-Object { $_.installed_on } | ForEach-Object { [string]$_.installed_on })
+Check 'days of installation' ($days.Count -gt 0 -and @($days | Where-Object { $_ -notmatch '^20\d\d-\d\d-\d\d$' }).Count -eq 0) "$($days.Count) of $(@($p.software).Count) entries"
 Check 'the software list is complete' ($p.software_inventory_complete -eq $true)
 Check 'accounts and access' ($null -ne $p.access)
 # Windows PowerShell 5.1 can write a list as {"value":[...],"Count":n}, which TopFeed does not read.

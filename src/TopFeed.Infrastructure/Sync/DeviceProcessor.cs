@@ -1142,6 +1142,10 @@ public sealed class DeviceProcessor
         Dictionary<Guid, SoftwareProductEntity> productById,
         MergePolicy policy, SoftwareRules rules, IReadOnlySet<string> integrationsInOutage, IReadOnlySet<string> softwareImportOff, DateTimeOffset now)
     {
+        // What was known before this run: since when each product is on the device, and whose lists have been read already.
+        var since = current.Where(c => productByVersionId.ContainsKey(c.VersionId)).GroupBy(c => productByVersionId[c.VersionId])
+            .ToDictionary(g => g.Key, g => { var first = g.OrderBy(c => c.FirstReportedAt).ThenByDescending(c => c.AlreadyThere).First(); return (first.FirstReportedAt, first.AlreadyThere); });
+        var listedBefore = current.Select(c => c.Source).ToHashSet();
         // Installations of a source that has no record on the device any more (unlinked, moved to another device, or
         // removed because the source no longer lists the machine) go at once: nobody reports them now. The hysteresis
         // below is for a source that still reports the device but left an installation out of its list.
@@ -1207,17 +1211,21 @@ public sealed class DeviceProcessor
             var src = i.Source.ToString();
             if (!version.SourcesCsv.Split(',').Contains(src))
                 db.Tracked(version).SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
-            keep.Add(version.Id);
+            // Two keys of one product (the agent's MSI code, a name) lead to the same version.
+            var again = !keep.Add(version.Id);
             keptProducts.Add(product.Id);
             if (!rowsByVersion.TryGetValue(version.Id, out var row))
             {
-                row = new DeviceSoftwareEntity { DeviceId = d.Id, VersionId = version.Id };
+                // The first list of a device or of a source says nothing about when its software was installed.
+                var (at, already) = since.TryGetValue(product.Id, out var known) ? known : (i.LastSeen < now ? i.LastSeen.Value : now, !listedBefore.Contains(src));
+                row = new DeviceSoftwareEntity { DeviceId = d.Id, VersionId = version.Id, FirstReportedAt = at, AlreadyThere = already };
                 db.DeviceSoftware.Add(row);
                 current.Add(row);
                 rowsByVersion[version.Id] = row;
             }
             row.Source = src;
             row.LastSeenAt = i.LastSeen;
+            row.InstalledOn = i.InstalledOn ?? (again ? row.InstalledOn : null);
             row.MissingSince = null;
             row.MissingCount = 0;
         }
