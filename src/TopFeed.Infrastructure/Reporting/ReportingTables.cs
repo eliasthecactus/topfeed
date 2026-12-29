@@ -281,10 +281,15 @@ public static class ReportingTables
         List<string> hidden = [];
         if (SwitchedOff(input, FieldKeys.OsName)) hidden.AddRange([TrendRecorder.OperatingSystem, TrendRecorder.OperatingSystemVersion]);
         else if (SwitchedOff(input, FieldKeys.OsVersion)) hidden.Add(TrendRecorder.OperatingSystemVersion);
+        hidden.AddRange(new[]
+        {
+            (TrendRecorder.Encryption, FieldKeys.BitLocker), (TrendRecorder.Encryption, FieldKeys.IsEncrypted), (TrendRecorder.Tpm, FieldKeys.Tpm), (TrendRecorder.SecureBoot, FieldKeys.SecureBoot),
+            (TrendRecorder.BiosPassword, FieldKeys.BiosPassword), (TrendRecorder.Compliance, FieldKeys.ComplianceState),
+        }.Where(m => SwitchedOff(input, m.Item2)).Select(m => m.Item1));
         return new ReportTable("Trends", "Trends", "Number of devices and open alerts per day, by what is counted", 3,
             [
                 new("Day", ReportType.Day, "The day. The last sync of the day counts"),
-                new("Measure", ReportType.Text, "What is counted: Operating system, Operating system version, Template, Status, Activity, Source or Open alerts"),
+                new("Measure", ReportType.Text, "What is counted: Operating system, Operating system version, Template, Status, Activity, Source, Drive encryption, TPM, Secure Boot, BIOS password, Intune compliance or Open alerts"),
                 new("Value", ReportType.Text, "For example the name of the operating system"),
                 new("Count", ReportType.Whole, "Number of devices without archived ones, or of open alerts"),
             ],
@@ -351,6 +356,7 @@ public static class ReportingTables
 
     private static bool InFeed(ReportingConfig config, string key) =>
         key.StartsWith(ExploreFields.AccessPrefix, StringComparison.OrdinalIgnoreCase) ? config.IncludeAccess
+        : ExploreFields.Facts.Contains(key) ? false
         : !key.StartsWith(ExploreFields.TopdeskPrefix, StringComparison.OrdinalIgnoreCase)
           || config.Fields.Any(f => f.Published && string.Equals(f.Id, key[ExploreFields.TopdeskPrefix.Length..], StringComparison.OrdinalIgnoreCase));
 

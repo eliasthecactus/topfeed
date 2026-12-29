@@ -87,6 +87,8 @@ public sealed class ExploreDevice
     public IReadOnlyList<string> Sources { get; init; } = [];
     public IReadOnlyList<ExploreInstall> Installs { get; init; } = [];
     public IReadOnlyList<Core.Model.Drive> Drives { get; init; } = [];
+    /// <summary>Operating system, model and security in TopFeed's own words, by field key (<see cref="DeviceFacts"/>); without those nobody reports.</summary>
+    public IReadOnlyDictionary<string, string> Facts { get; init; } = new Dictionary<string, string>();
     /// <summary>Accounts and access from the push agent, by the part after <see cref="ExploreFields.AccessPrefix"/>; empty without.</summary>
     public IReadOnlyDictionary<string, string> Access { get; init; } = new Dictionary<string, string>();
 }
@@ -136,6 +138,17 @@ public static class ExploreFields
     /// <summary>How full the drive with the operating system is, in percent. The exact value, not the step TOPdesk gets.</summary>
     public const string SystemDriveUsed = "tf.systemDriveUsed";
     public const string DrivesEncrypted = "tf.drivesEncrypted";
+    // What TopFeed merged from the sources, whether or not TOPdesk has a field for it.
+    public const string Os = "tf.os", OsVersion = "tf.osVersion", Manufacturer = "tf.manufacturer", Model = "tf.model";
+    /// <summary>Encryption of the drive with the operating system: On, Off, or Suspended or not finished.</summary>
+    public const string Encryption = "tf.encryption";
+    public const string EncryptionMethod = "tf.encryptionMethod";
+    public const string Tpm = "tf.tpm", SecureBoot = "tf.secureBoot", Compliance = "tf.compliance", BiosPassword = "tf.biosPassword", PowerOnPassword = "tf.powerOnPassword";
+    /// <summary>The fields above: they are the same values as TOPdesk fields can have, but not in the tables of the feed.</summary>
+    public static readonly IReadOnlySet<string> Facts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        Os, OsVersion, Manufacturer, Model, Encryption, EncryptionMethod, Tpm, SecureBoot, Compliance, BiosPassword, PowerOnPassword,
+    };
     /// <summary>Prefix of the accounts and access values: "tf.access." and the field key (rdp_enabled ...), or "accountNames".</summary>
     public const string AccessPrefix = "tf.access.";
     public const string AccessAccountNames = "accountNames";
@@ -170,6 +183,17 @@ public static class ExploreFields
         new(FullestVolume, "Fullest volume (% used)", ExploreScope.Device, ExploreKind.Number, "Drives"),
         new(SystemDriveUsed, "System drive (% used)", ExploreScope.Device, ExploreKind.Number, "Drives"),
         new(DrivesEncrypted, "Drives encrypted", ExploreScope.Device, ExploreKind.Text, "Drives"),
+        new(Os, "Operating system (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(OsVersion, "Operating system version (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(Manufacturer, "Manufacturer (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(Model, "Model (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(Encryption, "Drive encryption", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(EncryptionMethod, "Encryption method", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(Tpm, "TPM", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(SecureBoot, "Secure Boot", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(BiosPassword, "BIOS password", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(PowerOnPassword, "Power-on password", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(Compliance, "Intune compliance", ExploreScope.Device, ExploreKind.Text, "Security"),
         .. Access(),
     ];
 

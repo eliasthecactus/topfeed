@@ -76,9 +76,10 @@ A view that an admin saves on the Explore page is a table too: "Old 7-Zip" becom
 
 ### Trends
 
-`Trends` counts the devices once a day: by operating system, operating system version, template, status, activity and source, and the open alerts by type. `SoftwareTrends` counts the devices per software version once a week. Archived devices are not counted. The last sync run of the day or week counts.
+`Trends` counts the devices once a day: by operating system, operating system version, template, status, activity and source, by drive encryption, TPM, Secure Boot, BIOS password and Intune compliance, and the open alerts by type. Devices of which no source reports a value are counted as "(empty)". `SoftwareTrends` counts the devices per software version once a week. Archived devices are not counted. The last sync run of the day or week counts.
 
 - The trends start with the first sync run after the update to this version. Earlier days cannot be filled in.
+- The five security measures came later than the others, so their lines start with the first sync run after that update.
 - They are kept for 3 years (`Safety__TrendDays`, see [Configuration](../install/configuration.md)).
 - A day without a sync run has no row.
 - Every measure counts the same devices again, so always filter `Trends` to one `Measure`. For the total number of devices, take the measure `Template` and add up its values.

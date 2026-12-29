@@ -433,6 +433,22 @@ public sealed class ReportingFeedTests
         Assert.Contains("access_account_names", (await feed.RowsAsync("View_Accounts"))[0].GetRawText());
     }
 
+    /// <summary>Otherwise a value would be readable although the TOPdesk field with it is switched off.</summary>
+    [Fact]
+    public async Task A_view_that_filters_by_a_security_value_is_not_in_the_feed_and_the_page_can_say_why()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        await using var feed = await Feed.StartAsync(p);
+        var encrypted = ExploreQuery.Default with { Filters = [new ExploreFilter(ExploreFields.Encryption, ExploreOp.Is, ["On"])] };
+        await feed.Explore.SaveViewAsync("Encrypted", encrypted, "test");
+        await feed.Explore.SaveViewAsync("Column only", ExploreQuery.Default with { Columns = [ExploreFields.AssetId, ExploreFields.Tpm] }, "test");
+        Assert.Equal(HttpStatusCode.NotFound, await feed.StatusAsync("View_Encrypted"));
+        Assert.DoesNotContain("TPM", (await feed.RowsAsync("View_Column_only"))[0].GetRawText(), StringComparison.OrdinalIgnoreCase);
+        var now = await feed.Reporting.GetAsync();
+        Assert.Equal(["Drive encryption"], ReportingTables.MissingFields(now.Data, now.Config, encrypted));
+    }
+
     [Fact]
     public async Task Columns_stay_the_same_while_topdesk_does_not_answer_and_when_a_field_is_empty_everywhere()
     {
@@ -488,9 +504,11 @@ public sealed class ReportingFeedTests
         Assert.All(trends, t => Assert.Equal(today.ToString("yyyy-MM-dd"), Text(t, "Day")));
         Assert.Equal(trends.Count, trends.Select(t => (Text(t, "Measure"), Text(t, "Value"))).Distinct().Count());
         var active = await p.QueryAsync(db => db.Devices.CountAsync(d => d.TopdeskReadAt != null && !d.TopdeskArchived));
-        foreach (var measure in new[] { TrendRecorder.OperatingSystem, TrendRecorder.OperatingSystemVersion, TrendRecorder.Template, TrendRecorder.Status, TrendRecorder.Activity })
+        foreach (var measure in new[] { TrendRecorder.OperatingSystem, TrendRecorder.OperatingSystemVersion, TrendRecorder.Template, TrendRecorder.Status, TrendRecorder.Activity,
+                     TrendRecorder.Encryption, TrendRecorder.Tpm, TrendRecorder.SecureBoot, TrendRecorder.BiosPassword, TrendRecorder.Compliance })
             Assert.Equal(active, trends.Where(t => Text(t, "Measure") == measure).Sum(t => t.GetProperty("Count").GetInt32()));
         Assert.Contains(trends, t => (Text(t, "Measure"), Text(t, "Value")) == (TrendRecorder.Source, "CrowdStrike Falcon"));
+        Assert.Contains(trends, t => (Text(t, "Measure"), Text(t, "Value")) == (TrendRecorder.Encryption, "On"));
         // The words of the pages, and a version that is already in the name of the system is not there twice.
         Assert.Subset(new HashSet<string?> { "Active", "Inactive", "No source" }, trends.Where(t => Text(t, "Measure") == TrendRecorder.Activity).Select(t => Text(t, "Value")).ToHashSet());
         var versions = Column(trends.Where(t => Text(t, "Measure") == TrendRecorder.OperatingSystemVersion), "Value");

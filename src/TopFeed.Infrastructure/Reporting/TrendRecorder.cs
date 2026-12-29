@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TopFeed.Infrastructure.Explore;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 
@@ -13,7 +14,14 @@ public static class TrendRecorder
 {
     /// <summary>What is counted, in the words of the feed. The names are stored: changing one splits its line in reports.</summary>
     public const string OperatingSystem = "Operating system", OperatingSystemVersion = "Operating system version", Template = "Template",
-        Status = "Status", Activity = "Activity", Source = "Source", OpenAlerts = "Open alerts";
+        Status = "Status", Activity = "Activity", Source = "Source", OpenAlerts = "Open alerts",
+        Encryption = "Drive encryption", Tpm = "TPM", SecureBoot = "Secure Boot", BiosPassword = "BIOS password", Compliance = "Intune compliance";
+
+    /// <summary>The measures TopFeed puts into words itself, with their field in Explore. A device nobody reports the value of counts under "".</summary>
+    private static readonly (string Measure, string Field)[] Security =
+    [
+        (Encryption, ExploreFields.Encryption), (Tpm, ExploreFields.Tpm), (SecureBoot, ExploreFields.SecureBoot), (BiosPassword, ExploreFields.BiosPassword), (Compliance, ExploreFields.Compliance),
+    ];
 
     private sealed record CountRow(string Measure, string Value, int Count);
 
@@ -47,6 +55,10 @@ public static class TrendRecorder
             union all
             select {OpenAlerts}, type, count(*)::int from alerts where status = 'open' group by 2
             """).ToListAsync(ct);
+
+        var active = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived).Select(d => d.Id).ToListAsync(ct);
+        var facts = await DeviceFacts.LoadAsync(db, await DeviceFacts.DrivesAsync(db, ct), ct);
+        counts.AddRange(Security.SelectMany(s => active.GroupBy(id => facts.GetValueOrDefault(id)?.GetValueOrDefault(s.Field) ?? "").Select(g => new CountRow(s.Measure, g.Key, g.Count()))));
 
         await db.TrendCounts.Where(t => t.Day == day).ExecuteDeleteAsync(ct);
         // Two templates with the same name are one line in a report.

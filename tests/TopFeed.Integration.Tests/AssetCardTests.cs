@@ -666,6 +666,34 @@ public sealed class AssetCardSecurityTests
     public void Secure_Boot(string? value, string family, string? expected) => Assert.Equal(expected, SecurityFacts.SecureBoot(value, family));
 
     [Theory]
+    [InlineData("""{"admin":"set","poweron":"not_set","method":"hp_wmi"}""", "Set", "Not set", "Set")]
+    [InlineData("""{"admin":"set","poweron":"set"}""", "Set", "Set", "Set, also at power-on")]
+    [InlineData("""{"admin":"not_set","poweron":"set"}""", "Not set", "Set", "Not set, only at power-on")]
+    [InlineData("""{"admin":"not_set","poweron":"unknown"}""", "Not set", null, "Not set")]
+    [InlineData("""{"admin":"certificate","poweron":"not_set"}""", "Certificate", "Not set", "Certificate")]
+    [InlineData("""{"admin":"unknown","poweron":"set"}""", null, "Set", "Only at power-on")]
+    // Nobody can say, which is not the same as none.
+    [InlineData("""{"admin":"unknown","poweron":"unknown"}""", null, null, null)]
+    [InlineData("""{"admin":"unknown","poweron":"not_set"}""", null, "Not set", null)]
+    [InlineData("{broken", null, null, null)]
+    [InlineData(null, null, null, null)]
+    public void Bios_password(string? json, string? admin, string? powerOn, string? card)
+    {
+        Assert.Equal((admin, powerOn), (SecurityFacts.BiosPassword(json), SecurityFacts.PowerOnPassword(json)));
+        var facts = SecurityFacts.Of(key => key == FieldKeys.BiosPassword ? json : null, []);
+        Assert.Equal(card, facts.Select(f => f.Value).SingleOrDefault());
+    }
+
+    [Theory]
+    [InlineData(BitLockerOn, null, null, "On", "BitLocker, XTS-AES 256")]
+    [InlineData("""{"os_volume":"off","method":"XtsAes128","protectors":["tpm"]}""", null, false, "Suspended or not finished", null)]
+    [InlineData("""{"os_volume":"on","method":"LUKS","protectors":[]}""", null, false, "Off", null)]
+    [InlineData(null, "true", null, "On", null)]
+    [InlineData(null, null, null, null, null)]
+    public void Encryption_to_count_devices_by(string? agent, string? intune, bool? systemVolume, string? state, string? method) =>
+        Assert.Equal((state, method), (SecurityFacts.EncryptionState(agent, intune, systemVolume), SecurityFacts.EncryptionMethod(agent, systemVolume)));
+
+    [Theory]
     [InlineData("compliant", "Compliant")]
     [InlineData("noncompliant", "Not compliant")]
     [InlineData("inGracePeriod", "Not compliant, in the grace period")]

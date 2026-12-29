@@ -1,18 +1,18 @@
 using System.Text.Json;
 using TopFeed.Core.Alerts;
-using TopFeed.Core.Model;
 
-namespace TopFeed.Host.Card;
+namespace TopFeed.Core.Model;
 
 /// <summary>
-/// Drive encryption, TPM, Secure Boot and compliance in words. The agent sends the first two as objects, which are kept as
-/// JSON; what cannot be read is left out, never shown as "off".
+/// Drive encryption, TPM, Secure Boot, BIOS password and compliance in words, the same on the card inside TOPdesk, in
+/// Explore and on the dashboards. The agent sends some of them as objects, which are kept as JSON; what cannot be read is
+/// left out, never shown as "off".
 /// </summary>
 public static class SecurityFacts
 {
     /// <summary>Label and value, only what a source reports.</summary>
     /// <param name="value">The merged value of a field, null when there is none.</param>
-    /// <param name="drives">The drives the card shows.</param>
+    /// <param name="drives">The drives of the device.</param>
     public static List<(string Label, string Value)> Of(Func<string, string?> value, IReadOnlyList<Drive> drives)
     {
         var facts = new List<(string, string)>();
@@ -23,6 +23,7 @@ public static class SecurityFacts
         Add("Drive encryption", Encryption(value(FieldKeys.BitLocker), value(FieldKeys.IsEncrypted), system?.Encrypted, others));
         Add("TPM", Tpm(value(FieldKeys.Tpm)));
         Add("Secure Boot", SecureBoot(value(FieldKeys.SecureBoot), value(FieldKeys.OsFamily)));
+        Add("BIOS password", BiosPasswordText(value(FieldKeys.BiosPassword)));
         Add("Intune compliance", Compliance(value(FieldKeys.ComplianceState)));
         return facts;
     }
@@ -34,13 +35,49 @@ public static class SecurityFacts
     /// <param name="notEncrypted">Other volumes of the device that are not encrypted: named when the one with the operating system is.</param>
     public static string? Encryption(string? agent, string? intune, bool? systemVolume, IReadOnlyList<string>? notEncrypted = null)
     {
-        var on = systemVolume ?? AlertRules.ParseAgentEncryption(agent);
-        var method = Text(Object(agent), "method");
-        if (on is null) return bool.TryParse(intune, out var encrypted) ? encrypted ? "On" : "Off" : null;
-        if (on == true) return (Method(method) is { } name ? $"On ({name})" : "On") + (notEncrypted is { Count: > 0 } ? $", but not {string.Join(", ", notEncrypted)}" : "");
-        // Windows names the method of a volume that is encrypted while its protection is suspended or still being set up.
-        return BitLocker(method) is not null ? "BitLocker is suspended or not finished" : "Off";
+        var state = EncryptionState(agent, intune, systemVolume);
+        if (state != On) return state == Suspended ? "BitLocker is suspended or not finished" : state;
+        return (EncryptionMethod(agent, systemVolume) is { } name ? $"On ({name})" : On) + (notEncrypted is { Count: > 0 } ? $", but not {string.Join(", ", notEncrypted)}" : "");
     }
+
+    public const string On = "On", Off = "Off", Suspended = "Suspended or not finished";
+
+    /// <summary><see cref="On"/>, <see cref="Off"/> or <see cref="Suspended"/>, as in <see cref="Encryption"/>: without the method, to count devices by it.</summary>
+    public static string? EncryptionState(string? agent, string? intune, bool? systemVolume)
+    {
+        if ((systemVolume ?? AlertRules.ParseAgentEncryption(agent)) is not { } on) return bool.TryParse(intune, out var encrypted) ? encrypted ? On : Off : null;
+        // Windows names the method of a volume that is encrypted while its protection is suspended or still being set up.
+        return on ? On : BitLocker(Text(Object(agent), "method")) is not null ? Suspended : Off;
+    }
+
+    /// <summary>"BitLocker, XTS-AES 256", "FileVault" or "LUKS" while the drive with the operating system is encrypted; only the agent says so.</summary>
+    public static string? EncryptionMethod(string? agent, bool? systemVolume) =>
+        (systemVolume ?? AlertRules.ParseAgentEncryption(agent)) == true ? Method(Text(Object(agent), "method")) : null;
+
+    /// <summary>
+    /// Whether changing the BIOS settings needs a password: "Set", "Not set", or "Certificate" where a certificate takes its
+    /// place (Lenovo, Dell). The agent never sends a password.
+    /// </summary>
+    public static string? BiosPassword(string? json) => PasswordState(Text(Object(json), "admin"));
+
+    /// <summary>Whether the device asks for a password before it starts.</summary>
+    public static string? PowerOnPassword(string? json) => PasswordState(Text(Object(json), "poweron"));
+
+    private static string? BiosPasswordText(string? json) => (BiosPassword(json), PowerOnPassword(json)) switch
+    {
+        (null, "Set") => "Only at power-on",
+        ("Not set", "Set") => "Not set, only at power-on",
+        ({ } admin, "Set") => $"{admin}, also at power-on",
+        var (admin, _) => admin,
+    };
+
+    private static string? PasswordState(string? state) => state?.ToLowerInvariant() switch
+    {
+        "set" => "Set",
+        "not_set" => "Not set",
+        "certificate" => "Certificate",
+        _ => null,
+    };
 
     public static string? Tpm(string? json)
     {

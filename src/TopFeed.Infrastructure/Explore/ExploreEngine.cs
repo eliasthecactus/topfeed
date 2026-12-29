@@ -222,7 +222,7 @@ public static partial class ExploreEngine
             d.Access.GetValueOrDefault(key[ExploreFields.AccessPrefix.Length..]),
         _ when key.StartsWith(ExploreFields.TopdeskPrefix, StringComparison.OrdinalIgnoreCase) =>
             d.Fields.GetValueOrDefault(key[ExploreFields.TopdeskPrefix.Length..]),
-        _ => null,
+        _ => d.Facts.GetValueOrDefault(key),
     };
 
     public static string? InstallValue(ExploreInstall i, string key) => key switch

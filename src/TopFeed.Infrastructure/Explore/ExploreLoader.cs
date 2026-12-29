@@ -34,12 +34,8 @@ public static class ExploreLoader
                                select new { s.DeviceId, s.VersionId, p.DisplayName, v.Version, p.Publisher, s.Source, s.LastSeenAt, s.MissingSince }).ToListAsync(ct))
             .ToLookup(i => i.DeviceId, i => new ExploreInstall(i.DisplayName, i.Version, i.Publisher, sourceName(i.Source), i.LastSeenAt, i.MissingSince, i.VersionId));
 
-        // Only the drives out of the records, which hold much more.
-        var drives = (await db.Database.SqlQuery<DriveRecord>($"""
-                select device_id, source, record_id, last_seen_at, (normalized_json -> 'drives')::text as drives_json
-                from source_records where device_id is not null and not is_deleted and superseded_by is null and normalized_json -> 'drives' is not null
-                """).ToListAsync(ct))
-            .ToLookup(r => r.DeviceId, r => (Record: new SourceRecord { Source = Enum.Parse<SourceKind>(r.Source), RecordId = r.RecordId, Drives = Json.TryRead<List<Drive>>(r.DrivesJson) }, r.LastSeenAt));
+        var drives = await DeviceFacts.DrivesAsync(db, ct);
+        var facts = await DeviceFacts.LoadAsync(db, drives, ct);
 
         // Accounts and access: only from the push agent, the newest record of a device counting.
         var access = (await db.Database.SqlQuery<AccessRecord>($"""
@@ -95,7 +91,8 @@ public static class ExploreLoader
                 Status = p.Row.TopdeskStatus, Archived = p.Row.TopdeskArchived, Fields = values, Dates = dates,
                 LastSeen = p.Row.LastSeenAt, Activity = p.Row.ActivityState,
                 Sources = sources[p.Row.Id].Distinct().Order(StringComparer.OrdinalIgnoreCase).ToList(),
-                Drives = DriveList.Choose(drives[p.Row.Id])?.Drives ?? [],
+                Drives = drives.GetValueOrDefault(p.Row.Id) ?? [],
+                Facts = facts.GetValueOrDefault(p.Row.Id) ?? [],
                 Access = access.GetValueOrDefault(p.Row.Id) ?? new Dictionary<string, string>(),
                 Installs = installs[p.Row.Id].OrderBy(i => i.Product, StringComparer.OrdinalIgnoreCase).ToList(),
             };
@@ -107,7 +104,6 @@ public static class ExploreLoader
         };
     }
 
-    private sealed record DriveRecord(Guid DeviceId, string Source, string RecordId, DateTimeOffset? LastSeenAt, string? DrivesJson);
     private sealed record AccessRecord(Guid DeviceId, DateTimeOffset? LastSeenAt, string? AccessJson);
 
     /// <summary>The values Explore shows of an access report: true and false as yes and no, like the TOPdesk checkboxes.</summary>

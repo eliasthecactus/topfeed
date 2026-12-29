@@ -222,4 +222,35 @@ public sealed class ExploreLoaderTests
         var r = ExploreEngine.Run(data, ExploreQuery.Default with { View = ExploreView.Software }, DateTimeOffset.UtcNow);
         Assert.NotEmpty(r.Rows);
     }
+
+    /// <summary>Operating system, model and security are there without a TOPdesk field for them, in the words of the card.</summary>
+    [Fact]
+    public async Task Security_and_system_can_be_asked_for_without_a_TOPdesk_field()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
+        async Task<ExploreSnapshot> Load() => await p.QueryAsync(db => ExploreLoader.LoadAsync(db, mapping, new Dictionary<string, (string, string)>(), s => s, DateTimeOffset.UtcNow, default));
+        static Dictionary<string, int> Count(ExploreSnapshot data, string field) =>
+            ExploreEngine.Run(data, ExploreQuery.Default with { GroupBy = [field], Display = "groups" }, DateTimeOffset.UtcNow).Groups.ToDictionary(g => g.Keys[0], g => g.Devices);
+
+        var data = await Load();
+        foreach (var key in new[] { ExploreFields.Os, ExploreFields.OsVersion, ExploreFields.Manufacturer, ExploreFields.Model, ExploreFields.Encryption, ExploreFields.EncryptionMethod,
+                     ExploreFields.Tpm, ExploreFields.SecureBoot, ExploreFields.BiosPassword, ExploreFields.PowerOnPassword, ExploreFields.Compliance })
+        {
+            Assert.Contains(data.Fields, f => f.Key == key);
+            Assert.Contains(data.Devices, d => ExploreEngine.DeviceValue(d, key) is { Length: > 0 });
+        }
+        Assert.Subset(new HashSet<string> { "Set", "Not set", ExploreEngine.EmptyValue }, Count(data, ExploreFields.BiosPassword).Keys.ToHashSet());
+        Assert.Subset(new HashSet<string> { "2.0", "None", ExploreEngine.EmptyValue }, Count(data, ExploreFields.Tpm).Keys.ToHashSet());
+
+        // One device after another state: only this one is found.
+        var id = data.Devices.First(d => d.Facts.GetValueOrDefault(ExploreFields.EncryptionMethod) == "BitLocker, XTS-AES 256").Id;
+        await p.QueryAsync(db => db.Database.ExecuteSqlAsync($$"""
+            update devices set merged_json = jsonb_set(merged_json, '{bitlocker,value}', to_jsonb('{"os_volume":"off","method":"XtsAes256"}'::text)) where id = {{id}}
+            """));
+        await p.QueryAsync(db => db.Database.ExecuteSqlAsync($"update source_records set normalized_json = normalized_json - 'drives' where device_id = {id}"));
+        var suspended = ExploreEngine.Run(await Load(), ExploreQuery.Default with { Filters = [new ExploreFilter(ExploreFields.Encryption, ExploreOp.Is, ["Suspended or not finished"])] }, DateTimeOffset.UtcNow);
+        Assert.Equal([id], suspended.Rows.Select(r => r.DeviceId!.Value));
+    }
 }
