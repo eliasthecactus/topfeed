@@ -32,6 +32,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<DashboardEntity> Dashboards => Set<DashboardEntity>();
     public DbSet<DashboardLinkEntity> DashboardLinks => Set<DashboardLinkEntity>();
     public DbSet<SoftwareTrendEntity> SoftwareTrends => Set<SoftwareTrendEntity>();
+    public DbSet<WarrantyEntity> Warranties => Set<WarrantyEntity>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) =>
         // SourceRecordSoftwareEntity shares the row of its record and has one nullable column. That a record without a
@@ -231,6 +232,11 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.Prefix);
         });
         b.Entity<SoftwareTrendEntity>(e => e.HasKey(x => new { x.Week, x.VersionId }));
+        b.Entity<WarrantyEntity>(e =>
+        {
+            e.HasKey(x => x.Serial);
+            e.Property(x => x.PeriodsJson).HasColumnType("jsonb");
+        });
         b.Entity<ApiKeyEntity>(e =>
         {
             e.HasKey(x => x.Id);

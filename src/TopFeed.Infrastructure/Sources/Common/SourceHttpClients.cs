@@ -12,4 +12,5 @@ public static class SourceHttpClients
     public const string Splashtop = "sources.splashtop";
     public const string SentinelOne = "sources.sentinelone";
     public const string TenableOt = "sources.tenableot";
+    public const string Lenovo = "sources.lenovo";
 }

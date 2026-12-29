@@ -5,7 +5,7 @@ A source is an integration that delivers records. This page describes each sourc
 > [!WARNING]
 > **Not every source has met a real system**
 >
-> Intune, Active Directory, CrowdStrike, vCenter, a Splashtop On-Prem gateway and the push agent have been used in one real environment. SentinelOne, Tenable OT Security, Azure and the Splashtop cloud were only tested with sample data. See [Status and known limitations](../status.md#used-with-real-systems).
+> Intune, Active Directory, CrowdStrike, vCenter, a Splashtop On-Prem gateway and the push agent have been used in one real environment. SentinelOne, Tenable OT Security, Azure, the Splashtop cloud and the Lenovo warranty lookup were only tested with sample data. See [Status and known limitations](../status.md#used-with-real-systems).
 
 ## Comparison
 
@@ -20,6 +20,8 @@ A source is an integration that delivers records. This page describes each sourc
 | Tenable OT Security | Pull | Serial number, where it could read one | Yes | Yes | Yes | No, confirmed by hand |
 | Active Directory | Pull | No | Yes | Yes | Yes | Yes |
 | Splashtop | Pull | Serial number, if the gateway sends it | Yes | Yes | Yes | No, confirmed by hand |
+
+[Lenovo warranty](./lenovo.md) is not in this table: it reports no devices, it only adds the warranty to those of the sources.
 
 What the columns mean:
 
@@ -59,6 +61,7 @@ Each integration has an interval in minutes (minimum 5, maximum 10'080). The dem
 | `azure` | Azure | 60 |
 | `sentinelone` | SentinelOne | 60 |
 | `tenable-ot` | Tenable OT Security | 240 |
+| `lenovo` | Lenovo warranty | every sync run (only devices that are due) |
 
 You can add several integrations of the same type, for example a second vCenter with the ID `vcenter-2`.
 

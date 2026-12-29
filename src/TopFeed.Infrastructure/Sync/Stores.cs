@@ -193,6 +193,8 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
             if (IntegrationRules.IsSingleInstance(type) && await db.Integrations.AnyAsync(i => i.Type == input.Type, ct))
                 return $"There is already a {type} integration. Only one is possible.";
         }
+        if (type == IntegrationType.Splashtop && Json.TryRead<Dictionary<string, string>>(input.SettingsJson) is { } splashtop
+            && Sources.Splashtop.SplashtopLinks.Error(splashtop.GetValueOrDefault) is { } linkError) return linkError;
         if (input.UseFake && !FakeAllowed && existing?.UseFake != true) return "Demo data cannot be switched on in production.";
         return null;
     }
@@ -247,6 +249,7 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
         if (affectedDevices.Count > 0)
             await db.Devices.Where(d => affectedDevices.Contains(d.Id))
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "integration deleted"), ct);
+        if (e.Type == nameof(IntegrationType.Lenovo)) await Warranties.WarrantyLookup.ForgetAsync(db, ct);
         db.Integrations.Remove(e);
         db.ConfigAudit.Add(new ConfigAuditEntity { At = DateTimeOffset.UtcNow, User = user, Area = "integration", Key = id, OldValue = e.Name, NewValue = "(deleted)" });
         await db.SaveChangesAsync(ct);

@@ -17,13 +17,13 @@ public sealed record SyncProgressState(string Trigger, DateTimeOffset StartedAt,
 public sealed class SyncProgress
 {
     public const string TopdeskStep = "topdesk", AgentsStep = "agents", MatchingStep = "matching", ListsStep = "lists",
-        PreviewStep = "preview", DevicesStep = "devices", SoftwareStep = "software", AlertsStep = "alerts";
+        PreviewStep = "preview", DevicesStep = "devices", SoftwareStep = "software", AlertsStep = "alerts", WarrantyStep = "warranty";
     public static string SourceStep(string integrationId) => "source:" + integrationId;
 
     /// <summary>Seconds assumed for a step that never ran here. The preview runs only when needed, so it counts for nothing until it did.</summary>
     private static double Assumed(string step) => step switch
     {
-        AgentsStep or ListsStep or AlertsStep => 2, MatchingStep => 3, PreviewStep => 0, _ => 10,
+        AgentsStep or ListsStep or AlertsStep or WarrantyStep => 2, MatchingStep => 3, PreviewStep => 0, _ => 10,
     };
 
     private readonly Lock _lock = new();

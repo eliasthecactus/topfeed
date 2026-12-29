@@ -97,7 +97,7 @@
                             <span class="tf-muted tf-small">@Display.Integration(i.Type)</span>
                             <span class="tf-health-badges">
                                 <StatusBadge Status="@h" Text="@Display.Health(h)" Tip="@(h switch { "Healthy" => "The last sync succeeded and is recent.", "Degraded" => "The last sync failed or was incomplete, or there was no successful sync for more than twice the interval.", "Unhealthy" => "Three or more syncs in a row failed. A Sync failure alert is raised.", "Disabled" => "Switched off: not read in any run.", _ => null })" />
-                                @if (i.DryRun && i.Type != nameof(IntegrationType.Topdesk)) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" Tip="Changes caused by this integration's data are only planned, not written to TOPdesk." /> }
+                                @if (i.DryRun && (!Enum.TryParse<IntegrationType>(i.Type, out var type) || IntegrationRules.HasOwnDryRun(type))) { <StatusBadge Text="Dry run" Color="BadgeColor.Warning" Appearance="BadgeAppearance.Outline" Tip="Changes caused by this integration's data are only planned, not written to TOPdesk." /> }
                                 @if (i.UseFake) { <StatusBadge Text="Demo data" Color="BadgeColor.Informative" Appearance="BadgeAppearance.Outline" Tip="The integration returns generated test devices instead of calling the real system." /> }
                             </span>
                             <span class="tf-muted tf-small tf-nowrap" title="@Fmt.Time(i.LastSuccessAt)">@(i.LastSuccessAt is null ? "Never synced" : "Last sync " + Fmt.Ago(i.LastSuccessAt))</span>

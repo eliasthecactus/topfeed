@@ -108,6 +108,21 @@ public sealed class ExploreEngineTests
     }
 
     [Fact]
+    public void Dates_ahead_such_as_the_end_of_a_warranty()
+    {
+        var data = Data();
+        var fields = data.Fields.Append(new("td.warranty", "Warranty", ExploreScope.Device, ExploreKind.Date, "TOPdesk fields")).ToList();
+        var ends = new Dictionary<string, int?> { ["PC-1"] = 0, ["PC-2"] = 60, ["PC-3"] = 120, ["PC-10"] = -5, ["SRV-1"] = null };
+        foreach (var d in data.Devices)
+            if (ends.GetValueOrDefault(d.Name) is { } days) d.Fields["td.warranty"[3..]] = Now.AddDays(days).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        data = new ExploreSnapshot { LoadedAt = Now, Fields = fields, Devices = data.Devices };
+        List<string> Found(ExploreOp op, string value) => Names(ExploreEngine.Run(data, Q(F("td.warranty", op, value)), Now));
+        Assert.Equal(["PC-1", "PC-2"], Found(ExploreOp.InNextDays, "90"));   // today counts, the past and an empty value do not
+        Assert.Equal(["PC-1", "PC-10"], Found(ExploreOp.WithinDays, "30"));  // and a date ahead is not in the last days
+        Assert.Equal(["PC-10", "SRV-1"], Found(ExploreOp.OlderThanDays, "1"));
+    }
+
+    [Fact]
     public void Software_and_installation_views_count_devices()
     {
         var software = ExploreEngine.Run(Data(), Q() with { View = ExploreView.Software, Sort = ExploreFields.Devices, Descending = true }, Now);

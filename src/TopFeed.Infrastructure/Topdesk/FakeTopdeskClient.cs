@@ -88,6 +88,12 @@ public sealed class FakeTopdeskClient : ITopdeskClient
     /// <summary>Leaves an asset out of the asset list although it exists: a read that returns only part of the inventory (for tests).</summary>
     public void HideFromList(string id, bool hidden = true) { lock (_lock) { if (hidden) _hidden.Add(id); else _hidden.Remove(id); } }
 
+    /// <summary>Date fields come back as timestamps, as a real TOPdesk returns them, and not as they were written (for tests).</summary>
+    public bool DatesAsTimestamps { get; set; }
+
+    /// <summary>Reading a single asset leaves out its empty fields instead of returning them as null (for tests).</summary>
+    public bool OmitEmptyFields { get; set; }
+
     /// <summary>Makes reading this single asset fail (for tests).</summary>
     /// <summary>Grid writes answer 500, as a TOPdesk that does not take the grid in this form.</summary>
     public bool FailGridWrites { get; set; }
@@ -161,7 +167,8 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         lock (_lock)
         {
             if (_failGet.Contains(id)) throw new TopdeskApiException(System.Net.HttpStatusCode.ServiceUnavailable, "GET", "assets/{id}", null);
-            return Task.FromResult(_assets.TryGetValue(id, out var a) ? ToAsset(a) : null);
+            var asset = _assets.TryGetValue(id, out var a) ? ToAsset(a) : null;
+            return Task.FromResult(asset is not null && OmitEmptyFields ? asset with { Fields = asset.Fields.Where(f => f.Value is not null).ToDictionary() } : asset);
         }
     }
 
@@ -441,7 +448,11 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         var options = a.Fields.Where(kv => kv.Value is not null)
             .Select(kv => (kv.Key, Option: tpl.Fields.FirstOrDefault(f => f.Id == kv.Key)?.Options.FirstOrDefault(o => o.Id == kv.Value)))
             .Where(x => x.Option is { Id: not null }).ToDictionary(x => x.Key, x => x.Option!.Value);
-        return new(a.Id, a.Name, a.TemplateId, tpl.Name, a.Archived ? "archived" : a.Status, a.Archived, new Dictionary<string, string?>(a.Fields), a.ModifiedAt)
+        var fields = new Dictionary<string, string?>(a.Fields);
+        if (DatesAsTimestamps)
+            foreach (var f in tpl.Fields.Where(f => f.Type == "date"))
+                if (fields.GetValueOrDefault(f.Id) is { Length: 10 } day) fields[f.Id] = day + "T00:00:00.000+0000";
+        return new(a.Id, a.Name, a.TemplateId, tpl.Name, a.Archived ? "archived" : a.Status, a.Archived, fields, a.ModifiedAt)
             { Options = options };
     }
 
@@ -528,6 +539,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T(CardKeyField, "TopFeed: card key"),
             T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
             T("risk_score", "Risk score", "number"), T("risk_level", "Risk level"), T("zero_trust_score", "Zero Trust score", "number"),
+            T("warranty_end", "Warranty end", "date"), T("warranty_service", "Warranty service"),
         ];
         TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number"), T("system_drive_used", "System drive used (%)", "number"), T("descriptions", "Descriptions")];
         return

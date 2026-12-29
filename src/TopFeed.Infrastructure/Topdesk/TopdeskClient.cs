@@ -261,7 +261,7 @@ public sealed class TopdeskClient : ITopdeskClient
                     var page = new List<string>(items.Count);
                     foreach (var item in items.OfType<JsonObject>())
                     {
-                        var asset = ParseAsset(item, templateId, template?.Name, archived);
+                        var asset = ParseAsset(item, templateId, template?.Name, archived, fields);
                         if (asset is null) continue;
                         page.Add(asset.Id);
                         if (seen.Add(asset.Id)) yield return asset;
@@ -368,9 +368,10 @@ public sealed class TopdeskClient : ITopdeskClient
     /// List items are flat objects (<c>id</c>, <c>text</c>/<c>name</c>,
     /// <c>archived</c>, field IDs as properties); the single GET wraps values in <c>data</c> and template info in
     /// <c>metadata</c>. Dropdown values are objects; fields keep their option <c>id</c> because mappings use option IDs,
-    /// the status keeps the option name (see <see cref="StatusOf"/>).
+    /// the status keeps the option name (see <see cref="StatusOf"/>). A field of <paramref name="asked"/> without a value in
+    /// the answer is an empty one. A field TOPdesk refused in the list is not in <paramref name="asked"/> and stays missing.
     /// </summary>
-    internal TopdeskAsset? ParseAsset(JsonObject item, string? templateId, string? templateName, bool archivedDefault)
+    internal TopdeskAsset? ParseAsset(JsonObject item, string? templateId, string? templateName, bool archivedDefault, IReadOnlyList<string>? asked = null)
     {
         var data = item["data"] as JsonObject ?? item;
         var meta = item["metadata"] as JsonObject;
@@ -387,6 +388,9 @@ public sealed class TopdeskClient : ITopdeskClient
             // A dropdown value is an object with the option ID and its name: remember both, to translate values later.
             if (value is JsonObject o && Str(o, "id") is { } oid && (Str(o, "name") ?? Str(o, "text")) is { } oname) options[key] = (oid, oname);
         }
+
+        foreach (var field in asked ?? [])
+            if (!MetaKeys.Contains(field)) fields.TryAdd(field, null);
 
         var name = Str(data, "name") ?? Str(item, "text") ?? Str(data, "text") ?? id;
         fields.Remove("name");

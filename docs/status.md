@@ -12,7 +12,7 @@ This page says plainly what has been verified and what has not. Read it before y
 | System | State |
 | --- | --- |
 | TOPdesk, Microsoft Intune, Active Directory, CrowdStrike Falcon, VMware vCenter, Splashtop On-Prem gateway, push agent | Used in one real environment, and it worked |
-| SentinelOne, Tenable OT Security, Microsoft Azure, Splashtop cloud | Tests with sample data only |
+| SentinelOne, Tenable OT Security, Microsoft Azure, Splashtop cloud, Lenovo warranty | Tests with sample data only |
 
 TopFeed also wrote to that TOPdesk, with dry run off. What is recorded is that these systems were used, not every single function. Optional parts and writes that nobody has confirmed one by one stay listed as open under [TOPdesk API assumptions](#topdesk-api-assumptions) and [Source adapters](#source-adapters).
 
@@ -59,6 +59,7 @@ TopFeed also wrote to that TOPdesk, with dry run off. What is recorded is that t
 For these it is not recorded that a real TOPdesk accepted them. Most are marked "Unverified" in the code:
 
 - the modification date filter of the asset list, only used with `Topdesk__IncrementalReads`
+- how the asset list shows an empty field: TopFeed takes an empty text, `null` and a field that is asked for but missing in the answer as empty
 - whether number and date fields accept the text values TopFeed sends
 - whether a template numbers its assets (`metadata.autoNumbering` of `GET /assetmgmt/assets/blank?templateId=`) and the maximum length of the Asset-ID (`GET /assetmgmt/fields/name`, v2 form); without an answer TopFeed sends the name, and shortens it after a "too long" refusal
 - searching Asset-IDs over all templates (`GET /assetmgmt/assets?nameFragment=...&fields=name`, without `templateId`), for `{counter}` in an Asset-ID pattern; if TOPdesk refuses it, the counter only knows the assets TopFeed reads and skips a refused Asset-ID
@@ -80,6 +81,7 @@ If any of these differ in your TOPdesk version, reads or writes will fail or beh
 | Tenable OT Security | The query follows Tenable's published schema and was only tested with sample data. Not confirmed: the page size of 200 for assets on every version (it is the default of Tenable's own library), which adapters an asset behind a router is listed with, and the risk score. |
 | vCenter | Used with a real vCenter. Three optional parts are not confirmed there: host hardware and the notes of the virtual machines through the SOAP API were tested with sample data. The network details of a VM (addresses, gateway, DNS servers, DHCP, name of the port group) follow VMware's API reference and were only tested with sample data. |
 | Azure | Requests and field names follow Microsoft's documentation. Not confirmed there: that Resource Graph returns the exact operating system name and version and the hostname inside the VM (the image and the configured name are used without them), and that the custom role with three actions is enough. |
+| Lenovo warranty | Requests and field names follow Lenovo's documentation of the eSupport API 2.5 and were only tested with sample data. Not confirmed: how many serial numbers one request may have (TopFeed sends 50), the format of the dates and the field with the error code. |
 | Active Directory | Used with a real domain. In the tests, sign-in and paging run against a stubbed connection; more than 1'000 computers (one page) are not confirmed. |
 | Push agent on Windows | The registry locations for the Splashtop ID (`SUUID`) and the Falcon agent ID are not confirmed on real installations. |
 

@@ -18,11 +18,11 @@ Edited on the **Integrations** page. Common properties of every integration:
 | --- | --- |
 | ID | Lower-case letters, digits and dashes. Cannot be changed later. Examples: `topdesk`, `intune`, `vcenter-1`. The push agent always has the ID `push-agent`. |
 | Name | Display name |
-| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure, SentinelOne, Tenable OT Security. TOPdesk and the push agent exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
+| Type | TOPdesk, Push agent, Active Directory, Intune, CrowdStrike, Splashtop, vCenter, Azure, SentinelOne, Tenable OT Security, Lenovo warranty. TOPdesk, the push agent and Lenovo exist once; the other types can be added several times (for example two vCenters). The type cannot be changed later. |
 | On | Disabled integrations are not read. Their existing records stay. |
-| Dry run | Holds back every write caused by data from this integration, software included. Not for TOPdesk: use the global or per-kind switches on the Dry run page. See [Dry run](../guide/dry-run.md). |
+| Dry run | Holds back every write caused by data from this integration, software included. Not for TOPdesk and Lenovo: use the global or per-kind switches on the Dry run page. See [Dry run](../guide/dry-run.md). |
 | Demo data | Uses the built-in demo fleet instead of the real system. Cannot be switched on in Production. |
-| Interval | Minutes between reads, 5 to 10'080. Not for TOPdesk and the push agent: TOPdesk is read and pushed data is processed in every sync run (`Scheduler__IntervalMinutes`). |
+| Interval | Minutes between reads, 5 to 10'080. Not for TOPdesk, the push agent and Lenovo: TOPdesk is read, pushed data is processed and new Lenovo devices are looked up in every sync run (`Scheduler__IntervalMinutes`). |
 
 Secrets (passwords, tokens, client secrets) are write-only. They are stored encrypted, never shown again and replaced only when you type a new value.
 

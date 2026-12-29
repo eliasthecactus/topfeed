@@ -55,6 +55,7 @@
       "sources/splashtop",
       "sources/vcenter",
       "sources/azure",
+      "sources/lenovo",
       "sources/topdesk"
     ]
   },

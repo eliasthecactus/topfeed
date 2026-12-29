@@ -2,7 +2,7 @@ using TopFeed.Core.Model;
 
 namespace TopFeed.Infrastructure.Integrations;
 
-public enum IntegrationType { PushAgent, ActiveDirectory, Intune, CrowdStrike, Splashtop, VCenter, Topdesk, Azure, SentinelOne, TenableOt }
+public enum IntegrationType { PushAgent, ActiveDirectory, Intune, CrowdStrike, Splashtop, VCenter, Topdesk, Azure, SentinelOne, TenableOt, Lenovo }
 
 /// <summary>
 /// One configured integration instance (several vCenters are several instances). Stored in the database and edited in
@@ -41,6 +41,7 @@ public sealed record IntegrationConfig
         IntegrationType.Azure => SourceKind.Azure,
         IntegrationType.SentinelOne => SourceKind.SentinelOne,
         IntegrationType.TenableOt => SourceKind.TenableOt,
+        IntegrationType.Lenovo => SourceKind.Lenovo,
         _ => SourceKind.Topdesk,
     };
 }
@@ -51,10 +52,22 @@ public static class IntegrationRules
     /// <summary>Agent data is always stored under this ID, so the push agent integration must use it.</summary>
     public const string PushAgentId = "push-agent";
 
-    /// <summary>TOPdesk is the one target and the push agent is one endpoint: a second instance would be ignored.</summary>
-    public static bool IsSingleInstance(IntegrationType t) => t is IntegrationType.Topdesk or IntegrationType.PushAgent;
+    /// <summary>TOPdesk is the one target, the push agent is one endpoint and there is one Lenovo: a second instance would be ignored.</summary>
+    public static bool IsSingleInstance(IntegrationType t) => t is IntegrationType.Topdesk or IntegrationType.PushAgent or IntegrationType.Lenovo;
 
-    /// <summary>TOPdesk is read and the agent queue processed in every run, so their interval is the scheduler's.</summary>
+    /// <summary>
+    /// Read with an <see cref="ISourceAdapter"/>. The others are TOPdesk (the target), the push agent (reports by itself) and
+    /// Lenovo, which only adds values to devices the sources already found.
+    /// </summary>
+    public static bool IsPulled(IntegrationType t) => !IsSingleInstance(t);
+
+    /// <summary>
+    /// Has a dry run switch of its own, which holds back what its records cause. TOPdesk is the target, and Lenovo has no
+    /// records: its values reach TOPdesk only through a field an admin maps, together with the other fields of the device.
+    /// </summary>
+    public static bool HasOwnDryRun(IntegrationType t) => t is not (IntegrationType.Topdesk or IntegrationType.Lenovo);
+
+    /// <summary>TOPdesk is read, the agent queue processed and new Lenovo devices looked up in every run, so their interval is the scheduler's.</summary>
     public static bool HasOwnInterval(IntegrationType t) => !IsSingleInstance(t);
 
     /// <summary>The enabled instance of a single-instance type (the oldest ID wins if old data has more than one).</summary>
@@ -99,7 +112,7 @@ public static class IntegrationHealth
 {
     /// <summary>
     /// Healthy, Degraded, Unhealthy or Disabled. A source is read at the first scheduler tick after its interval, so it
-    /// counts as late after twice the larger of the two; TOPdesk and the push agent are handled in every run.
+    /// counts as late after twice the larger of the two; TOPdesk, the push agent and Lenovo are handled in every run.
     /// </summary>
     public static string Of(Persistence.IntegrationEntity i, int schedulerMinutes, DateTimeOffset now)
     {

@@ -26,9 +26,34 @@
 | `clientId` | | On-Prem: API client ID |
 | `clientSecret` | | On-Prem: API client secret (secret) |
 | `readInventory` | `true` | On-Prem: read serial number, hardware, operating system, domain and last user from the inventory (gateway 3.38 or later). Software is not read |
+| `sessionLink` | | Link that starts a session, see [below](#a-button-that-starts-a-session) |
 | `baseUrl` | `https://webapi.splashtop.com` | Cloud: API address |
 | `teamId` | | Cloud: team ID |
 | `pathTemplate` | `/api/open/v1/teams/{teamId}/computers?page={page}&per_page={pageSize}` | Cloud: request path |
 | `pageSize` | 100 | Cloud |
 | `apiToken` | | Cloud: secret |
 | `csvPath` | | Read a CSV export from this path instead of the API |
+
+## A button that starts a session
+
+Every device that is in Splashtop has the button **Splashtop web console**, on its page and on the [TOPdesk card](../admin/topdesk-card.md). It opens the address of your gateway, or the cloud console.
+
+With a "Link that starts a session" the device also has the button **Start session**, which opens the Splashtop app on the computer of the person who clicks, with this device. Splashtop does not publish the format of that link for On-Prem, so TopFeed cannot fill it in:
+
+1. In the Splashtop web console, start a session with any computer.
+2. The browser asks whether it may open the Splashtop app. Find out the link behind it, for example in the developer tools (F12): it starts with `st-` or `splashtop`.
+3. Enter this link and replace the part that names the computer:
+
+| Placeholder | Is replaced with |
+| --- | --- |
+| `{uuid}` | The ID of the computer in Splashtop, on a gateway its UUID |
+| `{mac}` | The MAC address without separators, `3C5282AABBCC` |
+| `{macWithColons}` | The MAC address with colons, `3C:52:82:AA:BB:CC` |
+
+An example of the form, not a link known to work: `st-business://com.splashtop.business?uuid={uuid}`.
+
+- Allowed are links of the Splashtop app and, for a session in the browser, `https` links to the address of your own gateway. Everything else is refused, because these links are on every device.
+- The person needs the Splashtop app and signs in there as always. TopFeed knows no Splashtop password and puts none into the link. Remove session IDs and tokens from a link you copied.
+- A browser cannot tell a page whether an app was started. When nothing happens, use the button for the web console next to it.
+- The button appears only when the Splashtop record is certainly this device, see "Identifiers for matching" above.
+- TOPdesk can stop links to apps inside its page. This was not tried in a real TOPdesk; the buttons in TopFeed are not affected.

@@ -96,6 +96,8 @@ public class TopdeskHardeningTests
         Assert.Equal("S1", asset.Fields["serial"]);
         Assert.Equal("true", asset.Fields["in_use"]);
         Assert.Contains(logger.Messages, m => m.Contains("refused the field(s) comment"));
+        // Not read is not empty: an empty field that TopFeed wrote before is written again.
+        Assert.False(asset.Fields.ContainsKey("comment"));
     }
 
     [Fact]
@@ -123,7 +125,9 @@ public class TopdeskHardeningTests
         var asset = Assert.Single(await ReadAll(client));
 
         Assert.Equal("OPERATIONAL", asset.Status);
-        Assert.Equal(["serial"], asset.Fields.Keys);
+        // The other fields of the template were asked for and are empty.
+        Assert.Equal(["comment", "in_use", "serial"], asset.Fields.Keys.Order());
+        Assert.Equal("S1", Assert.Single(asset.Fields.Values, v => v is not null));
     }
 
     [Fact]

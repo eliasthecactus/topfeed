@@ -30,6 +30,7 @@ public static class Display
         SourceKind.Azure => "Azure",
         SourceKind.SentinelOne => "SentinelOne",
         SourceKind.TenableOt => "Tenable OT Security",
+        SourceKind.Lenovo => "Lenovo",
         SourceKind.Topdesk => "TOPdesk",
         _ => s.ToString(),
     };
@@ -72,6 +73,7 @@ public static class Display
         IntegrationType.Azure => "Azure",
         IntegrationType.SentinelOne => "SentinelOne",
         IntegrationType.TenableOt => "Tenable OT Security",
+        IntegrationType.Lenovo => "Lenovo warranty",
         IntegrationType.Topdesk => "TOPdesk",
         _ => t.ToString(),
     };
@@ -90,6 +92,7 @@ public static class Display
         IntegrationType.Azure => "Reads virtual machines from Microsoft Azure. Add one per tenant.",
         IntegrationType.SentinelOne => "Reads agents from the SentinelOne management console.",
         IntegrationType.TenableOt => "Reads assets of the industrial network from Tenable OT Security (formerly Tenable.ot).",
+        IntegrationType.Lenovo => "Looks up the warranty of Lenovo devices by their serial number. It finds no devices of its own: it adds the warranty to those the sources report.",
         IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
         _ => "",
     };
@@ -129,6 +132,10 @@ public static class Display
         [FieldKeys.IsEncrypted] = "Disk encrypted",
         [FieldKeys.IsVirtual] = "Virtual machine",
         [FieldKeys.ServerType] = "Server type",
+        [FieldKeys.WarrantyStart] = "Warranty start",
+        [FieldKeys.WarrantyEnd] = "Warranty end",
+        [FieldKeys.WarrantyName] = "Warranty service",
+        [FieldKeys.ShippedOn] = "Shipped on",
         [FieldKeys.AgentVersion] = "Agent version",
         [FieldKeys.Activity] = "Activity",
         [FieldKeys.ServerRole] = "Server role",

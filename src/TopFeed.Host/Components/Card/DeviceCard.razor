@@ -3,7 +3,14 @@
     <h1>@Card.Name</h1>
     <span class="@("badge " + (Card.Activity == "active" ? "good" : "muted"))">@Display.Activity(Card.Activity)</span>
     <span class="sub">@Card.Kind@if (Card.LastSeen is not null) { <text>, last seen <time title="@Fmt.Ago(Card.LastSeen)">@Fmt.Time(Card.LastSeen)</time></text> }</span>
-    <a class="open" href="@($"/inventory/{Card.DeviceId}")" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
+    <nav class="open">
+        @foreach (var link in Card.Links)
+        {
+            @* A link of an app gets no tab of its own: it would stay behind empty. *@
+            <a href="@link.Url" title="@link.Help" target="@(link.StartsApp ? null : "_blank")" rel="noopener noreferrer">@link.Text</a>
+        }
+        <a href="@($"/inventory/{Card.DeviceId}")" target="_blank" rel="noopener noreferrer">Open in TopFeed</a>
+    </nav>
 </header>
 <main>
     @if (Card.Alerts.Count > 0 || Card.Missing.Count > 0)

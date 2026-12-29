@@ -65,6 +65,7 @@ public static class DatabaseInitializer
             ("azure", IntegrationType.Azure, "Azure (demo)", 60),
             ("sentinelone", IntegrationType.SentinelOne, "SentinelOne (demo)", 60),
             ("tenable-ot", IntegrationType.TenableOt, "Tenable OT Security (demo)", 240),
+            ("lenovo", IntegrationType.Lenovo, "Lenovo warranty (demo)", 60),
         ];
         // Example recipients (example.ch is reserved, never delivered) so the dry run shows planned e-mails.
         await services.GetRequiredService<SettingsStore>().SetAsync(SettingKeys.Notifications, new NotificationConfig
@@ -80,7 +81,9 @@ public static class DatabaseInitializer
         {
             await store.SaveAsync(new IntegrationEntity
             {
-                Id = id, Type = type.ToString(), Name = name, Enabled = true, DryRun = true, UseFake = true, IntervalMinutes = interval, SettingsJson = "{}",
+                Id = id, Type = type.ToString(), Name = name, Enabled = true, DryRun = true, UseFake = true, IntervalMinutes = interval,
+                // So that the devices of the demo have the buttons too. The link is an example, not one Splashtop documents for On-Prem.
+                SettingsJson = type == IntegrationType.Splashtop ? """{"deployment":"onprem","gatewayUrl":"https://splashtop.corp.example.ch","sessionLink":"st-business://com.splashtop.business?uuid={uuid}"}""" : "{}",
             }, new Dictionary<string, string>(), "seed");
         }
     }

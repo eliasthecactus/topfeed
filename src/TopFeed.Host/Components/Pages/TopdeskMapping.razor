@@ -190,7 +190,7 @@
     </FluentTab>
 
     <FluentTab Header="Field mapping" Tooltip="Per template: the Asset-ID of new assets and which TOPdesk field receives each TopFeed value." IconStart="@(new Icons.Regular.Size20.TableSimple())">
-        <SectionCard Description="&quot;Respect manual edits&quot; leaves a field alone when someone changed it in TOPdesk since TopFeed last wrote it. &quot;TopFeed always wins&quot; overwrites it in every sync.">
+        <SectionCard Description="&quot;Respect manual edits&quot; leaves a field alone when someone changed it in TOPdesk since TopFeed last wrote it, until it is cleared there. &quot;TopFeed always wins&quot; overwrites it in every sync.">
             @if (_v.Templates.Count == 0)
             {
                 <EmptyState Title="No hardware templates" Text="Add a template on the Templates tab first." />
@@ -268,7 +268,7 @@
                                             <td>
                                                 <FluentSelect TOption="FieldOwnership" TValue="FieldOwnership" Items="Enum.GetValues<FieldOwnership>()" OptionText="o => Display.Ownership(o)"
                                                               @bind-Value="row.Ownership" @bind-Value:after="Changed" Disabled="!IsAdmin" Width="100%" AriaLabel="When changed in TOPdesk"
-                                                              title="@(row.Ownership == FieldOwnership.TopFeedOwns ? "TopFeed overwrites the field in every sync, also after a manual change in TOPdesk." : "A field someone changed in TOPdesk since TopFeed last wrote it is left alone.")" />
+                                                              title="@(row.Ownership == FieldOwnership.TopFeedOwns ? "TopFeed overwrites the field in every sync, also after a manual change in TOPdesk." : "A field someone changed in TOPdesk since TopFeed last wrote it is left alone. Clear it in TOPdesk to let TopFeed fill it again.")" />
                                             </td>
                                             <td>
                                                 <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small" OnClick="() => row.ShowOptions = !row.ShowOptions" Title="@(row.ShowOptions ? "Hide the value translations" : "Show the value translations to TOPdesk dropdown options")">

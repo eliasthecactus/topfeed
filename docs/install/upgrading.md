@@ -58,6 +58,16 @@ Dropdown options, value translations and routing rules with the old names go on 
 
 Versions after 0.21.1 keep [when a report first listed a product](../guide/software.md#since-when-a-product-is-installed) on a device. For the software they find at the upgrade nobody knows it: it shows "Before" and the day of the upgrade. The day of installation appears once the push agent is on 1.10, or with the next sync of CrowdStrike or SentinelOne when their software import is on.
 
+## Fields cleared in TOPdesk
+
+Versions after 0.22.0 fill a field again that someone [cleared in TOPdesk](../guide/merging.md#protection-of-manual-changes). Until then it stayed empty with "Respect manual edits". So fields that were cleared in the past, also those meant to stay empty, get their value within a day of the upgrade. With dry run on, they are listed as pending changes first.
+
+## Links and warranty on the devices
+
+Versions after 0.22.0 show links to Splashtop and Lenovo on the device page and on the TOPdesk card. You do not have to set up anything for them. The button that starts a session and the warranty stay off until you [enter a link](../sources/splashtop.md#a-button-that-starts-a-session) and [add the Lenovo integration](../sources/lenovo.md).
+
+A TOPdesk date field that is mapped is now compared by its day. TOPdesk returns such a field with a time, which looked like a change made by a person.
+
 > [!WARNING]
 > **One application container only**
 >

@@ -42,7 +42,7 @@ else
             <Actions><FluentAnchorButton Href="integrations" Appearance="ButtonAppearance.Transparent" title="Opens Integrations, where dry run is set per source.">Change</FluentAnchorButton></Actions>
             <ChildContent>
                 <ul class="tf-plain-list">
-                    @foreach (var i in _integrations.Where(i => i.Type != nameof(IntegrationType.Topdesk)))
+                    @foreach (var i in _integrations.Where(i => !Enum.TryParse<IntegrationType>(i.Type, out var type) || IntegrationRules.HasOwnDryRun(type)))
                     {
                         <li>
                             <span>@i.Name</span>

@@ -47,6 +47,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
         var merged = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [];
         string? Value(string key) => merged.GetValueOrDefault(key)?.Value is { } v && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
 
+        var configs = await integrations.GetConfigsAsync(ct);
         var entities = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == d.Id && !r.IsDeleted && r.SupersededBy == null).ToListAsync(ct);
         var records = entities.Select(e => (Entity: e, Record: Json.TryRead<SourceRecord>(e.NormalizedJson))).ToList();
         var sources = entities.Select(e => (Kind: Enum.TryParse<SourceKind>(e.Source, out var k) ? k : (SourceKind?)null, e.LastSeenAt)).Where(s => s.Kind is not null)
@@ -76,11 +77,12 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             Activity = d.ActivityState,
             LastSeen = d.LastSeenAt,
             Facts = Facts(Value, d.TopdeskName, Addresses(Value, records.Select(r => r.Record).OfType<SourceRecord>())),
+            Links = DeviceLinkList.Of(Value, d.DeviceType == nameof(DeviceType.Server), records, configs),
             Security = SecurityFacts.Of(Value, drives?.Drives ?? []),
             RemoteAccess = access is null ? [] : RemoteAccessText.Rows(access.Remote).ToList(),
             Sources = sources,
             AgentCheckIn = checkIn,
-            Missing = await MissingAsync(d, Value(FieldKeys.OsFamily), sources.Select(s => s.Source).ToHashSet(), ct),
+            Missing = Missing(d, Value(FieldKeys.OsFamily), sources.Select(s => s.Source).ToHashSet(), configs),
             Volumes = Volumes(drives?.Drives ?? []),
             VolumesFrom = drives is { } from ? Display.Source(from.Source) : null,
             Alerts = alerts.Select(a => new CardAlert(WithoutName(a.Title, d.TopdeskName), a.FirstRaisedAt, a.Status == "acknowledged")).ToList(),
@@ -111,6 +113,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
         Add("Model", Joined(value(FieldKeys.Manufacturer), value(FieldKeys.Model)));
         Add("Serial number", value(FieldKeys.Serial));
         Add("Operating system", OsNames.Describe(value(FieldKeys.OsName), value(FieldKeys.OsVersion), value(FieldKeys.OsRelease)));
+        Add("Warranty", Warranty.Describe(value(FieldKeys.WarrantyEnd), value(FieldKeys.WarrantyName), LocalTime.Today(DateTimeOffset.UtcNow)));
         Add("Processor", value(FieldKeys.Cpu));
         Add("Memory", Shown(FieldKeys.RamMb, value(FieldKeys.RamMb)));
         Add("Domain", value(FieldKeys.Domain));
@@ -139,11 +142,11 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
     /// The protection and the agent that do not know the device. Only what is switched on in TopFeed, and only for computers
     /// and servers with an operating system of their own: a hypervisor, a phone or a switch runs neither.
     /// </summary>
-    private async Task<IReadOnlyList<string>> MissingAsync(DeviceEntity d, string? osFamily, IReadOnlySet<SourceKind> known, CancellationToken ct)
+    private static IReadOnlyList<string> Missing(DeviceEntity d, string? osFamily, IReadOnlySet<SourceKind> known, IReadOnlyList<IntegrationConfig> configs)
     {
         if (known.Count == 0 || d.DeviceType is not (nameof(DeviceType.Computer) or nameof(DeviceType.Server))) return [];
         if (d.ServerRole == nameof(ServerRole.Hypervisor) || string.Equals(osFamily, nameof(OsFamily.Esxi), StringComparison.OrdinalIgnoreCase)) return [];
-        var on = (await integrations.GetConfigsAsync(ct)).Where(c => c.Enabled && c.Type != IntegrationType.Topdesk).Select(c => c.SourceKind).ToHashSet();
+        var on = configs.Where(c => c.Enabled && c.Type != IntegrationType.Topdesk).Select(c => c.SourceKind).ToHashSet();
         var missing = new List<string>();
         var sensors = new[] { SourceKind.CrowdStrike, SourceKind.SentinelOne }.Where(on.Contains).ToList();
         if (sensors.Count > 0 && !sensors.Any(known.Contains)) missing.Add($"No security sensor: not in {string.Join(" or ", sensors.Select(s => Display.Source(s)))}");

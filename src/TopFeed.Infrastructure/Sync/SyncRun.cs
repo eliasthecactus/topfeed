@@ -27,6 +27,7 @@ internal sealed class SyncRun(
     AgentEnrollmentService enrollments,
     ILogger<SyncOrchestrator> log,
     AssetCardKeys cardKeys,
+    Warranties.WarrantyLookup warranties,
     Microsoft.Extensions.Configuration.IConfiguration? config,
     SyncProgress progress,
     string trigger, string? onlyIntegrationId, CancellationToken ct)
@@ -64,6 +65,7 @@ internal sealed class SyncRun(
 
     // Sources: what is read in this run, and which of them returned nothing.
     private List<IntegrationConfig> _pullable = [];
+    private IntegrationConfig? _lenovo;
     private Dictionary<string, int?> _priorCounts = [];
     private readonly List<string> _empty = [];
     private IReadOnlyCollection<string> _acceptEmpty = [];
@@ -92,6 +94,7 @@ internal sealed class SyncRun(
             await PullSourcesAsync();
             await ReadAgentReportsAsync();
             await MatchAsync();
+            await LookUpWarrantiesAsync();
             await MarkDevicesAsync();
             await PrepareWritesAsync();
             await CompareListsAsync();
@@ -145,10 +148,11 @@ internal sealed class SyncRun(
         _acceptEmpty = approved.ApprovedUntil > _now ? approved.EmptySources() : [];
 
         var stepSeconds = await _db.Settings.AsNoTracking().Where(s => s.Key == SyncOrchestrator.StepSecondsKey).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
-        _pullable = _configs.Where(c => c.Enabled && c.Type is not (IntegrationType.Topdesk or IntegrationType.PushAgent)
+        _lenovo = _configs.Active(IntegrationType.Lenovo) is { } l && (onlyIntegrationId is null || l.Id == onlyIntegrationId) ? l : null;
+        _pullable = _configs.Where(c => c.Enabled && IntegrationRules.IsPulled(c.Type)
             && (onlyIntegrationId is null || c.Id == onlyIntegrationId)).ToList();
         progress.Start(trigger, _now, Json.TryRead<Dictionary<string, double>>(stepSeconds),
-            [SyncProgress.TopdeskStep, .. _pullable.Select(c => SyncProgress.SourceStep(c.Id)), SyncProgress.AgentsStep, SyncProgress.MatchingStep,
+            [SyncProgress.TopdeskStep, .. _pullable.Select(c => SyncProgress.SourceStep(c.Id)), SyncProgress.AgentsStep, SyncProgress.MatchingStep, .. _lenovo is null ? (string[])[] : [SyncProgress.WarrantyStep],
              SyncProgress.ListsStep, SyncProgress.PreviewStep, SyncProgress.DevicesStep, SyncProgress.SoftwareStep, SyncProgress.AlertsStep]);
     }
 
@@ -298,6 +302,31 @@ internal sealed class SyncRun(
     }
 
     /// <summary>
+    /// Asks Lenovo for the warranty of new devices, and again for those asked long ago. After the matching, so that a new
+    /// device has its warranty in the same run. A failure is kept with the integration, like for a source.
+    /// </summary>
+    private async Task LookUpWarrantiesAsync()
+    {
+        if (_lenovo is not { } cfg) return;
+        progress.Step(SyncProgress.WarrantyStep, "Looking up warranties at Lenovo");
+        try
+        {
+            var r = await warranties.RunAsync(_db, cfg, _now, n => progress.Expect(n), progress.Advance, ct);
+            await MarkIntegrationAsync(_db, cfg.Id, null, r.Known, _now, ct);
+            _summary.Add($"{cfg.Name}: {r.Asked} serial numbers looked up ({r.Found} found, {r.Changed} changed), warranty known for {r.Known}" + (r.Left > 0 ? $", {r.Left} left for the next runs" : ""));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _partial = true;
+            log.LogWarning(ex, "Integration {Integration} failed", cfg.Name);
+            var reason = SyncOrchestrator.Reason(ex);
+            await MarkIntegrationAsync(_db, cfg.Id, reason, null, _now, ct);
+            _summary.Add($"{cfg.Name}: FAILED ({reason})");
+        }
+        _db.ReleaseSaved();
+    }
+
+    /// <summary>
     /// Marks the devices to merge although no record changed: every device once a day (staleness depends on time) and after
     /// an update that merges in another way, and those with a change that can be written now.
     /// </summary>
@@ -350,6 +379,7 @@ internal sealed class SyncRun(
             Integrations = _configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
             DropdownOptions = await TopdeskReader.OptionsAsync(_db, ct),
             SoftwareImportOff = _softwareOff,
+            Warranties = (await _db.Warranties.AsNoTracking().Where(w => w.Found).ToListAsync(ct)).ToDictionary(w => w.Serial, w => (w.Read()!, w.CheckedAt), StringComparer.Ordinal),
             Progress = progress,
         };
         _bySource = _configs.Where(c => c.Type != IntegrationType.Topdesk).GroupBy(c => c.SourceKind.ToString())

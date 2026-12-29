@@ -13,6 +13,8 @@ public enum SourceKind
     Azure,
     SentinelOne,
     TenableOt,
+    /// <summary>Lenovo's warranty data: values for devices that are known already, never a record of its own.</summary>
+    Lenovo,
 }
 
 public enum Ownership { Unknown, Corporate, Personal }

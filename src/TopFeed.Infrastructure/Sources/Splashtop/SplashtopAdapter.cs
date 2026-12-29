@@ -48,6 +48,8 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
         new("pageSize", "Page size", Required: false, Placeholder: "100", ShowWhen: IsCloud),
         new("apiToken", "API token (read-only)", IsSecret: true, Required: false, ShowWhen: IsCloud),
         new("csvPath", "CSV export file (fallback instead of API)", Required: false, Placeholder: "/data/splashtop/computers.csv"),
+        new(SplashtopLinks.SessionSetting, "Link that starts a session", Required: false, Placeholder: "Optional",
+            Help: "For the \"Start session\" button on devices. Placeholders: {uuid} (the ID of the computer in Splashtop), {mac} (001122AABBCC) and {macWithColons} (00:11:22:AA:BB:CC). Without it, devices only have a link to the web console."),
     ];
 
     private static bool OnPremMode(IntegrationConfig config) => string.Equals(config.Setting("deployment"), OnPrem, StringComparison.OrdinalIgnoreCase);

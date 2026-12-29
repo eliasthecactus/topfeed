@@ -1,3 +1,4 @@
+using System.Globalization;
 using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
@@ -78,11 +79,17 @@ public sealed record TopdeskChangeSet(IReadOnlyList<FieldChange> Changes, IReadO
 /// <summary>Desired vs. current vs. last pushed (spec 7.2).</summary>
 public static class TopdeskDiff
 {
+    /// <param name="currentTopdesk">
+    /// The fields as TOPdesk returned them. An empty value is an empty field. A field that is missing here was not read,
+    /// so nobody knows what is in it, and one TopFeed wrote before is left alone.
+    /// </param>
+    /// <param name="readDate">How a date of TOPdesk is read. It returns a date field as a timestamp ("2027-05-11T00:00:00.000+0200").</param>
     public static TopdeskChangeSet Compute(
         MergedDevice desired,
         IReadOnlyDictionary<string, string?> currentTopdesk,
         IReadOnlyDictionary<string, string?> lastPushed,
-        IEnumerable<FieldMapping> mappings)
+        IEnumerable<FieldMapping> mappings,
+        Func<string?, DateOnly?>? readDate = null)
     {
         var changes = new List<FieldChange>();
         var conflicts = new List<ManualChangeConflict>();
@@ -105,11 +112,13 @@ public static class TopdeskDiff
                 skipped.Add($"{m.FieldKey}: no dropdown option for '{mf.Value}'");
                 continue;
             }
-            currentTopdesk.TryGetValue(m.TopdeskFieldId, out var current);
-            if (Same(current, want)) continue;
+            var read = currentTopdesk.TryGetValue(m.TopdeskFieldId, out var current);
+            if (Same(current, want, readDate)) continue;
 
             lastPushed.TryGetValue(m.TopdeskFieldId, out var pushed);
-            var humanChanged = pushed is not null && !Same(current, pushed);
+            // Clearing a field hands it back to TopFeed: there is no value of a person to protect.
+            var cleared = read && string.IsNullOrWhiteSpace(current);
+            var humanChanged = pushed is not null && !cleared && !Same(current, pushed, readDate);
             if (humanChanged && m.Ownership == FieldOwnership.RespectManual)
             {
                 conflicts.Add(new ManualChangeConflict(m.FieldKey, m.TopdeskFieldId, current, pushed, want));
@@ -120,6 +129,14 @@ public static class TopdeskDiff
         return new TopdeskChangeSet(changes, conflicts, skipped);
     }
 
-    private static bool Same(string? a, string? b) =>
-        string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Whether TOPdesk has the value already: ignoring case and spaces at the ends, and for a day whatever time and time
+    /// zone TOPdesk adds to it.
+    /// </summary>
+    public static bool Same(string? topdesk, string? value, Func<string?, DateOnly?>? readDate = null)
+    {
+        if (string.Equals(topdesk?.Trim(), value?.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+        return readDate is not null && !string.IsNullOrWhiteSpace(topdesk)
+            && DateOnly.TryParseExact(value?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && readDate(topdesk) == day;
+    }
 }

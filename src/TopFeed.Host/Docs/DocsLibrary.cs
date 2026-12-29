@@ -91,6 +91,7 @@ public static partial class DocsLibrary
         IntegrationType.Azure => "sources/azure",
         IntegrationType.SentinelOne => "sources/sentinelone",
         IntegrationType.TenableOt => "sources/tenable-ot",
+        IntegrationType.Lenovo => "sources/lenovo",
         _ => "sources/overview",
     };
 

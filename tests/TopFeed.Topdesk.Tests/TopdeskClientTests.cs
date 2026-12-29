@@ -81,6 +81,9 @@ public class TopdeskClientTests
         Assert.False(a1.Archived);
         Assert.Null(assets[1].Fields["serial"]);
         Assert.True(assets[2].Archived);
+        // A field that was asked for and is not in the answer is an empty one. A data grid is not asked for.
+        Assert.Null(assets[2].Fields["serial"]);
+        Assert.Equal(["form_factor", "serial"], assets[2].Fields.Keys.Order());
 
         var listCalls = handler.Requests.Where(r => r.Uri.AbsolutePath == "/tas/api/assetmgmt/assets").ToList();
         // Two pages and the empty one that ends the list, then one archived page and its empty one.

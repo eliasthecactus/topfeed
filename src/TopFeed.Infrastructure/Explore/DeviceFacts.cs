@@ -15,7 +15,8 @@ public static class DeviceFacts
     private sealed record DriveRow(Guid DeviceId, string Source, string RecordId, DateTimeOffset? LastSeenAt, string? DrivesJson);
 
     private sealed record MergedRow(Guid Id, string? OsFamily, string? OsName, string? OsVersion, string? OsRelease, string? Manufacturer, string? Model, string? Bitlocker, string? IsEncrypted,
-        string? Tpm, string? SecureBoot, string? BiosPassword, string? ComplianceState);
+        string? Tpm, string? SecureBoot, string? BiosPassword, string? ComplianceState,
+        string? WarrantyEnd, string? WarrantyStart, string? WarrantyName, string? ShippedOn);
 
     /// <summary>The drives of each device from the source that counts for them. Read alone, because the records hold much more.</summary>
     public static async Task<Dictionary<Guid, IReadOnlyList<Drive>>> DrivesAsync(TopFeedDbContext db, CancellationToken ct) =>
@@ -34,7 +35,9 @@ public static class DeviceFacts
                    merged_json -> 'os_release' ->> 'value' as os_release,
                    merged_json -> 'manufacturer' ->> 'value' as manufacturer, merged_json -> 'model' ->> 'value' as model,
                    merged_json -> 'bitlocker' ->> 'value' as bitlocker, merged_json -> 'is_encrypted' ->> 'value' as is_encrypted, merged_json -> 'tpm' ->> 'value' as tpm,
-                   merged_json -> 'secure_boot' ->> 'value' as secure_boot, merged_json -> 'bios_password' ->> 'value' as bios_password, merged_json -> 'compliance_state' ->> 'value' as compliance_state
+                   merged_json -> 'secure_boot' ->> 'value' as secure_boot, merged_json -> 'bios_password' ->> 'value' as bios_password, merged_json -> 'compliance_state' ->> 'value' as compliance_state,
+                   merged_json -> 'warranty_end' ->> 'value' as warranty_end, merged_json -> 'warranty_start' ->> 'value' as warranty_start,
+                   merged_json -> 'warranty_name' ->> 'value' as warranty_name, merged_json -> 'shipped_on' ->> 'value' as shipped_on
             from devices where topdesk_read_at is not null
             """).ToListAsync(ct))
         .ToDictionary(r => r.Id, r => Of(r, DriveList.SystemVolume(drives.GetValueOrDefault(r.Id) ?? [])?.Encrypted));
@@ -59,6 +62,10 @@ public static class DeviceFacts
         Add(ExploreFields.BiosPassword, SecurityFacts.BiosPassword(r.BiosPassword));
         Add(ExploreFields.PowerOnPassword, SecurityFacts.PowerOnPassword(r.BiosPassword));
         Add(ExploreFields.Compliance, SecurityFacts.Compliance(r.ComplianceState));
+        Add(ExploreFields.WarrantyEnd, r.WarrantyEnd);
+        Add(ExploreFields.WarrantyStart, r.WarrantyStart);
+        Add(ExploreFields.WarrantyName, r.WarrantyName);
+        Add(ExploreFields.ShippedOn, r.ShippedOn);
         return facts;
     }
 }

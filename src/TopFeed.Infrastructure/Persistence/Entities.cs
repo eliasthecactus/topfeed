@@ -406,6 +406,38 @@ public sealed class SoftwareTrendEntity
     public int Devices { get; set; }
 }
 
+/// <summary>What Lenovo answered for a serial number, also when it does not know it, so that it is not asked in every run.</summary>
+public sealed class WarrantyEntity
+{
+    /// <summary>Normalized as in <see cref="SourceRecordEntity.Serial"/>.</summary>
+    public string Serial { get; set; } = "";
+    public bool Found { get; set; }
+    /// <summary>Lenovo has several devices with this serial number and TopFeed does not know which one it is.</summary>
+    public bool Ambiguous { get; set; }
+    public DateOnly? ShippedOn { get; set; }
+    /// <summary>The warranties and contracts: a list of <see cref="Core.Model.WarrantyPeriod"/>.</summary>
+    public string PeriodsJson { get; set; } = "[]";
+    public DateTimeOffset CheckedAt { get; set; }
+
+    /// <summary>The values for the device; null when Lenovo has none.</summary>
+    public Core.Model.Warranty? Read() => !Found ? null : Core.Model.Warranty.Of(Sync.Json.TryRead<List<Core.Model.WarrantyPeriod>>(PeriodsJson) ?? [], ShippedOn);
+
+    /// <summary>Takes over an answer.</summary>
+    /// <returns>True when a value of the device is different now.</returns>
+    public bool Set(Warranties.LenovoAnswer answer, DateTimeOffset now)
+    {
+        var before = Read()?.Fields().ToList() ?? [];
+        CheckedAt = now;
+        Ambiguous = answer.Result == Warranties.LenovoResult.Ambiguous;
+        // Lenovo sometimes does not know a device it knew before. The dates it gave are still true.
+        if (answer.Warranty is not { } w) return false;
+        Found = true;
+        ShippedOn = w.Shipped;
+        PeriodsJson = Sync.Json.Write(w.Periods);
+        return !before.SequenceEqual(w.Fields());
+    }
+}
+
 /// <summary>
 /// An option of a TOPdesk dropdown field, as seen on the template or on an asset. TOPdesk accepts only option IDs, so
 /// TopFeed translates a value like "HP" into the ID of the option named "HP".

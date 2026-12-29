@@ -24,7 +24,7 @@ Set the "exclude from sync" field on the asset in TOPdesk. TopFeed then never wr
 
 ## Someone corrected a field in TOPdesk. Will TopFeed overwrite it?
 
-Not by default. Fields are set to "Respect manual edits": if the value in TOPdesk differs from what TopFeed last wrote, TopFeed leaves it. Switch the field to "TopFeed always wins" if the sources should be authoritative. See [protection of manual changes](./merging.md#protection-of-manual-changes).
+Not by default. Fields are set to "Respect manual edits": if the value in TOPdesk differs from what TopFeed last wrote, TopFeed leaves it, until someone clears the field in TOPdesk. Switch the field to "TopFeed always wins" if the sources should be authoritative. See [protection of manual changes](./merging.md#protection-of-manual-changes).
 
 ## Why is a record only "linked by name only"?
 

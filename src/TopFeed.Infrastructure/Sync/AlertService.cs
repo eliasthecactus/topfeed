@@ -158,7 +158,7 @@ public static class AlertService
                     candidates.Add(new AlertCandidate(AlertType.ManualChangeConflict, $"manual:{d.Id}:{c.FieldKey}",
                         $"{d.TopdeskName}: {c.FieldKey} was changed in TOPdesk",
                         $"TOPdesk has '{c.TopdeskValue ?? "(empty)"}', TopFeed last wrote '{c.LastPushed ?? "(empty)"}' and would now write '{c.Desired}'. "
-                        + "The field is skipped. Clear it in TOPdesk or set the field to 'TopFeed owns' to let TopFeed write it again.", d.Id));
+                        + "The field is skipped. To let TopFeed write it again, clear it in TOPdesk, or set it to 'TopFeed always wins' on the TOPdesk mapping page.", d.Id));
 
             if (!alertsSuppressed)
                 foreach (var note in (Json.TryRead<List<string>>(d.WriteNotesJson) ?? []).Distinct(StringComparer.Ordinal))

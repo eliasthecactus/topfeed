@@ -26,6 +26,8 @@ public enum ExploreOp
     Includes,
     /// <summary>For "Installed software": the device has none of the products.</summary>
     Excludes,
+    /// <summary>A date from today to N days ahead, such as the end of a warranty.</summary>
+    InNextDays,
 }
 
 public enum ExploreKind { Text, Number, Date, Version, Bool, SoftwareList }
@@ -150,10 +152,13 @@ public static class ExploreFields
     public const string Encryption = "tf.encryption";
     public const string EncryptionMethod = "tf.encryptionMethod";
     public const string Tpm = "tf.tpm", SecureBoot = "tf.secureBoot", Compliance = "tf.compliance", BiosPassword = "tf.biosPassword", PowerOnPassword = "tf.powerOnPassword";
+    /// <summary>Warranty of Lenovo devices: when it ends and began, the service that ends last, and when the device was delivered.</summary>
+    public const string WarrantyEnd = "tf.warrantyEnd", WarrantyStart = "tf.warrantyStart", WarrantyName = "tf.warrantyName", ShippedOn = "tf.shippedOn";
     /// <summary>The fields above: they are the same values as TOPdesk fields can have, but not in the tables of the feed.</summary>
     public static readonly IReadOnlySet<string> Facts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         Os, OsVersion, OsEdition, OsRelease, OsBuild, Manufacturer, Model, Encryption, EncryptionMethod, Tpm, SecureBoot, Compliance, BiosPassword, PowerOnPassword,
+        WarrantyEnd, WarrantyStart, WarrantyName, ShippedOn,
     };
     /// <summary>Prefix of the accounts and access values: "tf.access." and the field key (rdp_enabled ...), or "accountNames".</summary>
     public const string AccessPrefix = "tf.access.";
@@ -203,6 +208,10 @@ public static class ExploreFields
         new(BiosPassword, "BIOS password", ExploreScope.Device, ExploreKind.Text, "Security"),
         new(PowerOnPassword, "Power-on password", ExploreScope.Device, ExploreKind.Text, "Security"),
         new(Compliance, "Intune compliance", ExploreScope.Device, ExploreKind.Text, "Security"),
+        new(WarrantyEnd, "Warranty end (TopFeed)", ExploreScope.Device, ExploreKind.Date, "Warranty"),
+        new(WarrantyStart, "Warranty start (TopFeed)", ExploreScope.Device, ExploreKind.Date, "Warranty"),
+        new(WarrantyName, "Warranty service (TopFeed)", ExploreScope.Device, ExploreKind.Text, "Warranty"),
+        new(ShippedOn, "Shipped on (TopFeed)", ExploreScope.Device, ExploreKind.Date, "Warranty"),
         .. Access(),
     ];
 

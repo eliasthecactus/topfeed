@@ -33,6 +33,7 @@ public static class ResetCatalog
         [typeof(TopdeskOptionEntity)] = ResetGroup.Data,
         [typeof(TrendCountEntity)] = ResetGroup.Data,
         [typeof(SoftwareTrendEntity)] = ResetGroup.Data,
+        [typeof(WarrantyEntity)] = ResetGroup.Data,
         [typeof(IngestQueueEntity)] = ResetGroup.Data,
         [typeof(AgentEnrollmentEntity)] = ResetGroup.Agents,
         [typeof(ConfigAuditEntity)] = ResetGroup.Kept,

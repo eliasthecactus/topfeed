@@ -278,7 +278,7 @@ else
                               @bind-Value="_editOp" Width="260px" />
                 @if (NeedsValues(_editOp))
                 {
-                    @if (_editOp is nameof(ExploreOp.OlderThanDays) or nameof(ExploreOp.WithinDays))
+                    @if (CountsDays(_editOp))
                     {
                         <FluentTextInput Label="Days" @bind-Value="_editText" Immediate="true" Width="120px" Placeholder="30" />
                     }
@@ -585,7 +585,7 @@ else
         {
             _editField = field;
             _editOp = _q.Filters[i].Op.ToString();
-            if (_editOp is nameof(ExploreOp.OlderThanDays) or nameof(ExploreOp.WithinDays) || SingleValue(_editOp)) _editText = _q.Filters[i].Values.FirstOrDefault();
+            if (CountsDays(_editOp) || SingleValue(_editOp)) _editText = _q.Filters[i].Values.FirstOrDefault();
             else _editValues = _q.Filters[i].Values.ToList();
             LoadSuggestions();
         }
@@ -634,10 +634,10 @@ else
         var values = new List<string>();
         if (NeedsValues(_editOp))
         {
-            if (SingleValue(_editOp) || op is ExploreOp.OlderThanDays or ExploreOp.WithinDays) { if (!string.IsNullOrWhiteSpace(_editText)) values.Add(_editText.Trim()); }
+            if (SingleValue(_editOp) || CountsDays(_editOp)) { if (!string.IsNullOrWhiteSpace(_editText)) values.Add(_editText.Trim()); }
             else values = _editValues.Concat((_editText ?? "").Split(',').Select(v => v.Trim()).Where(v => v.Length > 0)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
-        if (op is ExploreOp.OlderThanDays or ExploreOp.WithinDays && (values.Count == 0 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _)))
+        if (CountsDays(_editOp) && (values.Count == 0 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _)))
         {
             _ = ToastWarning("Enter a number of days.");
             return;
@@ -650,6 +650,7 @@ else
     }
 
     private static bool NeedsValues(string op) => op is not (nameof(ExploreOp.Empty) or nameof(ExploreOp.NotEmpty));
+    private static bool CountsDays(string op) => op is nameof(ExploreOp.OlderThanDays) or nameof(ExploreOp.WithinDays) or nameof(ExploreOp.InNextDays);
     private static bool SingleValue(string op) => op is nameof(ExploreOp.Less) or nameof(ExploreOp.LessOrEqual) or nameof(ExploreOp.Greater) or nameof(ExploreOp.GreaterOrEqual);
 
     private static IReadOnlyList<Opt> OpOptions(ExploreField f)
@@ -658,7 +659,7 @@ else
         {
             ExploreKind.SoftwareList => [ExploreOp.Includes, ExploreOp.Excludes],
             ExploreKind.Bool => [ExploreOp.Is],
-            ExploreKind.Date => [ExploreOp.OlderThanDays, ExploreOp.WithinDays, ExploreOp.Less, ExploreOp.Greater, ExploreOp.Empty, ExploreOp.NotEmpty],
+            ExploreKind.Date => [ExploreOp.OlderThanDays, ExploreOp.WithinDays, ExploreOp.InNextDays, ExploreOp.Less, ExploreOp.Greater, ExploreOp.Empty, ExploreOp.NotEmpty],
             ExploreKind.Number or ExploreKind.Version => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Less, ExploreOp.LessOrEqual, ExploreOp.Greater, ExploreOp.GreaterOrEqual, ExploreOp.Empty, ExploreOp.NotEmpty],
             _ => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Contains, ExploreOp.NotContains, ExploreOp.StartsWith, ExploreOp.Empty, ExploreOp.NotEmpty],
         };
@@ -672,7 +673,7 @@ else
         ExploreOp.Less => kind == ExploreKind.Date ? "before" : "below", ExploreOp.LessOrEqual => "at most",
         ExploreOp.Greater => kind == ExploreKind.Date ? "after" : "above", ExploreOp.GreaterOrEqual => "at least",
         ExploreOp.Empty => "is empty", ExploreOp.NotEmpty => "is not empty",
-        ExploreOp.OlderThanDays => "more than … days ago (or never)", ExploreOp.WithinDays => "within the last … days",
+        ExploreOp.OlderThanDays => "more than … days ago (or never)", ExploreOp.WithinDays => "within the last … days", ExploreOp.InNextDays => "in the next … days",
         ExploreOp.Includes => "includes", ExploreOp.Excludes => "does not include",
         _ => op.ToString(),
     };
@@ -686,7 +687,8 @@ else
         {
             ExploreOp.Empty or ExploreOp.NotEmpty => $"{name} {OpText(f.Op, kind)}",
             ExploreOp.OlderThanDays => $"{name} more than {f.Values.FirstOrDefault()} days ago",
-            ExploreOp.WithinDays => $"{name} within {f.Values.FirstOrDefault()} days",
+            ExploreOp.WithinDays => $"{name} within the last {f.Values.FirstOrDefault()} days",
+            ExploreOp.InNextDays => $"{name} in the next {f.Values.FirstOrDefault()} days",
             _ => $"{name} {OpText(f.Op, kind)} {string.Join(" or ", f.Values)}",
         };
     }

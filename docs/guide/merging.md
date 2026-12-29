@@ -239,8 +239,10 @@ TopFeed remembers the value it last wrote to each field. On the next comparison 
 ```mermaid
 flowchart TD
     A{"Current TOPdesk value<br/>equals wanted value?"} -->|"yes"| N["Nothing to do"]
-    A -->|"no"| B{"Has TopFeed written<br/>this field before?"}
-    B -->|"no"| W["Write"]
+    A -->|"no"| E{"Is the TOPdesk<br/>field empty?"}
+    E -->|"yes"| W["Write"]
+    E -->|"no"| B{"Has TopFeed written<br/>this field before?"}
+    B -->|"no"| W
     B -->|"yes"| C{"Current value equals<br/>last written value?"}
     C -->|"yes"| W
     C -->|"no: someone edited it"| D{"Field setting"}
@@ -250,8 +252,12 @@ flowchart TD
 
 | Setting per field | Behaviour |
 | --- | --- |
-| **Respect manual edits** (default) | If someone changed the field in TOPdesk since TopFeed last wrote it, TopFeed leaves it alone. With the alert type "Manual edit in TOPdesk" enabled (off by default) you are told about it. |
+| **Respect manual edits** (default) | If someone changed the field in TOPdesk since TopFeed last wrote it, TopFeed leaves it alone, also when the sources report a new value later. The other fields of the asset are still written. With the alert type "Manual edit in TOPdesk" enabled (off by default) you are told about it. |
 | **TopFeed always wins** | The field is overwritten in every sync. |
+
+**To hand a field back to TopFeed, clear it in TOPdesk.** The next sync that reads the asset fills it again. So a field TopFeed has a value for cannot be kept empty by hand: take it off the TOPdesk mapping page if no asset of the template should have it.
+
+Only a field TopFeed has written before is protected. If the value in TOPdesk was right from the start, TopFeed never wrote it: the first change by hand is overwritten once, and later ones stay.
 
 The last written value is only updated after a real, successful write. Planned changes in dry run do not count as written.
 

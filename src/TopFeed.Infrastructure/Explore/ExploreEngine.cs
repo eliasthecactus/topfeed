@@ -257,13 +257,19 @@ public static partial class ExploreEngine
             case ExploreOp.Contains: return values.Count == 0 || values.Any(x => v.Contains(x, StringComparison.OrdinalIgnoreCase));
             case ExploreOp.NotContains: return !values.Any(x => v.Contains(x, StringComparison.OrdinalIgnoreCase));
             case ExploreOp.StartsWith: return values.Count == 0 || values.Any(x => v.StartsWith(x, StringComparison.OrdinalIgnoreCase));
-            case ExploreOp.OlderThanDays or ExploreOp.WithinDays:
+            case ExploreOp.OlderThanDays or ExploreOp.WithinDays or ExploreOp.InNextDays:
             {
                 // "NaN", "Infinity" or a number of days beyond any date would make the date itself fail.
                 if (values.Count == 0 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var days) || !double.IsFinite(days)) return true;
                 days = Math.Clamp(days, -36_500, 36_500);
                 var at = Date(v);
-                return f.Op == ExploreOp.OlderThanDays ? at is null || at < now.AddDays(-days) : at is not null && at >= now.AddDays(-days);
+                return f.Op switch
+                {
+                    ExploreOp.OlderThanDays => at is null || at < now.AddDays(-days),
+                    // A day without a time is its midnight: today still counts as ahead, and a clock a little fast is not the future.
+                    ExploreOp.InNextDays => at is not null && at > now.AddDays(-1) && at <= now.AddDays(days),
+                    _ => at is not null && at >= now.AddDays(-days) && at <= now.AddDays(1),
+                };
             }
             case ExploreOp.Less or ExploreOp.LessOrEqual or ExploreOp.Greater or ExploreOp.GreaterOrEqual:
             {

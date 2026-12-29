@@ -10,6 +10,7 @@ using TopFeed.Infrastructure.Sources.SentinelOne;
 using TopFeed.Infrastructure.Sources.Splashtop;
 using TopFeed.Infrastructure.Sources.TenableOt;
 using TopFeed.Infrastructure.Sources.VCenter;
+using TopFeed.Infrastructure.Warranties;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
@@ -50,6 +51,11 @@ public static class SourcesServiceCollectionExtensions
 
         services.AddHttpClient(SourceHttpClients.SentinelOne, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
         services.AddHttpClient(SourceHttpClients.TenableOt, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+
+        // Not a source, but the same rules for its requests (POST is only a read here too).
+        services.AddHttpClient(SourceHttpClients.Lenovo, NoClientTimeout).ConfigurePrimaryHttpMessageHandler(TrustedHandler).AddStandardResilienceHandler(ConfigureSourceWithRetryAfter).SelectPipelineByAuthority();
+        services.TryAddSingleton<LenovoClient>();
+        services.TryAddSingleton<WarrantyLookup>();
 
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();

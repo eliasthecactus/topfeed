@@ -38,12 +38,18 @@ Per hardware template, a list of rows. A new template starts with the fields of 
 | --- | --- |
 | TopFeed value | The merged field, for example `model`, or a [custom field](./fields.md) |
 | TOPdesk field | The target field ID |
-| When changed in TOPdesk | "Respect manual edits" (default) or "TopFeed always wins" |
+| When changed in TOPdesk | "Respect manual edits" (default) or "TopFeed always wins". A field that was changed goes back to TopFeed when someone clears it in TOPdesk, see [Protection of manual changes](../guide/merging.md#protection-of-manual-changes) |
 | Value translation | For dropdown fields: TopFeed value to TOPdesk option ID, for values that differ from the option name (equal names are translated by themselves) |
 
 A TopFeed value can go into several TOPdesk fields, for example the hostname into "Hostname" and into "Asset tag": add a row for each. TopFeed reads the value back (for matching and the serial number) from the first of these rows; "Read from this field" under another row moves that one to the top. A TOPdesk field can take only one value: the page refuses to save two rows with the same TOPdesk field.
 
 **Dropdown fields.** TOPdesk takes only the ID of one of the dropdown's options, never the text. At every sync TopFeed reads the options of the mapped fields from TOPdesk and turns the value into the option with the same name (case does not matter), or the one the value translation names. A value with no matching option is not written: the device page shows it under "Not written to TOPdesk", and the alert "Value not written to TOPdesk" names every device with that value, one alert per field and value. Add the option in TOPdesk or a translation, for example `VMware, Inc.` to the option "VMware". The next sync merges the affected devices again, writes the value and resolves the alert. For the operating system, an option or translation in the spelling of a source fits too: "Microsoft Windows 11 Enterprise" is taken for `Windows 11 Enterprise`, unless there is an option with exactly this name (see [Operating system](../guide/merging.md#operating-system)).
+
+### Dates
+
+`warranty_end`, `warranty_start` and `shipped_on` are days, written as `2027-05-11`. They fit a text field or a date field. TOPdesk returns a date field with a time; TopFeed compares only the day, in the time zone of the installation, so the same day is not written again. That a real TOPdesk accepts this form in a date field is not confirmed: try it on one template first. If TOPdesk refuses it, use a text field.
+
+### When TOPdesk refuses a value
 
 **A refused value holds back nothing else.** When TOPdesk refuses one field of an update (a wrong option, a value too long), TopFeed writes the other fields of the asset without it. The refused field shows as a failed change in the history and under "Not written to TOPdesk" on the device page, and is tried again in the next run. A failed write never stops the sync run: the run ends as "partial", the other devices are written as usual, and the change waits in the pending list. Only grids are different: after TOPdesk refused a grid write, the other writes of the same grid kind wait for the next run, see [How TopFeed writes a grid](./special-fields.md).
 

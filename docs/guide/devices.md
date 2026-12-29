@@ -28,6 +28,20 @@ Columns: the asset name, the hostname, the asset ID, the type, the TOPdesk statu
 
 Path `/inventory/{id}`. The top shows the essentials: asset name, template, status, last seen, sources.
 
+### Links to other systems
+
+Buttons at the top of the device page, and on the [TOPdesk card](../admin/topdesk-card.md):
+
+| Button | When it is there |
+| --- | --- |
+| Start session | The device is in Splashtop, and the Splashtop integration has a [link that starts a session](../sources/splashtop.md#a-button-that-starts-a-session). Opens the Splashtop app on your computer. |
+| Splashtop web console | The device is in Splashtop. Opens the console, not the device: the help text of the button says what the computer is called there. |
+| Lenovo page | A Lenovo device with a serial number. Opens Lenovo's support page of exactly this device: warranty, drivers, parts. Needs no integration. |
+
+### Panels
+
+Lenovo devices have a **Warranty** panel when the [Lenovo integration](../sources/lenovo.md) has looked them up: until when, with which services, and when Lenovo was last asked.
+
 Devices with a push agent have a **Push agent** panel: agent version (and whether a newer one is available), last check-in, last full report, when the next report is expected (from agent 1.9 also as soon as the installed software changes), whether and how the agent replaces itself ("Replaces itself": with TopFeed's signature, over a verified connection only, or not at all, with what to do) and which server address the agent used. Admins can **Request data now** (the agent reports at its next check-in), switch to **Report on every check-in for 2 hours** (for example while testing a script in custom.d; it switches back by itself) and **Update the agent** (not offered when the agent cannot update itself or the device does not allow updates from TopFeed). "Updates from TopFeed" and "Extensions" show what the device allows (install options, agent 1.5), "Accounts and access" whether the agent sends them (agent 1.8). See [Schedule and check-in](../agent/schedule-and-check-in.md).
 
 | Tab | Content |

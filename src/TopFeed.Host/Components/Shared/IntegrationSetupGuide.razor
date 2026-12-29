@@ -105,6 +105,8 @@
                         <li>The gateway over HTTPS: <code>/api/oauth/v1/token</code> (sign-in), <code>/api/open/v1/computers</code> (list) and <code>/api/open/v1/computers/inventory</code> (serial numbers and hardware).</li>
                         <li>If the gateway's certificate is self-signed or from your company CA, upload its root certificate under <a href="certificates">Certificates</a>.</li>
                     </ul>
+                    <h4>Button that starts a session</h4>
+                    <p>Every device that is in Splashtop links to the web console. For a button that starts the session at once, enter "Link that starts a session": start one from the web console, see which link the browser opens, and put <code>{uuid}</code> or <code>{mac}</code> where it names the computer. Splashtop does not publish the format for On-Prem.</p>
                     <h4>Cloud</h4>
                     <ol>
                         <li>In the Splashtop web console: <strong>Account settings &gt; Web API tokens</strong>, create a token with <strong>Read only</strong> switched on.</li>
@@ -148,6 +150,18 @@
                         <li><code>https://login.microsoftonline.com</code>: sign-in (token).</li>
                         <li><code>https://management.azure.com</code>: the subscriptions (<code>/subscriptions</code>) and Azure Resource Graph (<code>/providers/Microsoft.ResourceGraph/resources</code>).</li>
                     </ul>
+                    break;
+
+                case IntegrationType.Lenovo:
+                    <ol>
+                        <li>Ask your Lenovo account manager or sales representative for access to the <strong>eSupport API</strong>, with the role <strong>WebAPI.Warranty</strong>. Lenovo does not give it out on its website.</li>
+                        <li>Enter the client ID you get below and test the connection.</li>
+                        <li>To have the warranty in TOPdesk, map the fields "Warranty end", "Warranty start", "Warranty service" and "Shipped on" under <a href="topdesk-mapping">TOPdesk mapping</a>.</li>
+                    </ol>
+                    <h4>TopFeed sends</h4>
+                    <p>The serial numbers of the Lenovo devices that are in TOPdesk, and the machine type when Lenovo has several devices with the same serial number. No names, users or addresses.</p>
+                    <h4>TopFeed must reach</h4>
+                    <ul><li><code>https://supportapi.lenovo.com</code> (port 443).</li></ul>
                     break;
 
                 case IntegrationType.Topdesk:

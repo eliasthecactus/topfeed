@@ -7,6 +7,7 @@
 @inject SettingsStore Settings
 @inject AgentSigning Signing
 @inject OptionNames OptionNames
+@inject IntegrationStore Integrations
 @using TopFeed.Host.Agent
 <PageTitle>@(_d?.TopdeskName ?? "Device") · TopFeed</PageTitle>
 
@@ -29,6 +30,11 @@
 <PageHeader Title="@_d.TopdeskName" Docs="guide/devices#device-page" Description="@($"{_templateName} · {KindText}")">
     <Breadcrumb><a href="inventory">Devices</a> <span aria-hidden="true">›</span> @_d.TopdeskName</Breadcrumb>
     <Actions>
+        @foreach (var link in _links)
+        {
+            <FluentAnchorButton Href="@link.Url" Title="@link.Help" Target="@(link.StartsApp ? null : LinkTarget.Blank)" rel="noopener noreferrer"
+                                IconStart="@(link.StartsApp ? new Icons.Regular.Size20.Desktop() : new Icons.Regular.Size20.Open())">@link.Text</FluentAnchorButton>
+        }
         <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads this device from TopFeed's database. It does not read the sources or TOPdesk.">Refresh</FluentButton>
     </Actions>
     <ChildContent>
@@ -75,6 +81,41 @@
         @Prop("Read from TOPdesk", Fmt.Time(_d.TopdeskReadAt), "When TopFeed last read this asset from TOPdesk.")
     </dl>
 </SectionCard>
+
+@if (_warranty is { } w)
+{
+    var warranty = w.Read();
+    <SectionCard Title="Warranty" Description="What Lenovo has for the serial number of this device.">
+        <dl class="tf-props">
+            @if (warranty is null)
+            {
+                @Prop("Warranty", w.Ambiguous ? "Lenovo has several devices with this serial number" : "Lenovo does not know this serial number",
+                    w.Ambiguous ? "Lenovo tells them apart by the machine type. No source reports it for this device." : "A new device can be missing for a while. TopFeed asks again after a week.")
+            }
+            else
+            {
+                @Prop("Warranty", TopFeed.Core.Model.Warranty.Describe(_fields.FirstOrDefault(f => f.Key == FieldKeys.WarrantyEnd)?.Value, warranty.Name, LocalTime.Today(DateTimeOffset.UtcNow)) ?? "No end known",
+                    "The day the last of the services below ends.")
+                @Prop("Shipped on", warranty.Shipped is { } shipped ? Fmt.Date(shipped) : null, "When Lenovo delivered the device.")
+            }
+            @Prop("Looked up", $"{Fmt.Ago(w.CheckedAt)} ({Fmt.Time(w.CheckedAt)})", "When TopFeed last asked Lenovo.")
+        </dl>
+        @if (warranty is { Periods.Count: > 0 })
+        {
+            <div class="tf-grid-scroll tf-mt-s">
+                <table class="tf-table tf-table-compact">
+                    <thead><tr><th>Service</th><th>Kind</th><th>Start</th><th>End</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in warranty.Periods)
+                        {
+                            <tr><td class="tf-wrap">@(p.Name ?? "-")</td><td>@(p.Type ?? "-")</td><td class="tf-nowrap">@(p.Start is { } from ? Fmt.Date(from) : "-")</td><td class="tf-nowrap">@(p.End is { } until ? Fmt.Date(until) : "-")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </SectionCard>
+}
 
 @if (_agent is { } ag)
 {
@@ -164,7 +205,7 @@
                                         {
                                             <div>
                                                 @if (f.Topdesk.Count > 1) { <span class="tf-muted tf-small">@c.FieldName: </span> }
-                                                @if (c.Differs) { <span class="tf-warning-text" title="Differs from the merged value: the sync writes @(_optionNames.Text(c.FieldName, c.Wanted)), unless the field was changed by hand in TOPdesk and keeps that change">@(_optionNames.Text(c.FieldName, c.Value) ?? "(empty)")</span> }
+                                                @if (c.Differs) { <span class="tf-warning-text" title="Differs from the merged value: the sync writes @(_optionNames.Text(c.FieldName, c.Wanted)), unless the field was changed by hand in TOPdesk and keeps that change. Clear it in TOPdesk to let TopFeed write it again">@(_optionNames.Text(c.FieldName, c.Value) ?? "(empty)")</span> }
                                                 else { <span title="@(_optionNames.IsOption(c.FieldName, c.Value) ? $"Option ID {c.Value}" : null)">@_optionNames.Text(c.FieldName, c.Value)</span> }
                                                 @if (c.Note is not null) { <div class="tf-muted tf-small">@c.Note</div> }
                                             </div>
@@ -649,6 +690,8 @@
     private List<PendingChangeEntity> _pendingChanges = [];
     private List<AlertEntity> _alerts = [];
     private AgentEnrollmentEntity? _agent;
+    private IReadOnlyList<DeviceLink> _links = [];
+    private WarrantyEntity? _warranty;
     private AgentConfig _agentCfg = new();
     private string _currentKeyId = "";
     private IReadOnlyCollection<string> _knownKeyIds = [];
@@ -729,7 +772,7 @@
                     note = $"This TOPdesk field gets the value of {Display.Field(first)}.";
                 else if (DropdownValue.Resolve(kv.Value.Value, m.WithOptions(options.GetValueOrDefault(m.TopdeskFieldId)).DropdownOptions) is { } w) wanted = w;
                 else note = $"The TOPdesk field has no option for '{kv.Value.Value}', so TopFeed does not write it. Add a translation on the TOPdesk mapping page.";
-                var differs = wanted is not null && !string.Equals(current?.Trim(), wanted.Trim(), StringComparison.OrdinalIgnoreCase);
+                var differs = wanted is not null && !TopdeskDiff.Same(current, wanted, LocalTime.ParseDate);
                 cells.Add(new TopdeskCell(m.TopdeskFieldId, current, differs, wanted, note));
             }
             return new FieldRow(kv.Key, kv.Value.Value, kv.Value.Source, kv.Value.RecordId, kv.Value.SourceUpdatedAt, kv.Value.Reason, cells, lastPushed);
@@ -741,6 +784,10 @@
         var recs = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == Id).OrderBy(r => r.Source).ThenByDescending(r => r.LastSeenAt).ToListAsync();
         _records = recs.Select(r => new RecordRow(r, Json.TryRead<SourceRecord>(r.NormalizedJson),
             Json.TryRead<List<CandidateScore>>(r.MatchEvidenceJson) ?? [])).ToList();
+        string? Value(string key) => merged.GetValueOrDefault(key)?.Value;
+        _links = DeviceLinkList.Of(Value, _d.DeviceType == nameof(DeviceType.Server), _records.Select(r => (r.Entity, r.Record)), await Integrations.GetConfigsAsync());
+        var serial = DeviceLinks.IsLenovo(Value(FieldKeys.Manufacturer), Value(FieldKeys.Serial)) ? TopFeed.Core.Normalization.SerialNormalizer.Normalize(Value(FieldKeys.Serial)) : null;
+        _warranty = serial is null ? null : await db.Warranties.AsNoTracking().FirstOrDefaultAsync(w => w.Serial == serial);
         _idHistory = recs.SelectMany(r => (Json.TryRead<List<IdentityObservation>>(r.IdentityHistoryJson) ?? [])
             .Select(h => new IdRow(h.At, r.Source, h.Hostname, h.Serial, h.SmbiosUuid))).OrderByDescending(h => h.At).ToList();
 

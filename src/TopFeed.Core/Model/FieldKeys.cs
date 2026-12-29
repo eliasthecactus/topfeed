@@ -71,6 +71,13 @@ public static class FieldKeys
     public const string AzureResourceGroup = "azure_resource_group";
     public const string AzureSubscription = "azure_subscription";
     public const string AzureResourceId = "azure_resource_id";
+    // The warranty of a Lenovo device, looked up at Lenovo by its serial number (Warranty). Days as yyyy-MM-dd.
+    public const string WarrantyStart = "warranty_start";
+    public const string WarrantyEnd = "warranty_end";
+    /// <summary>The service that ends last, as Lenovo calls it.</summary>
+    public const string WarrantyName = "warranty_name";
+    /// <summary>When Lenovo delivered the device.</summary>
+    public const string ShippedOn = "shipped_on";
     // Accounts and access, from the push agent (1.8 and later) when the device and TopFeed allow it (AccessReport).
     public const string RdpEnabled = "rdp_enabled";
     /// <summary>Remote Desktop asks for Network Level Authentication. Only while Remote Desktop is on.</summary>

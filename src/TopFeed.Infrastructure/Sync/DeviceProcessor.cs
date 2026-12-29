@@ -433,6 +433,9 @@ public sealed record ProcessContext(
     /// <summary>Makes the card keys that go into <see cref="TopdeskMappingConfig.CardKeyFieldId"/>; null while the card in TOPdesk is off.</summary>
     public AssetCardSigner? CardKeys { get; init; }
 
+    /// <summary>The warranties looked up at Lenovo, by normalized serial number, and when.</summary>
+    public IReadOnlyDictionary<string, (Warranty Warranty, DateTimeOffset At)> Warranties { get; init; } = new Dictionary<string, (Warranty, DateTimeOffset)>();
+
     /// <summary>What was different in TOPdesk, for the grids <see cref="DeviceProcessor.CheckGridsAsync"/> found changed in this run.</summary>
     internal Dictionary<(Guid DeviceId, string FieldId), string> GridDifferences { get; } = [];
     /// <summary>Grids TOPdesk still shows with other values right after they were written.</summary>
@@ -676,6 +679,12 @@ public sealed class DeviceProcessor
             var activityState = recs.Count == 0 ? "orphan" : d.ActivityState == "orphan" ? "active" : d.ActivityState;
             fields[FieldKeys.Activity] = new(activityState == "active" ? "Active" : "Inactive", SourceKind.Topdesk, "activity", ctx.Now,
                 activityState switch { "active" => "seen by a source within the inactivity threshold", "orphan" => "in no source", _ => "not seen for longer than the inactivity threshold, or reported as disabled" });
+            // The serial number alone is not enough: other manufacturers can have the same one.
+            var serial = merged.Get(FieldKeys.Serial);
+            if (DeviceLinks.IsLenovo(merged.Get(FieldKeys.Manufacturer), serial)
+                && Core.Normalization.SerialNormalizer.Normalize(serial) is { } key && ctx.Warranties.TryGetValue(key, out var warranty))
+                foreach (var (field, value) in warranty.Warranty.Fields())
+                    fields[field] = new(value, SourceKind.Lenovo, key, warranty.At, "looked up at Lenovo by the serial number");
             merged = merged with { Fields = fields };
 
             // Template routing: only a rule that holds and flags raises "Wrong template", never the fallback template.
@@ -769,7 +778,7 @@ public sealed class DeviceProcessor
         var mappings = template.Fields.Select(m => m.WithOptions(ctx.DropdownOptions.GetValueOrDefault(m.TopdeskFieldId))).ToList();
         merged = WithCardKey(merged, d, mappings, ctx);
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
-        var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
+        var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings, LocalTime.ParseDate);
         d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
         d.WriteNotesJson = diff.Skipped.Count > 0 ? Json.Write(diff.Skipped) : null;
         if (diff.IsEmpty) return true;
@@ -808,8 +817,11 @@ public sealed class DeviceProcessor
                 await ctx.Actions.RecordFailureAsync(plan, "The asset is archived or ignored.", slot);
                 return false;
             }
+            // A field the list has and this answer does not is empty now, not unread: see TopdeskDiff.Compute.
+            var known = current.Keys;
             current = asset.Fields.ToDictionary(kv => kv.Key, kv => kv.Value);
-            var fresh = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings);
+            foreach (var field in known) current.TryAdd(field, null);
+            var fresh = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings, LocalTime.ParseDate);
             d.ManualConflictsJson = fresh.Conflicts.Count > 0 ? Json.Write(fresh.Conflicts) : null;
             if (!diff.Changes.SequenceEqual(fresh.Changes))
             {

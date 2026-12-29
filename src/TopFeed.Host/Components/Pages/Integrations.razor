@@ -1,5 +1,6 @@
 @page "/integrations"
 @inherits AppPage
+@using TopFeed.Infrastructure.Sources.Splashtop
 @using TopFeed.Infrastructure.Topdesk
 @using System.Text.RegularExpressions
 @inject IntegrationStore Store
@@ -71,13 +72,13 @@
                                 }
                                 else
                                 {
-                                    <span class="tf-muted" title="TOPdesk is the target. Use the global or per-kind dry run switches on the Dry run page.">–</span>
+                                    <span class="tf-muted" title="@(e.Type == nameof(IntegrationType.Lenovo) ? "Lenovo has no records that cause changes. Its values are written with the other fields of a device, once they are mapped to a TOPdesk field." : "TOPdesk is the target. Use the global or per-kind dry run switches on the Dry run page.")">–</span>
                                 }
                             </td>
                             <td><FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" title="@(FakeAllowed(e) ? null : "Demo data cannot be switched on in production.")" /></td>
                             <td>
                                 <span title="@Fmt.Time(e.LastRunAt)">@(e.LastRunAt is null ? "Never" : Fmt.Ago(e.LastRunAt))</span>
-                                <div class="tf-muted tf-small">@(e.LastRecordCount is { } n ? $"{Fmt.Number(n)} records" : "")</div>
+                                <div class="tf-muted tf-small">@(e.LastRecordCount is { } n ? $"{Fmt.Number(n)} {(e.Type == nameof(IntegrationType.Lenovo) ? "warranties" : "records")}" : "")</div>
                             </td>
                             <td class="tf-nowrap">
                                 @if (IsAdmin)
@@ -123,7 +124,7 @@
                 }
                 else
                 {
-                    <div class="tf-field-help">@(_type == IntegrationType.Topdesk ? "TOPdesk is read" : "Agent data is processed") in every sync run (every @SchedulerMinutes minutes).</div>
+                    <div class="tf-field-help">@(_type switch { IntegrationType.Topdesk => "TOPdesk is read", IntegrationType.Lenovo => "New devices are looked up", _ => "Agent data is processed" }) in every sync run (every @SchedulerMinutes minutes).</div>
                 }
             </div>
             <p class="tf-help tf-mt-s">@Display.IntegrationHelp(_type)</p>
@@ -175,8 +176,9 @@
                         }
                         else
                         {
+                            var wrong = desc.Key == SplashtopLinks.SessionSetting ? LinkError : null;
                             <FluentTextInput Label="@desc.Label" Value="@_settings.GetValueOrDefault(desc.Key)" ValueChanged="v => _settings[desc.Key] = v ?? string.Empty"
-                                             Immediate="true" ReadOnly="!IsAdmin" Required="desc.Required" Placeholder="@desc.Placeholder" Message="@desc.Help" Width="100%" />
+                                             Immediate="true" ReadOnly="!IsAdmin" Required="desc.Required" Placeholder="@desc.Placeholder" Message="@(wrong ?? desc.Help)" MessageState="@(wrong is null ? null : MessageState.Error)" Width="100%" />
                         }
                     }
                 </div>
@@ -222,6 +224,7 @@
     [SupplyParameterFromQuery(Name = "edit")] public string? EditParam { get; set; }
 
     [Inject] private TopdeskThrottleRegistry Registry { get; set; } = default!;
+    [Inject] private LenovoClient Lenovo { get; set; } = default!;
     private int _queued;
     private long _limited;
     private string? _health;
@@ -244,8 +247,7 @@
     private IEnumerable<IntegrationType> AvailableTypes => Enum.GetValues<IntegrationType>()
         .Where(t => !IntegrationRules.IsSingleInstance(t) || _list.All(i => i.Type != t.ToString()));
 
-    /// <summary>TOPdesk is the target, not a source: its own dry run switch would hold back nothing.</summary>
-    private static bool HasOwnDryRun(string type) => type != nameof(IntegrationType.Topdesk);
+    private static bool HasOwnDryRun(string type) => !Enum.TryParse<IntegrationType>(type, out var t) || IntegrationRules.HasOwnDryRun(t);
 
     private string? IdError => !_isNew || _form is null || string.IsNullOrEmpty(_form.Id) ? null
         : !Regex.IsMatch(_form.Id, "^[a-z0-9][a-z0-9-]{1,40}$") ? "2 to 41 characters: lowercase letters, digits and dashes."
@@ -273,6 +275,7 @@
     {
         IntegrationType.Topdesk => TopdeskClientFactory.Settings,
         IntegrationType.PushAgent => [],
+        IntegrationType.Lenovo => LenovoClient.Settings,
         _ => Adapters.SettingsFor(t),
     };
 
@@ -341,6 +344,8 @@
     private string CurrentValue(string key) => _settings.GetValueOrDefault(key) is { Length: > 0 } v ? v
         : _descriptors.FirstOrDefault(x => x.Key == key)?.Options?.FirstOrDefault()?.Value ?? "";
 
+    private string? LinkError => _type == IntegrationType.Splashtop ? SplashtopLinks.Error(k => _settings.GetValueOrDefault(k)) : null;
+
     private string? Validate()
     {
         if (_form is null) return "Nothing to save.";
@@ -348,6 +353,7 @@
         if (_isNew && string.IsNullOrEmpty(_form.Id)) return "An ID is required.";
         if (IdError is { } idErr) return idErr;
         if (IntegrationRules.HasOwnInterval(_type) && _form.IntervalMinutes < 5) return "The interval must be at least 5 minutes.";
+        if (LinkError is { } linkError) return linkError;
         if (_form.Enabled && !_form.UseFake)
         {
             var missing = _descriptors.Where(d => Visible(d) && d.Required && (d.IsSecret
@@ -398,7 +404,7 @@
 
     private async Task Delete(IntegrationEntity e)
     {
-        if (!await ConfirmAsync("Delete integration", $"Delete {e.Name}? Records it already delivered stay in the database. This cannot be undone.", "Delete", destructive: true)) return;
+        if (!await ConfirmAsync("Delete integration", $"Delete {e.Name}? {(e.Type == nameof(IntegrationType.Lenovo) ? "The warranties it looked up are deleted with it, and the values leave the devices with the next sync run." : "Records it already delivered stay in the database.")} This cannot be undone.", "Delete", destructive: true)) return;
         await AdminAsync(async () =>
         {
             await Store.DeleteAsync(e.Id, UserName);
@@ -412,9 +418,12 @@
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
-            return cfg.Type == IntegrationType.Topdesk
-                ? await TopdeskFactory.Create(cfg).TestAsync(cts.Token)
-                : await Adapters.Get(cfg).TestAsync(cfg, cts.Token);
+            return cfg.Type switch
+            {
+                IntegrationType.Topdesk => await TopdeskFactory.Create(cfg).TestAsync(cts.Token),
+                IntegrationType.Lenovo => await Lenovo.TestAsync(cfg, cts.Token),
+                _ => await Adapters.Get(cfg).TestAsync(cfg, cts.Token),
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || cts.IsCancellationRequested)
         {

@@ -1797,6 +1797,39 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.ToTable("unknown_clusters", (string)null);
                 });
 
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.WarrantyEntity", b =>
+                {
+                    b.Property<string>("Serial")
+                        .HasColumnType("text")
+                        .HasColumnName("serial");
+
+                    b.Property<bool>("Ambiguous")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ambiguous");
+
+                    b.Property<DateTimeOffset>("CheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("checked_at");
+
+                    b.Property<bool>("Found")
+                        .HasColumnType("boolean")
+                        .HasColumnName("found");
+
+                    b.Property<string>("PeriodsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("periods_json");
+
+                    b.Property<DateOnly?>("ShippedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("shipped_on");
+
+                    b.HasKey("Serial")
+                        .HasName("pk_warranties");
+
+                    b.ToTable("warranties", (string)null);
+                });
+
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.AlertEntity", b =>
                 {
                     b.HasOne("TopFeed.Infrastructure.Persistence.DeviceEntity", null)

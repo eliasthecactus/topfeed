@@ -267,8 +267,10 @@ public sealed class ReviewFixTests
         Assert.Contains("Identity.EntraDeviceId", errors.Keys);
     }
 
-    [Fact]
-    public async Task Manual_edit_in_topdesk_is_kept_and_raises_manual_change_conflict()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Manual_edit_in_topdesk_is_kept_and_raises_manual_change_conflict_until_the_field_is_cleared(bool omitEmptyFields)
     {
         await using var p = await Pipeline.CreateAsync(live: true);
         var settings = p.Services.GetRequiredService<SettingsStore>();
@@ -289,6 +291,20 @@ public sealed class ReviewFixTests
         var alert = await p.QueryAsync(db => db.Alerts.SingleAsync(a => a.Type == nameof(AlertType.ManualChangeConflict)));
         Assert.Equal(device.Id, alert.DeviceId);
         Assert.Contains("edited by hand", alert.Details);
+        Assert.Contains("clear it in TOPdesk", alert.Details);
+
+        // Cleared: TopFeed fills the field again, the alert ends, and the run after that has nothing to write.
+        p.Topdesk.OmitEmptyFields = omitEmptyFields;
+        await p.Topdesk.UpdateAssetAsync(pushed.TopdeskAssetId, new Dictionary<string, string?> { [pushed.FieldId] = null }, default);
+        writesBefore = p.Topdesk.Writes.Count;
+        await p.RunAsync();
+        Assert.Equal(pushed.Value, Assert.Single(p.Topdesk.Writes.Skip(writesBefore), w => w.Payload.ContainsKey(pushed.FieldId)).Payload[pushed.FieldId]);
+        Assert.Equal(pushed.Value, (await p.Topdesk.GetAssetAsync(pushed.TopdeskAssetId, default))!.Fields[pushed.FieldId]);
+        Assert.Null((await p.QueryAsync(db => db.Devices.SingleAsync(d => d.Id == device.Id))).ManualConflictsJson);
+        Assert.NotNull((await p.QueryAsync(db => db.Alerts.SingleAsync(a => a.Id == alert.Id))).ResolvedAt);
+        writesBefore = p.Topdesk.Writes.Count;
+        await p.RunAsync();
+        Assert.DoesNotContain(p.Topdesk.Writes.Skip(writesBefore), w => w.Payload.ContainsKey(pushed.FieldId));
     }
 
     [Fact]

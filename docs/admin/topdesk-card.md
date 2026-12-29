@@ -10,7 +10,7 @@ The card is off until an admin switches it on.
 
 | Card | Content |
 | --- | --- |
-| Hardware asset | Activity and last seen, open alerts, missing security sensor or push agent, primary user, IP addresses, model, serial number, operating system, processor, memory, domain, drive encryption, TPM, Secure Boot, Intune compliance, drives with their exact use, every source with the time it last saw the device, the latest changes |
+| Hardware asset | Activity and last seen, open alerts, missing security sensor or push agent, primary user, IP addresses, model, serial number, operating system, warranty, processor, memory, domain, drive encryption, TPM, Secure Boot, Intune compliance, drives with their exact use, every source with the time it last saw the device, the latest changes |
 | Hardware asset, when switched on | Remote access and firewall, see [below](#remote-access-and-firewall) |
 | Virtual machine, in addition | Host, cluster, and since when it runs there |
 | Host, in addition | Its virtual machines: the first 30, and how many more |
@@ -21,6 +21,8 @@ The card is off until an admin switches it on.
 - **TPM** and **Secure Boot** come from the push agent. A line is missing when no source reports the value: that does not mean "off". Macs have neither line.
 - **Latest changes** are the last 10, at most 3 of the same value, so that an address that changes every day does not push out the others. First values are not changes.
 - **Devices per week** starts with the second week TopFeed has counted. A gap is a week without a sync run.
+- **Warranty** needs the [Lenovo integration](../sources/lenovo.md).
+- **Start session**, **Splashtop web console** and **Lenovo page** at the top are the same as on the device page, see [Links to other systems](../guide/devices.md#links-to-other-systems). TOPdesk can stop **Start session**, because it opens an app: try it on one asset.
 - **Open in TopFeed** opens the device in a new tab, with the normal sign-in.
 
 The card never shows local accounts, SSH keys, or the user who logged on last.

@@ -567,6 +567,29 @@ public class DiffAndDryRunTests
         Assert.Single(cs.Conflicts);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(null)]
+    public void A_field_cleared_in_topdesk_is_filled_again(string? cleared)
+    {
+        var cs = TopdeskDiff.Compute(Desired("EliteBook G10"),
+            new Dictionary<string, string?> { ["f_model"] = cleared },
+            new Dictionary<string, string?> { ["f_model"] = "EliteBook G9" },
+            [new FieldMapping(FieldKeys.Model, "f_model")]);
+        Assert.Equal("EliteBook G10", Assert.Single(cs.Changes).NewValue);
+        Assert.Empty(cs.Conflicts);
+    }
+
+    [Fact]
+    public void A_field_topdesk_did_not_return_is_not_taken_as_cleared()
+    {
+        var cs = TopdeskDiff.Compute(Desired("EliteBook G10"), new Dictionary<string, string?> { ["f_other"] = null },
+            new Dictionary<string, string?> { ["f_model"] = "EliteBook G9" }, [new FieldMapping(FieldKeys.Model, "f_model")]);
+        Assert.True(cs.IsEmpty);
+        Assert.Single(cs.Conflicts);
+    }
+
     [Fact]
     public void TopFeed_owned_field_overwrites()
     {

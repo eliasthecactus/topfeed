@@ -25,6 +25,7 @@ public sealed class SyncOrchestrator(
     AgentEnrollmentService enrollments,
     ILogger<SyncOrchestrator> log,
     AssetCardKeys cardKeys,
+    Warranties.WarrantyLookup warranties,
     Microsoft.Extensions.Configuration.IConfiguration? config = null)
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
@@ -61,7 +62,7 @@ public sealed class SyncOrchestrator(
                 return new RunResult(Guid.Empty, "skipped", true, "another TopFeed instance is running a sync");
             try
             {
-                return await new SyncRun(dbFactory, integrations, settings, adapters, topdeskFactory, notifier, resolution, enrollments, log, cardKeys, config,
+                return await new SyncRun(dbFactory, integrations, settings, adapters, topdeskFactory, notifier, resolution, enrollments, log, cardKeys, warranties, config,
                     Progress, trigger, onlyIntegrationId, ct).ExecuteAsync();
             }
             finally
