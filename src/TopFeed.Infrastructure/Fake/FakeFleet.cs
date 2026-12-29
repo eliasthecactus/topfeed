@@ -15,6 +15,8 @@ public sealed record FakeDevice
     public IReadOnlyList<(string Mac, string Type)> Macs { get; init; } = [];
     public required string OsName { get; init; }
     public required string OsVersion { get; init; }
+    /// <summary>What VMware Tools call the system, for a virtual machine in vCenter.</summary>
+    public string? VmwareOsName { get; init; }
     public string? User { get; init; }
     public long RamMb { get; init; }
     public long DiskGb { get; init; }
@@ -150,10 +152,18 @@ public sealed class FakeFleet
                 InVCenter = true, Cluster = "cl-prod", Scenario = "ESXi hypervisor",
             });
         }
+        // Each source writes them in its own way, as real ones do.
+        (string Name, string Version, string Vmware)[] distributions =
+        [
+            ("Ubuntu 24.04.1 LTS", "24.04", "Ubuntu Linux (64-bit)"), ("Ubuntu 22.04.5 LTS", "22.04", "Ubuntu Linux (64-bit)"),
+            ("Red Hat Enterprise Linux 9.4 (Plow)", "9.4", "Red Hat Enterprise Linux 9 (64-bit)"), ("Debian GNU/Linux 12 (bookworm)", "12", "Debian GNU/Linux 12 (64-bit)"),
+            ("SUSE Linux Enterprise Server 15 SP5", "15.5", "SUSE Linux Enterprise 15 (64-bit)"), ("Rocky Linux 9.5 (Blue Onyx)", "9.5", "Rocky Linux (64-bit)"),
+        ];
         for (var v = 0; v < 18; v++)
         {
             var uuid = Guid();
             var linux = v % 3 == 0;
+            (string Name, string Version, string Vmware) os = linux ? distributions[v / 3] : ("Microsoft Windows Server 2022 Standard", "10.0.20348.2966", "Microsoft Windows Server 2022 (64-bit)");
             list.Add(new FakeDevice
             {
                 Index = list.Count, Kind = FakeKind.VirtualServer, Hostname = linux ? $"lx-app{v:00}" : $"srv-app{v:00}",
@@ -161,7 +171,7 @@ public sealed class FakeFleet
                 Serial = "VMware-" + string.Join(' ', Enumerable.Range(0, 8).Select(k => uuid.Replace("-", "").Substring(k * 2, 2))) + "-" +
                          string.Join(' ', Enumerable.Range(8, 8).Select(k => uuid.Replace("-", "").Substring(k * 2, 2))),
                 SmbiosUuid = uuid, VmInstanceUuid = Guid(), Macs = [(Mac("005056"), "virtual")],
-                OsName = linux ? "Ubuntu Linux 24.04" : "Microsoft Windows Server 2022 Standard", OsVersion = linux ? "24.04" : "10.0.20348.2966",
+                OsName = os.Name, OsVersion = os.Version, VmwareOsName = os.Vmware,
                 RamMb = 16384, DiskGb = 200, Cpu = "Intel Xeon Gold 6430", Ip = $"10.10.1.{v + 10}", OuPath = "ou=servers,dc=corp,dc=example,dc=ch",
                 DirectoryId = Guid(), IntuneId = Guid(), FalconAid = Hex(32).ToLowerInvariant(), SplashtopId = $"st-{Hex(8)}", AgentId = Guid(),
                 InVCenter = true, InAd = !linux, InFalcon = true, HasAgent = v % 2 == 0, HostIndex = hostIdx[v % hostIdx.Count], Cluster = "cl-prod",
@@ -191,7 +201,7 @@ public sealed class FakeFleet
                 Manufacturer = "Microsoft Corporation", Model = "Virtual Machine",
                 Serial = string.Join('-', Enumerable.Range(0, 6).Select(_ => rnd.Next(1000, 9999))) + $"-{rnd.Next(10, 99)}",
                 SmbiosUuid = Guid(), Macs = [(Mac("000D3A"), "virtual")],
-                OsName = linux ? "Ubuntu Linux 24.04" : "Microsoft Windows Server 2022 Datacenter Azure Edition", OsVersion = linux ? "24.04" : "10.0.20348.2966",
+                OsName = linux ? "Ubuntu Linux" : "Microsoft Windows Server 2022 Datacenter Azure Edition", OsVersion = linux ? "24.04" : "10.0.20348.2966",
                 RamMb = 8192, DiskGb = 128, Cpu = "Intel Xeon Platinum 8370C", Ip = $"10.60.0.{a + 4}", OuPath = "ou=servers,dc=corp,dc=example,dc=ch",
                 DirectoryId = Guid(), IntuneId = Guid(), FalconAid = Hex(32).ToLowerInvariant(), SplashtopId = $"st-{Hex(8)}", AgentId = Guid(),
                 AzureVmSize = linux ? "Standard_B2s" : "Standard_D2s_v5", InAd = !linux, InFalcon = !last, HasAgent = a == 0,

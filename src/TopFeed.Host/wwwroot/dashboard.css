@@ -29,7 +29,10 @@
 .db-key { margin-right: 0.4rem; vertical-align: -0.05em; overflow: visible; }
 
 .db-bar { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; height: 1.75rem; font-size: 0.9rem; }
-.db-name { -webkit-flex: 0 0 42%; flex: 0 0 42%; padding-right: 0.7rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.db-name { display: -webkit-flex; display: flex; box-sizing: border-box; -webkit-flex: 0 0 42%; flex: 0 0 42%; padding-right: 0.7rem; overflow: hidden; white-space: pre; }
+/* The version at the end of a long name stays: "SUSE Linux Enter... 15.5". */
+.db-name span:first-child { -webkit-flex: 0 1 auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.db-name span:last-child { -webkit-flex: none; flex: none; }
 .db-draw { -webkit-flex: 1 1 0; flex: 1 1 0; min-width: 0; width: 0; height: 1rem; display: block; }
 .db-count { -webkit-flex: 0 0 auto; flex: 0 0 auto; min-width: 2.6rem; padding-left: 0.6rem; text-align: right; font-variant-numeric: tabular-nums; }
 

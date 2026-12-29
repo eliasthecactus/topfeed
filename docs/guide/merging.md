@@ -132,6 +132,32 @@ Intune, Active Directory, CrowdStrike, SentinelOne, Azure, Splashtop and Tenable
 - There is no value when the system lies on several drives together (software RAID, Storage Spaces, LVM or ZFS over several drives, a Fusion Drive), when Windows is not on `C:`, and on a Mac with volumes on more than one internal drive.
 - While a VM is off, the last value stays.
 
+### Operating system
+
+Every source writes the operating system in its own way. The same Windows 11 is "Microsoft Windows 11 Enterprise" for the push agent, "Windows 11 Enterprise" in Active Directory, "Windows 11" for CrowdStrike and just "Windows" for Intune. TopFeed gives each system **one name**:
+
+| Sources say | `os_name` | `os_version` | `os_release` |
+| --- | --- | --- | --- |
+| Push agent: Microsoft Windows 11 Enterprise, 26100.2605 | Windows 11 Enterprise | 26100.2605 | 24H2 |
+| Intune: Windows, 10.0.26200.1742 | Windows 11 | 26200.1742 | 25H2 |
+| vCenter: Microsoft Windows Server 2022 (64-bit); push agent: Microsoft Windows Server 2022 Standard | Windows Server 2022 Standard | 20348.2966 | |
+| vCenter: Ubuntu Linux (64-bit); push agent: Ubuntu 24.04.1 LTS | Ubuntu 24.04 | 24.04 | |
+| Push agent: Red Hat Enterprise Linux 9.4 (Plow) | Red Hat Enterprise Linux 9 | 9.4 | |
+| Push agent: Debian GNU/Linux 12 (bookworm) | Debian 12 | 12 | |
+| Push agent: macOS 14.5. CrowdStrike: Sonoma (14) | macOS 14 | 14.5 | |
+| Intune: iOS, 18.2 | iOS 18 | 18.2 | |
+
+1. **The name is read.** "Microsoft", "(64-bit)", "LTS" and code names go. When the name does not say which release it is, the version of the same source does: "Windows" with build 26100 is Windows 11. A Windows with build 22000 or higher is always 11, because some systems still call it 10.
+2. **The first source that says the release wins**, in the usual order. One that leaves it open ("Windows", "Ubuntu Linux", "Windows Server 2016 or later") gives way to the next that does not. The type chosen in the settings of a virtual machine counts only when no other source names a system.
+3. **The edition** (Enterprise, Standard) comes from the next source with the same release when the first one does not know it, at last also from a record that is linked by name only. The edition of another release is never mixed in. The reason then says "edition from Active Directory".
+4. **A name TopFeed does not know stays as it is**, for example "VMware Photon OS", and so does one you set yourself with a value rule.
+
+Known are Windows and Windows Server, macOS, iOS, iPadOS, Android, VMware ESXi, Ubuntu, Debian, Red Hat, CentOS, Rocky, AlmaLinux, Oracle, SUSE, openSUSE, Fedora, Amazon, Azure Linux, Alpine, Linux Mint, Arch and Kali.
+
+`os_release` ("OS release") is what Microsoft calls the build of a Windows 10 or 11. A build TopFeed does not know yet has none, and shows with its number in charts. The field is not in the default mapping: add it on the [TOPdesk mapping](../admin/topdesk-mapping.md) page if you want it in TOPdesk.
+
+What a source sent stays visible in its record on the device page.
+
 ### Hostname with a domain
 
 Active Directory reports the full name with the domain (`dNSHostName`, for example `1045.ext.net`), and vCenter often does for ESXi hosts. Matching compares names without the domain, so this only matters for the value written to TOPdesk. List the DNS suffixes to remove under Rules, Source priority, "Hostname written to TOPdesk" (`.ext.net`, or `*` for any domain). The hostname is then written without it, and its reason ends in "DNS suffix removed". IP addresses are never shortened. Changing the list, the source order or a timeout merges every device again in the next sync run.
@@ -172,6 +198,9 @@ Every merged field stores why it has its value:
 | `fallback (X stale)` | A better-ranked source X was skipped because it is stale. |
 | `freshest` | Freshest-wins field: the newest non-stale source supplied the value. |
 | `freshest with the patch level` | The newest non-stale source gave only the Windows build. The value comes from the newest source that also knows the patch level of that build. |
+| `names the release, X does not` | Operating system: a better-ranked source X did not say which release it is. |
+| `..., edition from X` | Operating system: the name is from the source shown, its edition from X. |
+| `..., release from the version` | Operating system: the name did not say the release, or an older one than the newest version. |
 | `kept (no current value)` | No eligible source has a usable value for this field at the moment. The previous value is kept. |
 | `frozen (all sources stale)` | All sources that could supply this field are stale. The previous value is kept and not replaced by old data. |
 | `all sources stale, best priority` | All sources are stale and there is no previous value. The best-ranked source is used so that the field is not empty. |

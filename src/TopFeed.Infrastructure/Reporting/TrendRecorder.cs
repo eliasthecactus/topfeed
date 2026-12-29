@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Explore;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
@@ -35,6 +36,7 @@ public static class TrendRecorder
         var week = WeekOf(day);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.TrendCounts.Where(t => t.Day == day).ExecuteDeleteAsync(ct);
+        await RespellAsync(db, ct);
         db.TrendCounts.AddRange((await DevicesAsync(db, mapping, ct))
             // Every value once for all devices together and once for the template of the device.
             .SelectMany(v => new[] { v with { Template = "" }, v }.Take(v.Template.Length == 0 ? 1 : 2))
@@ -55,6 +57,30 @@ public static class TrendRecorder
             group by v.id, p.display_name, v.version
             """, ct);
         await tx.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// Brings the operating systems of earlier days to the spelling of today, so that a line does not end where the names
+    /// changed: after the update that brought one spelling, and when a new release gets its name. Counts that then have
+    /// the same name are added up. Finds nothing to do on all other days.
+    /// </summary>
+    private static async Task RespellAsync(TopFeedDbContext db, CancellationToken ct)
+    {
+        foreach (var (measure, spelling) in new (string, Func<string, string>)[] { (OperatingSystem, v => OsNames.Read(v)?.Short ?? v), (OperatingSystemVersion, OsNames.RespellWithVersion) })
+        {
+            var values = await db.TrendCounts.Where(t => t.Measure == measure && t.Value != "").Select(t => t.Value).Distinct().ToListAsync(ct);
+            foreach (var old in values)
+            {
+                var value = spelling(old);
+                if (value == old) continue;
+                await db.Database.ExecuteSqlAsync($"""
+                    insert into trend_counts (day, measure, value, template, count)
+                    select day, measure, {value}, template, count from trend_counts where measure = {measure} and value = {old}
+                    on conflict (day, measure, value, template) do update set count = trend_counts.count + excluded.count
+                    """, ct);
+                await db.TrendCounts.Where(t => t.Measure == measure && t.Value == old).ExecuteDeleteAsync(ct);
+            }
+        }
     }
 
     private sealed record DeviceValue(string Measure, string Value, string Template);

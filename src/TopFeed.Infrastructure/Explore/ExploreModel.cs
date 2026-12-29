@@ -141,7 +141,11 @@ public static class ExploreFields
     public const string SystemDriveUsed = "tf.systemDriveUsed";
     public const string DrivesEncrypted = "tf.drivesEncrypted";
     // What TopFeed merged from the sources, whether or not TOPdesk has a field for it.
-    public const string Os = "tf.os", OsVersion = "tf.osVersion", Manufacturer = "tf.manufacturer", Model = "tf.model";
+    /// <summary>The system without its edition ("Windows 11"), and with what tells its versions apart ("Windows 11 24H2", "macOS 14.5").</summary>
+    public const string Os = "tf.os", OsVersion = "tf.osVersion";
+    /// <summary>"Enterprise", "24H2", and the version with its patch level ("26100.2605").</summary>
+    public const string OsEdition = "tf.osEdition", OsRelease = "tf.osRelease", OsBuild = "tf.osBuild";
+    public const string Manufacturer = "tf.manufacturer", Model = "tf.model";
     /// <summary>Encryption of the drive with the operating system: On, Off, or Suspended or not finished.</summary>
     public const string Encryption = "tf.encryption";
     public const string EncryptionMethod = "tf.encryptionMethod";
@@ -149,7 +153,7 @@ public static class ExploreFields
     /// <summary>The fields above: they are the same values as TOPdesk fields can have, but not in the tables of the feed.</summary>
     public static readonly IReadOnlySet<string> Facts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        Os, OsVersion, Manufacturer, Model, Encryption, EncryptionMethod, Tpm, SecureBoot, Compliance, BiosPassword, PowerOnPassword,
+        Os, OsVersion, OsEdition, OsRelease, OsBuild, Manufacturer, Model, Encryption, EncryptionMethod, Tpm, SecureBoot, Compliance, BiosPassword, PowerOnPassword,
     };
     /// <summary>Prefix of the accounts and access values: "tf.access." and the field key (rdp_enabled ...), or "accountNames".</summary>
     public const string AccessPrefix = "tf.access.";
@@ -187,6 +191,9 @@ public static class ExploreFields
         new(DrivesEncrypted, "Drives encrypted", ExploreScope.Device, ExploreKind.Text, "Drives"),
         new(Os, "Operating system (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
         new(OsVersion, "Operating system version (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(OsEdition, "Operating system edition (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(OsRelease, "Windows release (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(OsBuild, "Operating system build (TopFeed)", ExploreScope.Device, ExploreKind.Version, "System"),
         new(Manufacturer, "Manufacturer (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
         new(Model, "Model (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
         new(Encryption, "Drive encryption", ExploreScope.Device, ExploreKind.Text, "Security"),

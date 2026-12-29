@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 
@@ -13,7 +14,7 @@ public static class DeviceFacts
 {
     private sealed record DriveRow(Guid DeviceId, string Source, string RecordId, DateTimeOffset? LastSeenAt, string? DrivesJson);
 
-    private sealed record MergedRow(Guid Id, string? OsFamily, string? OsName, string? OsVersion, string? Manufacturer, string? Model, string? Bitlocker, string? IsEncrypted,
+    private sealed record MergedRow(Guid Id, string? OsFamily, string? OsName, string? OsVersion, string? OsRelease, string? Manufacturer, string? Model, string? Bitlocker, string? IsEncrypted,
         string? Tpm, string? SecureBoot, string? BiosPassword, string? ComplianceState);
 
     /// <summary>The drives of each device from the source that counts for them. Read alone, because the records hold much more.</summary>
@@ -30,6 +31,7 @@ public static class DeviceFacts
     public static async Task<Dictionary<Guid, Dictionary<string, string>>> LoadAsync(TopFeedDbContext db, IReadOnlyDictionary<Guid, IReadOnlyList<Drive>> drives, CancellationToken ct) =>
         (await db.Database.SqlQuery<MergedRow>($"""
             select id, merged_json -> 'os_family' ->> 'value' as os_family, merged_json -> 'os_name' ->> 'value' as os_name, merged_json -> 'os_version' ->> 'value' as os_version,
+                   merged_json -> 'os_release' ->> 'value' as os_release,
                    merged_json -> 'manufacturer' ->> 'value' as manufacturer, merged_json -> 'model' ->> 'value' as model,
                    merged_json -> 'bitlocker' ->> 'value' as bitlocker, merged_json -> 'is_encrypted' ->> 'value' as is_encrypted, merged_json -> 'tpm' ->> 'value' as tpm,
                    merged_json -> 'secure_boot' ->> 'value' as secure_boot, merged_json -> 'bios_password' ->> 'value' as bios_password, merged_json -> 'compliance_state' ->> 'value' as compliance_state
@@ -41,8 +43,13 @@ public static class DeviceFacts
     {
         var facts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         void Add(string key, string? value) { if (!string.IsNullOrWhiteSpace(value)) facts[key] = value.Trim(); }
-        Add(ExploreFields.Os, r.OsName);
-        Add(ExploreFields.OsVersion, OsWithVersion(r.OsName, r.OsVersion));
+        // The edition is on its own: not every source knows it, and one Windows 11 would be several bars in a chart.
+        var os = OsNames.Read(r.OsName);
+        Add(ExploreFields.Os, os?.Short);
+        Add(ExploreFields.OsVersion, os is null ? r.OsVersion : OsNames.WithVersion(os, r.OsVersion, r.OsRelease));
+        Add(ExploreFields.OsEdition, os?.Edition);
+        Add(ExploreFields.OsRelease, r.OsRelease);
+        Add(ExploreFields.OsBuild, r.OsVersion);
         Add(ExploreFields.Manufacturer, r.Manufacturer);
         Add(ExploreFields.Model, r.Model);
         Add(ExploreFields.Encryption, SecurityFacts.EncryptionState(r.Bitlocker, r.IsEncrypted, systemVolume));
@@ -53,12 +60,5 @@ public static class DeviceFacts
         Add(ExploreFields.PowerOnPassword, SecurityFacts.PowerOnPassword(r.BiosPassword));
         Add(ExploreFields.Compliance, SecurityFacts.Compliance(r.ComplianceState));
         return facts;
-    }
-
-    /// <summary>A version alone ("24.04") says little. Some names already end with it. The same as in the trends.</summary>
-    private static string? OsWithVersion(string? name, string? version)
-    {
-        (name, version) = (name?.Trim() ?? "", version?.Trim() ?? "");
-        return version.Length == 0 || name.EndsWith(" " + version, StringComparison.Ordinal) ? name : name.Length == 0 ? version : $"{name} {version}";
     }
 }

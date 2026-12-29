@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using TopFeed.Core.Normalization;
 
 namespace TopFeed.Core.Classification;
 
@@ -97,7 +98,20 @@ public static class TemplateRuleEngine
     {
         var vs = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v.Trim()).ToList();
         var want = c.Value.Trim();
-        return c.Operator switch
+        if (c.Field != Model.FieldKeys.OsName || !NeedsValue(c.Operator)) return Holds(c.Operator, vs, want);
+
+        // The records have the name as their source writes it, a merged device in the one spelling, and a rule either way.
+        vs = vs.Concat(vs.Select(OsNames.Full)).ToList();
+        vs.AddRange(vs.Where(v => v.StartsWith("Windows", StringComparison.OrdinalIgnoreCase)).Select(v => "Microsoft " + v).ToList());
+        if (c.Operator == ConditionOperator.Matches) return Holds(c.Operator, vs, want);
+        return c.Operator is ConditionOperator.IsNot or ConditionOperator.NotContains
+            ? Holds(c.Operator, vs, want) && Holds(c.Operator, vs, OsNames.Full(want))
+            : Holds(c.Operator, vs, want) || Holds(c.Operator, vs, OsNames.Full(want));
+    }
+
+    private static bool Holds(ConditionOperator op, List<string> vs, string want)
+    {
+        return op switch
         {
             ConditionOperator.Is => vs.Any(v => v.Equals(want, StringComparison.OrdinalIgnoreCase)),
             ConditionOperator.IsNot => !vs.Any(v => v.Equals(want, StringComparison.OrdinalIgnoreCase)),

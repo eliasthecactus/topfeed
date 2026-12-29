@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using TopFeed.Core.Classification;
 using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Host.Components.Shared;
 using TopFeed.Infrastructure.Integrations;
@@ -109,7 +110,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
         if (value(FieldKeys.Hostname) is { } hostname && !string.Equals(hostname, assetName, StringComparison.OrdinalIgnoreCase)) Add("Hostname", hostname);
         Add("Model", Joined(value(FieldKeys.Manufacturer), value(FieldKeys.Model)));
         Add("Serial number", value(FieldKeys.Serial));
-        Add("Operating system", Joined(value(FieldKeys.OsName), value(FieldKeys.OsVersion)));
+        Add("Operating system", OsNames.Describe(value(FieldKeys.OsName), value(FieldKeys.OsVersion), value(FieldKeys.OsRelease)));
         Add("Processor", value(FieldKeys.Cpu));
         Add("Memory", Shown(FieldKeys.RamMb, value(FieldKeys.RamMb)));
         Add("Domain", value(FieldKeys.Domain));

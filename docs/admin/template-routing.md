@@ -16,7 +16,7 @@ A condition tests one value of the device:
 | Server type, Server role | virtual or bare metal; os or hypervisor |
 | Reported by | a source, for example Intune |
 
-Comparisons: is, is not, contains, does not contain, starts with, matches (regular expression), is empty, is not empty. They ignore upper and lower case. For an unknown device a condition holds when one of its records has the value.
+Comparisons: is, is not, contains, does not contain, starts with, matches (regular expression), is empty, is not empty. They ignore upper and lower case. An operating system can be written as TopFeed [names it](../guide/merging.md#operating-system) ("Windows 11 Enterprise") or as a source does ("Microsoft Windows 11 Enterprise"). For an unknown device a condition holds when one of its records has the value.
 
 The form factor (chassis type) is reported by the push agent, CrowdStrike, SentinelOne and Intune, as far as they know it. TopFeed brings them to one vocabulary: notebook, desktop, tablet, phone, server, virtual. "Laptop" (CrowdStrike, Intune) becomes notebook, "Mini Tower" becomes desktop. A device that only other sources report has no form factor.
 

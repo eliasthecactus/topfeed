@@ -89,6 +89,7 @@ These points come from reading the code. They are not bugs in the documentation.
 
 | Topic | What the code does |
 | --- | --- |
+| Names of operating systems | The spellings come from the documentation of the systems, public samples and the push agent. Not every one was seen in a real environment: a name TopFeed does not recognise stays as the source writes it. A new Windows release shows with its build number until TopFeed knows its name. Windows builds 14393, 17763 and 26100 exist for clients and servers: a source that only says "Windows" is taken for a client. |
 | MAC matching | The MAC step only runs for records without a valid serial number. A record with a serial that matches no asset goes on to the hostname step, not to the MAC step. See [Matching](./guide/matching.md). |
 | "Linked by name only" threshold | The default score needed for a name-only link from Active Directory or Splashtop is 0, so one unambiguous hostname hit without veto is enough. |
 | "Missing security agent" alert | The 7 day windows are fixed in code. There is no setting in the UI. |

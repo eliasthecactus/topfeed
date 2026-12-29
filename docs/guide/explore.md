@@ -31,7 +31,7 @@ They need no grid in TOPdesk. Where they come from is described under [the Drive
 
 Two more groups come from what TopFeed merged from the sources, whether or not TOPdesk has a field for it:
 
-- **System**: operating system, operating system version, manufacturer and model, each with "(TopFeed)" in its name because TOPdesk often has a field with the same name.
+- **System**: operating system ("Windows 11"), operating system version ("Windows 11 24H2", "macOS 14.5"), its edition ("Enterprise"), the Windows release ("24H2"), the build with its patch level ("26100.2605"), manufacturer and model. Most have "(TopFeed)" in their name because TOPdesk often has a field with the same name. How the names come about is under [Operating system](./merging.md#operating-system).
 - **Security**: drive encryption of the drive with the operating system (On, Off, Suspended or not finished) and its method, TPM, Secure Boot, BIOS password and power-on password (Set, Not set, Certificate), and Intune compliance. "Drive encryption is Off" finds the devices to look at. A device of which no source reports a value has none there, which is not the same as "Off".
 
 From push agents that collect [accounts and access](../agent/accounts-and-access.md), the group **Accounts and access** has Remote Desktop (on, with NLA, port), SSH server (on, accepts passwords, root login, port), WinRM, the firewall, Screen Sharing and Remote Management (macOS), the number of local accounts that can log on, the local administrators, the number of SSH keys and the names of the local accounts. "SSH accepts passwords is yes" or "Remote Desktop with NLA is no" finds the devices to look at. A device whose agent does not collect them has no value there, which is not the same as "no".

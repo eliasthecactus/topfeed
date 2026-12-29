@@ -205,7 +205,7 @@ public sealed class ReviewFixTests
         await p.QueryAsync(async db =>
         {
             var s = await db.Settings.SingleAsync(x => x.Key == SyncOrchestrator.RemergeStateKey);
-            s.ValueJson = Json.Write(new { LastRemerge = DateTimeOffset.UtcNow.AddHours(-25) });
+            s.ValueJson = Json.Write(new { LastRemerge = DateTimeOffset.UtcNow.AddHours(-25), TopFeed.Core.Merging.FieldMerger.Rules });
             return await db.SaveChangesAsync();
         });
         var third = await p.RunAsync();

@@ -12,6 +12,8 @@ public static class FieldKeys
     public const string OsName = "os_name";
     public const string OsVersion = "os_version";
     public const string OsBuild = "os_build";
+    /// <summary>What Microsoft calls the build of a Windows 10 or 11: "24H2". Worked out when a device is merged, not reported by a source.</summary>
+    public const string OsRelease = "os_release";
     public const string Cpu = "cpu";
     public const string CpuCores = "cpu_cores";
     public const string RamMb = "ram_mb";

@@ -57,7 +57,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
             Ids = new Identifiers { AdObjectGuid = d.DirectoryId, Hostname = fqdn },
             Fields = new FieldBag(seen)
                 .Set(FieldKeys.Hostname, fqdn)
-                .Set(FieldKeys.OsName, d.OsName)
+                .Set(FieldKeys.OsName, d.OsName.Replace("Microsoft ", "", StringComparison.Ordinal))
                 .Set(FieldKeys.OsVersion, d.OsVersion)
                 .Set(FieldKeys.Domain, d.Domain)
                 .Set(FieldKeys.OuPath, d.OuPath)
@@ -122,7 +122,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.Serial, d.Serial)
                 .Set(FieldKeys.Manufacturer, d.Manufacturer)
                 .Set(FieldKeys.Model, d.Model)
-                .Set(FieldKeys.OsName, d.OsName.Contains("Windows Server", StringComparison.Ordinal) ? "Windows Server 2022" : d.OsName.Contains("Windows", StringComparison.Ordinal) ? "Windows 11" : d.OsName)
+                .Set(FieldKeys.OsName, OsNames.Read(d.OsName, d.OsVersion) is { } os ? os.System.StartsWith("Windows", StringComparison.Ordinal) ? os.Short : OsNames.WithVersion(os, d.OsVersion) : null)
                 .Set(FieldKeys.Domain, d.Domain)
                 .Set(FieldKeys.OuPath, d.OuPath)
                 .Set(FieldKeys.IpAddress, d.Ip)
@@ -199,7 +199,7 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                     .Set(FieldKeys.PowerState, poweredOn ? "powered_on" : "powered_off")
                     .Set(FieldKeys.Cluster, vm.Cluster)
                     .Set(FieldKeys.HypervisorHost, host.Hostname)
-                    .Set(FieldKeys.OsName, vm.OsName)
+                    .Set(FieldKeys.OsName, vm.VmwareOsName)
                     .Set(FieldKeys.RamMb, vm.RamMb)
                     .Set(FieldKeys.CpuCores, 4L)
                     .Set(FieldKeys.IsVirtual, true)
@@ -414,20 +414,22 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
         if (d.Index % 7 == 3) return null;
         var user = d.User?.Split('@')[0];
         var key = $"SHA256:{Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("demo-key-" + d.Index % 4))).TrimEnd('=')}";
-        if (d.OsName.StartsWith("Ubuntu", StringComparison.Ordinal))
+        if (OsNormalizer.Family(d.OsName) == OsFamily.Linux)
         {
+            var login = d.OsName.StartsWith("Ubuntu", StringComparison.Ordinal) ? "ubuntu" : "admin";
+            var sudoers = d.OsName.StartsWith("Ubuntu", StringComparison.Ordinal) || d.OsName.StartsWith("Debian", StringComparison.Ordinal) ? "sudo" : "wheel";
             var passwords = d.Index % 5 == 0;
             return new AccessReport(
                 [
                     new LocalAccount("root", "root", true, true, null, f.Now.AddDays(-400), true, "0"),
-                    new LocalAccount("ubuntu", "Ubuntu", true, true, seen.AddHours(-3), f.Now.AddDays(-90), false, "1000"),
+                    new LocalAccount(login, null, true, true, seen.AddHours(-3), f.Now.AddDays(-90), false, "1000"),
                     new LocalAccount("deploy", "Deployment", true, d.Index % 3 == 0, seen.AddDays(-1), f.Now.AddDays(-30), false, "1001"),
                     new LocalAccount("backup", null, false, false, null, null, null, "1002"),
                 ],
-                [new LocalGroup("sudo", true, d.Index % 3 == 0 ? ["deploy", "ubuntu"] : ["ubuntu"])],
-                [new UserProfile("ubuntu", "/home/ubuntu", seen.AddHours(-3), null), new UserProfile("deploy", "/home/deploy", seen.AddDays(-1), null)],
+                [new LocalGroup(sudoers, true, d.Index % 3 == 0 ? ["deploy", login] : [login])],
+                [new UserProfile(login, $"/home/{login}", seen.AddHours(-3), null), new UserProfile("deploy", "/home/deploy", seen.AddDays(-1), null)],
                 [
-                    new SshKey("ubuntu", "/home/ubuntu/.ssh/authorized_keys", "ssh-ed25519", 256, key, "ops@example.test", null),
+                    new SshKey(login, $"/home/{login}/.ssh/authorized_keys", "ssh-ed25519", 256, key, "ops@example.test", null),
                     new SshKey("deploy", "/home/deploy/.ssh/authorized_keys", "ssh-rsa", 3072, "SHA256:" + new string('A', 20) + d.Index.ToString("000", System.Globalization.CultureInfo.InvariantCulture) + new string('b', 20), "deploy@example.test", "from=\"192.0.2.0/24\""),
                 ],
                 new RemoteAccess(SshServer: true, SshRunning: true, SshPasswordLogin: passwords, SshRootLogin: passwords ? "yes" : "prohibit-password", SshPort: 22, FirewallEnabled: d.Index % 4 != 0));

@@ -512,9 +512,9 @@ public sealed class ReportingFeedTests
         // The words of the pages, and a version that is already in the name of the system is not there twice.
         Assert.Subset(new HashSet<string?> { "Active", "Inactive", "No source" }, trends.Where(t => Text(t, "Measure") == TrendRecorder.Activity).Select(t => Text(t, "Value")).ToHashSet());
         var versions = Column(trends.Where(t => Text(t, "Measure") == TrendRecorder.OperatingSystemVersion), "Value");
-        Assert.Contains("Ubuntu Linux 24.04", versions);
-        Assert.Contains(versions, v => v!.StartsWith("Microsoft Windows 11 Enterprise ", StringComparison.Ordinal));
-        Assert.DoesNotContain("Ubuntu Linux 24.04 24.04", versions);
+        Assert.Contains("Ubuntu 24.04", versions);
+        Assert.Contains("Windows 11 24H2", versions);
+        Assert.DoesNotContain("Ubuntu 24.04 24.04", versions);
         Assert.Equal(await p.QueryAsync(db => db.Alerts.CountAsync(a => a.Status == "open")), trends.Where(t => Text(t, "Measure") == TrendRecorder.OpenAlerts).Sum(t => t.GetProperty("Count").GetInt32()));
 
         // The dashboards also get the numbers per template, whose sum is that of the feed; the feed does not have them twice.

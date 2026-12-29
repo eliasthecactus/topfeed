@@ -129,6 +129,12 @@ public sealed record MergedDevice(IReadOnlyDictionary<string, MergedField> Field
 /// </summary>
 public sealed class FieldMerger(MergePolicy policy)
 {
+    /// <summary>
+    /// Goes up when the same records give other values than before, so that every device is merged again in the first
+    /// sync after an update. 2: one spelling for operating systems.
+    /// </summary>
+    public const int Rules = 2;
+
     public MergedDevice Merge(
         IReadOnlyList<LinkedRecord> records,
         DateTimeOffset now,
@@ -166,7 +172,7 @@ public sealed class FieldMerger(MergePolicy policy)
                 .ToList();
             if (candidates.Count == 0)
             {
-                if (previous is not null && previous.TryGetValue(key, out var prevOnly)) result[key] = prevOnly with { Reason = "kept (no current value)" };
+                if (previous is not null && previous.TryGetValue(key, out var prevOnly)) result[key] = Kept(key, prevOnly, "kept (no current value)");
                 continue;
             }
 
@@ -177,7 +183,7 @@ public sealed class FieldMerger(MergePolicy policy)
             {
                 if (previous is not null && previous.TryGetValue(key, out var frozen))
                 {
-                    result[key] = frozen with { Reason = "frozen (all sources stale)" };
+                    result[key] = Kept(key, frozen, "frozen (all sources stale)");
                     continue;
                 }
                 winner = candidates.OrderBy(c => fp.Rank(c.Record.Source)).First();
@@ -210,6 +216,13 @@ public sealed class FieldMerger(MergePolicy policy)
             }
 
             var value = Spelled(key, winner.Value!.Value!.Trim());
+            if (key == FieldKeys.OsName)
+            {
+                var ordered = fresh.Count == 0 ? candidates.OrderBy(c => fp.Rank(c.Record.Source))
+                    : fp.Mode == MasteringMode.Freshest ? fresh.OrderByDescending(c => c.Value!.SourceUpdatedAt ?? c.Record.LastSeen ?? DateTimeOffset.MinValue).ThenBy(c => fp.Rank(c.Record.Source))
+                    : fresh.OrderBy(c => fp.Rank(c.Record.Source));
+                (winner, value, reason) = OperatingSystem(ordered.Select(c => (c.Record, c.Value)).ToList(), reason);
+            }
             if (key == Model.FieldKeys.Hostname)
             {
                 var shaped = policy.ShapeHostname(value);
@@ -219,7 +232,7 @@ public sealed class FieldMerger(MergePolicy policy)
                 value,
                 winner.Record.Source,
                 winner.Record.RecordId,
-                winner.Value.SourceUpdatedAt ?? winner.Record.LastSeen,
+                winner.Value!.SourceUpdatedAt ?? winner.Record.LastSeen,
                 reason);
         }
 
@@ -243,10 +256,12 @@ public sealed class FieldMerger(MergePolicy policy)
                 .OrderBy(c => fp.Rank(c.Record.Source))
                 .FirstOrDefault();
             if (best.Record is null) continue;
-            result[key] = new MergedField(Spelled(key, best.Value!.Value!.Trim()), best.Record.Source, best.Record.RecordId,
-                best.Value.SourceUpdatedAt ?? best.Record.LastSeen, "only source (linked by name)", ByName: true);
+            var text = key == FieldKeys.OsName ? OsOf(best.Record).Full : Spelled(key, best.Value!.Value!.Trim());
+            result[key] = new MergedField(text, best.Record.Source, best.Record.RecordId,
+                best.Value!.SourceUpdatedAt ?? best.Record.LastSeen, "only source (linked by name)", ByName: true);
         }
 
+        CompleteOperatingSystem(result, eligible, byName);
         if (AllDescriptions(eligible, byName) is { } descriptions) result[FieldKeys.AllDescriptions] = descriptions;
 
         var lastSeen = records
@@ -256,6 +271,60 @@ public sealed class FieldMerger(MergePolicy policy)
 
         return new MergedDevice(result, lastSeen);
     }
+
+    /// <summary>What a record says about its operating system: the name, and the release from its version where the name leaves it open.</summary>
+    private static OsLabel OsOf(SourceRecord r) => OsNames.Read(r.Field(FieldKeys.OsName), r.Field(FieldKeys.OsVersion), r.Field(FieldKeys.OsBuild))!;
+
+    /// <summary>
+    /// The name of the operating system. The first source that says which release it is counts: Intune just says "Windows",
+    /// and VMware Tools "Ubuntu Linux". The type chosen in the settings of a virtual machine counts when nobody else names
+    /// a system. An edition the source does not know is taken from the next one that names the same release.
+    /// </summary>
+    /// <param name="ordered">The records with a name that count, the first one is the one that would win.</param>
+    private static ((SourceRecord Record, FieldValue? Value) Winner, string Value, string Reason) OperatingSystem(
+        List<(SourceRecord Record, FieldValue? Value)> ordered, string reason)
+    {
+        var read = ordered.Select(c => (Named: c, Label: OsOf(c.Record))).ToList();
+        var best = read.FindIndex(r => r.Label is { IsVague: false, IsSetting: false });
+        if (best < 0) best = read.FindIndex(r => !r.Label.IsSetting);
+        if (best < 0) best = 0;
+        var (winner, label) = read[best];
+        if (best > 0) reason = $"names the release, {SourcesGridBuilder.DisplayName(read[0].Named.Record.Source)} does not";
+        if (label.Edition is null && read.FirstOrDefault(r => r.Label.Edition is not null && r.Label.IsSameRelease(label)) is { Label: not null } other)
+        {
+            label = label with { Edition = other.Label.Edition };
+            reason += $", edition from {SourcesGridBuilder.DisplayName(other.Named.Record.Source)}";
+        }
+        return (winner, label.Full, reason);
+    }
+
+    /// <summary>What follows from the name and the version of the operating system together.</summary>
+    private static void CompleteOperatingSystem(Dictionary<string, MergedField> result, IReadOnlyList<SourceRecord> eligible, IReadOnlyList<SourceRecord> byName)
+    {
+        if (!result.TryGetValue(FieldKeys.OsName, out var name)) return;
+        // Some sources have the version only in the name: "RHEL 9.4".
+        if (!result.ContainsKey(FieldKeys.OsVersion) && eligible.Concat(byName).FirstOrDefault(r => r.Source == name.Source && r.RecordId == name.RecordId) is { } own
+            && OsNames.Read(own.Field(FieldKeys.OsName))?.Version is { } inName)
+            result[FieldKeys.OsVersion] = name with { Value = inName, Reason = "from the name of the operating system" };
+
+        // The version can be from another source than the name, and newer. It says the release when no name does, and tells
+        // Windows 11 from 10 when the source of the name was not there since the upgrade.
+        var version = result.GetValueOrDefault(FieldKeys.OsVersion);
+        var build = version is null ? result.GetValueOrDefault(FieldKeys.OsBuild) : null;
+        if (OsNames.Read(name.Value, version?.Value, build?.Value) is not { } label) return;
+        if (label.Full != name.Value) name = name with { Value = label.Full, Reason = $"{name.Reason}, release from the version" };
+        // Like every other gap, an edition nobody else knows is filled by a source that is linked by name only.
+        if (label.Edition is null && byName.Where(r => r.Field(FieldKeys.OsName) is not null).Select(r => (r.Source, Label: OsOf(r))).FirstOrDefault(r => r.Label.Edition is not null && r.Label.IsSameRelease(label)) is { Label: not null } other)
+            name = name with { Value = (label with { Edition = other.Label.Edition }).Full, Reason = $"{name.Reason}, edition from {SourcesGridBuilder.DisplayName(other.Source)} (linked by name)" };
+        result[FieldKeys.OsName] = name;
+        if ((version ?? build) is not { } number) return;
+        if (!result.ContainsKey(FieldKeys.OsRelease) && OsNames.WindowsRelease(label, number.Value) is { } release)
+            result[FieldKeys.OsRelease] = number with { Value = release, Reason = "from the build" };
+    }
+
+    /// <summary>A value from before, for a device whose sources give none now. It gets today's spelling too.</summary>
+    private static MergedField Kept(string key, MergedField field, string reason) =>
+        field with { Value = key == FieldKeys.OsName ? OsNames.Full(field.Value) : field.Value, Reason = reason };
 
     /// <summary>
     /// The descriptions of all sources one after the other, in the source order of the field, each with the name of its

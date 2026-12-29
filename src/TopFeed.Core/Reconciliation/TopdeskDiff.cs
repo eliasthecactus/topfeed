@@ -1,4 +1,6 @@
 using TopFeed.Core.Merging;
+using TopFeed.Core.Model;
+using TopFeed.Core.Normalization;
 
 namespace TopFeed.Core.Reconciliation;
 
@@ -16,8 +18,9 @@ public sealed record FieldMapping(string FieldKey, string TopdeskFieldId, FieldO
     public FieldMapping WithOptions(IEnumerable<(string Id, string Name)>? options)
     {
         var known = options?.ToList() ?? [];
-        if (known.Count == 0) return DropdownOptions is null ? this : this with { DropdownOptions = DropdownValue.Table(DropdownOptions, []) };
-        return this with { DropdownOptions = DropdownValue.Table(DropdownOptions, known) };
+        if (known.Count == 0 && DropdownOptions is null) return this;
+        // An option "Microsoft Windows 11 Enterprise" is the one for "Windows 11 Enterprise".
+        return this with { DropdownOptions = DropdownValue.Table(DropdownOptions, known, FieldKey == FieldKeys.OsName ? OsNames.Full : null) };
     }
 }
 
@@ -25,10 +28,16 @@ public sealed record FieldMapping(string FieldKey, string TopdeskFieldId, FieldO
 public static class DropdownValue
 {
     /// <summary>Value (case-insensitive) → option ID, from option IDs, option names and the translations (which win).</summary>
-    public static IReadOnlyDictionary<string, string> Table(IReadOnlyDictionary<string, string>? translations, IEnumerable<(string Id, string Name)> options)
+    /// <param name="spelling">
+    /// How TopFeed spells the values of the field, when it has one spelling for them: a name written in another way then
+    /// stands for that value too, unless an option or translation has exactly this name.
+    /// </param>
+    public static IReadOnlyDictionary<string, string> Table(IReadOnlyDictionary<string, string>? translations, IEnumerable<(string Id, string Name)> options,
+        Func<string, string>? spelling = null)
     {
         var table = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, name) in options)
+        var known = options.ToList();
+        foreach (var (id, name) in known)
         {
             if (string.IsNullOrWhiteSpace(id)) continue;
             table.TryAdd(id.Trim(), id);
@@ -36,6 +45,9 @@ public static class DropdownValue
         }
         foreach (var (value, id) in translations ?? new Dictionary<string, string>())
             if (!string.IsNullOrWhiteSpace(value) && !string.IsNullOrWhiteSpace(id)) table[value.Trim()] = id.Trim();
+        if (spelling is null) return table;
+        foreach (var (value, id) in (translations ?? new Dictionary<string, string>()).Concat(known.Select(o => KeyValuePair.Create(o.Name, o.Id))))
+            if (!string.IsNullOrWhiteSpace(value) && !string.IsNullOrWhiteSpace(id)) table.TryAdd(spelling(value.Trim()), id.Trim());
         return table;
     }
 

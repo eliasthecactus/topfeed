@@ -2,6 +2,7 @@ using TopFeed.Infrastructure.Sources.Common;
 using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Matching;
+using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
@@ -30,7 +31,8 @@ internal sealed class SyncRun(
     SyncProgress progress,
     string trigger, string? onlyIntegrationId, CancellationToken ct)
 {
-    private sealed record RemergeState(DateTimeOffset? LastRemerge);
+    /// <param name="Rules">The <see cref="FieldMerger.Rules"/> of that merge; 0 before there was a number.</param>
+    private sealed record RemergeState(DateTimeOffset? LastRemerge, int Rules = 0);
 
     private readonly DateTimeOffset _now = DateTimeOffset.UtcNow;
     private readonly List<string> _summary = [];
@@ -296,22 +298,23 @@ internal sealed class SyncRun(
     }
 
     /// <summary>
-    /// Marks the devices to merge although no record changed: once a day every device (staleness depends on time), and
-    /// those with a change that can be written now.
+    /// Marks the devices to merge although no record changed: every device once a day (staleness depends on time) and after
+    /// an update that merges in another way, and those with a change that can be written now.
     /// </summary>
     private async Task MarkDevicesAsync()
     {
         // The last re-merge is kept in its own setting: checking for earlier "ok" runs never fires with a 15-minute schedule.
         var remergeState = await _db.Settings.FirstOrDefaultAsync(s => s.Key == SyncOrchestrator.RemergeStateKey, ct);
-        var lastRemerge = Json.TryRead<RemergeState>(remergeState?.ValueJson)?.LastRemerge;
-        if (lastRemerge is null || _now - lastRemerge.Value >= TimeSpan.FromDays(1))
+        var last = Json.TryRead<RemergeState>(remergeState?.ValueJson);
+        var otherRules = last?.LastRemerge is not null && last.Rules != FieldMerger.Rules;
+        if (last?.LastRemerge is not { } lastRemerge || otherRules || _now - lastRemerge >= TimeSpan.FromDays(1))
         {
-            var marked = await DeviceDirty.MarkAsync(_db, _db.Devices, _ => true, "daily re-merge", ct);
+            var marked = await DeviceDirty.MarkAsync(_db, _db.Devices, _ => true, otherRules ? "TopFeed was updated" : "daily re-merge", ct);
             if (remergeState is null) _db.Settings.Add(remergeState = new SettingEntity { Key = SyncOrchestrator.RemergeStateKey });
-            remergeState.ValueJson = Json.Write(new RemergeState(_now));
+            remergeState.ValueJson = Json.Write(new RemergeState(_now, FieldMerger.Rules));
             remergeState.UpdatedAt = _now;
             await _db.SaveChangesAsync(ct);
-            _summary.Add($"Daily re-merge: {marked} device(s) marked");
+            _summary.Add($"{(otherRules ? "Merge after the update" : "Daily re-merge")}: {marked} device(s) marked");
         }
         // Pending changes that can be written now (dry run switched off for them, or a write failed last time): their
         // devices are merged again, so the change is written in this run instead of at the next daily re-merge.

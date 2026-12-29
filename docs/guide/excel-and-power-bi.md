@@ -80,6 +80,7 @@ A view that an admin saves on the Explore page is a table too: "Old 7-Zip" becom
 
 - The trends start with the first sync run after the update to this version. Earlier days cannot be filled in.
 - The five security measures came later than the others, so their lines start with the first sync run after that update.
+- The operating systems have [one name each](./merging.md#operating-system). The first sync run after the update that brought it also renamed the days before, so the lines go on. Days on which a device was only "Windows" or "iOS" keep that. A report of yours that filters on an old name ("Microsoft Windows 11 Enterprise") needs the new one ("Windows 11").
 - They are kept for 3 years (`Safety__TrendDays`, see [Configuration](../install/configuration.md)).
 - A day without a sync run has no row.
 - Every measure counts the same devices again, so always filter `Trends` to one `Measure`. For the total number of devices, take the measure `Template` and add up its values.

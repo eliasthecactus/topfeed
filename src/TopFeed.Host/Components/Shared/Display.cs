@@ -107,6 +107,7 @@ public static class Display
         [FieldKeys.OsName] = "Operating system",
         [FieldKeys.OsVersion] = "OS version",
         [FieldKeys.OsBuild] = "OS build",
+        [FieldKeys.OsRelease] = "OS release",
         [FieldKeys.Cpu] = "Processor",
         [FieldKeys.CpuCores] = "CPU cores",
         [FieldKeys.RamMb] = "Memory (MB)",

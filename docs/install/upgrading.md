@@ -48,6 +48,12 @@ docker compose run --rm --entrypoint bash backup /scripts/restore.sh /upgrade-ba
 
 Versions after 0.16.0 delete old history by default: sync runs after 90 days, field changes after 180, source records that were deleted after 365, trends after 3 years. The first scheduled run after the upgrade does it. To keep everything as before, set `Safety__HistoryDays`, `Safety__FieldHistoryDays`, `Safety__DeletedRecordDays` and `Safety__TrendDays` to `0` **before** you upgrade. A `.env` file that already has `Safety__HistoryDays=0` keeps runs and field changes. See [Configuration](./configuration.md).
 
+## One name for each operating system
+
+Versions after 0.21.1 write the operating system in [one spelling](../guide/merging.md#operating-system): "Windows 11 Enterprise" instead of "Microsoft Windows 11 Enterprise". The first sync run after the upgrade merges every device again and writes the new name to TOPdesk, once per asset, so it takes longer than usual. With dry run on, the changes are only listed as pending. A field someone changed in TOPdesk is left alone, as always.
+
+Dropdown options, value translations and routing rules with the old names go on working. Selections and reports of your own, in TOPdesk, Excel or Power BI, that look for an old name need the new one. So do filters on the operating system in saved Explore views.
+
 > [!WARNING]
 > **One application container only**
 >

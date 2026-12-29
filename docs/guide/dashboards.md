@@ -38,6 +38,7 @@ A dashboard from a template is yours: later versions of TopFeed do not change it
 - **A share is of the devices that report a value.** "218 of 265 devices, 37 report nothing": the 37 are neither encrypted nor unencrypted, TopFeed does not know. In bars and lines they are gray, as "Not reported".
 - What does not fit into a tile is counted below it: "+ 12 more". Signed in, the arrow in the corner of a tile opens the page with all details.
 - A tile about a TOPdesk field that no longer exists says so.
+- Operating systems have one bar per release: "Windows 11", whatever the edition, and "Windows 11 24H2" in the tile with the versions. For the editions, group by "Operating system edition (TopFeed)" in Explore and add that to the dashboard.
 - Lines start on the day TopFeed began to count: earlier days cannot be filled in. They are drawn from the same counts as [Trends](./excel-and-power-bi.md#trends).
 
 The BIOS password comes from the push agent from version 1.10.0, on HP, Dell and Lenovo devices. See [what the agent collects](../agent/overview.md#what-the-agent-collects).
