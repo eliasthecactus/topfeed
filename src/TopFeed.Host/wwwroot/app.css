@@ -180,7 +180,7 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 
 .tf-section { padding: 16px 20px 20px 20px; margin-bottom: 16px; }
 
-.tf-section-actions { flex: none; }
+@media (min-width: 700px) { .tf-section-actions { flex: none; } }
 .tf-section-head {
     display: flex;
     justify-content: space-between;
@@ -228,6 +228,8 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-warning-text { color: var(--colorStatusWarningForeground1, #8a3707); }
 .tf-row-link { cursor: pointer; }
 
+/* A wide table scrolls inside its section instead of making the section wider than a phone. */
+.tf-cols-2 > * { min-width: 0; }
 .tf-cols-2 {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
@@ -746,6 +748,8 @@ fluent-drawer:has(.tf-nav) { --drawer-width: min(300px, 85vw); }
 .tf-order-row > :last-child:not(:first-child) { flex: none; }
 .tf-tile-actions { display: inline-flex; flex: none; margin: -4px -6px 0 8px; color: var(--colorNeutralForeground3); }
 .tf-tile-actions a { padding: 4px 6px; }
+/* On a phone the four buttons leave no room for the title: they get a line of their own. */
+@media (max-width: 999px) { .db-title:has(.tf-tile-edit) { display: block; } .tf-tile-edit { margin: -4px 0 4px -6px; } }
 .tf-plain-button {
     font: inherit;
     padding: 5px 12px;
