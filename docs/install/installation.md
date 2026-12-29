@@ -41,6 +41,7 @@ Both images:
 ```bash
 docker run -d --name topfeed --restart unless-stopped \
   -p 443:8443 -p 127.0.0.1:8080:8080 \
+  -e TZ=Europe/Zurich \
   -e Tls__PublicPort=443 \
   -e Tls__Hostnames=topfeed.example.com \
   -e Agent__PublicUrl=https://topfeed.example.com \
@@ -48,6 +49,8 @@ docker run -d --name topfeed --restart unless-stopped \
   --shm-size 256m --stop-timeout 60 \
   ghcr.io/eliasthecactus/topfeed-full:latest
 ```
+
+Set `TZ` to your time zone. Without it the times on the pages are in UTC.
 
 Then open `https://topfeed.example.com/` **within 5 minutes** and choose the administrator password (see [First start](./first-sign-in.md#first-start-the-administrator)).
 
@@ -149,6 +152,7 @@ Edit `.env`:
 | --- | --- |
 | `POSTGRES_PASSWORD` | Required. A long random value, for example from `openssl rand -hex 32`. No `;`. Write a literal `$` as `$$`. |
 | `TOPFEED_IMAGE` | Pin a version, for example `ghcr.io/eliasthecactus/topfeed:1.2.3`. |
+| `TZ` | Your time zone, for example `Europe/Zurich`. |
 | `Tls__Hostnames` | The DNS name, for the self-signed certificate. |
 | `Agent__PublicUrl` | The address the agents use, for example `https://topfeed.example.com`. |
 

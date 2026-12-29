@@ -6,6 +6,10 @@ What to do when installing, signing in or connecting fails. For problems on a de
 
 Start TopFeed once with `LocalAdmin__Reset=true`. The local administrator is removed and the setup form opens again for 5 minutes. Choose the new password, then remove the setting and restart. If you leave it in place, every start removes the account again. Nothing else is lost.
 
+## The times are one or two hours behind
+
+The container has no time zone and shows UTC. Set `TZ`, for example `TZ=Europe/Zurich`, in `.env` (compose stack), under `environment` in a compose file of your own, or with `-e TZ=Europe/Zurich` (`docker run`), and create the container again: `docker compose up -d`, or remove it and start it with the same volume. The stored times are right, so older entries are shown correctly too.
+
 ## The setup page says the time has passed
 
 The administrator password can only be chosen in the first 5 minutes after TopFeed starts. Restart the container (`docker restart topfeed`) and open the page again. This is deliberate: an installation nobody set up cannot be claimed later.

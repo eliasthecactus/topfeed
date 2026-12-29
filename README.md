@@ -103,6 +103,7 @@ services:
     ports:
       - "443:8443"
     environment:
+      TZ: Europe/Zurich                            # your time zone; without it the pages show UTC
       Tls__PublicPort: "443"
       Tls__Hostnames: topfeed.example.com          # names for the self-signed certificate
       Agent__PublicUrl: https://topfeed.example.com # address the agents use
@@ -136,6 +137,7 @@ services:
     ports:
       - "443:8443"
     environment:
+      TZ: Europe/Zurich             # your time zone; without it the pages show UTC
       ConnectionStrings__TopFeed: "Host=db;Database=topfeed;Username=topfeed;Password=change-me"
       Tls__PublicPort: "443"
       Tls__Hostnames: topfeed.example.com
@@ -174,10 +176,13 @@ The stack in [`deploy/`](deploy/) is the same with daily backups and an optional
 ```sh
 docker run -d --name topfeed --restart unless-stopped \
   -p 443:8443 -e Tls__PublicPort=443 \
+  -e TZ=Europe/Zurich \
   -e Tls__Hostnames=topfeed.example.com \
   -v topfeed-data:/data --shm-size 256m \
   ghcr.io/eliasthecactus/topfeed-full:latest
 ```
+
+Set `TZ` to your time zone, for example `Europe/Berlin`. Without it the times on the pages are in UTC.
 
 ### After the start
 

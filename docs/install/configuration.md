@@ -22,7 +22,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `TOPFEED_BIND` | `127.0.0.1` | Host address the plain HTTP port is bound to |
 | `TOPFEED_HTTP_PORT` | `8080` | Host port for plain HTTP (health checks, a reverse proxy on the host) |
 | `TOPFEED_SUBNET` | `172.30.50.0/24` | Docker network of the stack |
-| `TZ` | `Europe/Zurich` | Time zone of the containers. TopFeed uses it for the digest hour and for "mute alerts until" dates. |
+| `TZ` | `Europe/Zurich` | Time zone of the containers: the times on the pages, in alerts and in exports, the digest hour, "mute alerts until" dates and the backup time. The compose files set the default. With `docker run` or a compose file of your own, set it yourself: without it the times on the pages are in UTC. |
 | `POSTGRES_DB` | `topfeed` | Database name |
 | `POSTGRES_USER` | `topfeed` | Database user |
 | `POSTGRES_PASSWORD` | none, required | Database password. No `;`. A literal `$` is written `$$`. |

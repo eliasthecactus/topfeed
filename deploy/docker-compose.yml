@@ -44,6 +44,8 @@ services:
       - path: .env
         required: true
     environment:
+      # Without it the times on the pages are in UTC.
+      TZ: ${TZ:-Europe/Zurich}
       ConnectionStrings__TopFeed: "Host=db;Port=5432;Database=${POSTGRES_DB:-topfeed};Username=${POSTGRES_USER:-topfeed};Password=${POSTGRES_PASSWORD}"
       DataProtection__KeyDirectory: /keys
       # A new version that changes the database writes a dump here first (the newest 3 are kept).

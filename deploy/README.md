@@ -75,7 +75,7 @@ For a local look only, set `ASPNETCORE_ENVIRONMENT=Development` and `Seed__Demo=
 - Volume `/data`: `/data/postgres`, `/data/keys`, `/data/backups`. A bind-mounted directory must be owned by UID 1654.
 - PostgreSQL is not reachable from the network. There is no database password: only the container's own user can connect through the socket.
 - If the application or PostgreSQL ends, the container exits and the restart policy acts.
-- `shm_size: 256mb` and `stop_grace_period: 60s` are set in `docker-compose.full.yml`; with `docker run` use `--shm-size 256m --stop-timeout 60`.
+- `shm_size: 256mb` and `stop_grace_period: 60s` are set in `docker-compose.full.yml`; with `docker run` use `--shm-size 256m --stop-timeout 60`. The file also sets `TZ`; with `docker run` add `-e TZ=Europe/Zurich`, otherwise the pages show UTC.
 - Backup: `docker compose -f docker-compose.full.yml exec topfeed topfeed-backup` writes a dump and the key ring to `/data/backups` and removes files older than `BACKUP_RETENTION_DAYS` (14). It is not scheduled: call it from cron on the host and copy the files away.
 - Restore: offline, with the container stopped. Application and PostgreSQL run in the same container, so there is no way to stop only the application; never run `pg_restore --clean` against the running container. `topfeed-restore` (the script `full/restore.sh`, part of the image) runs in a one-off container of the same image on the same volume, starts PostgreSQL alone, restores the dump into a new database and only then puts it in place of the old one in a single transaction (a failed or interrupted restore leaves the old database as it was). It refuses to run while the TopFeed container is up.
 
@@ -114,7 +114,7 @@ All application settings are environment variables in `.env` (passed to the cont
 | `TOPFEED_BIND` | `127.0.0.1` | | Host interface for the plain HTTP port; keep it on localhost |
 | `TOPFEED_HTTP_PORT` | `8080` | | Host port for plain HTTP (health checks, a proxy on the host) |
 | `TOPFEED_SUBNET` | `172.30.50.0/24` | | Subnet of the Compose network; must match `ForwardedHeaders__KnownNetworks__0` when Caddy is used |
-| `TZ` | `Europe/Zurich` | | Time zone of db and backup (backup schedule) |
+| `TZ` | `Europe/Zurich` | | Time zone of the app (times on the pages, digest hour), db and backup (backup schedule) |
 | `POSTGRES_DB` / `POSTGRES_USER` | `topfeed` | | Database and role, created on first start of an empty volume |
 | `POSTGRES_PASSWORD` | none | always | Database password; no `;`, write `$` as `$$` |
 | `BACKUP_DIR` | `./backups` | | Host directory for dumps (bind mount); put it on a disk that is itself backed up |

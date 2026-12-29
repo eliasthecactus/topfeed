@@ -110,6 +110,22 @@ public class DocsTests
         }
     }
 
+    /// <summary>Without TZ the container runs in UTC, and every time on the pages is off by one or two hours.</summary>
+    [Fact]
+    public void Every_example_that_starts_TopFeed_sets_the_time_zone()
+    {
+        var starts = new List<string>();
+        foreach (var file in new[] { "README.md", "docs/install/installation.md", "deploy/docker-compose.yml", "deploy/docker-compose.full.yml" })
+        {
+            var text = File.ReadAllText(Path.Combine(Root, file));
+            starts.AddRange(Regex.Matches(text, @"docker run -d (?:.*\\\r?\n)+.*").Select(m => m.Value).Where(v => v.Contains("ghcr.io/eliasthecactus/topfeed")));
+            // The service "topfeed" of a compose file, up to the next service or the end of the block.
+            starts.AddRange(Regex.Matches(text, @"(?m)^  topfeed:\r?\n(?:(?: {4}.*)?\r?\n)+").Select(m => m.Value));
+        }
+        Assert.Equal(6, starts.Count);
+        Assert.All(starts, v => Assert.Matches(@"\bTZ[:=]", v));
+    }
+
     [Fact]
     public void Links_stay_in_the_app_and_other_sites_open_in_a_new_tab()
     {
