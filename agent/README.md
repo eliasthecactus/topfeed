@@ -87,7 +87,7 @@ Parameter → environment variable → installed configuration → values writte
 
 ## What is sent
 
-The payload follows spec section 8.2 (schema version 1.0): hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtualisation, OS, CPU, RAM, disks, BitLocker/FileVault/LUKS, Secure Boot, TPM, device IDs of Entra, AD, Intune, CrowdStrike and Splashtop where present, domain, last user, all network adapters with MAC, type, bus and IPs, and the installed software. The agent ID is a random UUID stored on the device (`agent-id`), so a reinstall of the agent keeps it as long as the file stays. The agent ID is not a secret; the secret is.
+The payload follows spec section 8.2 (schema version 1.0): hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtualisation, OS, CPU, RAM, disks, BitLocker/FileVault/LUKS, Secure Boot, TPM, whether a BIOS password is set (HP, Dell, Lenovo; never the password), device IDs of Entra, AD, Intune, CrowdStrike and Splashtop where present, domain, last user, all network adapters with MAC, type, bus and IPs, and the installed software. The agent ID is a random UUID stored on the device (`agent-id`), so a reinstall of the agent keeps it as long as the file stays. The agent ID is not a secret; the secret is.
 
 ## Tested
 

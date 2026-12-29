@@ -77,7 +77,7 @@ CONFIGURED_COLLECT_ACCESS='__TOPFEED_COLLECT_ACCESS__'
 set -u
 umask 077
 
-AGENT_VERSION="1.9.0"
+AGENT_VERSION="1.10.0"
 SCHEMA_VERSION="1.0"
 OS_KIND="$(uname -s)"
 if [ "$OS_KIND" = "Darwin" ]; then
@@ -343,6 +343,29 @@ linux_chassis() {
     esac
 }
 
+# Whether the BIOS is protected by a password (admin) and whether the computer asks for one before it starts (poweron),
+# from the kernel, whose drivers for HP, Dell and Lenovo tell it. Only whether one is set: the password itself cannot be
+# read there, and nothing is changed. null when the computer does not say, which is not the same as "not set".
+linux_bios_password() {
+    local entry state admin="" poweron=""
+    for entry in "${1:-/sys/class/firmware-attributes}"/*/authentication/*/; do
+        case "$(read_file "${entry}is_enabled")" in
+            1) state=set ;;
+            0) state=not_set ;;
+            *) continue ;;
+        esac
+        case "$(read_file "${entry}role")" in
+            bios-admin|system-mgmt)
+                [ "$state" = set ] && [ "$(read_file "${entry}mechanism")" = certificate ] && state=certificate
+                # Lenovo has two of them: one that is set is enough.
+                case "$state:$admin" in set:*|certificate:|certificate:not_set|not_set:) admin="$state" ;; esac ;;
+            power-on) [ "$poweron" = set ] || poweron="$state" ;;
+        esac
+    done
+    if [ -z "$admin$poweron" ]; then printf 'null'; return; fi
+    printf '{"admin":"%s","poweron":"%s","method":"firmware_attributes"}' "${admin:-unknown}" "${poweron:-unknown}"
+}
+
 linux_collect() {
     HOSTNAME_V="$(hostname -f 2>/dev/null || hostname)"
     SERIAL="$(read_file /sys/class/dmi/id/product_serial)"
@@ -416,6 +439,8 @@ EOF
     if have lsblk && lsblk -no FSTYPE 2>/dev/null | grep -q crypto_LUKS; then
         ENCRYPTION_JSON='{"os_volume":"on","method":"LUKS","protectors":[]}'
     fi
+
+    BIOS_PASSWORD_JSON="$(linux_bios_password)"
 
     DOMAIN=""
     if have realm; then DOMAIN="$(realm list --name-only 2>/dev/null | head -1)"; fi
@@ -1246,7 +1271,7 @@ build_payload() {
 "manufacturer":$(js "$MANUFACTURER"),"model":$(js "$MODEL"),"chassis_type":$(js "$CHASSIS"),"is_virtual":$(jb "$IS_VIRTUAL"),"vdi":null,
 "os":{"family":$(js "$OS_FAMILY"),"name":$(js "$OS_NAME"),"version":$(js "$OS_VERSION"),"build":$(js "$OS_BUILD")},
 "hardware":{"cpu":$(js "$CPU"),"ram_mb":$(jn "$RAM_MB"),"disks":[$DISKS_JSON]},
-"security":{"bitlocker":$ENCRYPTION_JSON,"secure_boot":$(js "$SECURE_BOOT"),"tpm":$TPM_JSON,"bios_password":null},
+"security":{"bitlocker":$ENCRYPTION_JSON,"secure_boot":$(js "$SECURE_BOOT"),"tpm":$TPM_JSON,"bios_password":${BIOS_PASSWORD_JSON:-null}},
 "identity":{"entra_device_id":null,"ad_object_guid":null,"intune_device_id":null,"falcon_aid":$(js "$FALCON_AID"),"splashtop_id":null,"domain":$(js "$DOMAIN"),"last_user_upn":$(js "$LAST_USER")},
 "network_adapters":[$ADAPTERS_JSON],
 "software_inventory_complete":$SW_COMPLETE,"all_user_profiles_enumerated":true,

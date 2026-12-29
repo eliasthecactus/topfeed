@@ -125,3 +125,6 @@ jobs:
 
       - name: Check that a change of the software is reported
         run: bash tests/agent-unix-changes.sh
+
+      - name: Check what the agent says about BIOS passwords
+        run: bash tests/agent-unix-bios.sh

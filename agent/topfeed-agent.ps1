@@ -119,7 +119,7 @@ $ConfiguredCollectAccess = '__TOPFEED_COLLECT_ACCESS__'
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can serialize arrays as {"value":[...],"Count":n}; this removes the cause.
 if ($PSVersionTable.PSVersion.Major -lt 6) { Remove-TypeData System.Array -ErrorAction SilentlyContinue }
-$AgentVersion = '1.9.0'
+$AgentVersion = '1.10.0'
 $SchemaVersion = '1.0'
 $InstallDir = Join-Path $(if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }) 'TopFeed'
 $ConfigPath = Join-Path $InstallDir 'config.json'
@@ -635,7 +635,57 @@ function Get-HardwareInfo {
     }
 }
 
-function Get-SecurityInfo {
+# "set", "not_set", or "unknown" when the maker's interface gives something else than yes or no.
+function ConvertTo-PasswordState([object]$Value) {
+    switch (([string]$Value).ToLowerInvariant()) {
+        { $_ -in '1', 'true' } { return 'set' }
+        { $_ -in '0', 'false' } { return 'not_set' }
+    }
+    return 'unknown'
+}
+
+# Whether the BIOS is protected by a password (admin) and whether the computer asks for one before it starts (poweron).
+# HP, Dell and Lenovo tell it through WMI. Only whether one is set: the password itself cannot be read there, and
+# nothing is changed. Nothing at all when the computer does not say, which is not the same as "not set".
+function Get-BiosPassword([string]$Manufacturer) {
+    $admin = 'unknown'; $powerOn = 'unknown'; $method = $null
+    if ($Manufacturer -match '^(HP|Hewlett)') {
+        $method = 'hp_wmi'
+        foreach ($p in @(Get-Cim 'HP_BIOSPassword' 'root/HP/InstrumentedBIOS' | Where-Object { $_ })) {
+            if ($p.Name -eq 'Setup Password') { $admin = ConvertTo-PasswordState $p.IsSet }
+            elseif ($p.Name -eq 'Power-On Password') { $powerOn = ConvertTo-PasswordState $p.IsSet }
+        }
+    }
+    elseif ($Manufacturer -match '^Dell') {
+        $method = 'dell_wmi'
+        foreach ($p in @(Get-Cim 'PasswordObject' 'root/dcim/sysman/wmisecurity' | Where-Object { $_ })) {
+            if ($p.NameId -eq 'Admin') { $admin = ConvertTo-PasswordState $p.IsPasswordSet }
+            elseif ($p.NameId -eq 'System') { $powerOn = ConvertTo-PasswordState $p.IsPasswordSet }
+        }
+        if ($admin -eq 'unknown' -and $powerOn -eq 'unknown') {
+            # Older models do not have it in the BIOS, but where Dell Command | Monitor is installed, that tells it.
+            $method = 'dell_dcm'
+            foreach ($p in @(Get-Cim 'DCIM_BIOSPassword' 'root/dcim/sysman' | Where-Object { $_ })) {
+                if ($p.AttributeName -eq 'AdminPwd') { $admin = ConvertTo-PasswordState $p.IsSet }
+                elseif ($p.AttributeName -eq 'SystemPwd') { $powerOn = ConvertTo-PasswordState $p.IsSet }
+            }
+        }
+    }
+    elseif ($Manufacturer -match '^LENOVO') {
+        $method = 'lenovo_wmi'
+        $p = Get-Cim 'Lenovo_BiosPasswordSettings' 'root/wmi' | Select-Object -First 1
+        $state = 0
+        if ($p -and [int]::TryParse([string]$p.PasswordState, [ref]$state)) {
+            # One bit each: 1 power-on, 2 supervisor, 4 and 8 hard disk, 64 system management, 128 a certificate in place of a password.
+            $admin = if ($state -band (2 -bor 64)) { 'set' } elseif ($state -band 128) { 'certificate' } else { 'not_set' }
+            $powerOn = if ($state -band 1) { 'set' } else { 'not_set' }
+        }
+    }
+    if ($admin -eq 'unknown' -and $powerOn -eq 'unknown') { return $null }
+    return [ordered]@{ admin = $admin; poweron = $powerOn; method = $method }
+}
+
+function Get-SecurityInfo([string]$Manufacturer) {
     $bitlocker = Invoke-Safely {
         $v = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop
         [ordered]@{
@@ -651,7 +701,7 @@ function Get-SecurityInfo {
         $version = Invoke-Safely { ((Get-CimInstance -Namespace root/cimv2/Security/MicrosoftTpm -ClassName Win32_Tpm -ErrorAction Stop).SpecVersion -split ',')[0].Trim() }
         [ordered]@{ present = [bool]$t.TpmPresent; version = $version; enabled = [bool]$t.TpmEnabled; activated = [bool]$t.TpmActivated }
     }
-    return [ordered]@{ bitlocker = $bitlocker; secure_boot = $secureBoot; tpm = $tpm; bios_password = $null }
+    return [ordered]@{ bitlocker = $bitlocker; secure_boot = $secureBoot; tpm = $tpm; bios_password = (Get-BiosPassword $Manufacturer) }
 }
 
 function Get-IdentityInfo([object]$Cs) {
@@ -1369,7 +1419,7 @@ function Get-Inventory([bool]$WithSoftware) {
         vdi            = $vdi
         os             = Get-OsInfo
         hardware       = Get-HardwareInfo
-        security       = Get-SecurityInfo
+        security       = Get-SecurityInfo $manufacturer
         identity       = Get-IdentityInfo $cs
         network_adapters = @(Get-NetworkInfo)
         software_inventory_complete = $false

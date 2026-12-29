@@ -191,7 +191,7 @@ No API key is needed or used.
     "bitlocker": { "os_volume": "on", "method": "XtsAes256", "protectors": ["tpm", "recoverypassword"] },
     "secure_boot": "enabled",
     "tpm": { "present": true, "version": "2.0", "enabled": true, "activated": true },
-    "bios_password": null
+    "bios_password": { "admin": "set", "poweron": "not_set", "method": "hp_wmi" }
   },
   "identity": {
     "entra_device_id": "0b6f8f52-1111-2222-3333-444455556666",

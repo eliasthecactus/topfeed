@@ -65,6 +65,8 @@ public sealed class AgentScheduleTests
         Assert.True(AgentVersions.ChecksIn("1.3.0"));
         Assert.True(AgentVersions.IsOlder("1.2.10", "1.3.0"));
         Assert.False(AgentVersions.IsOlder("1.10.0", "1.3.0"));
+        Assert.True(AgentVersions.IsOlder("1.9.0", "1.10.0"));
+        Assert.True(AgentVersions.ReportsChanges("1.10.0"));
     }
 
     [Theory]

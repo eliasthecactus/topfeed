@@ -35,6 +35,42 @@ foreach ($x in @(
     Check "$($x[0]) is $($x[3])" ($type -eq $x[3]) "(found $type)"
 }
 
+# --- BIOS password ----------------------------------------------------------------------------------------------------
+# Stands in for the interfaces of the makers: by namespace and class what they answer.
+$script:wmi = @{}
+$getCim = ${function:Get-Cim}
+function Get-Cim([string]$Class, [string]$Namespace = 'root/cimv2') { return $script:wmi["$Namespace/$Class"] }
+function Entry([hashtable]$Values) { return [pscustomobject]$Values }
+function Bios([string]$Maker, [hashtable]$Answers) {
+    $script:wmi = $Answers
+    $found = Get-BiosPassword $Maker
+    if ($null -eq $found) { return 'nothing' }
+    return "$($found.admin) $($found.poweron) $($found.method)"
+}
+$hp = 'root/HP/InstrumentedBIOS/HP_BIOSPassword'; $dell = 'root/dcim/sysman/wmisecurity/PasswordObject'
+$monitor = 'root/dcim/sysman/DCIM_BIOSPassword'; $lenovo = 'root/wmi/Lenovo_BiosPasswordSettings'
+foreach ($x in @(
+        @('HP with a setup password', 'HP', @{ $hp = @((Entry @{ Name = 'Setup Password'; IsSet = 1 }), (Entry @{ Name = 'Power-On Password'; IsSet = 0 })) }, 'set not_set hp_wmi'),
+        @('HP, older name of the maker', 'Hewlett-Packard', @{ $hp = @((Entry @{ Name = 'Setup Password'; IsSet = 0 }), (Entry @{ Name = 'Power-On Password'; IsSet = 1 })) }, 'not_set set hp_wmi'),
+        @('HP that knows only one of the two', 'HP', @{ $hp = Entry @{ Name = 'Setup Password'; IsSet = 1 } }, 'set unknown hp_wmi'),
+        @('HP server without the interface', 'HPE', @{}, 'nothing'),
+        @('Dell', 'Dell Inc.', @{ $dell = @((Entry @{ NameId = 'Admin'; IsPasswordSet = 1 }), (Entry @{ NameId = 'System'; IsPasswordSet = 0 })) }, 'set not_set dell_wmi'),
+        @('Dell with Command | Monitor', 'Dell Inc.', @{ $monitor = @((Entry @{ AttributeName = 'AdminPwd'; IsSet = $false }), (Entry @{ AttributeName = 'SystemPwd'; IsSet = $true })) }, 'not_set set dell_dcm'),
+        @('Dell without either', 'Dell Inc.', @{}, 'nothing'),
+        @('Lenovo without a password', 'LENOVO', @{ $lenovo = Entry @{ PasswordState = 0 } }, 'not_set not_set lenovo_wmi'),
+        @('Lenovo with a supervisor and a power-on password', 'LENOVO', @{ $lenovo = Entry @{ PasswordState = 3 } }, 'set set lenovo_wmi'),
+        @('Lenovo with drive passwords only', 'LENOVO', @{ $lenovo = Entry @{ PasswordState = 12 } }, 'not_set not_set lenovo_wmi'),
+        @('Lenovo with a system management password', 'LENOVO', @{ $lenovo = Entry @{ PasswordState = 64 } }, 'set not_set lenovo_wmi'),
+        @('Lenovo with a certificate', 'LENOVO', @{ $lenovo = Entry @{ PasswordState = 128 } }, 'certificate not_set lenovo_wmi'),
+        @('Lenovo with an answer that is no number', 'LENOVO', @{ $lenovo = Entry @{ PasswordState = $null } }, 'nothing'),
+        @('an answer that is neither yes nor no', 'HP', @{ $hp = Entry @{ Name = 'Setup Password'; IsSet = 7 } }, 'nothing'),
+        @('a virtual machine', 'VMware, Inc.', @{ $lenovo = Entry @{ PasswordState = 2 } }, 'nothing'),
+        @('a computer without a maker', '', @{}, 'nothing'))) {
+    $found = Bios $x[1] $x[2]
+    Check "BIOS password: $($x[0])" ($found -eq $x[3]) "(found $found)"
+}
+Set-Item function:Get-Cim $getCim
+
 # --- Changes of the software list -------------------------------------------------------------------------------------
 $dir = Join-Path ([IO.Path]::GetTempPath()) "topfeed-agent-test-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $dir | Out-Null

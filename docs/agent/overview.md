@@ -21,7 +21,7 @@ There are two scripts:
 | Identity of the machine | Hostname, serial number, SMBIOS UUID, manufacturer, model, chassis type, virtual or physical |
 | Operating system | Family, name, version, build |
 | Hardware | CPU, RAM, built-in drives: model, size, type and (from agent 1.7) the volumes on them with size, used space and encryption. USB drives and memory cards are left out. |
-| Security | Disk encryption of the OS volume (BitLocker on Windows) with method and protectors, Secure Boot, TPM presence and version |
+| Security | Disk encryption of the OS volume (BitLocker on Windows) with method and protectors, Secure Boot, TPM presence and version, and (from agent 1.10) whether a [BIOS password](#bios-password) is set |
 | IDs in other systems | Entra device ID, Active Directory object GUID, Intune device ID, Falcon agent ID, Splashtop ID, domain |
 | User | Last logged-on user |
 | Network | Adapters with MAC address, type, bus, physical flag, description, IP addresses, default gateways, DNS servers and whether the address comes from DHCP |
@@ -38,6 +38,26 @@ Run the agent with administrator or root rights. Without them the serial number,
 > **Unverified registry locations**
 >
 > Where Windows stores the Splashtop ID (value `SUUID`) and the Falcon agent ID is assumed from documentation and was not confirmed on real installations.
+
+### BIOS password
+
+From version 1.10 the agent reports whether the BIOS is protected by a password, and whether the computer asks for one before it starts. It only reads whether one is **set**. The password cannot be read this way, and the agent never sets or changes one.
+
+| Maker | Windows | Linux |
+| --- | --- | --- |
+| HP | The BIOS interface of business models (`root\HP\InstrumentedBIOS`) | Kernel 6.6 or later |
+| Dell | The BIOS interface of business models from about 2018 on (`root\dcim\sysman\wmisecurity`). On older ones with Dell Command \| Monitor, which has to be installed | Kernel 5.11 or later |
+| Lenovo | The BIOS interface of ThinkPad, ThinkCentre and ThinkStation (`root\wmi`) | Kernel 5.14 or later |
+
+- The agent must run as administrator or root, as the installed one does.
+- HP: a power-on password that was just set or removed may show only after a restart.
+- Lenovo: a system management password counts as a BIOS password. A certificate in place of the password is shown as "Certificate". Drive passwords are not reported.
+- **"Not reported" is not "not set".** Other makers, consumer models without the interface, virtual machines and Macs report nothing, and neither do devices with an older agent.
+
+TopFeed shows it on the [card in TOPdesk](../admin/topdesk-card.md), in [Explore](../guide/explore.md) and on [dashboards](../guide/dashboards.md).
+
+> [!NOTE]
+> The answers of the three makers were checked with made-up data after their documentation, not on real devices. Compare one device of each maker with its BIOS setup before you rely on the numbers.
 
 ## How a run works
 
