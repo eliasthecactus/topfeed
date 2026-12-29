@@ -1,40 +1,10 @@
 <FluentNav Width="100%" Density="NavDensity.Small" Class="tf-nav">
-    <FluentNavSectionHeader Title="Overview" />
-    <FluentNavItem Href="/" Tooltip="Overview of devices, open work and the health of all connected systems." Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
-    <FluentNavItem Href="dashboards" Tooltip="Charts, numbers and lists about your devices, here or behind a link for a browser or a screen in the office." IconRest="@(new Icons.Regular.Size20.Board())" IconActive="@(new Icons.Filled.Size20.Board())">Dashboards</FluentNavItem>
-
-    <FluentNavSectionHeader Title="Inventory" />
-    <FluentNavItem Href="inventory" Tooltip="All machines the sources report: the TOPdesk assets and the machines not linked to one yet." IconRest="@(new Icons.Regular.Size20.LaptopPerson())" IconActive="@(new Icons.Filled.Size20.LaptopPerson())">Devices</FluentNavItem>
-    <FluentNavItem Href="software" Tooltip="Software found on the devices: merge spellings, hide products and choose how they are written to TOPdesk." IconRest="@(new Icons.Regular.Size20.AppsList())" IconActive="@(new Icons.Filled.Size20.AppsList())">Software catalog</FluentNavItem>
-    <FluentNavItem Href="explore" Tooltip="Filter, group and count the TOPdesk assets and their software, and export the result." IconRest="@(new Icons.Regular.Size20.DataBarHorizontal())" IconActive="@(new Icons.Filled.Size20.DataBarHorizontal())">Explore</FluentNavItem>
-    <FluentNavItem Href="reporting" Tooltip="Load the inventory into Excel or Power BI and refresh it there. Read-only." IconRest="@(new Icons.Regular.Size20.DocumentTable())" IconActive="@(new Icons.Filled.Size20.DocumentTable())">Excel and Power BI</FluentNavItem>
-
-    <FluentNavSectionHeader Title="Operations" />
-    <FluentNavItem Href="alerts" Tooltip="Problems TopFeed found in the inventory: acknowledge, resolve or mute them." IconRest="@(new Icons.Regular.Size20.AlertBadge())" IconActive="@(new Icons.Filled.Size20.AlertBadge())">Alerts</FluentNavItem>
-    <FluentNavItem Href="changes" Tooltip="What TopFeed would change in TOPdesk now, what each run wrote, and the approval when writes are paused." IconRest="@(new Icons.Regular.Size20.ArrowSwap())" IconActive="@(new Icons.Filled.Size20.ArrowSwap())">Changes</FluentNavItem>
-    <FluentNavItem Href="runs" Tooltip="Every scheduled and manual sync: how long it took, what the sources returned and what changed." IconRest="@(new Icons.Regular.Size20.ArrowSync())" IconActive="@(new Icons.Filled.Size20.ArrowSync())">Sync runs</FluentNavItem>
-
-    <FluentNavSectionHeader Title="Push agent" />
-    <FluentNavItem Href="agent" Tooltip="Install commands and scripts for the push agent on Windows, Linux and macOS." IconRest="@(new Icons.Regular.Size20.WindowConsole())" IconActive="@(new Icons.Filled.Size20.WindowConsole())">Deployment</FluentNavItem>
-    <FluentNavItem Href="agent-approvals" Tooltip="Push agents that registered without an enrollment key wait here for approval. Approved agents can be revoked." IconRest="@(new Icons.Regular.Size20.ShieldPerson())" IconActive="@(new Icons.Filled.Size20.ShieldPerson())">Approvals</FluentNavItem>
-    <FluentNavItem Href="extensions" Tooltip="Scripts the push agents run on the devices. Their values are stored as custom fields." IconRest="@(new Icons.Regular.Size20.PuzzlePiece())" IconActive="@(new Icons.Filled.Size20.PuzzlePiece())">Extensions</FluentNavItem>
-
-    <FluentNavSectionHeader Title="Settings" />
-    <FluentNavItem Href="integrations" Tooltip="The systems TopFeed reads devices from, and the TOPdesk instance it writes to." IconRest="@(new Icons.Regular.Size20.PlugConnected())" IconActive="@(new Icons.Filled.Size20.PlugConnected())">Integrations</FluentNavItem>
-    <FluentNavItem Href="topdesk-mapping" Tooltip="Which asset templates TopFeed uses, which template a device goes to and which TOPdesk field receives each value." IconRest="@(new Icons.Regular.Size20.TableSimple())" IconActive="@(new Icons.Filled.Size20.TableSimple())">TOPdesk mapping</FluentNavItem>
-    <FluentNavItem Href="topdesk-card" Tooltip="Show live data from TopFeed on the asset itself, inside TOPdesk." IconRest="@(new Icons.Regular.Size20.ContactCard())" IconActive="@(new Icons.Filled.Size20.ContactCard())">TOPdesk card</FluentNavItem>
-    <FluentNavItem Href="rules" Tooltip="How TopFeed picks the best value for each field, matches records to devices and decides when a device is inactive." IconRest="@(new Icons.Regular.Size20.Options())" IconActive="@(new Icons.Filled.Size20.Options())">Rules</FluentNavItem>
-    <FluentNavItem Href="fields" Tooltip="Your own fields, and rules that clean up or split source values before TopFeed merges them." IconRest="@(new Icons.Regular.Size20.TextBulletListSquare())" IconActive="@(new Icons.Filled.Size20.TextBulletListSquare())">Fields</FluentNavItem>
-    <FluentNavItem Href="notifications" Tooltip="Who is told about which alert: by e-mail, as a TOPdesk incident or both." IconRest="@(new Icons.Regular.Size20.Mail())" IconActive="@(new Icons.Filled.Size20.Mail())">Notifications</FluentNavItem>
-    <FluentNavItem Href="dry-run" Tooltip="Dry run on or off, and which kinds of changes and which sources stay in dry run." IconRest="@(new Icons.Regular.Size20.ShieldCheckmark())" IconActive="@(new Icons.Filled.Size20.ShieldCheckmark())">Dry run</FluentNavItem>
-
-    <FluentNavSectionHeader Title="System" />
-    <FluentNavItem Href="api-keys" Tooltip="Keys that let push agents register without approval, monitoring tools read detailed health and Excel and Power BI load data." IconRest="@(new Icons.Regular.Size20.Key())" IconActive="@(new Icons.Filled.Size20.Key())">API keys</FluentNavItem>
-    <FluentNavItem Href="certificates" Tooltip="The HTTPS certificate of this server, the reverse proxy and the certificate authorities TopFeed trusts." IconRest="@(new Icons.Regular.Size20.Certificate())" IconActive="@(new Icons.Filled.Size20.Certificate())">Certificates</FluentNavItem>
-    <FluentNavItem Href="syslog" Tooltip="Send the audit log, alerts and errors to a syslog server or SIEM." IconRest="@(new Icons.Regular.Size20.DocumentArrowRight())" IconActive="@(new Icons.Filled.Size20.DocumentArrowRight())">Syslog</FluentNavItem>
-    <FluentNavItem Href="audit" Tooltip="Every configuration change and manual decision: who did what and when." IconRest="@(new Icons.Regular.Size20.History())" IconActive="@(new Icons.Filled.Size20.History())">Audit log</FluentNavItem>
-    <FluentNavItem Href="reset" Tooltip="Start again: clear what TopFeed has collected and keep the settings, or clear everything. Nothing is deleted in TOPdesk." IconRest="@(new Icons.Regular.Size20.ArrowReset())" IconActive="@(new Icons.Filled.Size20.ArrowReset())">Reset</FluentNavItem>
-
-    <FluentNavSectionHeader Title="Help" />
-    <FluentNavItem Href="docs" Tooltip="The documentation of this version of TopFeed, with search. Needs no internet access." IconRest="@(new Icons.Regular.Size20.BookOpen())" IconActive="@(new Icons.Filled.Size20.BookOpen())">Documentation</FluentNavItem>
+    @foreach (var section in NavPages.Sections)
+    {
+        <FluentNavSectionHeader @key="section.Title" Title="@section.Title" />
+        @foreach (var p in section.Pages)
+        {
+            <FluentNavItem @key="p.Href" Href="@p.Href" Tooltip="@p.Help" Match="@(p.Href == "/" ? NavLinkMatch.All : NavLinkMatch.Prefix)" IconRest="@p.Icon()" IconActive="@p.ActiveIcon()">@p.Title</FluentNavItem>
+        }
+    }
 </FluentNav>

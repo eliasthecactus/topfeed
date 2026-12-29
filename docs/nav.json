@@ -28,6 +28,7 @@
     "title": "Using TopFeed",
     "pages": [
       "guide/overview",
+      "guide/search",
       "guide/dashboards",
       "guide/sync-cycle",
       "guide/devices",
@@ -36,6 +37,7 @@
       "guide/software",
       "guide/explore",
       "guide/excel-and-power-bi",
+      "guide/ai-assistants",
       "guide/alerts",
       "guide/dry-run",
       "guide/scenarios",

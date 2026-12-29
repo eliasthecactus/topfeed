@@ -16,6 +16,7 @@ flowchart LR
         AD["Admins and viewers"]
         MON["Monitoring"]
         BI["Excel and Power BI"]
+        AI["AI assistants"]
         TD["Card inside TOPdesk"]
     end
     PX["HTTPS: the application itself,<br/>or a reverse proxy in front"]
@@ -28,6 +29,7 @@ flowchart LR
     AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
     BI -->|"/odata/*"| PX
+    AI -->|"/mcp"| PX
     TD -->|"/embed/asset"| PX
     PX --> APP
     APP --> DB
@@ -45,6 +47,7 @@ flowchart LR
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
 | Monitoring | API key with purpose `monitoring` | Details of `GET /api/v1/health` |
 | Excel and Power BI | API key with purpose `reporting`, as the password of a Basic sign-in or in `X-API-Key` | `GET /odata/v1/*` |
+| AI assistants (off by default) | API key with purpose `assistant`, in `Authorization: Bearer` or in `X-API-Key` | `POST /mcp` |
 | Card inside TOPdesk (off by default) | Card key of one asset in the address | `GET /embed/asset`, the card of this asset |
 | Dashboards behind a link (none until an admin creates one) | Key of the link in the address | `GET /view`, the dashboards of this link |
 | Anyone | None | `/health/live`, `/health/ready`, the state field of `/api/v1/health`, the agent script downloads, the sign-in page, and the setup page while no administrator exists |
@@ -117,6 +120,16 @@ flowchart LR
 - Creating and revoking a key and every change of the fields is in the audit log. Single requests are not; the list of keys shows when a key was last used.
 - What was loaded into a file stays there after a key is revoked. Protect the reports like the data itself.
 
+### Keys for AI assistants
+
+Off by default. See [AI assistants](../guide/ai-assistants.md).
+
+- Same form and storage as the other keys. A key can use the read-only tools at `/mcp` and nothing else, and only while an admin has AI assistants switched on. Other keys do not open it.
+- **What is read leaves your network** when the model of the assistant runs at a provider, including names of users. An admin can keep back single fields for all assistants. A field that is off for Excel and Power BI is off here too. Who logged on last, local accounts and remote access are off until an admin adds them.
+- Values come from devices, and a text in them can try to give an assistant orders. No tool here changes anything, so such a text can do no harm in TopFeed. It can in other tools the same assistant may use.
+- It is only served over HTTPS (except in Development), and requests from pages of other sites are refused.
+- Creating and revoking a key and every change of the switch and the fields is in the audit log. Single questions are in the server log, with the names of the key and the tool.
+
 ### Cards inside TOPdesk
 
 Off by default. See [TOPdesk card](../admin/topdesk-card.md).
@@ -180,6 +193,7 @@ Consequences:
 - If forwarded headers are enabled, only the proxies and networks you list are trusted for `X-Forwarded-*`. Without that, rate limits and the recorded source address would see the proxy's address or a forged one.
 - If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Reverse proxy](./reverse-proxy.md#publish-only-what-agents-need).
 - Excel and Power BI need `/odata/v1/*` over HTTPS and nothing else. Open it only for the networks that use it. See [Excel and Power BI behind a reverse proxy](./reverse-proxy.md#excel-and-power-bi).
+- AI assistants need `/mcp` over HTTPS and nothing else, and only when they are switched on. See [AI assistants behind a reverse proxy](./reverse-proxy.md#ai-assistants).
 - The card inside TOPdesk needs `/embed/asset` from the browsers of the people who work in TOPdesk, not from the TOPdesk server. See [Card inside TOPdesk](./reverse-proxy.md#card-inside-topdesk).
 - Dashboards behind a link need `/view` from the screens and browsers that show them. See [Dashboards behind a link](./reverse-proxy.md#dashboards-behind-a-link).
 - The application redirects HTTP to HTTPS and, outside Development, sends HSTS.

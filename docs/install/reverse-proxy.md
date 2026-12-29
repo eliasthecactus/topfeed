@@ -50,7 +50,7 @@ If agents report from outside your network, publish only these paths to the outs
 
 Without the check-in an agent reports only on its own interval and gets no update, no "Request data now" and no extensions.
 
-Excel and Power BI need one more path, see [Excel and Power BI](#excel-and-power-bi).
+Excel and Power BI need one more path, see [Excel and Power BI](#excel-and-power-bi). So do [AI assistants](#ai-assistants), if you use them.
 
 ### nginx
 
@@ -187,6 +187,48 @@ curl -sS -w '\n%{http_code}\n' https://topfeed.example.ch/odata/v1/
 | 404 | The proxy does not pass on `/odata/v1/` |
 | An error about the certificate | This computer does not trust the certificate of the proxy |
 | No answer | A firewall blocks port 443, or the name leads to another address |
+
+## AI assistants
+
+Only when an admin has switched on [AI assistants](../guide/ai-assistants.md). A proxy that passes only certain paths needs this one:
+
+| From | To | Open |
+| --- | --- | --- |
+| Computers with an assistant such as Claude Code or VS Code | The proxy | HTTPS (TCP 443), path `/mcp`, method `POST` |
+| An assistant in the cloud | The proxy, from the internet | The same, only for the addresses the provider names |
+
+The conditions are those of [Excel and Power BI](#excel-and-power-bi): a certificate the computers trust, a proxy TopFeed trusts, and an `Authorization` header that arrives unchanged. `X-Forwarded-Host` has to be the name the computer used, because the links in the answers are built from it.
+
+**nginx.** Add this to the `server` block, before `location /`:
+
+```nginx
+    # AI assistants: read-only
+    location = /mcp {
+        allow 10.0.0.0/8;     # networks with assistants
+        deny  all;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host              $http_host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host  $http_host;
+    }
+```
+
+**Caddy.** Internal clients of the bundled example reach it already. For another network, add this next to `@agent`:
+
+```txt
+	@assistants {
+		path /mcp
+		remote_ip 10.20.0.0/16
+	}
+	handle @assistants {
+		reverse_proxy topfeed:8080
+	}
+```
+
+Without a key, `curl -X POST` to the address answers 401 when everything is open, and 404 while AI assistants are switched off.
 
 ## Card inside TOPdesk
 

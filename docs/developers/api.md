@@ -16,6 +16,7 @@ Base URL in the examples: `https://topfeed.example.com`.
 | `GET /health/ready` | Readiness | None |
 | `GET /api/v1/health` | Health summary, details with a monitoring key | None, or a monitoring key |
 | `GET /odata/v1/` | Tables for Excel and Power BI (OData v4, read-only) | A key for Excel and Power BI |
+| `POST /mcp` | Tools for AI assistants (MCP, read-only, off by default) | A key for AI assistants |
 | `POST /api/v1/admin/run` | Start a sync run | Signed-in admin |
 
 General rules:
@@ -23,7 +24,7 @@ General rules:
 - JSON field names are in `snake_case` for the agent endpoints.
 - Request bodies may be compressed (`Content-Encoding: gzip`).
 - The maximum body size is 10 MB. The maximum JSON depth for an inventory is 16.
-- API keys have the form `tf_<prefix>_<secret>`. There are three purposes: `ingest` (enrollment key), `monitoring` and `reporting` (Excel and Power BI).
+- API keys have the form `tf_<prefix>_<secret>`. There are four purposes: `ingest` (enrollment key), `monitoring`, `reporting` (Excel and Power BI) and `assistant` (AI assistants).
 
 ## POST /api/v1/agent/enroll
 
@@ -387,6 +388,27 @@ curl -sS -G https://topfeed.example.com/odata/v1/Devices -H "X-API-Key: $REPORTI
 | 404 | No such table |
 | 429 | More than 1'200 requests per client address and minute (`Reporting__RequestsPerAddressPerMinute`) |
 | 501 | Not supported: `$expand`, `$apply`, `$search`, single rows, functions and batches |
+
+## POST /mcp
+
+A read-only server for the [Model Context Protocol](https://modelcontextprotocol.io/) with the transport Streamable HTTP. It keeps no sessions: every request stands alone, and `GET` and `DELETE` answer 405. The tools, and how to connect an assistant, are described under [AI assistants](../guide/ai-assistants.md).
+
+**Sign-in:** a key with purpose `assistant`, in `Authorization: Bearer` or in `X-API-Key`. Over plain HTTP it answers 403, except in Development.
+
+```bash
+curl -sS https://topfeed.example.com/mcp -H "Authorization: Bearer $ASSISTANT_KEY" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_status","arguments":{}}}'
+```
+
+| Code | Meaning |
+| --- | --- |
+| 200 | The answer. A question that is not valid, for example with a field that does not exist, is answered with `isError` and the reason. |
+| 401 | No key, or a wrong one |
+| 403 | Plain HTTP, or a request from a page of another site (`Origin`) |
+| 404 | AI assistants are switched off |
+| 413 | A request larger than 256 KB |
+| 429 | More than 300 requests per client address and minute (`Assistants__RequestsPerAddressPerMinute`) |
 
 ## POST /api/v1/admin/run
 

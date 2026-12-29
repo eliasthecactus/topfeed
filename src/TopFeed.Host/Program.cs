@@ -6,6 +6,7 @@ using TopFeed.Host.Components;
 using TopFeed.Host.Dashboards;
 using TopFeed.Host.Jobs;
 using TopFeed.Host.Docs;
+using TopFeed.Host.Assistants;
 using TopFeed.Host.Reporting;
 using TopFeed.Host.Security;
 using TopFeed.Host.Startup;
@@ -39,6 +40,7 @@ builder.Services.AddSingleton<AgentScripts>();
 builder.Services.AddSingleton<TopFeed.Host.Components.Shared.OptionNames>();
 builder.Services.AddSingleton<TopFeed.Host.Explore.ExploreService>();
 builder.Services.AddSingleton<ReportingService>();
+builder.Services.AddAssistants();
 builder.Services.AddSingleton<AssetCardService>();
 builder.Services.AddSingleton<DashboardService>();
 builder.Services.AddSingleton<DashboardLinkService>();
@@ -198,6 +200,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(ReportingEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "reporting:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Reporting:RequestsPerAddressPerMinute", 1200), Window = TimeSpan.FromMinutes(1) }));
+    // AI assistants: a question can take a few calls, and a hosted assistant asks for all its users from one address.
+    o.AddPolicy(AssistantEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "assistants:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Assistants:RequestsPerAddressPerMinute", 300), Window = TimeSpan.FromMinutes(1) }));
     // Cards inside TOPdesk: one request per asset someone opens. Generous, because a proxy that is not trusted (or a
     // terminal server) puts many people behind one address.
     o.AddPolicy(AssetCardEndpoints.RateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
@@ -326,11 +332,11 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/error", createScopeForErrors: true);
     app.UseHsts();
 }
-// Health checks stay on plain HTTP (container health check, load balancers). The feed refuses plain HTTP itself: after a
+// Health checks stay on plain HTTP (container health check, load balancers). The feed and /mcp refuse plain HTTP themselves: after a
 // redirect a program would send its key over HTTP again at the next refresh. A dashboard link answers over plain HTTP as if
 // it did not exist, and a redirect would say that it does.
 app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/health") && !ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root)
-                   && !ctx.Request.Path.StartsWithSegments(DashboardEndpoints.Path), b => b.UseHttpsRedirection());
+                   && !ctx.Request.Path.StartsWithSegments(AssistantEndpoints.Path) && !ctx.Request.Path.StartsWithSegments(DashboardEndpoints.Path), b => b.UseHttpsRedirection());
 app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root), b => b.UseResponseCompression());
 app.UseSerilogRequestLogging();
 app.UseRequestDecompression();
@@ -345,6 +351,7 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapTopFeedApi();
 app.MapReportingFeed();
+app.MapAssistants();
 app.MapAssetCard();
 app.MapDashboardLinks();
 app.MapAgentScripts();

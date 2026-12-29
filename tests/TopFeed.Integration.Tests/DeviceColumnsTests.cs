@@ -42,9 +42,6 @@ public sealed class DeviceColumnsTests
         Assert.Equal("A4", (await Names(q => DeviceValue.Sort(q, host, false))).Last());
         Assert.Equal(["A2", "A1", "A5"], (await Names(q => DeviceValue.Sort(q, DeviceValue.Merged(FieldKeys.RamMb), true))).Take(3));
 
-        System.Linq.Expressions.Expression<Func<DeviceEntity, bool>> named = d => d.TopdeskName == "A4";
-        Assert.Equal(["A3", "A4"], (await Names(q => q.Where(named.Or(host, h => EF.Functions.ILike(h!, "%B-15%"))))).Order());
-
         // What is shown is what was sorted by.
         var shown = await p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.TopdeskAssetId.StartsWith("columns-")).ToListAsync());
         var byName = shown.ToDictionary(d => d.TopdeskName, d => DeviceValue.HostnameOf(d, Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson)!, fields));

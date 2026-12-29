@@ -339,6 +339,8 @@
     }
 
     [SupplyParameterFromQuery(Name = "cluster")] public Guid? ClusterParam { get; set; }
+    /// <summary>A record that is out of scope, for a link from the search.</summary>
+    [SupplyParameterFromQuery(Name = "record")] public Guid? RecordParam { get; set; }
     [SupplyParameterFromQuery(Name = "state")] public string? StateParam { get; set; }
 
     private readonly GridSort<ReviewRow> _byName = GridSort<ReviewRow>.ByAscending(c => c.Name);
@@ -358,6 +360,7 @@
     private string _state = NeedsDecision;
     private string? _filter;
     private bool _paramHandled;
+    private (Guid? Cluster, Guid? Record, string? State) _linkShown;
 
     private ReviewRow? _sel;
     private bool _panelOpen;
@@ -475,14 +478,25 @@
         _names = devices.ToDictionary(d => d.Id, d => d.TopdeskName);
         _gone = devices.Where(d => d.Gone).Select(d => d.Id).ToHashSet();
 
-        if (!_paramHandled && ClusterParam is { } cp && _rows.FirstOrDefault(x => x.ClusterId == cp) is { } pre)
+        if (!_paramHandled)
+        {
+            _linkShown = (ClusterParam, RecordParam, StateParam);
+            await OpenLinkedAsync();
+            _paramHandled = true;
+        }
+        if (_tabs is not null) await _tabs.RefreshAsync();
+    }
+
+    /// <summary>Opens the machine or record the address names.</summary>
+    private async Task OpenLinkedAsync()
+    {
+        if (ClusterParam is { } cluster && _rows.FirstOrDefault(x => x.ClusterId == cluster) is { } machine)
         {
             // A link to one machine opens the tab it is in.
-            if (StateParam is null) _state = pre.State == NotInTopdesk ? NotInTopdesk : NeedsDecision;
-            await Open(pre);
+            if (StateParam is null) _state = machine.State == NotInTopdesk ? NotInTopdesk : NeedsDecision;
+            await Open(machine);
         }
-        _paramHandled = true;
-        if (_tabs is not null) await _tabs.RefreshAsync();
+        else if (RecordParam is { } record && _outOfScope.FirstOrDefault(x => x.RecordId == record) is { } left) await Open(left);
     }
 
     // "Likely asset" and "several assets" were separate filters before; both are on the "Needs a decision" tab now.
@@ -497,6 +511,19 @@
     {
         await base.OnParametersSetAsync();
         if (!_paramHandled) return;
+        // Only when the address changed: a link to one machine without a tab has opened the tab the machine is in.
+        if ((ClusterParam, RecordParam, StateParam) == _linkShown) return;
+        _linkShown = (ClusterParam, RecordParam, StateParam);
+        if ((ClusterParam ?? RecordParam) is not null)
+        {
+            // Another machine while this page is open, from the search. It can be newer than the list.
+            _state = StateFrom(StateParam);
+            _filter = null;
+            await LoadAsync();
+            await _page.SetCurrentPageIndexAsync(0);
+            await OpenLinkedAsync();
+            return;
+        }
         var state = StateFrom(StateParam);
         if (state != _state) await StateChanged(state);
     }
@@ -504,7 +531,7 @@
     private async Task LoadOutOfScope(TopFeedDbContext db)
     {
         var list = await db.SourceRecords.AsNoTracking().Where(x => x.DeviceId == null && !x.IsDeleted && x.MatchOutcome == "OutOfScope")
-            .OrderByDescending(x => x.LastSeenAt).Take(1000)
+            .OrderByDescending(x => x.Id == RecordParam).ThenByDescending(x => x.LastSeenAt).Take(1000)
             .Select(x => new { x.Id, x.Hostname, x.RecordId, x.Serial, x.Source, x.FirstSeenAt, x.LastSeenAt, x.MatchReason }).ToListAsync();
         _outOfScope = list.Select(x => new ReviewRow(x.Id, null, x.Id, x.Hostname ?? x.RecordId, x.Serial, x.Source, x.FirstSeenAt, x.LastSeenAt, OutOfScope, null,
             new ClusterDetails(null, null, null, null, null, x.MatchReason is null ? null : [x.MatchReason], null), [])).ToList();

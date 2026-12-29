@@ -13,6 +13,7 @@
                 <span>TopFeed</span>
             </a>
             <FluentSpacer />
+            <AuthorizeView Policy="@Policies.Viewer"><SearchBox /></AuthorizeView>
             @if (_dryRun)
             {
                 <a href="dry-run" class="tf-header-pill" title="Global dry run is on: nothing is written to TOPdesk and nothing is sent.">Dry run</a>

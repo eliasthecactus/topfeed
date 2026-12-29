@@ -1,7 +1,7 @@
 @page "/inventory"
 @inherits AppPage
-@using System.Linq.Expressions
 @using TopFeed.Core.Merging
+@using TopFeed.Infrastructure.Search
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject NavigationManager Nav
 @inject SettingsStore Settings
@@ -12,7 +12,7 @@
 
 <CommandBar>
     <ChildContent>
-        <FluentTextInput Label="Search" Value="@_search" ValueChanged="v => Filter(() => _search = v)" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Name, asset ID, hostname or serial">
+        <FluentTextInput Label="Search" Value="@_search" ValueChanged="SearchFor" Immediate="true" ImmediateDelay="400" Width="260px" Placeholder="Name, user, serial, IP or MAC address" title="Finds devices by name, asset ID, hostname, serial number, name of the virtual machine, primary user, last logged on user, IP address and MAC address. With several words, all of them must be found.">
             <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
         </FluentTextInput>
         @Select("Type", _templateOptions, _template, v => _template = v, "What the device is by its data: computer, server, phone, tablet, OT, network or IoT device. Not the TOPdesk template it is in.")
@@ -187,6 +187,9 @@
         string? Hostname, SourceKind? HostnameSource, Dictionary<string, MergedField> Merged);
 
     private FluentDataGrid<DeviceRow>? _grid;
+    [SupplyParameterFromQuery(Name = "search")] public string? SearchParam { get; set; }
+    private string? _searchParam;
+
     private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
     private GridItemsProvider<DeviceRow> _provider = default!;
     private readonly GridSort<DeviceRow> _byName = GridSort<DeviceRow>.ByAscending(d => d.Name);
@@ -237,23 +240,40 @@
         if (_grid is not null) await _grid.RefreshDataAsync(true);
     }
 
-    private Task ClearFilters() => Filter(() => _search = _template = _assetTemplate = _serverType = _serverRole = _class = _activity = _source = _missingSource = _coverage = null);
+    /// <summary>The search is in the address: the search box of the header links here, and the list can be passed on.</summary>
+    private async Task SearchFor(string? text)
+    {
+        await Filter(() => _search = text);
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("search", string.IsNullOrWhiteSpace(text) ? null : text.Trim()), replace: true);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (SearchParam == _searchParam) return;
+        _searchParam = SearchParam;
+        if ((_search ?? "").Trim() == (SearchParam ?? "")) return;
+        if (Loaded) await Filter(() => _search = SearchParam);
+        else _search = SearchParam;
+    }
+
+    private async Task ClearFilters()
+    {
+        await Filter(() => _search = _template = _assetTemplate = _serverType = _serverRole = _class = _activity = _source = _missingSource = _coverage = null);
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("search", (string?)null), replace: true);
+    }
 
     private async ValueTask<GridItemsProviderResult<DeviceRow>> LoadPage(GridItemsProviderRequest<DeviceRow> req)
     {
         var ct = req.CancellationToken;
         await using var db = await DbFactory.CreateDbContextAsync(ct);
-        var hostnameFields = DeviceValue.HostnameFields(await Settings.MappingAsync(ct));
+        var mapping = await Settings.MappingAsync(ct);
+        var hostnameFields = DeviceValue.HostnameFields(mapping);
         var hostname = DeviceValue.Hostname(hostnameFields);
         var q = db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null);
         if (!string.IsNullOrWhiteSpace(_search))
         {
-            var s = _search.Trim();
-            var like = $"%{s}%";
-            var upper = s.ToUpperInvariant();
-            Expression<Func<DeviceEntity, bool>> found = d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s
-                || db.SourceRecords.Any(r => r.DeviceId == d.Id && (EF.Functions.ILike(r.Hostname!, like) || r.Serial == upper));
-            q = q.Where(found.Or(hostname, h => EF.Functions.ILike(h!, like)));
+            var found = InventorySearch.DeviceIds(db, SearchWord.Parse(_search, minLength: 1), mapping);
+            q = q.Where(d => found.Contains(d.Id));
         }
         if (_template is not null) q = q.Where(d => d.DeviceType == _template);
         if (_assetTemplate == WrongTemplate) q = q.Where(d => d.SuggestedTemplateKey != null);

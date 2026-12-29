@@ -40,7 +40,7 @@ public sealed record DeviceColumnChoice
     }
 }
 
-/// <summary>The merged values of a device as expressions the database can sort and search by.</summary>
+/// <summary>The merged values of a device as expressions the database can sort by.</summary>
 public static class DeviceValue
 {
     /// <summary>A merged value; null when the device has none.</summary>
@@ -59,6 +59,14 @@ public static class DeviceValue
             value = Expression.Lambda<Func<DeviceEntity, string?>>(Expression.Coalesce(value.Body, On(next, value.Parameters[0])), value.Parameters);
         }
         return value;
+    }
+
+    /// <summary>The hostname as <see cref="Hostname"/>, else the name of the asset in TOPdesk.</summary>
+    public static Expression<Func<DeviceEntity, string>> HostnameOrName(IReadOnlyList<string> topdeskFields)
+    {
+        var hostname = Hostname(topdeskFields);
+        Expression<Func<DeviceEntity, string>> name = d => d.TopdeskName;
+        return Expression.Lambda<Func<DeviceEntity, string>>(Expression.Coalesce(hostname.Body, On(name, hostname.Parameters[0])), hostname.Parameters);
     }
 
     /// <summary>The TOPdesk fields the hostname is mapped to, in any template.</summary>
@@ -84,10 +92,6 @@ public static class DeviceValue
         return (ascending ? first.ThenBy(Of(value, number)).ThenBy(Of(value, text)) : first.ThenByDescending(Of(value, number)).ThenByDescending(Of(value, text)))
             .ThenBy(d => d.TopdeskName);
     }
-
-    /// <summary>The condition, or the value passes the test.</summary>
-    public static Expression<Func<DeviceEntity, bool>> Or(this Expression<Func<DeviceEntity, bool>> condition, Expression<Func<DeviceEntity, string?>> value, Expression<Func<string?, bool>> test) =>
-        Expression.Lambda<Func<DeviceEntity, bool>>(Expression.OrElse(condition.Body, On(Of(value, test), condition.Parameters[0])), condition.Parameters);
 
     private static Expression<Func<DeviceEntity, T>> Of<T>(Expression<Func<DeviceEntity, string?>> value, Expression<Func<string?, T>> then) =>
         Expression.Lambda<Func<DeviceEntity, T>>(new Replace(then.Parameters[0], value.Body).Visit(then.Body)!, value.Parameters);

@@ -92,3 +92,89 @@ window.topFeed = {
     document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
     window.addEventListener("scroll", hide, true);
 })();
+
+// The search in the header (Components/Layout/SearchBox.razor). It opens here, without asking the server, so the first
+// letters are not lost. The server fills in the results; choosing one of them happens here again.
+(function () {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    if (mac) document.documentElement.classList.add("tf-mac");
+    const box = () => document.getElementById("tf-find");
+    const text = () => document.getElementById("tf-find-text");
+    const hits = () => document.getElementById("tf-find-hits");
+    const options = () => Array.from(hits().querySelectorAll("a[role=option]"));
+    const watched = new WeakSet();
+    let waiting = false;
+
+    function choose(option, scroll) {
+        for (const o of options()) if (o !== option && o.getAttribute("aria-selected") !== "false") o.setAttribute("aria-selected", "false");
+        if (!option) { text().removeAttribute("aria-activedescendant"); return; }
+        option.setAttribute("aria-selected", "true");
+        text().setAttribute("aria-activedescendant", option.id);
+        if (scroll) option.scrollIntoView({ block: "nearest" });
+    }
+    const chosen = () => options().find(o => o.getAttribute("aria-selected") === "true");
+    // The results on the screen belong to what is typed.
+    const current = () => hits().dataset.query === text().value.trim();
+
+    function follow(option) {
+        waiting = false;
+        if (!option) return;
+        // The address is open already, with its panel closed perhaps: only loading it again shows it again.
+        if (option.href === location.href) location.reload();
+        else option.click();
+    }
+    function results() {
+        choose(options()[0], false);
+        hits().scrollTop = 0;
+        if (waiting && current()) follow(options()[0]);
+    }
+    function open() {
+        const dialog = box();
+        if (!dialog || dialog.open) return;
+        if (!watched.has(dialog)) {
+            watched.add(dialog);
+            new MutationObserver(results).observe(hits(), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["href", "data-query"] });
+            dialog.addEventListener("close", () => { waiting = false; });
+        }
+        dialog.showModal();
+        text().focus();
+        text().select();
+        // What was found the last time is still there; it can have changed since.
+        if (text().value.trim()) text().dispatchEvent(new Event("input", { bubbles: true }));
+        else choose(options()[0], false);
+    }
+
+    document.addEventListener("keydown", e => {
+        if ((mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k" && box()) {
+            e.preventDefault();
+            if (box().open) box().close();
+            else open();
+            return;
+        }
+        // While an input method composes a character, its keys are not for the list.
+        if (!box() || !box().open || e.target !== text() || e.isComposing) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const all = options(), at = all.indexOf(chosen());
+            if (all.length) choose(all[(at + (e.key === "ArrowDown" ? 1 : at < 0 ? 0 : -1) + all.length) % all.length], true);
+        } else if (e.key === "Enter") {
+            e.preventDefault();
+            if (current()) follow(chosen());
+            else if (text().value.trim().length > 1) waiting = true;
+        }
+    });
+    document.addEventListener("input", e => { if (e.target === text()) waiting = false; });
+    document.addEventListener("click", e => {
+        if (!e.target.closest) return;
+        if (e.target.closest("[data-tf-find]")) open();
+        const dialog = box();
+        if (!dialog || !dialog.open) return;
+        // Outside the box is the dialog itself. A result opened in a new tab leaves the list as it is.
+        const link = e.target.closest("#tf-find a");
+        if (e.target === dialog || e.target.closest("[data-tf-find-close]") || (link && !e.ctrlKey && !e.metaKey && !e.shiftKey)) dialog.close();
+    });
+    document.addEventListener("mousemove", e => {
+        const option = e.target.closest && e.target.closest("#tf-find a[role=option]");
+        if (option && option !== chosen()) choose(option, false);
+    });
+})();

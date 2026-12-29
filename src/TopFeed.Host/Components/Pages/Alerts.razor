@@ -114,7 +114,7 @@
     private readonly PaginationState _pagination = new() { ItemsPerPage = 50 };
     private GridItemsProvider<AlertEntity> _provider = default!;
     private string? _search, _type, _status = "open";
-    private Guid? _onlyId;
+    private Guid? _onlyId, _idShown;
     private int _suppressDays = 30;
     private AlertEntity? _sel;
     private bool _panelOpen;
@@ -122,23 +122,40 @@
     protected override void OnInitialized()
     {
         _provider = LoadPage;
-        if (IdParam is { } id)
-        {
-            _onlyId = id;
-            _status = null;
-        }
+        ShowOnly(IdParam);
+    }
+
+    private void ShowOnly(Guid? id)
+    {
+        _idShown = IdParam;
+        if (id is null) return;
+        _onlyId = id;
+        _status = null;
+    }
+
+    /// <summary>A link to another alert while this page is open, from the search.</summary>
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IdParam == _idShown) return;
+        ShowOnly(IdParam);
+        if (IdParam is not { } id) return;
+        await _pagination.SetCurrentPageIndexAsync(0);
+        if (_grid is not null) await _grid.RefreshDataAsync(true);
+        await OpenAsync(id);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && _onlyId is { } id)
+        if (firstRender && _onlyId is { } id) await OpenAsync(id);
+    }
+
+    private async Task OpenAsync(Guid id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (await db.Alerts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id) is { } a)
         {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            if (await db.Alerts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id) is { } a)
-            {
-                Open(a);
-                StateHasChanged();
-            }
+            Open(a);
+            StateHasChanged();
         }
     }
 

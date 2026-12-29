@@ -4,14 +4,14 @@ The admin UI is a Blazor Server application. You reach it at the server address,
 
 ## Layout
 
-The header shows a **Dry run** pill while the global dry run is on, a book icon that opens this documentation, a light and dark theme toggle and the signed-in user. Select the user name to open the **Account** page. Settings pages have a save bar at the bottom: nothing is stored until you choose **Save**, and **Discard** drops your edits.
+The header has the [search box](./search.md) (**Ctrl+K**) for devices, users, addresses, software, alerts and pages. It also shows a **Dry run** pill while the global dry run is on, a book icon that opens this documentation, a light and dark theme toggle and the signed-in user. Select the user name to open the **Account** page. Settings pages have a save bar at the bottom: nothing is stored until you choose **Save**, and **Discard** drops your edits.
 
 Navigation:
 
 | Section | Pages |
 | --- | --- |
 | Overview | Home, Dashboards |
-| Inventory | Devices, Software catalog, Explore, Excel and Power BI |
+| Inventory | Devices, Software catalog, Explore, Excel and Power BI, AI assistants |
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
 | Settings | Integrations, TOPdesk mapping, TOPdesk card, Rules, Fields, Notifications, Dry run |

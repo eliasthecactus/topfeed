@@ -32,6 +32,22 @@ public enum ExploreOp
 
 public enum ExploreKind { Text, Number, Date, Version, Bool, SoftwareList }
 
+/// <summary>Which comparisons make sense for a kind of field, and what they need.</summary>
+public static class ExploreOps
+{
+    public static IReadOnlyList<ExploreOp> For(ExploreKind kind) => kind switch
+    {
+        ExploreKind.SoftwareList => [ExploreOp.Includes, ExploreOp.Excludes],
+        ExploreKind.Bool => [ExploreOp.Is],
+        ExploreKind.Date => [ExploreOp.OlderThanDays, ExploreOp.WithinDays, ExploreOp.InNextDays, ExploreOp.Less, ExploreOp.Greater, ExploreOp.Empty, ExploreOp.NotEmpty],
+        ExploreKind.Number or ExploreKind.Version => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Less, ExploreOp.LessOrEqual, ExploreOp.Greater, ExploreOp.GreaterOrEqual, ExploreOp.Empty, ExploreOp.NotEmpty],
+        _ => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Contains, ExploreOp.NotContains, ExploreOp.StartsWith, ExploreOp.Empty, ExploreOp.NotEmpty],
+    };
+
+    public static bool NeedsValues(ExploreOp op) => op is not (ExploreOp.Empty or ExploreOp.NotEmpty);
+    public static bool CountsDays(ExploreOp op) => op is ExploreOp.OlderThanDays or ExploreOp.WithinDays or ExploreOp.InNextDays;
+}
+
 /// <summary>A field is a property of the asset (one value per device) or of an installation (one per installed version).</summary>
 public enum ExploreScope { Device, Software }
 

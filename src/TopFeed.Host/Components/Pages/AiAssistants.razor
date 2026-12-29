@@ -1,0 +1,291 @@
+@page "/ai-assistants"
+@inherits AppPage
+@using System.ComponentModel
+@using System.Reflection
+@using ModelContextProtocol.Server
+@using TopFeed.Host.Assistants
+@using TopFeed.Host.Explore
+@using TopFeed.Host.Security
+@using TopFeed.Infrastructure.Assistants
+@using TopFeed.Infrastructure.Explore
+@inject AssistantService Assistants
+@inject ExploreService Explore
+@inject ApiKeyService Keys
+@inject ServerCertificateService Certificates
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject NavigationManager Nav
+<PageTitle>AI assistants · TopFeed</PageTitle>
+
+<PageHeader Title="AI assistants" Docs="guide/ai-assistants" Description="Lets assistants such as Claude or GitHub Copilot answer questions about your devices with TopFeed's data, over the Model Context Protocol (MCP). Read-only: no assistant can change TopFeed or TOPdesk. Off by default." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (!Loaded)
+{
+    <SectionCard><LoadingSkeleton Rows="8" /></SectionCard>
+}
+else
+{
+    <SectionCard Title="1. Switch on">
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Let AI assistants read the inventory" @bind-Value="_enabled" Disabled="!IsAdmin" />
+        </div>
+        <p class="tf-help">While this is off, the address below answers nobody, also not with a key.</p>
+        <FluentMessageBar Intent="MessageBarIntent.Info" Title="Where the data goes" Class="tf-mt-s">
+            What an assistant reads goes to the provider of its model, for example Anthropic or Microsoft, and that includes names of users unless you keep them back in step 2. Check that your agreement with the provider covers this.
+        </FluentMessageBar>
+    </SectionCard>
+
+    <SectionCard Title="2. What assistants may read" Description="The same for every key. A change applies to the next question.">
+        <Actions>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.TableSimple())" Class="tf-nowrap" OnClick="OpenFields" Title="@(IsAdmin ? "Choose which TOPdesk fields and which values from the sources an assistant gets." : "See which TOPdesk fields and values an assistant gets.")">@(IsAdmin ? "Choose fields" : "Fields")</FluentButton>
+        </Actions>
+        <ChildContent>
+            <p class="tf-help">Kept back now: @(_keptBack.Count == 0 ? "nothing." : string.Join(", ", _keptBack.Take(12)) + (_keptBack.Count > 12 ? $" and {_keptBack.Count - 12} more." : "."))</p>
+            <div class="tf-switch-row">
+                <FluentSwitch Label="With local accounts and remote access" @bind-Value="_includeAccess" Disabled="!IsAdmin" />
+            </div>
+            <p class="tf-help">Names of local accounts, who is administrator, and whether SSH, Remote Desktop and similar are on, from the push agent. Off by default, because this helps an attacker.</p>
+        </ChildContent>
+    </SectionCard>
+
+    <SectionCard Title="3. Access key" Description="An assistant signs in with a key. One key per person or assistant makes it easy to take one back, and the server log names the key that asked.">
+        @if (IsAdmin)
+        {
+            <div class="tf-row">
+                <FluentTextInput Label="Name" @bind-Value="_keyName" Immediate="true" Width="min(300px, 100%)" Placeholder="e.g. Service desk assistant" />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Key())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_keyName))" OnClick="CreateKey" Title="Creates a key that can only be used by AI assistants, and shows it once. TopFeed keeps only a hash of it.">Create key</FluentButton>
+            </div>
+            @if (_newKey is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Success" Title="@System.Net.WebUtility.HtmlEncode($"Key \"{_newKeyName}\" created")" Class="tf-mt-s">
+                    Copy it now and keep it in a safe place. It cannot be shown again. Until you leave this page it is also in the steps below.
+                </FluentMessageBar>
+                <CopyField Label="New key" Value="@_newKey" />
+            }
+            @if (_keys.Count > 0)
+            {
+                <div class="tf-grid-scroll tf-mt-s">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Name</th><th>Starts with</th><th>Created</th><th title="When the key was last used. Updated at most every 5 minutes.">Last used</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var k in _keys)
+                            {
+                                <tr @key="k.Id">
+                                    <td><strong>@k.Name</strong></td>
+                                    <td><code>tf_@(k.Prefix)_…</code></td>
+                                    <td title="@Fmt.Time(k.CreatedAt)">@Fmt.Date(k.CreatedAt)</td>
+                                    <td>@if (k.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(k.LastUsedAt)">@Fmt.Ago(k.LastUsedAt)</span> }</td>
+                                    <td><FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(k)" Title="Stops this key from working. The assistant that uses it can no longer ask.">Revoke</FluentButton></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+        else
+        {
+            <p class="tf-help">Ask an admin for a key. Only admins can create and revoke them.</p>
+        }
+    </SectionCard>
+
+    <SectionCard Title="4. Connect">
+        <CopyField Label="Address" Value="@Address" />
+        @if (!Nav.BaseUri.StartsWith("https:", StringComparison.OrdinalIgnoreCase))
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not HTTPS" Class="tf-mt-s">Assistants can only connect over HTTPS. Open TopFeed through its HTTPS address and copy the steps there.</FluentMessageBar>
+        }
+        else if (Certificates.Enabled && Certificates.Info is { IsSelfSigned: true })
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Self-signed certificate" Class="tf-mt-s">
+                Assistants refuse an address with a certificate they do not trust. <a href="certificates">Install a trusted certificate</a> first, or open TopFeed through a reverse proxy that has one and copy the address there.
+            </FluentMessageBar>
+        }
+        <div class="tf-row tf-mt-s">
+            @foreach (var (key, name, help) in _clients)
+            {
+                <FluentButton @key="key" Appearance="@(_client == key ? ButtonAppearance.Primary : ButtonAppearance.Outline)" OnClick="() => _client = key" Title="@help">@name</FluentButton>
+            }
+        </div>
+        @if (_client == "claude")
+        {
+            <ol class="tf-steps tf-mt-s">
+                <li>Run this command in a terminal. With <code>--scope user</code> it works in all your projects.</li>
+                <li>Start Claude Code and type <code>/mcp</code>: <strong>topfeed</strong> is connected.</li>
+                <li>Ask, for example "Which Windows devices have not been seen for 30 days?".</li>
+            </ol>
+            <CopyField Value="@($"claude mcp add --transport http --scope user topfeed {Address} --header \"Authorization: Bearer {KeyText}\"")" />
+        }
+        else if (_client == "vscode")
+        {
+            <ol class="tf-steps tf-mt-s">
+                <li>Open the command palette and choose <strong>MCP: Open User Configuration</strong>.</li>
+                <li>Add this and save. The key is not in the file: VS Code asks for it once and keeps it.</li>
+                <li>Open the chat in agent mode and ask.</li>
+            </ol>
+            <CopyField Value="@VsCode" />
+        }
+        else
+        {
+            <ol class="tf-steps tf-mt-s">
+                <li>Add a remote MCP server with the transport <strong>Streamable HTTP</strong> (often only called HTTP) and the address above.</li>
+                <li>Give it the key in a header, either of the two below. There is no sign-in with OAuth.</li>
+                <li>An assistant that runs in the cloud, for example in the browser or in Copilot Studio, connects from there. It only reaches TopFeed when TopFeed can be reached from the internet.</li>
+            </ol>
+            <CopyField Label="Header" Value="@($"Authorization: Bearer {KeyText}")" />
+            <CopyField Label="Or this header" Value="@($"X-API-Key: {KeyText}")" />
+        }
+    </SectionCard>
+
+    <SectionCard Title="What an assistant can do" Description="These tools only read. There are no others.">
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead><tr><th>Tool</th><th>What it answers</th></tr></thead>
+                <tbody>
+                    @foreach (var (name, text) in _tools)
+                    {
+                        <tr @key="name"><td><code>@name</code></td><td>@text</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </SectionCard>
+}
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" OnSave="Save" OnDiscard="LoadAsync" SavedText="All changes saved. They apply to the next question of an assistant." />
+
+<SidePanel @bind-Open="_fieldsOpen" Title="What assistants may read" Subtitle="For every key" Width="520px">
+    <ChildContent>
+        <p class="tf-help">What is off is in no answer: not on a device, not in a search, a count, a change or an alert. The name of an asset is always told. A value and the TOPdesk field TopFeed writes it to go together, and a field that is off for <a href="reporting">Excel and Power BI</a> is off here too.</p>
+        <p class="tf-help">A TOPdesk field that TopFeed does not fill is only a field: switch it off by itself when it holds the same, for example a user name typed in by hand.</p>
+        <FluentTextInput @bind-Value="_fieldSearch" Immediate="true" ImmediateDelay="150" Placeholder="Search fields" Width="100%" AriaLabel="Search fields" />
+        @foreach (var group in _choices.Where(c => string.IsNullOrWhiteSpace(_fieldSearch) || c.Name.Contains(_fieldSearch.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(c => c.Group))
+        {
+            <h3 class="tf-h3 tf-mt" @key="group.Key">@group.Key</h3>
+            @foreach (var c in group)
+            {
+                var off = _off.Contains(c.Key);
+                var through = !off && !Allowed(_pending, c.Key);
+                <div @key="c.Key" title="@(through ? "Off because the same value is off under another name, or in Excel and Power BI." : null)">
+                    <FluentCheckbox Label="@(through ? $"{c.Name} (off through another field)" : c.Name)" Value="@(!off && !through)" ValueChanged="on => Toggle(c.Key, on)" Disabled="@(!IsAdmin || through)" />
+                </div>
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin)
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" OnClick="SaveFields" Title="Applies to the next question of an assistant. The change is recorded in the audit log.">Save</FluentButton>
+        }
+        <FluentButton OnClick="() => _fieldsOpen = false">@(IsAdmin ? "Cancel" : "Close")</FluentButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    private sealed record Choice(string Key, string Name, string Group);
+
+    private static readonly (string Key, string Name, string Help)[] _clients =
+        [("claude", "Claude Code", "The command for Claude Code"), ("vscode", "VS Code", "The configuration for GitHub Copilot in VS Code"), ("other", "Other", "What every other assistant with MCP needs")];
+
+    private static readonly List<(string Name, string Text)> _tools = typeof(InventoryTools).GetMethods()
+        .Select(m => (Tool: m.GetCustomAttribute<McpServerToolAttribute>(), Text: m.GetCustomAttribute<DescriptionAttribute>()?.Description))
+        .Where(m => m.Tool is not null).Select(m => (m.Tool!.Name!, m.Text ?? "")).ToList();
+
+    private AssistantConfig _stored = new();
+    private AssistantAccess _pending = new(new AssistantConfig(), new(), new());
+    private bool _enabled, _includeAccess, _fieldsOpen;
+    private List<Choice> _choices = [];
+    private List<string> _keptBack = [];
+    private HashSet<string> _off = [];
+    private List<ApiKeyEntity> _keys = [];
+    private string? _keyName, _newKey, _newKeyName, _fieldSearch;
+    private string _client = "claude";
+
+    private string Address => Nav.BaseUri.TrimEnd('/') + AssistantEndpoints.Path;
+    private string KeyText => _newKey ?? "<key>";
+    private bool IsDirty => Loaded && (_enabled != _stored.Enabled || _includeAccess != _stored.IncludeAccess);
+
+    private string VsCode => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        servers = new { topfeed = new { type = "http", url = Address, headers = new { Authorization = "Bearer ${input:topfeed-key}" } } },
+        inputs = new[] { new { type = "promptString", id = "topfeed-key", description = "TopFeed key", password = true } },
+    }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+
+    protected override async Task LoadAsync()
+    {
+        _stored = await Assistants.ConfigAsync();
+        (_enabled, _includeAccess) = (_stored.Enabled, _stored.IncludeAccess);
+        var fields = (await Explore.GetAsync()).Fields.Where(f => f.Key.StartsWith(ExploreFields.TopdeskPrefix, StringComparison.OrdinalIgnoreCase));
+        _choices = Display.AllFieldKeysWithCustom.Where(k => !AssistantAccess.AccessValues.Contains(k)).Select(k => new Choice(AssistantAccess.ValueKey(k), Display.Field(k), "Values from the sources"))
+            .Append(new Choice(AssistantAccess.ValueKey(AssistantAccess.MacAddresses), "MAC addresses", "Values from the sources")).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            .Concat(fields.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => new Choice(f.Key, f.Name, "TOPdesk fields"))).ToList();
+        var access = await Assistants.AccessAsync(_stored);
+        _keptBack = _choices.Where(c => !Allowed(access, c.Key)).Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (IsAdmin) await LoadKeysAsync();
+    }
+
+    private static bool Allowed(AssistantAccess access, string key) =>
+        key.StartsWith(ExploreFields.TopdeskPrefix, StringComparison.OrdinalIgnoreCase) ? access.Field(key) : access.Value(key[AssistantAccess.ValueKey("").Length..]);
+
+    private async Task LoadKeysAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _keys = await db.ApiKeys.AsNoTracking().Where(k => k.Scope == ApiKeyService.Assistant && !k.Revoked).OrderByDescending(k => k.CreatedAt)
+            .Select(k => new ApiKeyEntity { Id = k.Id, Name = k.Name, Scope = k.Scope, Prefix = k.Prefix, CreatedAt = k.CreatedAt, LastUsedAt = k.LastUsedAt }).ToListAsync();
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        await Assistants.ChangeAsync(c => c with { Enabled = _enabled, IncludeAccess = _includeAccess }, UserName);
+        await LoadAsync();
+    }, "Saved. It applies at once.");
+
+    private Task CreateKey() => AdminAsync(async () =>
+    {
+        var name = _keyName!.Trim();
+        _newKey = await Keys.CreateAsync(name, ApiKeyService.Assistant);
+        _newKeyName = name;
+        await Create<AdminActionsService>().AuditAsync("api_key", name, null, $"created (scope {ApiKeyService.Assistant}, prefix {_newKey.Split('_')[1]})", UserName);
+        _keyName = null;
+        await LoadKeysAsync();
+    }, "Key created. Copy it now.");
+
+    private async Task Revoke(ApiKeyEntity k)
+    {
+        if (!await ConfirmAsync("Revoke key", $"Revoke \"{k.Name}\"? This cannot be undone. The assistant that uses it can no longer ask.", "Revoke", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Keys.RevokeAsync(k.Id);
+            await Create<AdminActionsService>().AuditAsync("api_key", k.Name, "active", $"revoked (prefix {k.Prefix})", UserName);
+            if (_newKey is not null && _newKey.Split('_')[1] == k.Prefix) _newKey = _newKeyName = null;
+            await LoadKeysAsync();
+        }, "Key revoked.");
+    }
+
+    private async Task OpenFields()
+    {
+        _off = _stored.Off.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _fieldSearch = null;
+        await RefreshPendingAsync();
+        _fieldsOpen = true;
+    }
+
+    private async Task Toggle(string key, bool on)
+    {
+        if (on) _off.Remove(key); else _off.Add(key);
+        await RefreshPendingAsync();
+    }
+
+    /// <summary>What the choice in the panel means for the other names of the same values.</summary>
+    private async Task RefreshPendingAsync() => _pending = await Assistants.AccessAsync(_stored with { Off = _off.ToList() });
+
+    private Task SaveFields() => AdminAsync(async () =>
+    {
+        await Assistants.ChangeAsync(c => c with { Off = _off.Order(StringComparer.Ordinal).ToList() }, UserName);
+        _fieldsOpen = false;
+        // The switches of the page may hold a change that is not saved yet.
+        var (enabled, includeAccess) = (_enabled, _includeAccess);
+        await LoadAsync();
+        (_enabled, _includeAccess) = (enabled, includeAccess);
+    }, "Saved. It applies to the next question.");
+}

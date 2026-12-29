@@ -1,0 +1,142 @@
+@* The search over everything, in the header of every page. The browser opens it (app.js), so that it is there at once and the
+   first letters are not lost on the way to the server; the server only finds the results. *@
+@implements IDisposable
+@using TopFeed.Host.Docs
+@using TopFeed.Infrastructure.Search
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+@inject ILogger<SearchBox> Log
+
+<button type="button" class="tf-find-open" data-tf-find aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Search devices, users, addresses, software, alerts, pages and the documentation">
+    <FluentIcon Value="@(new Icons.Regular.Size20.Search())" Color="Color.Custom" CustomColor="currentColor" />
+    <span>Search</span>
+    <kbd class="tf-find-ctrl">Ctrl K</kbd><kbd class="tf-find-cmd">⌘ K</kbd>
+</button>
+
+<dialog id="tf-find" class="tf-find" aria-label="Search">
+    <div class="tf-find-head">
+        <FluentIcon Value="@(new Icons.Regular.Size20.Search())" Color="Color.Custom" CustomColor="currentColor" />
+        <input type="text" id="tf-find-text" role="combobox" aria-expanded="true" aria-controls="tf-find-hits" aria-autocomplete="list" aria-label="Search" placeholder="Name, user, serial number, IP or MAC address, software"
+               maxlength="@SearchWord.MaxLength" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus @oninput="e => SearchAsync(e.Value?.ToString())" />
+        <button type="button" class="tf-find-close" data-tf-find-close aria-label="Close" title="Close (Esc)"><FluentIcon Value="@(new Icons.Regular.Size20.Dismiss())" Color="Color.Custom" CustomColor="currentColor" /></button>
+    </div>
+    @* data-query says which text the results belong to: Enter waits until they belong to what is typed. *@
+    <div id="tf-find-hits" class="tf-find-hits" role="listbox" aria-label="Results" data-query="@_shown">
+        @foreach (var group in _groups)
+        {
+            <div class="tf-find-group" role="group" aria-label="@group.Title" @key="group.Title">
+                <div class="tf-find-title" aria-hidden="true">@group.Title</div>
+                @foreach (var (hit, i) in group.Hits.Select((h, i) => (h, i)))
+                {
+                    <a @key="hit.Href" id="@($"tf-find-{group.Id}-{i}")" href="@hit.Href" role="option" aria-selected="false" class="tf-find-hit">
+                        <span class="tf-find-name">@hit.Name @if (hit.Note is not null) { <small class="tf-find-note">@hit.Note</small> }</span>
+                        @if (!string.IsNullOrEmpty(hit.Detail)) { <span class="tf-find-detail">@hit.Detail</span> }
+                    </a>
+                }
+            </div>
+        }
+    </div>
+    <div class="tf-find-foot" role="status">
+        @if (_error is not null) { <span class="tf-find-error">@_error</span> }
+        else if (_shown.Length == 0) { <span>Finds devices, machines that are not in TOPdesk, software, open alerts, pages and the documentation. With several words, all of them must be found.</span> }
+        else if (_groups.Count == 0) { <span>Nothing found for "@_shown".</span> }
+        else { <span><kbd>↑</kbd> <kbd>↓</kbd> to choose, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</span> }
+    </div>
+</dialog>
+
+@code {
+    private sealed record Hit(string Href, string Name, string? Detail = null, string? Note = null);
+    private sealed record Group(string Id, string Title, IReadOnlyList<Hit> Hits);
+
+    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(180);
+    private List<Group> _groups = [];
+    private string _shown = "";
+    private string? _error;
+    private CancellationTokenSource? _running;
+
+    private async Task SearchAsync(string? text)
+    {
+        _running?.Cancel();
+        _running?.Dispose();
+        _running = null;
+        var query = (text ?? "").Trim();
+        var words = SearchWord.Parse(query);
+        if (words.Count == 0)
+        {
+            (_groups, _shown, _error) = ([], "", null);
+            return;
+        }
+        var running = _running = new CancellationTokenSource();
+        var ct = running.Token;
+        try
+        {
+            // The next letter comes soon: only the last text is searched for.
+            await Task.Delay(Pause, ct);
+            var groups = await FindAsync(words, query, ct);
+            if (!ct.IsCancellationRequested) (_groups, _shown, _error) = (groups, query, null);
+        }
+        catch (Exception) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "The search failed");
+            (_groups, _shown, _error) = ([], query, "The search failed. Type again in a moment; the log of TopFeed has the reason.");
+        }
+    }
+
+    private async Task<List<Group>> FindAsync(IReadOnlyList<SearchWord> words, string query, CancellationToken ct)
+    {
+        var mapping = await Settings.MappingAsync(ct);
+        await using var db = await DbFactory.CreateDbContextAsync(ct);
+        var devices = await InventorySearch.DevicesAsync(db, words, mapping, 6, ct: ct);
+        var machines = await InventorySearch.MachinesAsync(db, words, 4, ct: ct);
+        var software = await InventorySearch.SoftwareAsync(db, words, 4, ct: ct);
+        var alerts = await InventorySearch.AlertsAsync(db, words, 3, ct: ct);
+        var pages = NavPages.Search(words.Select(w => w.Text).ToList());
+        var docs = DocsLibrary.Search(query);
+        var templates = mapping.HardwareTemplates.GroupBy(t => t.Key).ToDictionary(g => g.Key, g => g.First().Name);
+
+        var deviceHits = devices.Items.Select(d => new Hit($"inventory/{d.Id}", d.Name,
+            Join([d.TemplateKey is { } key && templates.TryGetValue(key, out var template) ? template : Display.Type(d.DeviceType), .. d.Matches.Where(m => m.In != FoundIn.Name).Select(Text)]),
+            d.Archived ? "Archived" : d.Activity == "active" ? null : ExploreText(d.Activity))).ToList();
+        if (devices.Total > devices.Items.Count) deviceHits.Add(new Hit($"inventory?search={Uri.EscapeDataString(query)}", $"Show all {Fmt.Number(devices.Total)} devices"));
+
+        List<Group> groups =
+        [
+            new("device", "Devices", deviceHits),
+            new("machine", More("Not in TOPdesk", machines), machines.Items.Select(m => new Hit(m.ClusterId is { } c ? $"inventory/review?cluster={c}" : $"inventory/review?state=outofscope&record={m.RecordId}",
+                m.Name ?? "No hostname", Join([Display.Sources(m.Sources), .. m.Matches.Where(x => x.Value != m.Name).Select(Text)]), m.ClusterId is null ? "Out of scope" : null)).ToList()),
+            new("software", More("Software", software), software.Items.Select(s => new Hit(Pages.SoftwareDetail.Href(s.Id, s.Version), s.Version is null ? s.Product : $"{s.Product} {s.Version}",
+                Join([s.Publisher, s.Devices == 1 ? "1 device" : $"{Fmt.Number(s.Devices)} devices"]), s.Tracked ? null : "Not tracked")).ToList()),
+            new("alert", More("Open alerts", alerts), alerts.Items.Select(a => new Hit($"alerts?id={a.Id}", a.Title, Display.AlertType(a.Type), a.Status == "open" ? null : Display.AlertStatus(a.Status))).ToList()),
+            new("docs", "Documentation", docs.Take(3).Select(h => new Hit(h.Page.Url + (h.Id.Length > 0 ? "#" + h.Id : ""), h.Id.Length > 0 ? h.Heading : h.Page.Title, h.Id.Length > 0 ? $"{h.Page.Section} › {h.Page.Title}" : h.Page.Section)).ToList()),
+        ];
+        // Somebody who types the name of a page wants the page; else pages come after what is in the inventory.
+        var wanted = pages.Count > 0 && pages[0].Title.StartsWith(query, StringComparison.OrdinalIgnoreCase);
+        groups.Insert(wanted ? 0 : 4, new("page", "Pages", pages.Take(4).Select(p => new Hit(p.Href, p.Title, p.Help)).ToList()));
+        return groups.Where(g => g.Hits.Count > 0).ToList();
+    }
+
+    private static string More<T>(string title, SearchHits<T> hits) => hits.Total > hits.Items.Count ? $"{title} ({hits.Items.Count} of {Fmt.Number(hits.Total)})" : title;
+    private static string Join(IEnumerable<string?> parts) => string.Join(" · ", parts.Where(p => !string.IsNullOrEmpty(p)));
+    private static string? ExploreText(string state) => TopFeed.Infrastructure.Explore.ExploreFields.ActivityText(state);
+    private static string Text(SearchMatch m) => $"{Name(m.In)} {m.Value}";
+
+    /// <summary>What a device was found by, in words.</summary>
+    public static string Name(FoundIn value) => value switch
+    {
+        FoundIn.AssetId => "Asset ID",
+        FoundIn.Serial => "Serial number",
+        FoundIn.VmName => "Virtual machine",
+        FoundIn.PrimaryUser => "Primary user",
+        FoundIn.LastUser => "Last logged on",
+        FoundIn.Ip => "IP address",
+        FoundIn.Mac => "MAC address",
+        _ => value.ToString(),
+    };
+
+    public void Dispose()
+    {
+        _running?.Cancel();
+        _running?.Dispose();
+    }
+}

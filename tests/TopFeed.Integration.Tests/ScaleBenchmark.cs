@@ -5,6 +5,7 @@ using TopFeed.Infrastructure.Fake;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Notifications;
 using TopFeed.Infrastructure.Persistence;
+using TopFeed.Infrastructure.Search;
 using TopFeed.Infrastructure.Sources;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
@@ -111,6 +112,46 @@ public sealed class ScaleBenchmark(ITestOutputHelper output)
         {
             if (Environment.GetEnvironmentVariable("TOPFEED_SCALE_OUT") is { Length: > 0 } file) await File.AppendAllLinesAsync(file, lines.Append(""));
             await ExecuteAsync(admin, $"drop database if exists {dbName} with (force)");
+        }
+    }
+
+    /// <summary>
+    /// Times the search over the demo fleet, copied inside the database until it has the asked number of devices.
+    /// <code>TOPFEED_SCALE_DEVICES=5000 dotnet test --project tests/TopFeed.Integration.Tests --filter-method "*Search_over_a_large_fleet"</code>
+    /// </summary>
+    [ScaleFact]
+    public async Task Search_over_a_large_fleet()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        await using var db = await p.DbFactory.CreateDbContextAsync();
+        var copies = int.Parse(Environment.GetEnvironmentVariable("TOPFEED_SCALE_DEVICES")!) / await db.Devices.CountAsync();
+        await db.Database.ExecuteSqlAsync($"""
+            insert into devices select (jsonb_populate_record(d, jsonb_build_object('id', md5(d.id::text || g)::uuid, 'topdesk_asset_id', d.topdesk_asset_id || '-' || g, 'topdesk_name', d.topdesk_name || '-' || g))).*
+            from devices d cross join generate_series(1, {copies}) g
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            insert into source_records select (jsonb_populate_record(r, jsonb_build_object('id', md5(r.id::text || g)::uuid, 'record_id', r.record_id || '-' || g, 'device_id', md5(r.device_id::text || g)::uuid))).*
+            from source_records r cross join generate_series(1, {copies}) g where r.device_id is not null
+            """);
+        await db.Database.ExecuteSqlRawAsync("analyze");
+        output.WriteLine($"{await db.Devices.CountAsync()} devices, {await db.SourceRecords.CountAsync()} source records");
+        var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
+        foreach (var query in new[] { "nb", "nb-1013", "muster", "nosuchword", "10.1", "AA:BB:CC", "a1b2c3", "chrome 1" })
+        {
+            var words = SearchWord.Parse(query);
+            var times = new List<double>();
+            var (devices, machines, software) = (0, 0, 0);
+            for (var i = 0; i < 6; i++)
+            {
+                var timer = Stopwatch.StartNew();
+                devices = (await InventorySearch.DevicesAsync(db, words, mapping, 6)).Total;
+                machines = (await InventorySearch.MachinesAsync(db, words, 6)).Total;
+                software = (await InventorySearch.SoftwareAsync(db, words, 6)).Total;
+                await InventorySearch.AlertsAsync(db, words, 6);
+                times.Add(timer.Elapsed.TotalMilliseconds);
+            }
+            output.WriteLine($"{query,-12} median {times.Skip(1).Order().ElementAt(2),6:0} ms, slowest {times.Skip(1).Max(),6:0} ms   devices {devices}, machines {machines}, software {software}");
         }
     }
 

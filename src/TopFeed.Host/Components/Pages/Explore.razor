@@ -653,18 +653,7 @@ else
     private static bool CountsDays(string op) => op is nameof(ExploreOp.OlderThanDays) or nameof(ExploreOp.WithinDays) or nameof(ExploreOp.InNextDays);
     private static bool SingleValue(string op) => op is nameof(ExploreOp.Less) or nameof(ExploreOp.LessOrEqual) or nameof(ExploreOp.Greater) or nameof(ExploreOp.GreaterOrEqual);
 
-    private static IReadOnlyList<Opt> OpOptions(ExploreField f)
-    {
-        ExploreOp[] ops = f.Kind switch
-        {
-            ExploreKind.SoftwareList => [ExploreOp.Includes, ExploreOp.Excludes],
-            ExploreKind.Bool => [ExploreOp.Is],
-            ExploreKind.Date => [ExploreOp.OlderThanDays, ExploreOp.WithinDays, ExploreOp.InNextDays, ExploreOp.Less, ExploreOp.Greater, ExploreOp.Empty, ExploreOp.NotEmpty],
-            ExploreKind.Number or ExploreKind.Version => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Less, ExploreOp.LessOrEqual, ExploreOp.Greater, ExploreOp.GreaterOrEqual, ExploreOp.Empty, ExploreOp.NotEmpty],
-            _ => [ExploreOp.Is, ExploreOp.IsNot, ExploreOp.Contains, ExploreOp.NotContains, ExploreOp.StartsWith, ExploreOp.Empty, ExploreOp.NotEmpty],
-        };
-        return ops.Select(o => new Opt(o.ToString(), OpText(o, f.Kind))).ToList();
-    }
+    private static IReadOnlyList<Opt> OpOptions(ExploreField f) => ExploreOps.For(f.Kind).Select(o => new Opt(o.ToString(), OpText(o, f.Kind))).ToList();
 
     private static string OpText(ExploreOp op, ExploreKind kind) => op switch
     {

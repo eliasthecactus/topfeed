@@ -6,7 +6,7 @@ Filters:
 
 | Filter | Use |
 | --- | --- |
-| Search | Name, hostname, serial number |
+| Search | Name and ID of the asset, hostname, serial number, name of the virtual machine, user, IP address, MAC address. Every word has to be found, see [Search](./search.md#how-it-searches). |
 | Type | Computer, Server, Phone, Tablet |
 | Template | One of the hardware templates, or "In the wrong template" for assets a flagging routing rule puts in another template. Shown when there is more than one template. |
 | Class | Physical, virtual, server, mobile |

@@ -47,7 +47,7 @@ public static class ResetCatalog
     {
         [typeof(SettingEntity)] = "by key, see Settings",
         [typeof(IntegrationEntity)] = "TOPdesk: Topdesk; the others: Sources. Kept ones are switched off",
-        [typeof(ApiKeyEntity)] = "enrollment keys: Agents; monitoring and reporting keys: Kept",
+        [typeof(ApiKeyEntity)] = "enrollment keys: Agents; the others: Kept",
         [typeof(SoftwareProductEntity)] = "Data; products that are not tracked: Rules, the choice is a setting",
     };
 
@@ -90,6 +90,7 @@ public static class ResetCatalog
         [DeviceColumnChoice.KeyPrefix] = ResetGroup.Kept,
         // Column names and types of the feed for Excel and Power BI: reports already built rely on them.
         [SettingKeys.Reporting] = ResetGroup.Kept,
+        [SettingKeys.Assistants] = ResetGroup.Kept,
     };
 
     /// <summary>Owned by the host project (LocalAdminService); a test compares the two.</summary>

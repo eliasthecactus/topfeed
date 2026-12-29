@@ -55,6 +55,8 @@ public static class SettingKeys
     public const string ReverseProxy = "reverse_proxy";
     public const string Syslog = "syslog";
     public const string Reporting = "reporting";
+    /// <summary>Access for AI assistants (<see cref="Assistants.AssistantConfig"/>).</summary>
+    public const string Assistants = "assistants";
     /// <summary>The card inside TOPdesk (<see cref="TopdeskCardConfig"/>).</summary>
     public const string TopdeskCard = "topdesk_card";
 }

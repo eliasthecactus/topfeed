@@ -114,6 +114,53 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
     .tf-user { display: none; }
 }
 
+/* ---------- Search over everything (header) ---------- */
+
+.tf-find-open {
+    display: inline-flex; align-items: center; gap: 8px; height: 32px; min-width: 210px; padding: 0 6px 0 8px;
+    font: inherit; font-size: 13px; color: inherit; text-align: left; cursor: pointer;
+    background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .32); border-radius: 4px;
+}
+.tf-find-open:hover { background: rgba(255, 255, 255, .22); }
+.tf-find-open:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.tf-find-open > span { flex: 1 1 auto; }
+.tf-find-open kbd { padding: 1px 6px; font: inherit; font-size: 11px; border: 1px solid rgba(255, 255, 255, .4); border-radius: 3px; white-space: nowrap; }
+.tf-find-cmd, .tf-mac .tf-find-ctrl { display: none; }
+.tf-mac .tf-find-cmd { display: inline; }
+
+.tf-find {
+    position: fixed; inset: 0; margin: 10vh auto auto; padding: 0; width: min(680px, calc(100vw - 24px)); max-height: 76vh; overflow: hidden;
+    color: var(--colorNeutralForeground1); background: var(--colorNeutralBackground1); border: 1px solid var(--colorNeutralStroke1); border-radius: 8px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .32);
+}
+.tf-find[open] { display: flex; flex-direction: column; }
+.tf-find::backdrop { background: rgba(0, 0, 0, .4); }
+.tf-find-head { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--colorNeutralStroke2); color: var(--colorNeutralForeground3); }
+.tf-find-head > svg { flex: none; }
+.tf-find-head input { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0; border: 0; outline: 0; background: none; color: var(--colorNeutralForeground1); font: inherit; font-size: 16px; }
+.tf-find-head input::placeholder { color: var(--colorNeutralForeground3); }
+.tf-find-close { display: inline-flex; padding: 6px; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; }
+.tf-find-close:hover { background: var(--colorNeutralBackground1Hover); }
+.tf-find-hits { overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; }
+.tf-find-group { padding: 6px 0; }
+.tf-find-title { padding: 4px 10px; font-size: 12px; font-weight: 600; color: var(--colorNeutralForeground3); }
+.tf-find .tf-find-hit { display: block; padding: 6px 10px; border-radius: 4px; color: inherit; }
+.tf-find .tf-find-hit[aria-selected="true"] { background: var(--colorNeutralBackground1Selected, #ebebeb); box-shadow: inset 3px 0 0 var(--colorBrandForeground1); }
+.tf-find-name, .tf-find-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-find-name { font-weight: 600; }
+.tf-find-note { margin-left: 6px; font-weight: 400; color: var(--colorNeutralForeground3); }
+.tf-find-detail { font-size: 12px; color: var(--colorNeutralForeground3); }
+.tf-find-foot { padding: 8px 16px; font-size: 12px; color: var(--colorNeutralForeground3); border-top: 1px solid var(--colorNeutralStroke2); }
+.tf-find-hits:empty + .tf-find-foot { border-top: 0; }
+.tf-find-foot kbd { padding: 0 4px; font: inherit; border: 1px solid var(--colorNeutralStroke1); border-radius: 3px; }
+.tf-find-error { color: var(--colorPaletteRedForeground1, #b10e1c); }
+@media (forced-colors: active) { .tf-find .tf-find-hit[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+@media (max-width: 768px) {
+    .tf-find-open { min-width: 0; padding: 0 6px; background: none; border-color: transparent; }
+    .tf-find-open > span, .tf-find-open kbd, .tf-mac .tf-find-open .tf-find-cmd { display: none; }
+    .tf-find { margin-top: 8px; max-height: calc(100dvh - 16px); }
+}
+
 /* ---------- Page header and command bar ---------- */
 
 .tf-page-header { margin-bottom: 16px; }
