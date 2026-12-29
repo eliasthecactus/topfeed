@@ -13,7 +13,7 @@ The card is off until an admin switches it on.
 | Hardware asset | Activity and last seen, open alerts, missing security sensor or push agent, primary user, IP addresses, model, serial number, operating system, warranty, processor, memory, domain, drive encryption, TPM, Secure Boot, Intune compliance, drives with their exact use, every source with the time it last saw the device, the latest changes |
 | Hardware asset, when switched on | Remote access and firewall, see [below](#remote-access-and-firewall) |
 | Virtual machine, in addition | Host, cluster, and since when it runs there |
-| Host, in addition | Its virtual machines: the first 30, and how many more |
+| Host, in addition | Its virtual machines by hostname: the first 30, and how many more. One without a known hostname has its name in TOPdesk. |
 | Software asset | Number of devices, devices per week, other versions of the product and how many devices have them |
 
 - "No security sensor" and "No push agent" appear only for computers and servers that a source reports, and only when that integration is switched on. Hypervisor hosts have neither.

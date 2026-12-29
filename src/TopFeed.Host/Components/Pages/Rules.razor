@@ -64,7 +64,7 @@
             </div>
         </SectionCard>
 
-        <SectionCard Title="Hostname written to TOPdesk" Description="Some sources report the full name with the domain, Active Directory for example (1045.ext.net). These DNS suffixes are removed from the hostname TopFeed writes. Enter * to remove any domain. Matching compares names without the domain in any case.">
+        <SectionCard Title="Hostname written to TOPdesk" Description="Some sources report the full name with the domain, Active Directory for example (1045.ext.net). These DNS suffixes are removed from the hostname TopFeed writes. When several fit, the longest one goes, whatever the order. Enter * to remove any domain. Matching compares names without the domain in any case.">
             <StringListEditor Items="_v.HostnameSuffixes" ReadOnly="!IsAdmin" ItemLabel="DNS suffix" Placeholder="e.g. .ext.net" Monospace="true" Validate="ValidateSuffix" OnChange="Changed"
                               EmptyText="No suffixes. The hostname is written as the source reports it." />
         </SectionCard>

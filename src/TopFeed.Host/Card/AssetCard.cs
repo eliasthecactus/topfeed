@@ -29,7 +29,7 @@ public sealed record DeviceAssetCard(string Name, Guid DeviceId) : AssetCard(Nam
     public IReadOnlyList<CardAlert> Alerts { get; init; } = [];
     public IReadOnlyList<CardChange> Changes { get; init; } = [];
     public CardPlacement? RunsOn { get; init; }
-    /// <summary>The first virtual machines on this host by name; <see cref="MachineCount"/> has all.</summary>
+    /// <summary>The first virtual machines on this host by hostname, or by the name in TOPdesk without one; <see cref="MachineCount"/> has all.</summary>
     public IReadOnlyList<string> Machines { get; init; } = [];
     public int MachineCount { get; init; }
 }

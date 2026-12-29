@@ -45,21 +45,23 @@ else
             }
             @if (_keys.Count > 0)
             {
-                <table class="tf-table tf-table-compact tf-mt-s">
-                    <thead><tr><th>Name</th><th>Starts with</th><th>Created</th><th title="When the key was last used. Updated at most every 5 minutes.">Last used</th><th></th></tr></thead>
-                    <tbody>
-                        @foreach (var k in _keys)
-                        {
-                            <tr @key="k.Id">
-                                <td><strong>@k.Name</strong></td>
-                                <td><code>tf_@(k.Prefix)_…</code></td>
-                                <td title="@Fmt.Time(k.CreatedAt)">@Fmt.Date(k.CreatedAt)</td>
-                                <td>@if (k.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(k.LastUsedAt)">@Fmt.Ago(k.LastUsedAt)</span> }</td>
-                                <td><FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(k)" Title="Stops this key from working. Reports that use it can no longer be refreshed.">Revoke</FluentButton></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <div class="tf-grid-scroll tf-mt-s">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Name</th><th>Starts with</th><th>Created</th><th title="When the key was last used. Updated at most every 5 minutes.">Last used</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var k in _keys)
+                            {
+                                <tr @key="k.Id">
+                                    <td><strong>@k.Name</strong></td>
+                                    <td><code>tf_@(k.Prefix)_…</code></td>
+                                    <td title="@Fmt.Time(k.CreatedAt)">@Fmt.Date(k.CreatedAt)</td>
+                                    <td>@if (k.LastUsedAt is null) { <span class="tf-muted">Never</span> } else { <span title="@Fmt.Time(k.LastUsedAt)">@Fmt.Ago(k.LastUsedAt)</span> }</td>
+                                    <td><FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="() => Revoke(k)" Title="Stops this key from working. Reports that use it can no longer be refreshed.">Revoke</FluentButton></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
             }
         }
         else

@@ -202,7 +202,7 @@ public sealed class WarrantyTests
         var devices = await LenovoDevicesAsync(p);
         var splashtop = await p.QueryAsync(db => db.SourceRecords.AsNoTracking().Where(r => r.Source == "Splashtop" && r.DeviceId != null && !r.IsDeleted).ToListAsync());
         var both = devices.First(d => Merged(d, FieldKeys.WarrantyEnd) is not null && splashtop.Any(r => r.DeviceId == d.Id));
-        var cards = new AssetCardService(p.DbFactory, p.Services.GetRequiredService<IntegrationStore>());
+        var cards = new AssetCardService(p.DbFactory, p.Services.GetRequiredService<IntegrationStore>(), p.Services.GetRequiredService<SettingsStore>());
         async Task<DeviceAssetCard> CardAsync(DeviceEntity d) => (DeviceAssetCard)(await cards.LoadAsync(d.TopdeskAssetId!, false, default))!;
 
         var card = await CardAsync(both);

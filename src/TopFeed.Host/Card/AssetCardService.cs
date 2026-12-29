@@ -19,7 +19,7 @@ namespace TopFeed.Host.Card;
 /// picked by name: a new field or alert detail is not on the card until someone adds it. Left out on purpose are local
 /// accounts, SSH keys and the user who logged on last. Remote access and firewall are only on it when an admin chose so.
 /// </summary>
-public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFactory, IntegrationStore integrations)
+public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFactory, IntegrationStore integrations, SettingsStore settings)
 {
     private const int MaxMachines = 30, MaxAlerts = 8, MaxChanges = 10, MaxChangesPerField = 3, MaxVolumes = 12, MaxAddresses = 8, MaxOthers = 10, MaxWeeks = 26;
 
@@ -68,7 +68,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
         var host = parent?.ParentDeviceId is { } hostId
             ? await db.Devices.AsNoTracking().Where(x => x.Id == hostId).Select(x => x.TopdeskName).FirstOrDefaultAsync(ct) : null;
         var machines = db.Relations.AsNoTracking().Where(r => r.ParentDeviceId == d.Id)
-            .Join(db.Devices.AsNoTracking().Where(x => x.TopdeskReadAt != null), r => r.ChildDeviceId, x => x.Id, (r, x) => x.TopdeskName);
+            .Join(db.Devices.AsNoTracking().Where(x => x.TopdeskReadAt != null), r => r.ChildDeviceId, x => x.Id, (r, x) => x);
         var machineCount = await machines.CountAsync(ct);
 
         return new DeviceAssetCard(d.TopdeskName, d.Id)
@@ -88,7 +88,8 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             Alerts = alerts.Select(a => new CardAlert(WithoutName(a.Title, d.TopdeskName), a.FirstRaisedAt, a.Status == "acknowledged")).ToList(),
             Changes = await ChangesAsync(db, d.Id, ct),
             RunsOn = parent is null ? null : new CardPlacement(host, parent.Cluster, parent.PlacementSince),
-            Machines = machineCount == 0 ? [] : await machines.OrderBy(n => n).Take(MaxMachines).ToListAsync(ct),
+            Machines = machineCount == 0 ? [] : await machines.Select(DeviceValue.HostnameOrName(DeviceValue.HostnameFields(await settings.MappingAsync(ct))))
+                .OrderBy(n => n.ToLower()).ThenBy(n => n).Take(MaxMachines).ToListAsync(ct),
             MachineCount = machineCount,
         };
     }

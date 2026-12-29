@@ -53,26 +53,23 @@ public sealed record MergePolicy
     /// </summary>
     public IReadOnlyList<string> HostnameSuffixes { get; init; } = [];
 
-    /// <summary>The hostname as it is written: without a listed DNS suffix. IP addresses stay as they are.</summary>
+    /// <summary>
+    /// The hostname as it is written: without the longest listed DNS suffix it ends in, so that the order of the list does
+    /// not matter (".ext.net" would leave "nb-7.lab" of "nb-7.lab.ext.net"). IP addresses stay as they are.
+    /// </summary>
     public string ShapeHostname(string hostname)
     {
         var h = hostname.Trim().TrimEnd('.');
         if (HostnameSuffixes.Count == 0 || System.Net.IPAddress.TryParse(h, out _)) return h;
+        var end = h.Length;
         foreach (var raw in HostnameSuffixes)
         {
-            var suffix = raw.Trim();
-            if (suffix.Length == 0) continue;
-            if (suffix == "*")
-            {
-                var dot = h.IndexOf('.');
-                if (dot > 0) return h[..dot];
-                continue;
-            }
-            if (!suffix.StartsWith('.')) suffix = "." + suffix;
-            suffix = suffix.TrimEnd('.');
-            if (h.Length > suffix.Length && h.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return h[..^suffix.Length];
+            var domain = raw.Trim().Trim('.');
+            if (domain.Length == 0) continue;
+            var at = domain == "*" ? h.IndexOf('.') : h.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase) ? h.Length - domain.Length - 1 : -1;
+            if (at > 0 && at < end) end = at;
         }
-        return h;
+        return h[..end];
     }
 
     public FieldPolicy For(string field) => Fields.TryGetValue(field, out var p) ? p : new FieldPolicy(Default);
@@ -132,9 +129,9 @@ public sealed class FieldMerger(MergePolicy policy)
     /// <summary>
     /// Goes up when the same records give other values or another type of device than before, so that every device is
     /// merged again in the first sync after an update. 2: one spelling for operating systems. 3: tablets by their model, and
-    /// the family of the operating system from its name.
+    /// the family of the operating system from its name. 4: the longest DNS suffix goes from the hostname, not the first.
     /// </summary>
-    public const int Rules = 3;
+    public const int Rules = 4;
 
     public MergedDevice Merge(
         IReadOnlyList<LinkedRecord> records,

@@ -76,6 +76,10 @@ Versions after 0.22.0 show links to Splashtop and Lenovo on the device page and 
 
 A TOPdesk date field that is mapped is now compared by its day. TOPdesk returns such a field with a time, which looked like a change made by a person.
 
+## Several DNS suffixes
+
+Versions after 0.23.0 remove the longest [DNS suffix](../guide/merging.md#hostname-with-a-domain) that fits from the hostname. Until then it was the first one in the list: `.ext.net` above `.lab.ext.net` left `nb-1042.lab` of `nb-1042.lab.ext.net`. The first sync run after the upgrade merges every device again, so it takes longer than usual, and corrects such hostnames in TOPdesk. With dry run on, they are listed as pending changes first. The name of the asset itself does not change.
+
 > [!WARNING]
 > **One application container only**
 >

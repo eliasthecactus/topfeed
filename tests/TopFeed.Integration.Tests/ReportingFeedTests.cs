@@ -388,7 +388,7 @@ public sealed class ReportingFeedTests
         Assert.All(after, r => Assert.False(r.TryGetProperty("HostName", out _) || r.TryGetProperty("SerialNumber", out _)));
     }
 
-    /// <summary>These alerts name a record by its host name, or by its serial number when it has none.</summary>
+    /// <summary>These alerts name a record by its host name, or by its serial number when it has none. The ones about push agents only know the host name.</summary>
     [Theory]
     [InlineData("hostname")]
     [InlineData("serial")]
@@ -396,7 +396,8 @@ public sealed class ReportingFeedTests
     {
         await using var p = await Pipeline.CreateAsync();
         await p.RunAsync();
-        AlertType[] naming = [AlertType.UnknownDevice, AlertType.MatchConflict, AlertType.HostnameUncorroborated, AlertType.DuplicateSerial, AlertType.ValueNotWritten];
+        AlertType[] agents = [AlertType.AgentErrors, AlertType.AgentApprovalPending];
+        AlertType[] naming = [AlertType.UnknownDevice, AlertType.MatchConflict, AlertType.HostnameUncorroborated, AlertType.DuplicateSerial, AlertType.ValueNotWritten, .. agents];
         await using (var db = await p.DbFactory.CreateDbContextAsync())
         {
             foreach (var type in naming.Append(AlertType.SyncFailure))
@@ -406,7 +407,8 @@ public sealed class ReportingFeedTests
         await using var feed = await Feed.StartAsync(p);
         Assert.Equal(naming.Length + 1, Column(await feed.RowsAsync("Alerts"), "Title").Count(t => t!.Contains("SECRET-7", StringComparison.Ordinal)));
         await feed.Reporting.ChangeAsync(c => c with { Fields = c.Fields.Select(f => f with { Off = f.Id == field }).ToList() }, "test");
-        Assert.Equal("About SECRET-7 (SyncFailure)", Assert.Single(Column(await feed.RowsAsync("Alerts"), "Title"), t => t!.Contains("SECRET-7", StringComparison.Ordinal)));
+        Assert.Equal((field == "hostname" ? [] : agents).Append(AlertType.SyncFailure).Select(t => $"About SECRET-7 ({t})").Order(),
+            Column(await feed.RowsAsync("Alerts"), "Title").Where(t => t!.Contains("SECRET-7", StringComparison.Ordinal)).Order());
     }
 
     /// <summary>The page counts in the database what the feed reads: both must mean the same rows.</summary>

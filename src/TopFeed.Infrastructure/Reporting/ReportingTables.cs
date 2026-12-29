@@ -214,9 +214,11 @@ public static class ReportingTables
     {
         // The titles of these alerts hold values of fields. With a field switched off, the kind of alert has to do.
         var hidden = input.Config.Fields.Any(f => f.Off) ? new HashSet<string> { nameof(AlertType.ValueNotWritten), nameof(AlertType.DuplicateSerial) } : [];
-        // These name a record of a source by its host name, or by its serial number when it has none.
-        if (SwitchedOff(input, FieldKeys.Hostname) || SwitchedOff(input, FieldKeys.Serial))
+        // These name a record of a source by its host name, else by the name of the virtual machine or the serial number.
+        if (SwitchedOff(input, FieldKeys.Hostname) || SwitchedOff(input, FieldKeys.VmName) || SwitchedOff(input, FieldKeys.Serial))
             hidden.UnionWith([nameof(AlertType.UnknownDevice), nameof(AlertType.MatchConflict), nameof(AlertType.HostnameUncorroborated)]);
+        // These name a push agent, always by its host name.
+        if (SwitchedOff(input, FieldKeys.Hostname)) hidden.UnionWith([nameof(AlertType.AgentErrors), nameof(AlertType.AgentApprovalPending)]);
         return new ReportTable("Alerts", "Alerts", "One row per alert, open and resolved", 1,
             [
                 new("AlertId", ReportType.Text, "Identifies the alert"), new("Type", ReportType.Text, "Kind of alert"), new("Title", ReportType.Text, "What it is about"),

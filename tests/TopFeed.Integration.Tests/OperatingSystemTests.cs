@@ -59,7 +59,7 @@ public sealed class OperatingSystemTests
         Assert.Equal(["Windows Server 2022", "Windows Server 2022", "Standard", null, "20348.2966"], Shown("srv-app01"));
         Assert.Equal(["Red Hat Enterprise Linux 9", "Red Hat Enterprise Linux 9.4", null, null, "9.4"], Shown("lx-app06"));
 
-        var cards = new AssetCardService(p.DbFactory, p.Services.GetRequiredService<IntegrationStore>());
+        var cards = new AssetCardService(p.DbFactory, p.Services.GetRequiredService<IntegrationStore>(), p.Services.GetRequiredService<SettingsStore>());
         async Task<string?> CardAsync(string host) => ((DeviceAssetCard)(await cards.LoadAsync(devices[host].Asset!, false, default))!).Facts.Single(f => f.Label == "Operating system").Value;
         Assert.Equal("Windows 11 Enterprise 24H2 (26100.2605)", await CardAsync("nb-1001"));
         Assert.Equal("Red Hat Enterprise Linux 9.4", await CardAsync("lx-app06"));

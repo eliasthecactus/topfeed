@@ -162,7 +162,7 @@ What a source sent stays visible in its record on the device page.
 
 ### Hostname with a domain
 
-Active Directory reports the full name with the domain (`dNSHostName`, for example `1045.ext.net`), and vCenter often does for ESXi hosts. Matching compares names without the domain, so this only matters for the value written to TOPdesk. List the DNS suffixes to remove under Rules, Source priority, "Hostname written to TOPdesk" (`.ext.net`, or `*` for any domain). The hostname is then written without it, and its reason ends in "DNS suffix removed". IP addresses are never shortened. Changing the list, the source order or a timeout merges every device again in the next sync run.
+Active Directory reports the full name with the domain (`dNSHostName`, for example `1045.ext.net`), and vCenter often does for ESXi hosts. Matching compares names without the domain, so this only matters for the value written to TOPdesk. List the DNS suffixes to remove under Rules, Source priority, "Hostname written to TOPdesk" (`.ext.net`, or `*` for any domain). The hostname is then written without it, and its reason ends in "DNS suffix removed". When several fit, the longest one goes, whatever the order of the list: with `.ext.net` and `.lab.ext.net`, `nb-1042.lab.ext.net` becomes `nb-1042`. IP addresses are never shortened. Changing the list, the source order or a timeout merges every device again in the next sync run.
 
 ### Freshest-wins fields
 

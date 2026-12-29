@@ -168,6 +168,20 @@ public class HostnameSuffixTests
     public void Suffixes_are_removed(string hostname, string suffix, string expected) =>
         Assert.Equal(expected, new MergePolicy { HostnameSuffixes = [suffix] }.ShapeHostname(hostname));
 
+    /// <summary>The order of the list does not matter: each case holds for the list as it is and turned around.</summary>
+    [Theory]
+    [InlineData("nb-7.lab.ext.net", "nb-7", "ext.net", "lab.ext.net")]
+    [InlineData("nb-7.ext.net", "nb-7", "ext.net", "lab.ext.net")]
+    [InlineData("lab.ext.net", "lab", "ext.net", "lab.ext.net")] // a machine with the name of the subdomain
+    [InlineData("nb-7.mylab.ext.net", "nb-7.mylab", ".ext.net", ".lab.ext.net")] // whole labels only
+    [InlineData("nb-7.a.lab.ext.net", "nb-7", ".ext.net", "*", ".lab.ext.net")]
+    [InlineData("nb-7.example.com", "nb-7.example.com", "ext.net", " ", ".")]
+    public void The_longest_suffix_is_removed_whatever_the_order(string hostname, string expected, params string[] suffixes)
+    {
+        Assert.Equal(expected, new MergePolicy { HostnameSuffixes = suffixes }.ShapeHostname(hostname));
+        Assert.Equal(expected, new MergePolicy { HostnameSuffixes = suffixes.Reverse().ToArray() }.ShapeHostname(hostname));
+    }
+
     [Fact]
     public void The_merged_hostname_has_no_suffix_and_says_why()
     {

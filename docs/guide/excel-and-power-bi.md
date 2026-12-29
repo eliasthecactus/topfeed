@@ -101,7 +101,7 @@ A view that an admin saves on the Explore page is a table too: "Old 7-Zip" becom
 
 At the start all TOPdesk fields of the mapped templates are in the tables. Admins change this with **Choose fields** on the page:
 
-- **TOPdesk fields**: a field that is off is in no table, not in `Devices`, `Changes`, `Trends` or a saved view. What the sources report for it (host name and serial number in `Sources`) goes with it, and titles of alerts that could name such a value show only the kind of alert.
+- **TOPdesk fields**: a field that is off is in no table, not in `Devices`, `Changes`, `Trends` or a saved view. What the sources report for it (host name and serial number in `Sources`) goes with it, and titles of alerts that could name such a value, also those about push agents, show only the kind of alert.
 - **Local accounts and remote access** from the push agent (names of local accounts, administrators, whether SSH or RDP is on) are off until an admin switches them on. This is information that helps an attacker.
 
 The choice applies to all keys. Data that someone has already loaded stays in their file.

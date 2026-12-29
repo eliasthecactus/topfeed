@@ -532,7 +532,19 @@ public sealed class AssetCardPageTests
         Assert.Contains(esx.TopdeskName, onVm, StringComparison.Ordinal);
         var (_, onHost) = await CardAsync(browser, await host.KeyAsync(esx.TopdeskAssetId));
         Assert.Contains("Virtual machines (", onHost, StringComparison.Ordinal);
-        Assert.Contains(vm.TopdeskName, onHost, StringComparison.Ordinal);
+        // By hostname, not by the name of the asset. Without a hostname from a source the one in TOPdesk, then the name.
+        var hostname = (string)JsonNode.Parse(vm.MergedJson)![FieldKeys.Hostname]!["value"]!;
+        await p.QueryAsync(db => db.Devices.Where(d => d.Id == vm.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskName, "ASSET-4711")));
+        async Task<string> OnHostAsync() => (await CardAsync(browser, await host.KeyAsync(esx.TopdeskAssetId))).Html;
+        onHost = await OnHostAsync();
+        Assert.Contains($"<li>{hostname}</li>", onHost, StringComparison.Ordinal);
+        Assert.DoesNotContain("ASSET-4711", onHost, StringComparison.Ordinal);
+        var field = DeviceValue.HostnameFields(await p.Services.GetRequiredService<SettingsStore>().MappingAsync())[0];
+        await p.QueryAsync(db => db.Devices.Where(d => d.Id == vm.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.MergedJson, "{}")
+            .SetProperty(d => d.TopdeskFieldsJson, $$"""{"{{field}}":"from-topdesk"}""")));
+        Assert.Contains("<li>from-topdesk</li>", await OnHostAsync(), StringComparison.Ordinal);
+        await p.QueryAsync(db => db.Devices.Where(d => d.Id == vm.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskFieldsJson, $$"""{"{{field}}":""}""")));
+        Assert.Contains("<li>ASSET-4711</li>", await OnHostAsync(), StringComparison.Ordinal);
         Assert.DoesNotContain("No security sensor", onHost, StringComparison.Ordinal); // a hypervisor has none
         Assert.DoesNotContain("No push agent", onHost, StringComparison.Ordinal);
 
