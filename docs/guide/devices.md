@@ -70,9 +70,11 @@ Admins can tick machines in the lists **Needs a decision** and **Not in TOPdesk*
 | Needs a decision | None of these assets | Closes the decisions and leaves the records unlinked. The machines are then listed under Not in TOPdesk, or join an unknown device in the next sync |
 | Not in TOPdesk | Create in TOPdesk | Creates an asset for each machine, with the name and values TopFeed proposes for it (respects dry run). The template is the one proposed for each machine, or one you choose for all |
 
-Nothing happens before you confirm: a panel first lists every machine with what will be done, and the evidence for a likely asset. Machines that need a closer look are left out, with the reason. Open them one by one:
+Nothing happens before you confirm: a panel first lists every machine with what will be done, and the evidence for a likely asset. A machine whose likely asset a [matching rule excludes](./matching.md#step-3-hostname-with-evidence) is listed under **Only if you tick them**, by reason and with the two values the rule compared, for example the directory IDs. It is linked only when you tick it. The checkbox next to a reason ticks all machines with that reason. The audit log names the reason each link was made in spite of.
 
-- a machine that points to several assets, has more than one possible asset, or has evidence against its likely asset
+Machines that need a closer look are left out, with the reason. Open them one by one:
+
+- a machine that points to several assets, or has more than one possible asset
 - a likely asset that is also the likely asset of another machine, when the two have different serial numbers or are in the same source
 - for a new asset: a machine without hostname and serial number, unless the template has an [Asset-ID pattern](../admin/asset-ids.md)
 - for a new asset: a machine whose Asset-ID TOPdesk already has, or that another selected machine gets

@@ -18,28 +18,32 @@ public sealed class BulkDecisionTests
     };
 
     [Fact]
-    public void Only_a_single_asset_nothing_speaks_against_can_be_confirmed_in_bulk()
+    public void Only_a_single_asset_can_be_confirmed_in_bulk_and_what_speaks_against_it_is_named()
     {
         var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
-        static CandidateScore Score(Guid id, int score, string? veto = null) => new(id, score, [], veto);
+        static CandidateScore Score(Guid id, int score, string? veto = null) => new(id, score, veto is null ? [] : [new Evidence(veto, "R", "A", 0, true)], veto);
 
         // Two records of a machine that point to the same asset: it counts once, with its best score.
         var same = MatchResolutionService.LikelyAsset([Decision("Candidate", [], Score(a, 15)), Decision("Candidate", [], Score(a, 35))]);
-        Assert.Equal((a, 35), (same.Asset!.DeviceId, same.Asset.Score));
+        Assert.Equal((a, 35, null), (same.Asset!.DeviceId, same.Asset.Score, same.RuledOut));
         // A ruled-out asset next to it does not matter.
-        Assert.Equal(a, MatchResolutionService.LikelyAsset([Decision("Candidate", [], Score(a, 15), Score(b, 60, "serial"))]).Asset!.DeviceId);
+        var clear = MatchResolutionService.LikelyAsset([Decision("Candidate", [], Score(a, 15), Score(b, 60, "serial"))]);
+        Assert.Equal((a, null), (clear.Asset!.DeviceId, clear.RuledOut));
+        // Ruled out for one record of the machine is ruled out for the machine. All rules are named, with what they compared.
+        var against = MatchResolutionService.LikelyAsset([Decision("Candidate", [], Score(a, 50)), Decision("Candidate", [], Score(a, 20, "serial")), Decision("Candidate", [], Score(a, 10, "handover"))]);
+        Assert.Equal((a, "the asset has another serial number, the asset was last seen long before this record first appeared"), (against.Asset!.DeviceId, against.RuledOut));
+        Assert.Equal(["serial", "handover"], against.Asset.Evidence.Where(e => e.IsVeto).Select(e => e.Attribute));
 
         void Refused(string why, params MatchCandidateEntity[] decisions)
         {
-            var (asset, reason) = MatchResolutionService.LikelyAsset(decisions);
+            var (asset, reason, _) = MatchResolutionService.LikelyAsset(decisions);
             Assert.Null(asset);
             Assert.Equal(why, reason);
         }
         Refused("2 assets are possible", Decision("Candidate", [], Score(a, 50), Score(b, 5)));
         Refused("2 assets are possible", Decision("Candidate", [], Score(a, 50)), Decision("Candidate", [], Score(b, 50)));
         Refused("Points to several assets", Decision("Candidate", [], Score(a, 50)), Decision("Conflict", [a, b]));
-        // Ruled out for one record of the machine is ruled out for the machine.
-        Refused("Evidence rules the asset out", Decision("Candidate", [], Score(a, 50)), Decision("Candidate", [], Score(a, 50, "serial")));
+        Refused("2 assets have the name, and rules exclude all of them", Decision("Candidate", [], Score(a, 50, "handover"), Score(b, 50, "serial")));
         Refused("No likely asset");
     }
 
@@ -103,6 +107,33 @@ public sealed class BulkDecisionTests
 
         Assert.False(result.Ok);
         Assert.False(await p.QueryAsync(db => db.SourceRecords.AnyAsync(r => records.Contains(r.Id) && r.DeviceId != null)));
+    }
+
+    [Fact]
+    public async Task An_asset_a_rule_excludes_is_linked_only_for_the_reason_that_was_shown()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var (_, decision, device, records) = await LikelyAsync(p);
+        var excluded = Json.Write(new
+        {
+            ConflictingDevices = Array.Empty<Guid>(), Hints = Array.Empty<string>(),
+            Candidates = new[] { new CandidateScore(device, 0, [new Evidence("handover", "R", "A", 0, true)], "handover") },
+        });
+        await p.QueryAsync(db => db.MatchCandidates.Where(c => c.Id == decision).ExecuteUpdateAsync(s => s.SetProperty(c => c.CandidatesJson, excluded)));
+
+        // Confirmed as an asset nothing speaks against, or for another reason: the list was older than the decision.
+        Assert.False((await p.Resolution.ConfirmLikelyAssetAsync([decision], device, "admin")).Ok);
+        Assert.False((await p.Resolution.ConfirmLikelyAssetAsync([decision], device, "admin", MatchText.RuledOut("serial"))).Ok);
+        Assert.False(await p.QueryAsync(db => db.SourceRecords.AnyAsync(r => records.Contains(r.Id) && r.DeviceId != null)));
+
+        var result = await p.Resolution.ConfirmLikelyAssetAsync([decision], device, "admin", MatchText.RuledOut("handover"));
+
+        Assert.True(result.Ok, result.Message);
+        Assert.True(await p.QueryAsync(db => db.SourceRecords.Where(r => records.Contains(r.Id)).AllAsync(r => r.DeviceId == device && r.MatchReason!.Contains("although the asset was last seen long before"))));
+        // The next run keeps it, although the rule still speaks against it.
+        await p.RunAsync();
+        Assert.True(await p.QueryAsync(db => db.SourceRecords.Where(r => records.Contains(r.Id)).AllAsync(r => r.DeviceId == device && r.MatchMethod == "Manual")));
     }
 
     /// <summary>Unknown devices without an open decision: what the tab "Not in TOPdesk" lists.</summary>

@@ -141,30 +141,41 @@ public sealed class MatchResolutionService(
 
     /// <summary>
     /// The one asset the open decisions of a machine leave, so that it can be confirmed together with other machines.
-    /// Null, with the reason, when someone has to look: its identifiers point to several assets, more than one asset is
-    /// possible, or evidence speaks against the only one.
+    /// Null, with the reason, when someone has to look: its identifiers point to several assets, or more than one asset is
+    /// possible. When rules exclude the only one, it comes with <see cref="Likely.RuledOut"/>: only someone who decides
+    /// that it is the same machine after all links it.
     /// </summary>
-    public static (CandidateScore? Asset, string? Why) LikelyAsset(IEnumerable<MatchCandidateEntity> decisions)
+    public static Likely LikelyAsset(IEnumerable<MatchCandidateEntity> decisions)
     {
         var open = decisions.Select(d => (d.Outcome, Data: Json.TryRead<AlertService.MatchData>(d.CandidatesJson))).ToList();
         if (open.Any(d => d.Outcome == nameof(MatchOutcome.Conflict) || d.Data?.ConflictingDevices is { Count: > 0 }))
-            return (null, "Points to several assets");
+            return new(null, "Points to several assets");
         var assets = open.SelectMany(d => d.Data?.Candidates ?? []).GroupBy(c => c.DeviceId).ToList();
         var possible = assets.Where(g => g.All(c => c.Veto is null)).Select(g => g.MaxBy(c => c.Score)!).ToList();
-        return possible.Count switch
+        return (possible.Count, assets.Count) switch
         {
-            1 => (possible[0], null),
-            0 => (null, assets.Count == 0 ? "No likely asset" : "Evidence rules the asset out"),
-            _ => (null, $"{possible.Count} assets are possible"),
+            (1, _) => new(possible[0], null),
+            (0, 0) => new(null, "No likely asset"),
+            // Its records can be excluded by different rules: all of them are named, with the values they compared.
+            (0, 1) => new(assets[0].MaxBy(c => c.Score)! with { Evidence = assets[0].SelectMany(c => c.Evidence).Distinct().ToList() }, null, MatchText.RuledOut(assets[0])),
+            (0, _) => new(null, $"{assets.Count} assets have the name, and rules exclude all of them"),
+            _ => new(null, $"{possible.Count} assets are possible"),
         };
     }
+
+    /// <summary>What <see cref="LikelyAsset"/> found.</summary>
+    /// <param name="Asset">The asset to confirm.</param>
+    /// <param name="Why">Why there is none.</param>
+    /// <param name="RuledOut">The rules that exclude <paramref name="Asset"/>; null when nothing speaks against it.</param>
+    public sealed record Likely(CandidateScore? Asset, string? Why, string? RuledOut = null);
 
     /// <summary>
     /// Links all records of a machine to its likely asset (<see cref="LikelyAsset"/>). Refused when the decision is not
     /// the one that was confirmed any more: a list with many machines can be older than the last sync run.
     /// </summary>
     /// <param name="decisionIds">The open decisions of the machine, as they were shown.</param>
-    public async Task<ResolutionResult> ConfirmLikelyAssetAsync(IReadOnlyCollection<Guid> decisionIds, Guid deviceId, string user, CancellationToken ct = default)
+    /// <param name="ruledOut">The rules that exclude the asset (<see cref="Likely.RuledOut"/>), as they were shown to someone who links it anyway.</param>
+    public async Task<ResolutionResult> ConfirmLikelyAssetAsync(IReadOnlyCollection<Guid> decisionIds, Guid deviceId, string user, string? ruledOut = null, CancellationToken ct = default)
     {
         List<Guid> records;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
@@ -176,11 +187,12 @@ public sealed class MatchResolutionService(
             records = await db.SourceRecords.AsNoTracking()
                 .Where(r => !r.IsDeleted && (decided.Contains(r.Id) || r.ClusterId != null && clusters.Contains(r.ClusterId.Value))).Select(r => r.Id).ToListAsync(ct);
             var open = await db.MatchCandidates.AsNoTracking().Where(c => c.Status == "open" && records.Contains(c.SourceRecordEntityId)).ToListAsync(ct);
-            if (decided.Count == 0 || decided.Count != decisionIds.Count || LikelyAsset(open).Asset?.DeviceId != deviceId)
+            var likely = LikelyAsset(open);
+            if (decided.Count == 0 || decided.Count != decisionIds.Count || likely.Asset?.DeviceId != deviceId || likely.RuledOut is { } now && now != ruledOut)
                 return new(false, "The decision changed since the list was loaded. Look at the machine again.");
         }
         foreach (var id in records)
-            if (await BindAsync(id, deviceId, user, "likely asset confirmed", ct) is { Ok: false } failed) return failed;
+            if (await BindAsync(id, deviceId, user, ruledOut is null ? "likely asset confirmed" : $"linked although {ruledOut}", ct) is { Ok: false } failed) return failed;
         return new(true, records.Count == 1 ? "1 record linked." : $"{records.Count} records linked.");
     }
 

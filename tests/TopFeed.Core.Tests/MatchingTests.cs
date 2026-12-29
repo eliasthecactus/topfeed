@@ -305,6 +305,8 @@ public class MatchingTests
         Assert.Equal("Serial belongs to more than one device. Points to: NB-7, NB-7. Decide on the Devices page, tab \"Needs a decision\".",
             MatchText.Describe("serial belongs to more than one device", [], [A, A], [], _ => "NB-7"));
         Assert.DoesNotContain("T", MatchText.Value("2026-12-07T06:01:49.7059320+00:00"));
+        Assert.Equal("Directory ID: record 1, asset 2", MatchText.Compared(new Evidence("anchor:DirectoryId", "1", "2", 0, true)));
+        Assert.Equal("Record first read 1, asset last seen 2", MatchText.Compared(new Evidence("handover", "1", "2", 0, true)));
     }
 
     [Fact]

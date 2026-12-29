@@ -11,13 +11,13 @@
             <div class="tf-sync-track" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@percent"><div style="width:@percent%"></div></div>
             <p class="tf-help">@Fmt.Number(_tried) of @Fmt.Number(_todo.Count) done. Closing this panel does not stop it.</p>
         }
-        @if (_todo.Count > 0)
+        @if (_listed.Count > 0)
         {
             <table class="tf-table tf-table-compact tf-bulk-table tf-mt-s">
                 <thead><tr><th>Machine</th><th>@(Finished ? "Planned" : "What happens")</th>@if (Running || Finished) { <th>Result</th> }</tr></thead>
                 <tbody>
                     @* What went wrong comes first once all is done. *@
-                    @foreach (var i in Finished ? _todo.OrderBy(i => i.Result switch { { Ok: false } => 0, null => 1, _ => 2 }).ToList() : _todo)
+                    @foreach (var i in Finished ? _listed.OrderBy(i => i.Result switch { { Ok: false } => 0, null => 1, _ => 2 }).ToList() : _listed)
                     {
                         <tr @key="i.Id">
                             <td><strong>@i.Title</strong>@if (i.Subtitle is not null) { <div class="tf-muted tf-small">@i.Subtitle</div> }</td>
@@ -31,6 +31,33 @@
                 </tbody>
             </table>
         }
+        @if (_doubtful.Count > 0)
+        {
+            <h3>Only if you tick them (@Fmt.Number(_doubtful.Sum(g => g.Count())))</h3>
+            <p class="tf-help">A rule speaks against these. Tick the ones you know to be right; the others stay as they are.</p>
+            @foreach (var g in _doubtful)
+            {
+                var (all, some) = (g.Count(), g.Count(i => i.Ticked));
+                <table @key="g.Key" class="tf-table tf-table-compact tf-bulk-table tf-mt-s">
+                    <thead>
+                        <tr>
+                            <th class="tf-bulk-tick"><FluentCheckbox ThreeState="true" ShowIndeterminate="false" CheckState="@(some == 0 ? false : some == all ? true : null)" CheckStateChanged="_ => Tick(g, some < all)" aria-label="@($"Tick all: {g.Key}")" title="@($"Ticks all {Fmt.Number(all)} machines with this reason.")" /></th>
+                            <th colspan="2">@(char.ToUpperInvariant(g.Key![0]) + g.Key[1..]) (@Fmt.Number(all))@if (g.First().DoubtHint is { } hint) { <div class="tf-muted tf-small">@hint</div> }</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var i in g)
+                        {
+                            <tr @key="i.Id">
+                                <td class="tf-bulk-tick"><FluentCheckbox Value="i.Ticked" ValueChanged="on => Tick([i], on)" aria-label="@($"Tick {i.Title}")" /></td>
+                                <td><strong>@i.Title</strong>@if (i.Subtitle is not null) { <div class="tf-muted tf-small">@i.Subtitle</div> }</td>
+                                <td class="tf-wrap">@i.Plan@if (i.Detail is not null) { <div class="tf-muted tf-small">@i.Detail</div> }</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        }
         @if (_leftOut.Count > 0)
         {
             <h3>Left out (@Fmt.Number(_leftOut.Count))</h3>
@@ -40,7 +67,7 @@
                 <tbody>
                     @foreach (var i in _leftOut)
                     {
-                        <tr @key="i.Id"><td><strong>@i.Title</strong>@if (i.Subtitle is not null) { <div class="tf-muted tf-small">@i.Subtitle</div> }</td><td class="tf-wrap">@i.LeftOut</td></tr>
+                        <tr @key="i.Id"><td><strong>@i.Title</strong>@if (i.Subtitle is not null) { <div class="tf-muted tf-small">@i.Subtitle</div> }</td><td class="tf-wrap">@(i.LeftOut ?? $"Not ticked: {i.Doubt}")</td></tr>
                     }
                 </tbody>
             </table>
@@ -71,10 +98,15 @@
     [Parameter] public bool Stopping { get; set; }
     [Parameter] public EventCallback OnConfirm { get; set; }
     [Parameter] public EventCallback OnStop { get; set; }
+    /// <summary>An entry with a doubt was ticked or cleared: what takes part has changed.</summary>
+    [Parameter] public EventCallback OnTicked { get; set; }
     /// <summary>What the action does, and its options. Shown before it starts.</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
-    private List<BulkItem> _todo = [], _leftOut = [];
+    /// <summary>What takes part, what of it the first table lists, and what does not take part.</summary>
+    private List<BulkItem> _todo = [], _listed = [], _leftOut = [];
+    /// <summary>Before the start: what can be ticked, by doubt, the most frequent first.</summary>
+    private List<IGrouping<string?, BulkItem>> _doubtful = [];
     private int _tried;
 
     private string Counts
@@ -85,7 +117,8 @@
             var parts = Finished
                 ? new[] { $"{Fmt.Number(_tried - failed)} done", failed > 0 ? $"{Fmt.Number(failed)} failed" : null, _tried < _todo.Count ? $"{Fmt.Number(_todo.Count - _tried)} not done" : null }
                 : [Machines(_todo.Count)];
-            return string.Join(" · ", parts.Append(_leftOut.Count > 0 ? $"{Fmt.Number(_leftOut.Count)} left out" : null).OfType<string>());
+            var toTick = _doubtful.Sum(g => g.Count(i => !i.Ticked));
+            return string.Join(" · ", parts.Append(toTick > 0 ? $"{Fmt.Number(toTick)} not ticked" : null).Append(_leftOut.Count > 0 ? $"{Fmt.Number(_leftOut.Count)} left out" : null).OfType<string>());
         }
     }
 
@@ -93,8 +126,17 @@
 
     protected override void OnParametersSet()
     {
-        _todo = Items.Where(i => i.LeftOut is null).ToList();
-        _leftOut = Items.Where(i => i.LeftOut is not null).ToList();
+        var planning = !Running && !Finished;
+        _todo = Items.Where(i => i.TakesPart).ToList();
+        _doubtful = planning ? Items.Where(i => i is { LeftOut: null, Doubt: not null }).GroupBy(i => i.Doubt).OrderByDescending(g => g.Count()).ToList() : [];
+        _listed = planning ? _todo.Where(i => i.Doubt is null).ToList() : _todo;
+        _leftOut = Items.Where(i => planning ? i.LeftOut is not null : !i.TakesPart).ToList();
         _tried = _todo.Count(i => i.Result is not null);
+    }
+
+    private Task Tick(IEnumerable<BulkItem> items, bool on)
+    {
+        foreach (var i in items) i.Ticked = on;
+        return OnTicked.InvokeAsync();
     }
 }

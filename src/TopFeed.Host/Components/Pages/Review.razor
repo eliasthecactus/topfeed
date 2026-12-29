@@ -292,7 +292,7 @@
 </SidePanel>
 
 <BulkPanel @bind-Open="_bulkOpen" Title="@BulkTitle" ConfirmText="@BulkConfirm" Items="_bulkItems" Running="_bulkRunning" Finished="_bulkFinished" Stopping="@(_bulkStop is { IsCancellationRequested: true })"
-           OnConfirm="RunBulk" OnStop="() => _bulkStop?.Cancel()">
+           OnConfirm="RunBulk" OnStop="() => _bulkStop?.Cancel()" OnTicked="StateHasChanged">
     @switch (_bulk)
     {
         case BulkAction.Link:
@@ -538,7 +538,7 @@
     {
         get
         {
-            var n = _bulkItems.Count(i => i.LeftOut is null);
+            var n = _bulkItems.Count(i => i.TakesPart);
             return _bulk switch
             {
                 BulkAction.Link => $"Link {BulkPanel.Machines(n)}",
@@ -576,8 +576,8 @@
     {
         // Which machines an asset is the likely one of. Counted over the whole list, not only what is selected.
         var claimed = _rows.Where(r => _bulk == BulkAction.Link && r.State == PossibleMatch)
-            .Select(r => (Row: r, MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity)).Asset)).Where(x => x.Asset is not null)
-            .ToLookup(x => x.Asset!.DeviceId, x => x.Row);
+            .Select(r => (Row: r, Likely: MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity)))).Where(x => x.Likely.Asset is not null)
+            .ToLookup(x => x.Likely.Asset!.DeviceId);
         var given = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _bulkItems = _bulkRows.OrderBy(r => r.Hostname ?? r.Serial, StringComparer.OrdinalIgnoreCase).Select(r =>
         {
@@ -591,14 +591,25 @@
         }).ToList();
     }
 
-    private BulkItem PlanLink(BulkItem item, ReviewRow r, ILookup<Guid, ReviewRow> claimed)
+    private BulkItem PlanLink(BulkItem item, ReviewRow r, ILookup<Guid, (ReviewRow Row, MatchResolutionService.Likely Likely)> claimed)
     {
-        var (asset, why) = MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity));
+        var (asset, why, ruledOut) = MatchResolutionService.LikelyAsset(r.Candidates.Select(c => c.Entity));
         if (asset is null) return item with { LeftOut = why };
         if (_gone.Contains(asset.DeviceId)) return item with { LeftOut = $"{Name(asset.DeviceId)} is no longer in TOPdesk. The next sync run decides again." };
-        if (claimed[asset.DeviceId].FirstOrDefault(o => o.Id != r.Id && AreTwoMachines(o, r)) is { } other)
+        // A machine the asset is excluded for does not stand in the way of one nothing speaks against.
+        if (claimed[asset.DeviceId].Where(o => ruledOut is not null || o.Likely.RuledOut is null).Select(o => o.Row).FirstOrDefault(o => o.Id != r.Id && AreTwoMachines(o, r)) is { } other)
             return item with { LeftOut = $"{Name(asset.DeviceId)} is also the likely asset of another machine ({(other.Serial is null ? "" : $"serial {other.Serial}, ")}reported by {Display.Sources(other.Sources)})" };
         var points = MatchText.Points(asset);
+        if (ruledOut is not null)
+        {
+            var against = asset.Evidence.Where(e => e.IsVeto).ToList();
+            return item with
+            {
+                Plan = $"Link to {Name(asset.DeviceId)}", Doubt = ruledOut,
+                Detail = string.Join(". ", against.Select(MatchText.Compared).Distinct().Append(points.Length > 0 ? $"For it: {points}" : null).OfType<string>()),
+                DoubtHint = string.Join(" ", against.Select(e => MatchText.RuledOutHint(e.Attribute)).OfType<string>().Distinct()) is { Length: > 0 } hint ? hint : null,
+            };
+        }
         return item with { Plan = $"Link to {Name(asset.DeviceId)}", Detail = points.Length > 0 ? $"Score {asset.Score}: {points}" : "Only the name matches" };
     }
 
@@ -636,7 +647,7 @@
     private Task RunBulk() => AdminAsync(async () =>
     {
         var svc = Create<MatchResolutionService>();
-        var todo = _bulkItems.Where(i => i.LeftOut is null).ToList();
+        var todo = _bulkItems.Where(i => i.TakesPart).ToList();
         var rows = _bulkRows.ToDictionary(r => r.Id);
         using var stop = new CancellationTokenSource();
         (_bulkStop, _bulkRunning) = (stop, true);
@@ -692,7 +703,10 @@
     {
         var decisions = row.Candidates.Select(c => c.Entity).ToList();
         if (_bulk == BulkAction.Link)
-            return await svc.ConfirmLikelyAssetAsync(decisions.Select(d => d.Id).ToList(), MatchResolutionService.LikelyAsset(decisions).Asset!.DeviceId, UserName);
+        {
+            var likely = MatchResolutionService.LikelyAsset(decisions);
+            return await svc.ConfirmLikelyAssetAsync(decisions.Select(d => d.Id).ToList(), likely.Asset!.DeviceId, UserName, likely.RuledOut);
+        }
         foreach (var d in decisions)
             if (await svc.DismissCandidateAsync(d.Id, UserName) is { Ok: false } failed) return failed;
         return new(true, "Decision closed.");

@@ -37,6 +37,27 @@ public static class MatchText
         _ => veto,
     };
 
+    /// <summary>All rules that exclude the asset of <paramref name="scores"/>, as <see cref="RuledOut(string)"/> words them. Null when none does.</summary>
+    public static string? RuledOut(IEnumerable<CandidateScore> scores)
+    {
+        var why = scores.SelectMany(c => c.Evidence.Where(e => e.IsVeto).Select(e => e.Attribute).Prepend(c.Veto)).OfType<string>().Distinct().Select(RuledOut).ToList();
+        return why.Count == 0 ? null : string.Join(", ", why);
+    }
+
+    /// <summary>What a rule that excludes an asset can also mean, for someone who decides whether it is the same machine after all.</summary>
+    public static string? RuledOutHint(string veto) => veto switch
+    {
+        "serial" => "Usually another machine with the same name.",
+        "handover" => "Also the case for the same machine when it was switched off for a while before TopFeed first read the record.",
+        _ when veto.StartsWith("anchor:", StringComparison.Ordinal) => "Also the case for the same machine after it was installed or joined again.",
+        _ => null,
+    };
+
+    /// <summary>The two values a rule compared: "Record ABC, asset DEF".</summary>
+    public static string Compared(Evidence e) => e.Attribute == "handover"
+        ? $"Record first read {Value(e.RecordValue)}, asset last seen {Value(e.DeviceValue)}"
+        : $"{char.ToUpperInvariant(Evidence(e.Attribute)[0])}{Evidence(e.Attribute)[1..]}: record {Value(e.RecordValue)}, asset {Value(e.DeviceValue)}";
+
     /// <summary>A compared value; times in the format of the pages.</summary>
     public static string Value(string? value) =>
         DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)

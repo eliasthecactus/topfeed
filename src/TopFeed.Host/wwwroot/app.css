@@ -164,7 +164,9 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 .tf-grid-card .fluent-data-grid td.tf-select-col { padding: 0; height: 1px; }
 /* Equal columns that wrap: what happens to a machine must never be scrolled out of view on a narrow screen. */
 .tf-bulk-table { table-layout: fixed; width: 100%; }
-.tf-bulk-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+.tf-table.tf-bulk-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+.tf-bulk-table .tf-bulk-tick { width: 44px; }
+.tf-bulk-table th .tf-muted { font-weight: 400; }
 .tf-select { display: flex; align-items: center; height: 100%; min-height: 44px; padding-inline-start: 12px; cursor: default; }
 
 /* ---------- Cards and sections ---------- */
