@@ -26,6 +26,24 @@
             @foreach (var (label, value) in Card.Facts) { <div><dt>@label</dt><dd>@value</dd></div> }
         </dl>
     </section>
+    @if (Card.Security.Count > 0)
+    {
+        <section>
+            <h2>Security</h2>
+            <dl>
+                @foreach (var (label, value) in Card.Security) { <div><dt>@label</dt><dd>@value</dd></div> }
+            </dl>
+        </section>
+    }
+    @if (Card.RemoteAccess.Count > 0)
+    {
+        <section>
+            <h2>Remote access</h2>
+            <dl>
+                @foreach (var (label, value, help) in Card.RemoteAccess) { <div><dt title="@help">@label</dt><dd>@value</dd></div> }
+            </dl>
+        </section>
+    }
     @if (Card.RunsOn is { } on)
     {
         <section>

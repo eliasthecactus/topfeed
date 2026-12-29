@@ -13,6 +13,10 @@ public sealed record DeviceAssetCard(string Name, Guid DeviceId) : AssetCard(Nam
     public DateTimeOffset? LastSeen { get; init; }
     /// <summary>Label and value, only those with a value: first what a service desk needs at once, the frame is often low.</summary>
     public IReadOnlyList<(string Label, string Value)> Facts { get; init; } = [];
+    /// <summary>Drive encryption, TPM, Secure Boot and compliance: label and value, only what a source reports.</summary>
+    public IReadOnlyList<(string Label, string Value)> Security { get; init; } = [];
+    /// <summary>Remote access and firewall: empty unless an admin put them on the card, or when the agent does not report them.</summary>
+    public IReadOnlyList<(string Label, string Value, string Help)> RemoteAccess { get; init; } = [];
     public IReadOnlyList<CardSource> Sources { get; init; } = [];
     /// <summary>When the push agent last asked for instructions, which it does more often than it reports.</summary>
     public DateTimeOffset? AgentCheckIn { get; init; }

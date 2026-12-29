@@ -441,7 +441,7 @@ public sealed class AssetCardPageTests
                 var record = JsonNode.Parse(r.NormalizedJson)!;
                 record["access"] = JsonNode.Parse("""
                     {"accounts":[{"name":"[access]","fullName":"[access]"}],"groups":[{"name":"[access]","members":["[access]"]}],"profiles":[{"name":"[access]"}],
-                     "sshKeys":[{"user":"[access]","fingerprint":"[access]"}],"remote":{}}
+                     "sshKeys":[{"user":"[access]","fingerprint":"[access]"}],"remote":{"rdp":true,"rdpNla":false,"firewallEnabled":false,"firewallProfilesOff":["Public"]}}
                     """);
                 r.NormalizedJson = record.ToJsonString();
             }
@@ -469,6 +469,16 @@ public sealed class AssetCardPageTests
         foreach (var never in new[] { "[access]", "[topdesk]", "[reason]", "[source]", "[details]", "[resolved]", "[suppressed]" }) Assert.DoesNotContain(never, html, StringComparison.Ordinal);
         Assert.DoesNotContain(FieldKeys.LastLoggedOnUser, AssetCardService.ChangeFields);
 
+        // Remote access and firewall only when an admin put them on the card, and then nothing else of the agent's report.
+        Assert.DoesNotContain("Remote access", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Firewall", html, StringComparison.Ordinal);
+        await host.Services.GetRequiredService<SettingsStore>().SetAsync(SettingKeys.TopdeskCard, new TopdeskCardConfig { Enabled = true, Origins = [Topdesk], ShowRemoteAccess = true }, "test");
+        var (_, more) = await CardAsync(browser, await host.KeyAsync(asset));
+        Assert.Contains("Remote access", more, StringComparison.Ordinal);
+        Assert.Contains("On, without Network Level Authentication", more, StringComparison.Ordinal);
+        Assert.Contains("Off in Public", more, StringComparison.Ordinal);
+        foreach (var never in new[] { "[access]", Mark(FieldKeys.LocalAdmins, "now"), Mark(FieldKeys.LastLoggedOnUser, "now") }) Assert.DoesNotContain(never, more, StringComparison.Ordinal);
+
         // Text from sources and TOPdesk stays text.
         Assert.DoesNotContain("<b>", raw, StringComparison.Ordinal);
         Assert.DoesNotContain("<img", raw, StringComparison.Ordinal);
@@ -476,6 +486,31 @@ public sealed class AssetCardPageTests
         Assert.Contains("Memory <img src=x>", html, StringComparison.Ordinal);
         Assert.Contains("acknowledged", html, StringComparison.Ordinal);
         Assert.Contains($"/inventory/{id}", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>From the objects an agent sends to the words on the card.</summary>
+    [Fact]
+    public async Task A_device_card_says_whether_the_drive_is_encrypted_and_what_TPM_there_is()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        await using var host = await StartAsync(p);
+        await host.SetAsync(true, Topdesk);
+        using var browser = host.Browser();
+        var devices = await p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && d.DeviceType == "Computer"
+            && db.SourceRecords.Any(r => r.DeviceId == d.Id && r.Source == nameof(SourceKind.PushAgent) && !r.IsDeleted && r.SupersededBy == null)).OrderBy(d => d.TopdeskName).Take(12).ToListAsync());
+        var cards = new List<string>();
+        foreach (var d in devices) cards.Add((await CardAsync(browser, await host.KeyAsync(d.TopdeskAssetId))).Html);
+        Assert.NotEmpty(cards);
+        Assert.All(cards, c =>
+        {
+            Assert.Contains("<dt>Drive encryption</dt><dd>On (BitLocker, XTS-AES 256)", c, StringComparison.Ordinal);
+            Assert.Contains("<dt>TPM</dt><dd>2.0</dd>", c, StringComparison.Ordinal);
+            Assert.Contains("<dt>Secure Boot</dt>", c, StringComparison.Ordinal);
+            Assert.DoesNotContain("os_volume", c, StringComparison.Ordinal);
+        });
+        Assert.Contains(cards, c => c.Contains("but not D:", StringComparison.Ordinal)); // some have a second drive without encryption
+        Assert.Contains(cards, c => c.Contains("<dt>Intune compliance</dt><dd>Compliant</dd>", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -583,5 +618,65 @@ public sealed class AssetCardAddressTests
         };
         Assert.Equal(["10.0.0.5", "192.168.7.9", "2001:db8::5"], AssetCardService.Addresses(Value, []));
         Assert.Empty(AssetCardService.Addresses(_ => null, []));
+    }
+}
+
+/// <summary>Encryption, TPM, Secure Boot and compliance in the words of the card.</summary>
+public sealed class AssetCardSecurityTests
+{
+    private const string BitLockerOn = """{"os_volume":"on","method":"XtsAes256","protectors":["tpm"]}""";
+
+    [Theory]
+    [InlineData(BitLockerOn, null, null, "On (BitLocker, XTS-AES 256)")]
+    [InlineData(BitLockerOn, "false", true, "On (BitLocker, XTS-AES 256)")]
+    [InlineData("""{"os_volume":"on","method":"FileVault","protectors":[]}""", null, true, "On (FileVault)")]
+    [InlineData("on", null, null, "On")]
+    [InlineData("""{"os_volume":"off","method":"None","protectors":[]}""", "true", false, "Off")]
+    [InlineData("""{"os_volume":"off","method":"FileVault","protectors":[]}""", null, false, "Off")]
+    // Encrypted, but anybody can read the drive until the protection is on again.
+    [InlineData("""{"os_volume":"off","method":"XtsAes128","protectors":["tpm"]}""", null, false, "BitLocker is suspended or not finished")]
+    // LUKS on some drive, but not on the one with the operating system.
+    [InlineData("""{"os_volume":"on","method":"LUKS","protectors":[]}""", null, false, "Off")]
+    [InlineData(null, "true", null, "On")]
+    [InlineData(null, "false", null, "Off")]
+    [InlineData(null, null, false, "Off")]
+    [InlineData("""{"os_volume":null}""", null, null, null)]
+    [InlineData("{broken", null, null, null)]
+    [InlineData(null, null, null, null)]
+    public void Drive_encryption(string? agent, string? intune, bool? systemVolume, string? expected) =>
+        Assert.Equal(expected, SecurityFacts.Encryption(agent, intune, systemVolume));
+
+    [Theory]
+    [InlineData("""{"present":true,"version":"2.0","enabled":true,"activated":true}""", "2.0")]
+    [InlineData("""{"present":true,"version":"1.2","enabled":true,"activated":false}""", "1.2, switched off")]
+    [InlineData("""{"present":true,"version":null,"enabled":true,"activated":true}""", "Yes")]
+    [InlineData("""{"present":false,"version":null,"enabled":false,"activated":false}""", "None")]
+    [InlineData("""{"version":"2.0"}""", null)]
+    [InlineData("[]", null)]
+    [InlineData(null, null)]
+    public void Tpm(string? json, string? expected) => Assert.Equal(expected, SecurityFacts.Tpm(json));
+
+    [Theory]
+    [InlineData("enabled", "Windows", "On")]
+    [InlineData("disabled", "linux", "Off")]
+    [InlineData("unsupported", "windows", "Not available")]
+    [InlineData("unsupported", "macos", null)]
+    [InlineData(null, "windows", null)]
+    public void Secure_Boot(string? value, string family, string? expected) => Assert.Equal(expected, SecurityFacts.SecureBoot(value, family));
+
+    [Theory]
+    [InlineData("compliant", "Compliant")]
+    [InlineData("noncompliant", "Not compliant")]
+    [InlineData("inGracePeriod", "Not compliant, in the grace period")]
+    [InlineData("unknown", null)]
+    public void Compliance(string value, string? expected) => Assert.Equal(expected, SecurityFacts.Compliance(value));
+
+    [Fact]
+    public void Another_volume_without_encryption_is_named_and_a_device_without_any_of_it_has_no_facts()
+    {
+        List<Drive> drives = [new("Disk 0", Volumes: [new("C:", Encrypted: true)]), new("Disk 1", Volumes: [new("D:", Encrypted: false), new("E:", Encrypted: true), new("F:")])];
+        var facts = SecurityFacts.Of(key => key == FieldKeys.BitLocker ? BitLockerOn : null, drives);
+        Assert.Equal([("Drive encryption", "On (BitLocker, XTS-AES 256), but not D:")], facts);
+        Assert.Empty(SecurityFacts.Of(_ => null, []));
     }
 }

@@ -20,6 +20,12 @@ public sealed partial record TopdeskCardConfig
     public List<string> Origins { get; init; } = [];
 
     /// <summary>
+    /// The card of a device also has its remote access and firewall. Off by default: the card opens without signing in, and
+    /// this tells where a device can be attacked.
+    /// </summary>
+    public bool ShowRemoteAccess { get; init; }
+
+    /// <summary>
     /// <see cref="Origins"/> as they may stand in a response header. Checked again here, not only where they are entered:
     /// a value from a restored or hand-edited database must not add anything to the header.
     /// </summary>

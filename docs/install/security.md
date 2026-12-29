@@ -121,12 +121,12 @@ flowchart LR
 Off by default. See [TOPdesk card](../admin/topdesk-card.md).
 
 - The widget in TOPdesk opens `/embed/asset?key=...`. The key is the ID of the asset and a signature (HMAC-SHA256, 128 bits) with a secret only TopFeed has. No key can be worked out from another one.
-- **Whoever has a key and can reach TopFeed sees this one card without signing in.** It is read-only and has personal data (the primary user and changes of it, IP addresses, open alerts), but no local accounts, no SSH keys, no settings for remote access and not the user who logged on last.
+- **Whoever has a key and can reach TopFeed sees this one card without signing in.** It is read-only and has personal data (the primary user and changes of it, IP addresses, open alerts) and says whether the drives are encrypted, but it has no local accounts, no SSH keys and not the user who logged on last. Remote access and firewall are on it only when an admin switches them on: they tell where a device can be attacked.
 - Keys do not expire. "New keys" replaces the secret and makes all of them useless at once. A single key cannot be revoked.
 - Only this page may be shown in a frame, and only by the TOPdesk addresses an admin entered. It has no script and no form, and its content security policy allows neither.
 - It is only served over HTTPS (except in Development), browsers do not store it, and it is limited to 600 requests per client address and minute.
 - TopFeed's log has only the path of a request, not the key. A reverse proxy may log the whole address: see [Reverse proxy](./reverse-proxy.md#card-inside-topdesk).
-- Switching the card on or off, every change of the addresses and new keys are in the audit log, without the secret.
+- Switching the card or its remote access on or off, every change of the addresses and new keys are in the audit log, without the secret.
 
 ## What a hostile sender can and cannot do
 

@@ -10,17 +10,27 @@ The card is off until an admin switches it on.
 
 | Card | Content |
 | --- | --- |
-| Hardware asset | Activity and last seen, open alerts, missing security sensor or push agent, primary user, IP addresses, model, serial number, operating system, processor, memory, domain, drives with their exact use, every source with the time it last saw the device, the latest changes |
+| Hardware asset | Activity and last seen, open alerts, missing security sensor or push agent, primary user, IP addresses, model, serial number, operating system, processor, memory, domain, drive encryption, TPM, Secure Boot, Intune compliance, drives with their exact use, every source with the time it last saw the device, the latest changes |
+| Hardware asset, when switched on | Remote access and firewall, see [below](#remote-access-and-firewall) |
 | Virtual machine, in addition | Host, cluster, and since when it runs there |
 | Host, in addition | Its virtual machines: the first 30, and how many more |
 | Software asset | Number of devices, devices per week, other versions of the product and how many devices have them |
 
 - "No security sensor" and "No push agent" appear only for computers and servers that a source reports, and only when that integration is switched on. Hypervisor hosts have neither.
+- **Drive encryption** is about the drive with the operating system: BitLocker, FileVault or LUKS from the push agent, or yes and no from Intune when there is no agent. Another drive that is not encrypted is named. "BitLocker is suspended or not finished" means that Windows has encrypted the drive or is doing so, but does not protect it at the moment.
+- **TPM** and **Secure Boot** come from the push agent. A line is missing when no source reports the value: that does not mean "off". Macs have neither line.
 - **Latest changes** are the last 10, at most 3 of the same value, so that an address that changes every day does not push out the others. First values are not changes.
 - **Devices per week** starts with the second week TopFeed has counted. A gap is a week without a sync run.
 - **Open in TopFeed** opens the device in a new tab, with the normal sign-in.
 
-The card never shows local accounts, SSH keys, settings for remote access and firewall, or the user who logged on last.
+The card never shows local accounts, SSH keys, or the user who logged on last.
+
+### Remote access and firewall
+
+Off by default. With "Show remote access and firewall" on the TOPdesk card page, the card of a device also has the section **Remote access**: Remote Desktop with Network Level Authentication, SSH server with passwords and root login, WinRM, Screen Sharing, Remote Management and the firewall.
+
+- The values come from the push agent, version 1.8 or later. The device and TopFeed must both allow it, see [Accounts and access](../agent/accounts-and-access.md). Without them the section is missing.
+- They tell where a device can be attacked, and the card opens without signing in. Switch this on only when nobody but your service desk sees the card, see [Who can see a card](#who-can-see-a-card).
 
 ## Who can see a card
 
@@ -52,7 +62,7 @@ The sign-in of TopFeed does not work inside a page of another site. TopFeed ther
 1. In TOPdesk, create the text field and add it to the templates.
 2. In TopFeed, open **TOPdesk mapping**, reload the fields, and choose the field on the tab **Special fields** as "Card key", for hardware and for software. Leave one empty if you do not want a card there.
 3. If the TOPdesk integration has a list under "Field IDs to read", add the field to it.
-4. Open **TOPdesk card**, enter the address of your TOPdesk, switch the card on and save.
+4. Open **TOPdesk card**, enter the address of your TOPdesk, switch the card on and save. Decide there whether the card shows [remote access and firewall](#remote-access-and-firewall).
 5. Wait for the next sync run. The page shows how many assets have their key.
 6. In the template designer of TOPdesk, add the widget **Web content** to one test template. Paste the URL from the TOPdesk card page, put the cursor at its end, right after `key=`, and choose the card key field under **Insert URL part**. A height of about 500 pixels shows most cards without scrolling.
 7. Open an asset that has its key. When it works, do the same on the other templates.

@@ -10,7 +10,7 @@
 @inject NavigationManager Nav
 <PageTitle>TOPdesk card · TopFeed</PageTitle>
 
-<PageHeader Title="TOPdesk card" Docs="admin/topdesk-card" Description="Shows what TopFeed knows about an asset on the asset itself, inside TOPdesk: last seen, alerts, drives, IP addresses, latest changes. Always current, without writing these values to TOPdesk. Off by default." />
+<PageHeader Title="TOPdesk card" Docs="admin/topdesk-card" Description="Shows what TopFeed knows about an asset on the asset itself, inside TOPdesk: last seen, alerts, encryption, drives, IP addresses, latest changes. Always current, without writing these values to TOPdesk. Off by default." />
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 @if (!Loaded)
@@ -43,8 +43,17 @@ else
         <StringListEditor Items="_origins" Validate="OriginError" ItemLabel="TOPdesk address" Placeholder="https://example.topdesk.net" EmptyText="No address yet: the card cannot be shown anywhere." ReadOnly="!IsAdmin" Monospace="true" OnChange="StateHasChanged" />
         @if (_enabled && _origins.Count == 0) { <FluentMessageBar Intent="MessageBarIntent.Warning" Class="tf-mt-s">Enter the address of your TOPdesk before you switch the card on.</FluentMessageBar> }
         <FluentMessageBar Intent="MessageBarIntent.Info" Title="Who can see a card" Class="tf-mt-s">
-            Everyone who can read the card key of an asset in TOPdesk and can reach TopFeed sees the card of this asset, without signing in to TopFeed. It shows the primary user, IP addresses and open alerts, but no local accounts and no settings for remote access.
+            Everyone who can read the card key of an asset in TOPdesk and can reach TopFeed sees the card of this asset, without signing in to TopFeed. It shows the primary user, IP addresses, open alerts, drive encryption and TPM, but no local accounts and no SSH keys. Remote access and firewall are on it only when you switch them on below.
         </FluentMessageBar>
+        <h3 class="tf-h3 tf-mt">More on the card</h3>
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Show remote access and firewall" @bind-Value="_remoteAccess" Disabled="!IsAdmin" />
+        </div>
+        <p class="tf-help">Remote Desktop, SSH, WinRM, Screen Sharing and the firewall, as the push agent reports them. This tells people without a sign-in to TopFeed where a device can be attacked: switch it on only when nobody but your service desk sees the card.</p>
+        @if (_remoteAccess && !_accessTaken)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Not collected" Class="tf-mt-s">TopFeed does not take these values from the agents now, so the card cannot show them. Switch on "Take accounts and access from the agents" on the <a href="agent">Agent deployment</a> page, tab "Schedule and updates". The devices must allow it too, with an install option.</FluentMessageBar>
+        }
     </SectionCard>
 
     <SectionCard Title="3. Widget in TOPdesk" Description="Do this on one template first and look at an asset that has its key.">
@@ -92,7 +101,9 @@ else
 <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="LoadAsync" />
 
 @code {
-    private bool _enabled;
+    private bool _enabled, _remoteAccess;
+    /// <summary>TopFeed takes accounts and access from the agents, which is where remote access comes from.</summary>
+    private bool _accessTaken;
     private List<string> _origins = [];
     private string _snapshot = "";
     private TopdeskMappingConfig _mapping = new();
@@ -103,7 +114,7 @@ else
     private (string Name, string Url)? _example;
 
     private bool LocalHttp => HostEnvironment.IsDevelopment();
-    private TopdeskCardConfig Build() => new() { Enabled = _enabled, Origins = _origins.Select(o => TopdeskCardConfig.Origin(o, LocalHttp) ?? o.Trim()).Distinct().ToList() };
+    private TopdeskCardConfig Build() => new() { Enabled = _enabled, ShowRemoteAccess = _remoteAccess, Origins = _origins.Select(o => TopdeskCardConfig.Origin(o, LocalHttp) ?? o.Trim()).Distinct().ToList() };
     private bool IsDirty => Loaded && Json.Write(Build()) != _snapshot;
     private bool CanSave => StringListEditor.IsValid(_origins) && _origins.All(o => OriginError(o) is null) && (!_enabled || _origins.Count > 0);
 
@@ -116,6 +127,8 @@ else
     {
         var config = await Settings.CardAsync();
         _enabled = config.Enabled;
+        _remoteAccess = config.ShowRemoteAccess;
+        _accessTaken = (await Settings.AgentAsync()).CollectAccess;
         _origins = config.Origins.ToList();
         var topdesk = (await Integrations.GetConfigsAsync()).FirstOrDefault(c => c.Type == IntegrationType.Topdesk);
         // Nothing entered yet: the address TopFeed itself uses is most often the right one.

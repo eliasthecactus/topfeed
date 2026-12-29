@@ -21,6 +21,7 @@ Where TopFeed shows it:
 
 - The device page has the tab "Accounts and access" with all of it, and the "Push agent" section says whether the device collects it.
 - Remote Desktop, NLA and its port, SSH server, passwords, root login and port, WinRM, firewall, Screen Sharing, Remote Management, the number of local accounts that can log on, the local administrators and the number of SSH keys are [fields](../admin/fields.md): map them to TOPdesk and filter them in [Explore](../guide/explore.md) (group "Accounts and access"). A value the agent could not tell is no value, not "no".
+- The [card inside TOPdesk](../admin/topdesk-card.md#remote-access-and-firewall) shows remote access and firewall, but only when an admin switches that on. It never shows accounts, groups, profiles or SSH keys.
 - Optionally a grid on the asset lists the local accounts (TOPdesk mapping page, special field "Local accounts"). It holds no last logon, so it is written only when an account, its rights or its password settings change.
 
 Limits and notes:

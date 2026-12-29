@@ -29,7 +29,8 @@ public static class AssetCardEndpoints
     {
         var ct = ctx.RequestAborted;
         ctx.Response.Headers.CacheControl = "no-store";
-        var origins = await settings.CardAsync(ct) is { Enabled: true } config ? config.AllowedOrigins(environment.IsDevelopment()) : [];
+        var config = await settings.CardAsync(ct);
+        var origins = config.Enabled ? config.AllowedOrigins(environment.IsDevelopment()) : [];
         if (origins.Count == 0) return Results.Text("The TopFeed card is switched off.", statusCode: StatusCodes.Status404NotFound);
         if (!ctx.Request.IsHttps && !environment.IsDevelopment())
             return Results.Text("The TopFeed card is only available over HTTPS. Behind a reverse proxy, let TopFeed trust the proxy (Certificates page).", statusCode: StatusCodes.Status403Forbidden);
@@ -37,7 +38,7 @@ public static class AssetCardEndpoints
         ctx.Response.Headers.Remove("X-Frame-Options"); // it cannot name an address; browsers follow frame-ancestors
         ctx.Response.Headers.ContentSecurityPolicy = ContentPolicy(origins);
         var assetId = string.IsNullOrWhiteSpace(key) ? null : (await keys.CurrentAsync(ct))?.AssetIdOf(key.Trim());
-        var card = assetId is null ? null : await cards.LoadAsync(assetId, ct);
+        var card = assetId is null ? null : await cards.LoadAsync(assetId, config.ShowRemoteAccess, ct);
         return new RazorComponentResult<CardPage>(new { Card = card, KeyValid = assetId is not null })
         {
             PreventStreamingRendering = true,

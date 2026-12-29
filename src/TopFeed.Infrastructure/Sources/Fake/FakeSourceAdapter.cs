@@ -388,7 +388,10 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
                 .Set(FieldKeys.IpAddress, d.Ip)
                 .Set(FieldKeys.IsVirtual, isVm)
                 .Set(FieldKeys.ChassisType, d.Kind switch { FakeKind.Notebook => "notebook", FakeKind.Desktop => "desktop", FakeKind.VirtualServer => "other", _ => "rack" })
-                .Set(FieldKeys.BitLocker, d.Kind is FakeKind.Notebook or FakeKind.Desktop ? "on" : null)
+                // The objects as the agent sends them.
+                .Set(FieldKeys.BitLocker, d.Kind is FakeKind.Notebook or FakeKind.Desktop ? """{"os_volume":"on","method":"XtsAes256","protectors":["tpm","recoverypassword"]}""" : null)
+                .Set(FieldKeys.SecureBoot, isVm ? "unsupported" : d.Index % 11 == 4 ? "disabled" : "enabled")
+                .Set(FieldKeys.Tpm, isVm ? """{"present":false,"version":null,"enabled":false,"activated":false}""" : """{"present":true,"version":"2.0","enabled":true,"activated":true}""")
                 // What an own script in custom.d could send (see the Fields page).
                 .Set("custom_risk_score", d.Kind is FakeKind.Notebook or FakeKind.Desktop ? (d.Index * 37 % 100).ToString() : null)
                 .Build(),

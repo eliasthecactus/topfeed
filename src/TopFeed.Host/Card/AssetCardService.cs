@@ -16,7 +16,7 @@ namespace TopFeed.Host.Card;
 /// <summary>
 /// Loads what the card of an asset shows inside TOPdesk. People see it without signing in to TopFeed, so everything here is
 /// picked by name: a new field or alert detail is not on the card until someone adds it. Left out on purpose are local
-/// accounts, SSH keys, remote access and firewall settings, and the user who logged on last.
+/// accounts, SSH keys and the user who logged on last. Remote access and firewall are only on it when an admin chose so.
 /// </summary>
 public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFactory, IntegrationStore integrations)
 {
@@ -30,17 +30,18 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
     ];
 
     /// <summary>The card of the TOPdesk asset; null when TopFeed has no device and no software with this ID.</summary>
-    public async Task<AssetCard?> LoadAsync(string assetId, CancellationToken ct)
+    /// <param name="remoteAccess">With remote access and firewall (<see cref="TopdeskCardConfig.ShowRemoteAccess"/>).</param>
+    public async Task<AssetCard?> LoadAsync(string assetId, bool remoteAccess, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // Without a read time the asset is not in the inventory any more (deleted in TOPdesk, or its template is not used).
         var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.TopdeskAssetId == assetId && d.TopdeskReadAt != null, ct);
-        return device is not null ? await DeviceAsync(db, device, ct) : await SoftwareAsync(db, assetId, ct);
+        return device is not null ? await DeviceAsync(db, device, remoteAccess, ct) : await SoftwareAsync(db, assetId, ct);
     }
 
     // ---------- hardware ----------
 
-    private async Task<DeviceAssetCard> DeviceAsync(TopFeedDbContext db, DeviceEntity d, CancellationToken ct)
+    private async Task<DeviceAssetCard> DeviceAsync(TopFeedDbContext db, DeviceEntity d, bool remoteAccess, CancellationToken ct)
     {
         var merged = Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [];
         string? Value(string key) => merged.GetValueOrDefault(key)?.Value is { } v && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
@@ -56,6 +57,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             .Where(e => agentIds.Contains(e.AgentId) && e.Status == "approved").MaxAsync(e => e.LastCheckInAt, ct);
 
         var drives = DriveList.Choose(records.Where(r => r.Record is not null).Select(r => (r.Record!, r.Entity.LastSeenAt)));
+        var access = !remoteAccess ? null : records.Where(r => r.Record?.Access is not null).OrderByDescending(r => r.Entity.LastSeenAt).Select(r => r.Record!.Access).FirstOrDefault();
         var alerts = await db.Alerts.AsNoTracking().Where(a => a.DeviceId == d.Id && (a.Status == "open" || a.Status == "acknowledged"))
             .OrderByDescending(a => a.Status == "open").ThenByDescending(a => a.FirstRaisedAt).Take(MaxAlerts)
             .Select(a => new { a.Title, a.FirstRaisedAt, a.Status }).ToListAsync(ct);
@@ -73,6 +75,8 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             Activity = d.ActivityState,
             LastSeen = d.LastSeenAt,
             Facts = Facts(Value, d.TopdeskName, Addresses(Value, records.Select(r => r.Record).OfType<SourceRecord>())),
+            Security = SecurityFacts.Of(Value, drives?.Drives ?? []),
+            RemoteAccess = access is null ? [] : RemoteAccessText.Rows(access.Remote).ToList(),
             Sources = sources,
             AgentCheckIn = checkIn,
             Missing = await MissingAsync(d, Value(FieldKeys.OsFamily), sources.Select(s => s.Source).ToHashSet(), ct),
