@@ -36,9 +36,7 @@ Buttons at the top of the device page, and on the [TOPdesk card](../admin/topdes
 | --- | --- |
 | Start session | The device is in Splashtop, and the Splashtop integration has a [link that starts a session](../sources/splashtop.md#a-button-that-starts-a-session). Opens the Splashtop app on your computer. |
 | Splashtop web console | The device is in Splashtop. Opens the console, not the device: the help text of the button says what the computer is called there. |
-| Lenovo page | A Lenovo device with a serial number. Opens Lenovo's support page of this device by its serial number: warranty, drivers, parts. Needs no integration. |
-
-Lenovo does not document the address of these pages, so it is [not confirmed](../status.md#source-adapters): try it with one device.
+| Lenovo page, Dell page, HPE page, Apple page | A physical device of this manufacturer with a serial number. Opens the page of this device at the manufacturer. Needs no integration. Admins can change the addresses and add manufacturers, see [Support links](../admin/support-links.md). |
 
 ### Panels
 

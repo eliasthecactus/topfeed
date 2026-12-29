@@ -5,7 +5,7 @@
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 <PageTitle>Fields · TopFeed</PageTitle>
 
-<PageHeader Title="Fields" Docs="admin/fields" Description="Your own fields, and rules that clean up or split the values the sources send before TopFeed merges them." />
+<PageHeader Title="Fields" Docs="admin/fields" Description="Your own fields, rules that clean up or split the values the sources send, and readable names for model numbers." />
 <ReadOnlyNotice IsAdmin="IsAdmin" />
 
 @if (_v is null)
@@ -308,6 +308,42 @@ if ($risk) { "risk_score=$risk" }</pre>
             }
         </SectionCard>
     </FluentTab>
+
+    <FluentTab Id="names" Header="@($"Model names ({_v.Names.Count})")" Tooltip="Readable names for the model numbers of Lenovo, for example ThinkPad P15v Gen 3 for 21D8006XMZ." IconStart="@(new Icons.Regular.Size20.Laptop())">
+        <SectionCard Description="Most tools report the model of a Lenovo computer as a number such as 21D8006XMZ. Its first four characters are the machine type, and every machine type has one name. TopFeed learns the names from computers that one source, usually the push agent, reports with the name. The name goes to the field Model, the number to the field Model number.">
+            @if (_v.Names.Count == 0)
+            {
+                <EmptyState Title="No model numbers" Text="No source reports a Lenovo computer with a model number." />
+            }
+            else
+            {
+                @if (_v.Names.Count(n => n.Current is null) is > 0 and var missing)
+                {
+                    <p>@(missing == 1 ? "1 machine type has no name yet, because no source reports it." : $"{missing} machine types have no name yet, because no source reports them.") The devices show the number. Type the name here, or leave it empty until a computer with the push agent reports it.</p>
+                }
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th style="width:130px" title="The first four characters of the model number.">Machine type</th><th style="width:90px" title="Computers with this machine type that the sources report.">Devices</th><th style="min-width:210px">Name</th><th style="width:27%">Where the name is from</th></tr></thead>
+                        <tbody>
+                            @foreach (var n in _v.Names)
+                            {
+                                <tr @key="n.MachineType">
+                                    <td class="tf-mono" title="@(n.Example is null ? null : $"For example {n.Example}")">@n.MachineType</td>
+                                    <td>@n.Devices</td>
+                                    <td>
+                                        <FluentTextInput @bind-Value="n.Name" @bind-Value:after="Changed" Immediate="true" ImmediateDelay="200" ReadOnly="!IsAdmin" Width="100%" MaxLength="200"
+                                                         AriaLabel="@($"Name of machine type {n.MachineType}")" Placeholder="@(n.Learned ?? "Type the name")" />
+                                    </td>
+                                    <td class="tf-muted tf-wrap">@n.Origin</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="tf-help">A name you type counts more than the learned one, for all devices of the machine type. Empty the field to go back to the learned name.</p>
+            }
+        </SectionCard>
+    </FluentTab>
 </FluentTabs>
 
 <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="Discard" />
@@ -379,6 +415,23 @@ if ($risk) { "risk_score=$risk" }</pre>
     {
         public List<FieldRow> Fields { get; set; } = [];
         public List<RuleRow> Rules { get; set; } = [];
+        public List<NameRow> Names { get; set; } = [];
+    }
+
+    private sealed class NameRow
+    {
+        public string MachineType { get; init; } = "";
+        public int Devices { get; init; }
+        public string? Example { get; init; }
+        public string? Learned { get; init; }
+        /// <summary>The typed name; empty for the learned one.</summary>
+        public string? Name { get; set; }
+
+        [System.Text.Json.Serialization.JsonIgnore] public string? Current => string.IsNullOrWhiteSpace(Name) ? Learned : Name.Trim();
+        [System.Text.Json.Serialization.JsonIgnore] public string Origin =>
+            Current is null ? "No name yet"
+            : string.IsNullOrWhiteSpace(Name) ? "Learned from your devices"
+            : Learned is null || Learned == Current ? "Typed" : $"Typed, your devices report {Learned}";
     }
 
     private Vm? _v;
@@ -401,6 +454,9 @@ if ($risk) { "risk_score=$risk" }</pre>
     protected override async Task LoadAsync()
     {
         var cfg = await Settings.FieldsAsync();
+        var book = await Settings.ModelNamesAsync();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var types = (await ModelNames.InUseAsync(db, CancellationToken.None)).ToDictionary(t => t.MachineType);
         _v = new Vm
         {
             Fields = cfg.CustomFields.Select(f => new FieldRow { Key = f.Key, Name = f.Name, Description = f.Description ?? "", Saved = true, KeyEdited = true }).ToList(),
@@ -415,10 +471,15 @@ if ($risk) { "risk_score=$risk" }</pre>
                     Map = s.Map.Select(m => new PairListEditor.Pair { Key = m.From, Value = m.To }).ToList(),
                 }).ToList(),
             }).ToList(),
+            // A typed name stays in the list when the last device of its machine type is gone. Those without a name come first.
+            Names = types.Keys.Union(book.Typed.Keys).Select(t => new NameRow
+            {
+                MachineType = t, Devices = types.GetValueOrDefault(t)?.Devices ?? 0, Example = types.GetValueOrDefault(t)?.Example,
+                Learned = book.Learned.GetValueOrDefault(t), Name = book.Typed.GetValueOrDefault(t),
+            }).OrderBy(n => n.Current is null ? 0 : 1).ThenBy(n => n.Current, StringComparer.OrdinalIgnoreCase).ThenBy(n => n.MachineType, StringComparer.Ordinal).ToList(),
         };
         _snapshot = Json.Write(_v);
         _preview = null;
-        await using var db = await DbFactory.CreateDbContextAsync();
         _uses = await ValueRuleService.CustomKeysAsync(db, CancellationToken.None);
     }
 
@@ -539,6 +600,7 @@ if ($risk) { "risk_score=$risk" }</pre>
     {
         CustomFields = _v!.Fields.Select(f => new CustomField { Key = f.Key, Name = f.Name.Trim(), Description = string.IsNullOrWhiteSpace(f.Description) ? null : f.Description.Trim() }).ToList(),
         ValueRules = _v.Rules.Select(r => r.ToRule()).ToList(),
+        ModelNames = _v.Names.Where(n => !string.IsNullOrWhiteSpace(n.Name)).ToDictionary(n => n.MachineType, n => n.Name!.Trim()),
     };
 
     private async Task Preview()

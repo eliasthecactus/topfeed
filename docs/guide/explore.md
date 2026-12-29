@@ -31,7 +31,7 @@ They need no grid in TOPdesk. Where they come from is described under [the Drive
 
 Three more groups come from what TopFeed merged from the sources, whether or not TOPdesk has a field for it:
 
-- **System**: operating system ("Windows 11"), operating system version ("Windows 11 24H2", "macOS 14.5"), its edition ("Enterprise"), the Windows release ("24H2"), the build with its patch level ("26100.2605"), manufacturer and model. Most have "(TopFeed)" in their name because TOPdesk often has a field with the same name. How the names come about is under [Operating system](./merging.md#operating-system).
+- **System**: operating system ("Windows 11"), operating system version ("Windows 11 24H2", "macOS 14.5"), its edition ("Enterprise"), the Windows release ("24H2"), the build with its patch level ("26100.2605"), manufacturer, model and the [model number](../admin/fields.md#model-names) of Lenovo ("21D8006XMZ"). Most have "(TopFeed)" in their name because TOPdesk often has a field with the same name. How the names come about is under [Operating system](./merging.md#operating-system).
 - **Security**: drive encryption of the drive with the operating system (On, Off, Suspended or not finished) and its method, TPM, Secure Boot, BIOS password and power-on password (Set, Not set, Certificate), and Intune compliance. "Drive encryption is Off" finds the devices to look at. A device of which no source reports a value has none there, which is not the same as "Off".
 - **Warranty**: warranty end and start, the service that ends last, and the day the device was shipped, for Lenovo devices when the [Lenovo integration](../sources/lenovo.md) is on. "Warranty end in the next 90 days" finds the devices to replace or to extend.
 

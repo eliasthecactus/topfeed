@@ -18,7 +18,7 @@ You can tick more to reset at the same time:
 | --- | --- |
 | TOPdesk connection and mapping | The TOPdesk integration, templates and fields, the TOPdesk card and its keys, the Asset-ID counters and the archiving reason. For [moving to another TOPdesk](#move-to-another-topdesk). |
 | Other integrations | All other integrations with addresses and passwords, the push agent integration included |
-| Rules and fields | Rules, software settings, own fields and value rules go back to the defaults; software that is not tracked is tracked again |
+| Rules and fields | Rules, software settings, own fields and value rules, and support links go back to the defaults; software that is not tracked is tracked again |
 | Notifications | Mail server, recipients and templates |
 | Agents and enrollment keys | Approvals, enrollment keys, extensions and agent settings. Installed agents register again and wait for approval. Monitoring keys stay. |
 

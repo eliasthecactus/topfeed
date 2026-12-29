@@ -1,5 +1,7 @@
 using TopFeed.Core.DryRun;
 using TopFeed.Infrastructure.Integrations;
+using TopFeed.Core.Normalization;
+using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -109,11 +111,15 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
     }
 
     public Task<DryRunConfig> DryRunAsync(CancellationToken ct = default) => GetAsync<DryRunConfig>(SettingKeys.DryRun, ct);
-    public Task<RulesConfig> RulesAsync(CancellationToken ct = default) => GetAsync<RulesConfig>(SettingKeys.Rules, ct);
+    public async Task<RulesConfig> RulesAsync(CancellationToken ct = default) => await GetAsync<RulesConfig>(SettingKeys.Rules, ct) with { ModelNames = await ModelNamesAsync(ct) };
+    /// <summary>The names for Lenovo's model numbers: those learned in the sync runs and those typed on the Fields page.</summary>
+    public async Task<ModelNameBook> ModelNamesAsync(CancellationToken ct = default) =>
+        new((await GetAsync<ModelNameState>(ModelNames.StateKey, ct)).Learned, (await FieldsAsync(ct)).ModelNames);
     public async Task<TopdeskMappingConfig> MappingAsync(CancellationToken ct = default) => (await GetAsync<TopdeskMappingConfig>(SettingKeys.TopdeskMapping, ct)).Upgraded();
     public Task<FieldsConfig> FieldsAsync(CancellationToken ct = default) => GetAsync<FieldsConfig>(SettingKeys.Fields, ct);
     public Task<NotificationConfig> NotificationsAsync(CancellationToken ct = default) => GetAsync<NotificationConfig>(SettingKeys.Notifications, ct);
     public Task<AgentConfig> AgentAsync(CancellationToken ct = default) => GetAsync<AgentConfig>(SettingKeys.Agent, ct);
+    public Task<SupportLinksConfig> SupportLinksAsync(CancellationToken ct = default) => GetAsync<SupportLinksConfig>(SettingKeys.SupportLinks, ct);
     public Task<TopdeskCardConfig> CardAsync(CancellationToken ct = default) => GetAsync<TopdeskCardConfig>(SettingKeys.TopdeskCard, ct);
     public Task<SyslogConfig> SyslogAsync(CancellationToken ct = default) => GetAsync<SyslogConfig>(SettingKeys.Syslog, ct);
     public Task<AgentExtensionsConfig> ExtensionsAsync(CancellationToken ct = default) => GetAsync<AgentExtensionsConfig>(SettingKeys.AgentExtensions, ct);

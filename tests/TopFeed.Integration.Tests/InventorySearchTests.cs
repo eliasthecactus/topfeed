@@ -139,7 +139,7 @@ public sealed class InventorySearchTests
         var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
         var field = mapping.HardwareTemplates.SelectMany(t => t.Fields).First(f => f.FieldKey == FieldKeys.Hostname).TopdeskFieldId;
         await using var db = await p.DbFactory.CreateDbContextAsync();
-        var id = await db.Devices.Where(d => d.TopdeskReadAt != null && !db.SourceRecords.Any(r => r.DeviceId == d.Id)).Select(d => d.Id).FirstAsync();
+        var id = await db.Devices.Where(d => d.TopdeskReadAt != null && !db.SourceRecords.Any(r => r.DeviceId == d.Id)).OrderBy(d => d.TopdeskName).Select(d => d.Id).FirstAsync();
         var fields = Json.Write(new Dictionary<string, string?> { [field] = "zz-only-topdesk", ["unmapped"] = "zz-elsewhere" });
         await db.Devices.Where(d => d.Id == id).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskFieldsJson, fields));
 
@@ -160,8 +160,8 @@ public sealed class InventorySearchTests
         await using var db = await p.DbFactory.CreateDbContextAsync();
         Task<SearchHits<MachineHit>> Find(string q, IReadOnlyCollection<FoundIn>? allowed = null) => InventorySearch.MachinesAsync(db, SearchWord.Parse(q), 50, allowed);
 
-        var cluster = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved && c.Hostname != null).OrderBy(c => c.Id).FirstAsync();
-        var record = await db.SourceRecords.AsNoTracking().FirstAsync(r => r.ClusterId == cluster.Id && !r.IsDeleted);
+        var cluster = await db.UnknownClusters.AsNoTracking().Where(c => !c.Resolved && c.Hostname != null).OrderBy(c => c.Hostname).FirstAsync();
+        var record = await db.SourceRecords.AsNoTracking().Where(r => r.ClusterId == cluster.Id && !r.IsDeleted).OrderBy(r => r.Source).ThenBy(r => r.RecordId).FirstAsync();
         await FieldsAsync(p, record.Id, (FieldKeys.PrimaryUser, "qq.newcomer"), (FieldKeys.IpAddress, "10.99.88.7"));
 
         var byName = (await Find(cluster.Hostname!)).Items.First();
@@ -175,7 +175,7 @@ public sealed class InventorySearchTests
         Assert.Empty((await Find("qq.newcomer")).Items);
 
         // Left out on purpose: found too, so nobody looks for it in vain.
-        var outside = await db.SourceRecords.AsNoTracking().FirstOrDefaultAsync(r => r.DeviceId == null && !r.IsDeleted && r.MatchOutcome == "OutOfScope" && r.Hostname != null);
+        var outside = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == null && !r.IsDeleted && r.MatchOutcome == "OutOfScope" && r.Hostname != null).OrderBy(r => r.Hostname).FirstOrDefaultAsync();
         if (outside is null)
         {
             await db.SourceRecords.Where(r => r.Id == record.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.MatchOutcome, "OutOfScope"));
@@ -193,7 +193,7 @@ public sealed class InventorySearchTests
         await using var p = await Pipeline.CreateAsync();
         await p.RunAsync();
         await using var db = await p.DbFactory.CreateDbContextAsync();
-        var x = await (from v in db.SoftwareVersions join s in db.SoftwareProducts on v.ProductId equals s.Id where v.InstallCount > 0 && !s.Excluded && v.Version.Length > 2 orderby v.Id select new { s.Id, s.DisplayName, s.Publisher, v.Version }).FirstAsync();
+        var x = await (from v in db.SoftwareVersions join s in db.SoftwareProducts on v.ProductId equals s.Id where v.InstallCount > 0 && !s.Excluded && v.Version.Length > 2 orderby s.DisplayName, v.Version select new { s.Id, s.DisplayName, s.Publisher, v.Version }).FirstAsync();
         var devices = await (from s in db.DeviceSoftware join v in db.SoftwareVersions on s.VersionId equals v.Id where v.ProductId == x.Id select s.DeviceId).Distinct().CountAsync();
 
         var hit = (await InventorySearch.SoftwareAsync(db, SearchWord.Parse(x.DisplayName), 20)).Items.First(h => h.Id == x.Id);

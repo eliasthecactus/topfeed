@@ -102,7 +102,8 @@ public sealed record RecordFacts
             Attributes = new DeviceAttributes
             {
                 Manufacturer = manufacturer,
-                ModelFamily = ModelNormalizer.Family(r.Field(FieldKeys.Model)),
+                ModelFamily = settings.ModelNames.Family(manufacturer, r.Field(FieldKeys.Model)),
+                ModelNumber = LenovoModels.Number(manufacturer, r.Field(FieldKeys.Model)),
                 OsFamily = osFamily,
                 OsBuild = OsNormalizer.Build(r.Field(FieldKeys.OsBuild) ?? r.Field(FieldKeys.OsVersion)),
                 Domain = r.Field(FieldKeys.Domain)?.ToLowerInvariant(),

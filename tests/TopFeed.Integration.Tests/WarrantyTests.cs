@@ -214,9 +214,9 @@ public sealed class WarrantyTests
         Assert.Equal("https://pcsupport.lenovo.com/products/" + Merged(both, FieldKeys.Serial)!.ToLowerInvariant(), card.Links[2].Url);
         Assert.Contains(Merged(both, FieldKeys.WarrantyEnd)!, card.Facts.Single(f => f.Label == "Warranty").Value);
 
-        // A device that is neither: no links, and no line for a warranty.
+        // A device in no Splashtop whose manufacturer has no page: no links, and no line for a warranty.
         var neither = await p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived && d.LastSeenAt != null).ToListAsync());
-        var plain = await CardAsync(neither.First(d => devices.All(l => l.Id != d.Id) && splashtop.All(r => r.DeviceId != d.Id)));
+        var plain = await CardAsync(neither.First(d => Merged(d, FieldKeys.Manufacturer) == "HP" && splashtop.All(r => r.DeviceId != d.Id)));
         Assert.Empty(plain.Links);
         Assert.DoesNotContain(plain.Facts, f => f.Label == "Warranty");
 

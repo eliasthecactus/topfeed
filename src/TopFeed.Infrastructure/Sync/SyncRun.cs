@@ -93,6 +93,7 @@ internal sealed class SyncRun(
             await ReadTopdeskAsync();
             await PullSourcesAsync();
             await ReadAgentReportsAsync();
+            await LearnModelNamesAsync();
             await MatchAsync();
             await LookUpWarrantiesAsync();
             await MarkDevicesAsync();
@@ -289,6 +290,18 @@ internal sealed class SyncRun(
     }
 
     // ---------- matching and merging ----------
+
+    /// <summary>
+    /// Names for the model numbers of Lenovo, from what the sources reported now. Before the matching, which compares models
+    /// too, and before the merge, which writes the name.
+    /// </summary>
+    private async Task LearnModelNamesAsync()
+    {
+        var (book, marked) = await ModelNames.LearnAsync(_db, _rules, _now, ct);
+        _rules = _rules with { ModelNames = book };
+        _matchSettings = _rules.ToMatchSettings();
+        if (marked > 0) _summary.Add($"Model names: new or changed for {marked} device(s)");
+    }
 
     /// <summary>Links the records of all sources to devices.</summary>
     private async Task MatchAsync()

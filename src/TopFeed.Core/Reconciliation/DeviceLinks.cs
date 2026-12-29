@@ -1,9 +1,10 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using TopFeed.Core.Normalization;
 
 namespace TopFeed.Core.Reconciliation;
 
-/// <summary>Links from a device to its pages elsewhere: the manufacturer's page, and a remote session in Splashtop.</summary>
+/// <summary>Links from a device to other systems: a remote session in Splashtop. The pages of the manufacturers are in <see cref="SupportPages"/>.</summary>
 public static partial class DeviceLinks
 {
     /// <summary>What the session link of Splashtop can contain, replaced for each device.</summary>
@@ -12,14 +13,6 @@ public static partial class DeviceLinks
     /// <summary>True for a device of Lenovo with a serial number that can be one of theirs.</summary>
     public static bool IsLenovo(string? manufacturer, string? serial) =>
         ManufacturerNormalizer.Normalize(manufacturer) == "LENOVO" && SerialNormalizer.Normalize(serial) is { } s && LenovoSerial().IsMatch(s);
-
-    /// <summary>
-    /// Lenovo's support page of the device, found by its serial number: warranty, drivers and parts. Servers have a site
-    /// of their own. Null when the device is not from Lenovo or has no usable serial number.
-    /// </summary>
-    public static string? LenovoPage(string? manufacturer, string? serial, bool server) =>
-        !IsLenovo(manufacturer, serial) ? null
-        : $"https://{(server ? "datacentersupport" : "pcsupport")}.lenovo.com/products/{SerialNormalizer.Normalize(serial)!.ToLowerInvariant()}";
 
     /// <summary>
     /// The link that starts a session with one computer: the template from the settings with its placeholders replaced.
@@ -54,25 +47,39 @@ public static partial class DeviceLinks
     {
         if (string.IsNullOrWhiteSpace(template)) return null;
         var link = template.Trim();
-        if (link.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '"' or '<' or '>' or '\\')) return "The session link contains a space or a character that no link can have.";
-        var unknown = Placeholder().Matches(link).Select(m => m.Value).FirstOrDefault(p => !SessionPlaceholders.Contains(p));
-        if (unknown is not null) return $"The session link has the unknown placeholder {unknown}. Possible are {string.Join(", ", SessionPlaceholders)}.";
+        if (TextError(link, "The session link", SessionPlaceholders) is { } error) return error;
         // Without one, every device would open the same computer.
         if (!SessionPlaceholders.Any(p => link.Contains(p, StringComparison.Ordinal))) return $"The session link needs a placeholder for the computer: {string.Join(", ", SessionPlaceholders)}.";
-        // A placeholder in the address itself would let a value of a device choose where the link leads.
         var filled = link;
         foreach (var p in SessionPlaceholders) filled = filled.Replace(p, "0", StringComparison.Ordinal);
         if (AppScheme().IsMatch(link)) return null;
-        if (!Uri.TryCreate(filled, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length > 0 || Authority().Match(link).Value.Contains('{'))
+        if (!IsHttps(link, filled, out var uri))
             return "The session link must start with a link of the Splashtop app (st...:// or splashtop...://) or be an https address of the gateway.";
         return Uri.TryCreate(console, UriKind.Absolute, out var home) && string.Equals(home.Authority, uri.Authority, StringComparison.OrdinalIgnoreCase)
             ? null : "An https session link must lead to the gateway itself (the same address as \"Gateway URL\").";
     }
 
+    /// <summary>A character no link can have, or a placeholder that does not exist; null when there is neither.</summary>
+    /// <param name="name">What the message calls the link.</param>
+    internal static string? TextError(string link, string name, IReadOnlyList<string> placeholders)
+    {
+        if (link.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '"' or '<' or '>' or '\\')) return $"{name} contains a space or a character that no link can have.";
+        var unknown = Placeholder().Matches(link).Select(m => m.Value).FirstOrDefault(p => !placeholders.Contains(p));
+        return unknown is null ? null : $"{name} has the unknown placeholder {unknown}. Possible are {string.Join(", ", placeholders)}.";
+    }
+
+    /// <summary>
+    /// The link is an https address without a sign-in, and the name of the website has no placeholder: otherwise a value of a
+    /// device would choose where the link leads.
+    /// </summary>
+    /// <param name="filled">The link with its placeholders replaced.</param>
+    internal static bool IsHttps(string link, string filled, [NotNullWhen(true)] out Uri? uri) =>
+        Uri.TryCreate(filled, UriKind.Absolute, out uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 && !Authority().Match(link).Value.Contains('{');
+
     // Seven or eight characters on notebooks and desktops (PF..., MP...), up to ten on servers. Longer ones are the product
     // number and the serial number in one, which Lenovo does not look up.
     [GeneratedRegex("^[A-Z0-9]{7,10}$")]
-    private static partial Regex LenovoSerial();
+    internal static partial Regex LenovoSerial();
 
     [GeneratedRegex(@"\{[^{}]*\}")]
     private static partial Regex Placeholder();

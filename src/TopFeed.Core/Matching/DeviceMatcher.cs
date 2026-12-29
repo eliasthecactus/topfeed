@@ -271,9 +271,9 @@ public sealed class DeviceMatcher(MatchSettings settings)
         if (a.Domain is not null && a.OuPath is not null && a.Domain == b.Domain && a.OuPath == b.OuPath)
             Add("domain_ou", $"{a.Domain}/{a.OuPath}", $"{b.Domain}/{b.OuPath}", h.DomainOu);
 
-        if (a.ModelFamily is not null && b.ModelFamily is not null)
+        if (a.ModelFamily is not null && b.ModelFamily is not null && SameModel(a, b) is { } sameModel)
         {
-            if (a.ModelFamily == b.ModelFamily)
+            if (sameModel)
             {
                 var pts = Math.Max(h.ModelMin, (int)Math.Round(h.ModelMax * (1 - index.ModelShare(a.ModelFamily))));
                 Add("model", a.ModelFamily, b.ModelFamily, pts);
@@ -314,6 +314,20 @@ public sealed class DeviceMatcher(MatchSettings settings)
             Add("temporal_continuity", rs.ToString("O"), seen.ToString("O"), h.TemporalContinuity);
 
         return new CandidateScore(d.DeviceId, score, ev, veto);
+    }
+
+    /// <summary>
+    /// Whether two devices are the same model; null when that cannot be told. Two different numbers of Lenovo are two different
+    /// computers, also when they share the name. A number whose name nobody knows yet says nothing about a name.
+    /// </summary>
+    private static bool? SameModel(DeviceAttributes a, DeviceAttributes b)
+    {
+        if (LenovoModels.SameNumber(a.ModelNumber, b.ModelNumber) is { } same) return same;
+        if (a.ModelFamily == b.ModelFamily) return true;
+        return Unnamed(a, b) || Unnamed(b, a) ? null : false;
+
+        static bool Unnamed(DeviceAttributes x, DeviceAttributes other) =>
+            x.ModelNumber is not null && x.ModelNumber == x.ModelFamily && other.Manufacturer is null or LenovoModels.Manufacturer;
     }
 
     private bool IsIgnoredIp(string ip)

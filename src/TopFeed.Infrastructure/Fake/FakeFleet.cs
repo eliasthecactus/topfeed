@@ -10,6 +10,8 @@ public sealed record FakeDevice
     public required string Hostname { get; init; }
     public required string Manufacturer { get; init; }
     public required string Model { get; init; }
+    /// <summary>The number Lenovo gives the model. Windows has it where other manufacturers have the name, so all tools but the agent report it.</summary>
+    public string? ModelNumber { get; init; }
     public string? Serial { get; init; }
     public required string SmbiosUuid { get; init; }
     public IReadOnlyList<(string Mac, string Type)> Macs { get; init; } = [];
@@ -106,7 +108,7 @@ public sealed class FakeFleet
             var d = new FakeDevice
             {
                 Index = list.Count, Kind = notebook ? FakeKind.Notebook : FakeKind.Desktop, Hostname = host,
-                Manufacturer = man, Model = model, Serial = prefix + Hex(7), SmbiosUuid = Guid(),
+                Manufacturer = man, Model = model, Serial = (prefix + Hex(7))[..(prefix == "D" ? 7 : prefix.Length + 7)], SmbiosUuid = Guid(), // a service tag of Dell has seven characters
                 Macs = notebook ? [(Mac("3C5282"), "ethernet"), (Mac("D8F883"), "wifi")] : [(Mac("ACB57D"), "ethernet")],
                 OsName = "Microsoft Windows 11 Enterprise", OsVersion = "10.0.26100.2605", User = $"user{i:000}@example.ch",
                 RamMb = rnd.Next(2) == 0 ? 16384 : 32768, DiskGb = 512, Cpu = "Intel Core i7-1265U", Ip = $"10.20.{i / 200}.{i % 200 + 10}",
@@ -125,6 +127,13 @@ public sealed class FakeFleet
         list[6] = list[6] with { InAd = false, InIntune = false, InFalcon = false, InSplashtop = false, HasAgent = false, Scenario = "TOPdesk only: no source" };
         list[7] = list[7] with { DaysSinceSeen = 95, Scenario = "inactive for 95 days" };
         list[8] = list[8] with { Serial = list[9].Serial, Scenario = "serial conflict with device 9" };
+
+        // Lenovo: what Windows calls the model is a number. One machine type is on a computer without an agent only, so
+        // nobody knows its name.
+        for (var i = 0; i < list.Count; i++)
+            if (list[i].Manufacturer == "LENOVO") list[i] = list[i] with { ModelNumber = i % 2 == 0 ? "21HD0043MZ" : "21HD005UMZ" };
+        if (list.FindLastIndex(d => d is { ModelNumber: not null, HasAgent: false, InIntune: true }) is >= 0 and var nameless)
+            list[nameless] = list[nameless] with { Model = "ThinkPad P15v Gen 3", ModelNumber = "21D8006XMZ" };
 
         // Phones (one personal), an Android tablet and an iPad
         for (var i = 0; i < 6; i++)

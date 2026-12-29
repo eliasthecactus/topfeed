@@ -41,14 +41,15 @@ public sealed class AssistantAccess
         .Select(f => f.Key[ExploreFields.AccessPrefix.Length..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>One value under two names.</summary>
-    private static readonly string[][] Same = [[FieldKeys.IpAddress, FieldKeys.PrivateIpAddresses], [FieldKeys.Description, FieldKeys.AllDescriptions], [FieldKeys.OsVersion, FieldKeys.OsBuild, FieldKeys.OsRelease]];
+    private static readonly string[][] Same = [[FieldKeys.IpAddress, FieldKeys.PrivateIpAddresses], [FieldKeys.Description, FieldKeys.AllDescriptions], [FieldKeys.OsVersion, FieldKeys.OsBuild, FieldKeys.OsRelease],
+        [FieldKeys.Model, FieldKeys.ModelNumber]];
 
     /// <summary>The values behind the fields TopFeed adds in Explore. One that is kept back takes the field with it.</summary>
     private static readonly Dictionary<string, string[]> Behind = new(StringComparer.OrdinalIgnoreCase)
     {
         [ExploreFields.Os] = [FieldKeys.OsName], [ExploreFields.OsEdition] = [FieldKeys.OsName], [ExploreFields.OsVersion] = [FieldKeys.OsName, FieldKeys.OsVersion],
         [ExploreFields.OsRelease] = [FieldKeys.OsVersion], [ExploreFields.OsBuild] = [FieldKeys.OsVersion],
-        [ExploreFields.Manufacturer] = [FieldKeys.Manufacturer], [ExploreFields.Model] = [FieldKeys.Model],
+        [ExploreFields.Manufacturer] = [FieldKeys.Manufacturer], [ExploreFields.Model] = [FieldKeys.Model], [ExploreFields.ModelNumber] = [FieldKeys.ModelNumber],
         [ExploreFields.Encryption] = [FieldKeys.BitLocker, FieldKeys.IsEncrypted], [ExploreFields.EncryptionMethod] = [FieldKeys.BitLocker, FieldKeys.IsEncrypted],
         [ExploreFields.DrivesEncrypted] = [FieldKeys.BitLocker, FieldKeys.IsEncrypted], [ExploreFields.SystemDriveUsed] = [FieldKeys.SystemDriveUsed],
         [ExploreFields.FullestVolume] = [FieldKeys.SystemDriveUsed], [ExploreFields.Drives] = [FieldKeys.DiskTotalGb],

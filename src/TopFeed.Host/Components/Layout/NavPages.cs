@@ -47,6 +47,7 @@ public static class NavPages
             new("TOPdesk card", "topdesk-card", "Show live data from TopFeed on the asset itself, inside TOPdesk.", () => new Icons.Regular.Size20.ContactCard(), () => new Icons.Filled.Size20.ContactCard()),
             new("Rules", "rules", "How TopFeed picks the best value for each field, matches records to devices and decides when a device is inactive.", () => new Icons.Regular.Size20.Options(), () => new Icons.Filled.Size20.Options()),
             new("Fields", "fields", "Your own fields, and rules that clean up or split source values before TopFeed merges them.", () => new Icons.Regular.Size20.TextBulletListSquare(), () => new Icons.Filled.Size20.TextBulletListSquare()),
+            new("Support links", "support-links", "The button that opens the page of a device at its manufacturer: Lenovo, Dell, HPE, Apple, and addresses of your own.", () => new Icons.Regular.Size20.WindowWrench(), () => new Icons.Filled.Size20.WindowWrench()),
             new("Notifications", "notifications", "Who is told about which alert: by e-mail, as a TOPdesk incident or both.", () => new Icons.Regular.Size20.Mail(), () => new Icons.Filled.Size20.Mail()),
             new("Dry run", "dry-run", "Dry run on or off, and which kinds of changes and which sources stay in dry run.", () => new Icons.Regular.Size20.ShieldCheckmark(), () => new Icons.Filled.Size20.ShieldCheckmark()),
         ]),

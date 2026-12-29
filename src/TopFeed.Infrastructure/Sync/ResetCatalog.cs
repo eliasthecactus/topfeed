@@ -58,6 +58,7 @@ public static class ResetCatalog
         [WriteReview.Setting] = ResetGroup.Data,
         [SyncOrchestrator.RemergeStateKey] = ResetGroup.Data,
         [SyncOrchestrator.StepSecondsKey] = ResetGroup.Data,
+        [ModelNames.StateKey] = ResetGroup.Data,
         [TopdeskSerial.BasisKey] = ResetGroup.Data,
         [TopdeskReader.CursorKey] = ResetGroup.Data,
         [GridColumnWatch.SettingKey] = ResetGroup.Data,
@@ -71,6 +72,7 @@ public static class ResetCatalog
 
         [SettingKeys.Rules] = ResetGroup.Rules,
         [SettingKeys.Fields] = ResetGroup.Rules,
+        [SettingKeys.SupportLinks] = ResetGroup.Rules,
         [SettingKeys.Notifications] = ResetGroup.Notifications,
         [SettingKeys.Agent] = ResetGroup.Agents,
         [SettingKeys.AgentExtensions] = ResetGroup.Agents,

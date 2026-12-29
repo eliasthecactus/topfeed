@@ -1,0 +1,161 @@
+@page "/support-links"
+@inherits AppPage
+@using TopFeed.Core.Reconciliation
+@inject SettingsStore Settings
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+<PageTitle>Support links · TopFeed</PageTitle>
+
+<PageHeader Title="Support links" Docs="admin/support-links" Description="The button on the device page and on the TOPdesk card that opens the page of the device at its manufacturer." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (!Loaded)
+{
+    <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
+}
+else
+{
+    <SectionCard Title="Manufacturers" Description="A physical device of one of these manufacturers has the button. The manufacturer gets the serial number when someone opens the link, and only then.">
+        <div class="tf-grid-scroll">
+            <table class="tf-table tf-table-compact">
+                <thead><tr><th style="width:18%;min-width:140px">Manufacturer</th><th style="width:80px" title="Physical devices of the manufacturer in the inventory.">Devices</th><th style="width:64%;min-width:300px">Address</th><th></th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var known in SupportPages.BuiltIn)
+                    {
+                        var address = _addresses.GetValueOrDefault(known.Key) ?? "";
+                        var error = address.Length == 0 ? null : SupportPages.AddressError(address);
+                        <tr @key="known.Key">
+                            <td>@known.Title</td>
+                            <td>@Fmt.Number(DevicesOf(known))</td>
+                            <td>
+                                <FluentTextInput Value="@address" ValueChanged="v => { _addresses[known.Key] = v ?? string.Empty; StateHasChanged(); }" Immediate="true" ImmediateDelay="200" ReadOnly="!IsAdmin" Width="100%" MaxLength="500"
+                                                 AriaLabel="@($"Address for {known.Title}")" Placeholder="@known.Address" Message="@(error ?? Hint(address))" MessageState="@(error is null ? null : MessageState.Error)" />
+                            </td>
+                            <td class="tf-nowrap">@Try(Uses(known))</td>
+                            <td></td>
+                        </tr>
+                    }
+                    @foreach (var row in _own)
+                    {
+                        var name = string.IsNullOrWhiteSpace(row.Manufacturer) ? "the new manufacturer" : row.Manufacturer.Trim();
+                        var nameError = NameError(row);
+                        var error = SupportPages.AddressError(row.Address);
+                        <tr @key="row">
+                            <td>
+                                <FluentTextInput @bind-Value="row.Manufacturer" @bind-Value:after="StateHasChanged" Immediate="true" ImmediateDelay="200" ReadOnly="!IsAdmin" Width="100%" MaxLength="40"
+                                                 AriaLabel="Manufacturer" Placeholder="For example HP" Message="@nameError" MessageState="@(nameError is null ? null : MessageState.Error)" />
+                            </td>
+                            <td>@Fmt.Number(Uses(row).Sum(u => u.Devices))</td>
+                            <td>
+                                <FluentTextInput @bind-Value="row.Address" @bind-Value:after="StateHasChanged" Immediate="true" ImmediateDelay="200" ReadOnly="!IsAdmin" Width="100%" MaxLength="500"
+                                                 AriaLabel="@($"Address for {name}")" Placeholder="https://support.example.com/device/{serial}" Message="@(error ?? Hint(row.Address))" MessageState="@(error is null ? null : MessageState.Error)" />
+                            </td>
+                            <td class="tf-nowrap">@Try(Uses(row))</td>
+                            <td>
+                                @if (IsAdmin)
+                                {
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="@($"Remove {name}")" OnClick="() => _own.Remove(row)" />
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="tf-help">TopFeed puts the values of the device into the address: <code>{serial}</code> is the serial number, <code>{model}</code> the model. <strong>Try it</strong> opens the page of one of your devices with the address as it is in the table, also before you save. Empty a field to go back to the address in grey.</p>
+        @if (IsAdmin)
+        {
+            <FluentButton Class="tf-mt-s" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="@(() => Add(""))">Add manufacturer</FluentButton>
+        }
+    </SectionCard>
+
+    @if (Without.Count > 0)
+    {
+        <SectionCard Title="@($"Without a button ({Without.Count})")" Description="Manufacturers of your physical devices that are not in the table above. Add one when its website has an address that opens a device by its serial number.">
+            <table class="tf-table tf-table-compact">
+                <thead><tr><th>Manufacturer</th><th style="width:80px">Devices</th><th style="width:90px"></th></tr></thead>
+                <tbody>
+                    @foreach (var m in Without.Take(MaxWithout))
+                    {
+                        <tr @key="m.Name">
+                            <td class="tf-wrap">@m.Name</td>
+                            <td>@Fmt.Number(m.Devices)</td>
+                            <td>@if (IsAdmin) { <FluentButton Size="ButtonSize.Small" OnClick="() => Add(m.Name)" AriaLabel="@($"Add {m.Name}")">Add</FluentButton> }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (Without.Count > MaxWithout) { <p class="tf-help">And @(Without.Count - MaxWithout) more with fewer devices.</p> }
+        </SectionCard>
+    }
+}
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="CanSave" OnSave="Save" OnDiscard="LoadAsync" SavedText="All changes saved. The buttons use them at once." />
+
+@code {
+    private const int MaxWithout = 15;
+
+    private sealed class Row { public string Manufacturer { get; set; } = ""; public string Address { get; set; } = ""; }
+
+    private Dictionary<string, string> _addresses = [];
+    private List<Row> _own = [];
+    private IReadOnlyList<ManufacturerUse> _uses = [];
+    private string _snapshot = "";
+
+    private SupportLinksConfig Build() => new()
+    {
+        Addresses = _addresses.Where(a => !string.IsNullOrWhiteSpace(a.Value)).OrderBy(a => a.Key, StringComparer.Ordinal).ToDictionary(a => a.Key, a => a.Value.Trim()),
+        Own = _own.Select(o => new OwnSupportLink(o.Manufacturer.Trim(), o.Address.Trim())).ToList(),
+    };
+
+    private bool IsDirty => Loaded && Json.Write(Build()) != _snapshot;
+    private bool CanSave => _addresses.Values.All(a => string.IsNullOrWhiteSpace(a) || SupportPages.AddressError(a) is null)
+        && _own.All(o => NameError(o) is null && SupportPages.AddressError(o.Address) is null);
+
+    private string? NameError(Row row) => SupportPages.ManufacturerError(row.Manufacturer, _own.Where(o => o != row).Select(o => o.Manufacturer));
+    private static string? Hint(string address) => SupportPages.IsSameForAll(address) ? "Opens the same page for every device, because the address has no placeholder." : null;
+
+    private IEnumerable<ManufacturerUse> Uses(ManufacturerPage page) => _uses.Where(u => SupportPages.BuiltInFor(u.Manufacturer, u.Model, u.Server) == page);
+    private int DevicesOf(ManufacturerPage page) => Uses(page).Sum(u => u.Devices);
+    private IEnumerable<ManufacturerUse> Uses(Row row)
+    {
+        var config = Build();
+        var index = _own.IndexOf(row);
+        return _uses.Where(u => SupportPages.BuiltInFor(u.Manufacturer, u.Model, u.Server) is null && SupportPages.OwnFor(config, u.Manufacturer) is { } own && ReferenceEquals(own, config.Own[index]));
+    }
+
+    private IReadOnlyList<(string Name, int Devices)> Without
+    {
+        get
+        {
+            var config = Build();
+            return _uses.Where(u => SupportPages.BuiltInFor(u.Manufacturer, u.Model, u.Server) is null && SupportPages.OwnFor(config, u.Manufacturer) is null)
+                .Select(u => (u.Manufacturer, u.Devices)).ToList();
+        }
+    }
+
+    /// <summary>The link of the first device that gets one with the addresses as they are on the page.</summary>
+    private RenderFragment Try(IEnumerable<ManufacturerUse> uses)
+    {
+        var config = Build();
+        var (use, link) = uses.Select(u => (u, SupportPages.Of(config, u.Manufacturer, u.Model, u.Serial, u.Server))).FirstOrDefault(x => x.Item2 is not null);
+        return @<text>@if (link is not null) { <a href="@link.Url" target="_blank" rel="noopener noreferrer" title="@($"Opens the page of {use.Example}")">Try it</a> }</text>;
+    }
+
+    private void Add(string manufacturer) => _own.Add(new Row { Manufacturer = manufacturer });
+
+    protected override async Task LoadAsync()
+    {
+        var config = await Settings.SupportLinksAsync();
+        _addresses = new(config.Addresses);
+        _own = config.Own.Select(o => new Row { Manufacturer = o.Manufacturer, Address = o.Address }).ToList();
+        _snapshot = Json.Write(Build());
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _uses = await ManufacturerUse.LoadAsync(db, CancellationToken.None);
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        await Settings.SetAsync(SettingKeys.SupportLinks, Build(), UserName);
+        await LoadAsync();
+    }, "Saved.");
+}

@@ -43,7 +43,7 @@ public sealed record CardAlert(string Title, DateTimeOffset Since, bool Acknowle
 
 public sealed record CardChange(string Field, string Old, string New, DateTimeOffset At);
 
-/// <param name="Host">Null when the host is not in TOPdesk.</param>
+/// <param name="Host">The hostname of the host, or its name in TOPdesk without one. Null when the host is not in TOPdesk.</param>
 public sealed record CardPlacement(string? Host, string? Cluster, DateTimeOffset Since);
 
 /// <summary>The card of a software asset: one version of a product.</summary>

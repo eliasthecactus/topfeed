@@ -785,7 +785,7 @@
         _records = recs.Select(r => new RecordRow(r, Json.TryRead<SourceRecord>(r.NormalizedJson),
             Json.TryRead<List<CandidateScore>>(r.MatchEvidenceJson) ?? [])).ToList();
         string? Value(string key) => merged.GetValueOrDefault(key)?.Value;
-        _links = DeviceLinkList.Of(Value, _d.DeviceType == nameof(DeviceType.Server), _records.Select(r => (r.Entity, r.Record)), await Integrations.GetConfigsAsync());
+        _links = DeviceLinkList.Of(_d, Value, _records.Select(r => (r.Entity, r.Record)), await Integrations.GetConfigsAsync(), await Settings.SupportLinksAsync());
         var serial = DeviceLinks.IsLenovo(Value(FieldKeys.Manufacturer), Value(FieldKeys.Serial)) ? TopFeed.Core.Normalization.SerialNormalizer.Normalize(Value(FieldKeys.Serial)) : null;
         _warranty = serial is null ? null : await db.Warranties.AsNoTracking().FirstOrDefaultAsync(w => w.Serial == serial);
         _idHistory = recs.SelectMany(r => (Json.TryRead<List<IdentityObservation>>(r.IdentityHistoryJson) ?? [])

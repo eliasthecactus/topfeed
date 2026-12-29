@@ -40,7 +40,7 @@ public sealed class WarrantyLookup(LenovoClient lenovo)
             """).ToListAsync(ct);
         var devices = reported.Where(r => DeviceLinks.IsLenovo(r.Manufacturer, r.Serial))
             .GroupBy(r => SerialNormalizer.Normalize(r.Serial)!, StringComparer.Ordinal)
-            .Select(g => new LenovoDevice(g.Key, g.Select(r => LenovoClient.MachineType(r.Model)).FirstOrDefault(m => m is not null)))
+            .Select(g => new LenovoDevice(g.Key, g.Select(r => LenovoModels.MachineType(r.Model)).FirstOrDefault(m => m is not null)))
             .OrderBy(d => d.Serial, StringComparer.Ordinal).ToList();
         var stored = await db.Warranties.ToDictionaryAsync(w => w.Serial, StringComparer.Ordinal, ct);
 

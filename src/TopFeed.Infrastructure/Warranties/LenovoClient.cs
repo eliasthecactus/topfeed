@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Sources.Common;
@@ -21,7 +20,7 @@ public sealed record LenovoAnswer(string Serial, LenovoResult Result, Warranty? 
 /// Lenovo's eSupport API (version 2.5): the warranty of devices by serial number. Lenovo gives the client ID out through its
 /// account managers. It is written from Lenovo's documentation and was not run against the real API yet.
 /// </summary>
-public sealed partial class LenovoClient(IHttpClientFactory httpFactory)
+public sealed class LenovoClient(IHttpClientFactory httpFactory)
 {
     public const string BaseUrl = "https://supportapi.lenovo.com/v2.5/";
     /// <summary>Serial numbers per request. Lenovo documents the list, but not how long it may be.</summary>
@@ -141,12 +140,6 @@ public sealed partial class LenovoClient(IHttpClientFactory httpFactory)
             : DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var time) ? DateOnly.FromDateTime(time) : (DateOnly?)null;
         return found is { Year: > 1980 } ? found : null;
     }
-
-    /// <summary>The machine type is the first half of Lenovo's model number: 21CB of 21CB000SMZ. Null for a name such as "ThinkPad T14 Gen 3".</summary>
-    public static string? MachineType(string? model) => model?.Trim().ToUpperInvariant() is { } m && ModelNumber().IsMatch(m) ? m[..4] : null;
-
-    [GeneratedRegex("^[0-9][0-9A-Z]{3}([0-9A-Z]{6})?$")]
-    private static partial Regex ModelNumber();
 }
 
 /// <summary>Made up warranties for demo data. The same serial number always has the same one.</summary>

@@ -10,9 +10,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TopFeed.Core.Model;
+using TopFeed.Core.Reconciliation;
 using TopFeed.Host.Card;
 using TopFeed.Host.Jobs;
 using TopFeed.Infrastructure.Explore;
+using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
@@ -529,7 +531,7 @@ public sealed class AssetCardPageTests
 
         var (_, onVm) = await CardAsync(browser, await host.KeyAsync(vm.TopdeskAssetId));
         Assert.Contains("Runs on", onVm, StringComparison.Ordinal);
-        Assert.Contains(esx.TopdeskName, onVm, StringComparison.Ordinal);
+        Assert.Contains(esx.TopdeskName, onVm, StringComparison.OrdinalIgnoreCase);
         var (_, onHost) = await CardAsync(browser, await host.KeyAsync(esx.TopdeskAssetId));
         Assert.Contains("Virtual machines (", onHost, StringComparison.Ordinal);
         // By hostname, not by the name of the asset. Without a hostname from a source the one in TOPdesk, then the name.
@@ -545,6 +547,15 @@ public sealed class AssetCardPageTests
         Assert.Contains("<li>from-topdesk</li>", await OnHostAsync(), StringComparison.Ordinal);
         await p.QueryAsync(db => db.Devices.Where(d => d.Id == vm.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskFieldsJson, $$"""{"{{field}}":""}""")));
         Assert.Contains("<li>ASSET-4711</li>", await OnHostAsync(), StringComparison.Ordinal);
+        // The same for the host on the card of the virtual machine.
+        var hostsName = (string)JsonNode.Parse(esx.MergedJson)![FieldKeys.Hostname]!["value"]!;
+        await p.QueryAsync(db => db.Devices.Where(d => d.Id == esx.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskName, "ASSET-0815")));
+        async Task<string> OnVmAsync() => (await CardAsync(browser, await host.KeyAsync(vm.TopdeskAssetId))).Html;
+        onVm = await OnVmAsync();
+        Assert.Contains($"<dt>Host</dt><dd>{hostsName}</dd>", onVm, StringComparison.Ordinal);
+        Assert.DoesNotContain("ASSET-0815", onVm, StringComparison.Ordinal);
+        await p.QueryAsync(db => db.Devices.Where(d => d.Id == esx.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.MergedJson, "{}").SetProperty(d => d.TopdeskFieldsJson, "{}")));
+        Assert.Contains("<dt>Host</dt><dd>ASSET-0815</dd>", await OnVmAsync(), StringComparison.Ordinal);
         Assert.DoesNotContain("No security sensor", onHost, StringComparison.Ordinal); // a hypervisor has none
         Assert.DoesNotContain("No push agent", onHost, StringComparison.Ordinal);
 
@@ -560,6 +571,61 @@ public sealed class AssetCardPageTests
         var (_, orphan) = await CardAsync(browser, key);
         Assert.Contains("No source reports this device", orphan, StringComparison.Ordinal);
         Assert.DoesNotContain("No security sensor", orphan, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_physical_device_has_the_button_of_its_manufacturer()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        await using var host = await StartAsync(p);
+        await host.SetAsync(true, Topdesk);
+        using var browser = host.Browser();
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var devices = (await p.QueryAsync(db => db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived).OrderBy(d => d.TopdeskName).ToListAsync()))
+            .Select(d => (d.TopdeskAssetId, d.DeviceClass, d.ServerType, Merged: JsonNode.Parse(d.MergedJson)!)).ToList();
+        static string? Value(JsonNode merged, string key) => (string?)merged[key]?["value"];
+        async Task<(string Asset, string Serial, string Card)> OfAsync(string manufacturer, int length)
+        {
+            var d = devices.First(d => Value(d.Merged, FieldKeys.Manufacturer) == manufacturer && Value(d.Merged, FieldKeys.Serial)?.Length == length);
+            return (d.TopdeskAssetId, Value(d.Merged, FieldKeys.Serial)!, (await CardAsync(browser, await host.KeyAsync(d.TopdeskAssetId))).Html);
+        }
+
+        var dell = await OfAsync("Dell Inc.", 7);
+        Assert.Contains($"href=\"https://www.dell.com/support/home/en-us/product-support/servicetag/{dell.Serial}\"", dell.Card, StringComparison.Ordinal);
+        Assert.Contains(">Dell page</a>", dell.Card, StringComparison.Ordinal);
+        // The demo data has one with the serial number of another manufacturer: Dell has no page for that.
+        Assert.DoesNotContain("Dell page", (await OfAsync("Dell Inc.", 9)).Card, StringComparison.Ordinal);
+        var lenovo = await OfAsync("LENOVO", 9);
+        Assert.Contains($"href=\"https://pcsupport.lenovo.com/products/{lenovo.Serial.ToLowerInvariant()}\"", lenovo.Card, StringComparison.Ordinal);
+        var hpe = await OfAsync("HPE", 10);
+        Assert.Contains($"href=\"https://partsurfer.hpe.com/Search.aspx?SearchText={hpe.Serial}\"", hpe.Card, StringComparison.Ordinal);
+        var hp = await OfAsync("HP", 10);
+        Assert.DoesNotContain("HP page", hp.Card, StringComparison.Ordinal);
+
+        // An own link and a changed address count at once, and no device is merged again for them.
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, false)));
+        await settings.SetAsync(SettingKeys.SupportLinks, new SupportLinksConfig
+        {
+            Addresses = new() { ["dell"] = "https://dell.example/{serial}" },
+            Own = [new("HP", "https://hp.example/?sn={serial}&m={model}"), new("VMware", "https://vmware.example/{serial}")],
+        }, "test");
+        Assert.False(await p.QueryAsync(db => db.Devices.AnyAsync(d => d.Dirty)));
+        Assert.Contains($"href=\"https://dell.example/{dell.Serial}\"", (await CardAsync(browser, await host.KeyAsync(dell.Asset))).Html, StringComparison.Ordinal);
+        hp = await OfAsync("HP", 10);
+        Assert.Matches($"href=\"https://hp\\.example/\\?sn={hp.Serial}&m=HP%20EliteBook[^\" ]+\"[^>]*>HP page</a>", hp.Card);
+
+        // A virtual machine has none, also with an own link for the name in its data.
+        var vm = devices.First(d => d.ServerType == "Virtual" && Value(d.Merged, FieldKeys.Manufacturer)?.StartsWith("VMware", StringComparison.Ordinal) == true && Value(d.Merged, FieldKeys.Serial) is not null);
+        Assert.DoesNotContain("VMware page", (await CardAsync(browser, await host.KeyAsync(vm.TopdeskAssetId))).Html, StringComparison.Ordinal);
+
+        // The settings page counts physical devices and has one of each manufacturer to try the address with.
+        var uses = await p.QueryAsync(db => ManufacturerUse.LoadAsync(db, CancellationToken.None));
+        var physical = devices.Where(d => d.DeviceClass != "Virtual" && d.DeviceClass != "VdiPersistent" && d.ServerType != "Virtual").ToList();
+        Assert.Equal(physical.Count(d => Value(d.Merged, FieldKeys.Manufacturer) is not null), uses.Sum(u => u.Devices));
+        Assert.Equal(physical.Count(d => Value(d.Merged, FieldKeys.Manufacturer) == "HP"), Assert.Single(uses, u => u.Manufacturer == "HP").Devices);
+        Assert.DoesNotContain(uses, u => u.Manufacturer.StartsWith("VMware", StringComparison.Ordinal));
+        Assert.All(uses.Where(u => u.Manufacturer is "Dell Inc." or "LENOVO" or "HPE" or "Apple"), u => Assert.NotNull(SupportPages.Of(new(), u.Manufacturer, u.Model, u.Serial, u.Server)));
     }
 
     [Fact]

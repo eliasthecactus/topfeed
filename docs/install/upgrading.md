@@ -80,6 +80,18 @@ A TOPdesk date field that is mapped is now compared by its day. TOPdesk returns 
 
 Versions after 0.23.0 remove the longest [DNS suffix](../guide/merging.md#hostname-with-a-domain) that fits from the hostname. Until then it was the first one in the list: `.ext.net` above `.lab.ext.net` left `nb-1042.lab` of `nb-1042.lab.ext.net`. The first sync run after the upgrade merges every device again, so it takes longer than usual, and corrects such hostnames in TOPdesk. With dry run on, they are listed as pending changes first. The name of the asset itself does not change.
 
+## Names for the models of Lenovo
+
+Versions after 0.24.0 show the [name of a Lenovo model](../admin/fields.md#model-names) ("ThinkPad P15v Gen 3") where a source only reports the number (`21D8006XMZ`). The first sync run after the upgrade merges every device again, so it takes longer than usual, and writes the names to TOPdesk. With dry run on, they are listed as pending changes first.
+
+- To keep the number in TOPdesk, map the field **Model number** after the upgrade. No number is lost: TopFeed keeps it on the device.
+- If the model is a dropdown field in TOPdesk, it needs the names as options.
+- Selections and reports of your own that look for a number in the model need the name, or the new field.
+
+## Links to more manufacturers
+
+Versions after 0.24.0 also show a link to the manufacturer on devices from Dell, HPE and Apple, on the device page and on the TOPdesk card. You do not have to set up anything for them. The new page [Support links](../admin/support-links.md) changes the addresses and adds other manufacturers.
+
 > [!WARNING]
 > **One application container only**
 >

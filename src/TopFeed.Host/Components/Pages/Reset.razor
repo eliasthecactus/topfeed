@@ -96,7 +96,7 @@ else
         [
             new(ResetGroup.Topdesk, "TOPdesk connection and mapping", "For moving to another TOPdesk: the connection, the templates and fields, and the Asset-ID counters. Afterwards also check the statuses under Rules and the incident settings under Notifications: they name values of the old TOPdesk."),
             new(ResetGroup.Sources, $"Other integrations ({c.Sources})", "Deletes them with their addresses and passwords, the push agent integration included."),
-            new(ResetGroup.Rules, "Rules and fields", "Back to the defaults: priorities, matching, inactivity, software names and settings, own fields and value rules. Software that is not tracked is tracked again."),
+            new(ResetGroup.Rules, "Rules and fields", "Back to the defaults: priorities, matching, inactivity, software names and settings, own fields and value rules, support links. Software that is not tracked is tracked again."),
             new(ResetGroup.Notifications, "Notifications", "Mail server, recipients and templates."),
             new(ResetGroup.Agents, $"Agents and enrollment keys ({N(c.Agents, "agent")}, {N(c.EnrollmentKeys, "key")})", "Also the extensions and the agent settings. Installed agents register again and wait for approval, because their enrollment key is gone."),
         ];

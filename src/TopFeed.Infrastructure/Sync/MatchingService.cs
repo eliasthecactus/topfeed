@@ -559,7 +559,8 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
                 Attributes = new DeviceAttributes
                 {
                     Manufacturer = manufacturer,
-                    ModelFamily = ModelNormalizer.Family(M(FieldKeys.Model) ?? Td(FieldKeys.Model)),
+                    ModelFamily = settings.ModelNames.Family(manufacturer, M(FieldKeys.Model) ?? Td(FieldKeys.Model)),
+                    ModelNumber = LenovoModels.Number(manufacturer, M(FieldKeys.ModelNumber) ?? M(FieldKeys.Model)) ?? LenovoModels.Number(manufacturer, Td(FieldKeys.Model)),
                     OsFamily = OsNormalizer.Family(M(FieldKeys.OsName) ?? Td(FieldKeys.OsName)),
                     OsBuild = OsNormalizer.Build(M(FieldKeys.OsBuild) ?? M(FieldKeys.OsVersion)),
                     Domain = M(FieldKeys.Domain)?.ToLowerInvariant(),
@@ -585,6 +586,9 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
         });
         return new MatchIndex(snapshots, macs);
     }
+
+    /// <summary>The model of a record as people know it: with the name for a model number of Lenovo.</summary>
+    private string? ReadableModel(SourceRecord r) => settings.ModelNames.Readable(r.Ids.Manufacturer ?? r.Field(FieldKeys.Manufacturer), r.Field(FieldKeys.Model));
 
     /// <summary>Groups unlinked, cluster-eligible records into one cluster per physical machine (union-find over shared keys).</summary>
     private async Task<int> RebuildClustersAsync(TopFeedDbContext db, DateTimeOffset now, CancellationToken ct)
@@ -691,7 +695,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             var ordered = members.OrderBy(m => m.Entity == best.Entity ? 0 : 1).ToList();
             IReadOnlyList<string> Values(string field) => field == RuleFields.Source
                 ? ordered.Select(m => m.Record.Source.ToString()).Distinct().ToList()
-                : ordered.Select(m => TemplateAssignment.ValueOf(m.Record, field))
+                : ordered.Select(m => field == FieldKeys.Model ? ReadableModel(m.Record) : TemplateAssignment.ValueOf(m.Record, field))
                     .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var choice = mapping.Choose(Values, cls);
             existing.SuggestedTemplate = choice.Template?.Key;
@@ -699,7 +703,7 @@ public sealed class MatchingService(MatchSettings settings, IReadOnlySet<string>
             existing.LastSeenAt = members.Max(m => m.Entity.LastSeenAt ?? m.Entity.LastReceivedAt);
             existing.DetailsJson = Json.Write(new
             {
-                Model = best.Record.Field(FieldKeys.Model), Manufacturer = best.Record.Ids.Manufacturer ?? best.Record.Field(FieldKeys.Manufacturer),
+                Model = ReadableModel(best.Record), Manufacturer = best.Record.Ids.Manufacturer ?? best.Record.Field(FieldKeys.Manufacturer),
                 Os = best.Record.Field(FieldKeys.OsName), User = best.Record.Field(FieldKeys.PrimaryUser) ?? best.Record.Field(FieldKeys.LastLoggedOnUser),
                 VmName = ordered.Select(m => m.Record.Field(FieldKeys.VmName)).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)),
                 Macs = members.SelectMany(m => m.Record.Adapters.Select(a => a.Mac)).Distinct(),

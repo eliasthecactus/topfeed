@@ -14,6 +14,9 @@ public sealed record MatchSettings
     public TimeSpan MacStabilityPeriod { get; init; } = TimeSpan.FromDays(14);
 
     public HostnameScoring Hostname { get; init; } = new();
+
+    /// <summary>Names for the model numbers of Lenovo, so that the number one source reports and the name of another one are the same model.</summary>
+    public ModelNameBook ModelNames { get; init; } = ModelNameBook.Empty;
 }
 
 public sealed record HostnameScoring

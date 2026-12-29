@@ -59,6 +59,8 @@ public static class SettingKeys
     public const string Assistants = "assistants";
     /// <summary>The card inside TOPdesk (<see cref="TopdeskCardConfig"/>).</summary>
     public const string TopdeskCard = "topdesk_card";
+    /// <summary>Addresses of the manufacturers' support pages (<see cref="SupportLinksConfig"/>).</summary>
+    public const string SupportLinks = "support_links";
 }
 
 public enum SyslogProtocol { Udp, Tcp, Tls }
@@ -148,11 +150,13 @@ public sealed record AgentAddress
     public static string Clean(string url) => url.Trim().TrimEnd('/');
 }
 
-/// <summary>Custom fields and value rules (Fields page).</summary>
+/// <summary>Custom fields, value rules and names for models (Fields page).</summary>
 public sealed record FieldsConfig
 {
     public List<TopFeed.Core.Transformation.CustomField> CustomFields { get; init; } = [];
     public List<TopFeed.Core.Transformation.ValueRule> ValueRules { get; init; } = [];
+    /// <summary>Names an admin typed for machine types of Lenovo, such as 21D8. They count more than the learned ones (<see cref="ModelNames"/>).</summary>
+    public Dictionary<string, string> ModelNames { get; init; } = [];
 }
 
 /// <summary>Dry-run configuration as stored (spec 18).</summary>
@@ -239,6 +243,9 @@ public sealed record RulesConfig
 
     public int UnknownDeviceGraceDays { get; init; } = 3;
 
+    /// <summary>Names for the model numbers of Lenovo. Not stored with the rules: <see cref="SettingsStore.RulesAsync"/> adds them, so that merging and matching have them everywhere.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public ModelNameBook ModelNames { get; init; } = ModelNameBook.Empty;
+
     public MatchSettings ToMatchSettings() => new()
     {
         SerialBlocklist = SerialNormalizer.DefaultBlocklist.Concat(ExtraSerialBlocklist.Select(s => SerialNormalizer.Normalize(s, new HashSet<string>()) ?? s))
@@ -248,6 +255,7 @@ public sealed record RulesConfig
         HostnameBlocklist = CompileRegexes(HostnameBlocklist),
         MacStabilityPeriod = TimeSpan.FromDays(MacStabilityDays),
         Hostname = HostnameScoring,
+        ModelNames = ModelNames,
     };
 
     public MergePolicy ToMergePolicy()
@@ -261,6 +269,7 @@ public sealed record RulesConfig
                 FieldModes.TryGetValue(k, out var m) ? m : MasteringMode.Priority)),
             Timeouts = SourceTimeoutDays.ToDictionary(kv => kv.Key, kv => TimeSpan.FromDays(kv.Value)),
             HostnameSuffixes = HostnameSuffixes.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList(),
+            ModelNames = ModelNames,
         };
     }
 

@@ -14,7 +14,7 @@ public static class DeviceFacts
 {
     private sealed record DriveRow(Guid DeviceId, string Source, string RecordId, DateTimeOffset? LastSeenAt, string? DrivesJson);
 
-    private sealed record MergedRow(Guid Id, string? OsFamily, string? OsName, string? OsVersion, string? OsRelease, string? Manufacturer, string? Model, string? Bitlocker, string? IsEncrypted,
+    private sealed record MergedRow(Guid Id, string? OsFamily, string? OsName, string? OsVersion, string? OsRelease, string? Manufacturer, string? Model, string? ModelNumber, string? Bitlocker, string? IsEncrypted,
         string? Tpm, string? SecureBoot, string? BiosPassword, string? ComplianceState,
         string? WarrantyEnd, string? WarrantyStart, string? WarrantyName, string? ShippedOn);
 
@@ -34,6 +34,7 @@ public static class DeviceFacts
             select id, merged_json -> 'os_family' ->> 'value' as os_family, merged_json -> 'os_name' ->> 'value' as os_name, merged_json -> 'os_version' ->> 'value' as os_version,
                    merged_json -> 'os_release' ->> 'value' as os_release,
                    merged_json -> 'manufacturer' ->> 'value' as manufacturer, merged_json -> 'model' ->> 'value' as model,
+                   merged_json -> 'model_number' ->> 'value' as model_number,
                    merged_json -> 'bitlocker' ->> 'value' as bitlocker, merged_json -> 'is_encrypted' ->> 'value' as is_encrypted, merged_json -> 'tpm' ->> 'value' as tpm,
                    merged_json -> 'secure_boot' ->> 'value' as secure_boot, merged_json -> 'bios_password' ->> 'value' as bios_password, merged_json -> 'compliance_state' ->> 'value' as compliance_state,
                    merged_json -> 'warranty_end' ->> 'value' as warranty_end, merged_json -> 'warranty_start' ->> 'value' as warranty_start,
@@ -55,6 +56,7 @@ public static class DeviceFacts
         Add(ExploreFields.OsBuild, r.OsVersion);
         Add(ExploreFields.Manufacturer, r.Manufacturer);
         Add(ExploreFields.Model, r.Model);
+        Add(ExploreFields.ModelNumber, r.ModelNumber);
         Add(ExploreFields.Encryption, SecurityFacts.EncryptionState(r.Bitlocker, r.IsEncrypted, systemVolume));
         Add(ExploreFields.EncryptionMethod, SecurityFacts.EncryptionMethod(r.Bitlocker, systemVolume));
         Add(ExploreFields.Tpm, SecurityFacts.Tpm(r.Tpm));

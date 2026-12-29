@@ -104,6 +104,7 @@ public static class Display
         [FieldKeys.Hostname] = "Hostname",
         [FieldKeys.Manufacturer] = "Manufacturer",
         [FieldKeys.Model] = "Model",
+        [FieldKeys.ModelNumber] = "Model number",
         [FieldKeys.Serial] = "Serial number",
         [FieldKeys.ChassisType] = "Form factor",
         [FieldKeys.OsFamily] = "OS family",

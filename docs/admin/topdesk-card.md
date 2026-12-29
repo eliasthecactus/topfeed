@@ -12,17 +12,18 @@ The card is off until an admin switches it on.
 | --- | --- |
 | Hardware asset | Activity and last seen, open alerts, missing security sensor or push agent, primary user, IP addresses, model, serial number, operating system, warranty, processor, memory, domain, drive encryption, TPM, Secure Boot, Intune compliance, drives with their exact use, every source with the time it last saw the device, the latest changes |
 | Hardware asset, when switched on | Remote access and firewall, see [below](#remote-access-and-firewall) |
-| Virtual machine, in addition | Host, cluster, and since when it runs there |
-| Host, in addition | Its virtual machines by hostname: the first 30, and how many more. One without a known hostname has its name in TOPdesk. |
+| Virtual machine, in addition | Host by hostname, cluster, and since when it runs there |
+| Host, in addition | Its virtual machines by hostname: the first 30, and how many more |
 | Software asset | Number of devices, devices per week, other versions of the product and how many devices have them |
 
+- A host or virtual machine without a known hostname is listed with its name in TOPdesk.
 - "No security sensor" and "No push agent" appear only for computers and servers that a source reports, and only when that integration is switched on. Hypervisor hosts have neither.
 - **Drive encryption** is about the drive with the operating system: BitLocker, FileVault or LUKS from the push agent, or yes and no from Intune when there is no agent. Another drive that is not encrypted is named. "BitLocker is suspended or not finished" means that Windows has encrypted the drive or is doing so, but does not protect it at the moment.
 - **TPM** and **Secure Boot** come from the push agent. A line is missing when no source reports the value: that does not mean "off". Macs have neither line.
 - **Latest changes** are the last 10, at most 3 of the same value, so that an address that changes every day does not push out the others. First values are not changes.
 - **Devices per week** starts with the second week TopFeed has counted. A gap is a week without a sync run.
 - **Warranty** needs the [Lenovo integration](../sources/lenovo.md).
-- **Start session**, **Splashtop web console** and **Lenovo page** at the top are the same as on the device page, see [Links to other systems](../guide/devices.md#links-to-other-systems). TOPdesk can stop **Start session**, because it opens an app: try it on one asset.
+- **Start session**, **Splashtop web console** and the page of the manufacturer (**Lenovo page**, for example) at the top are the same as on the device page, see [Links to other systems](../guide/devices.md#links-to-other-systems). TOPdesk can stop **Start session**, because it opens an app: try it on one asset.
 - **Open in TopFeed** opens the device in a new tab, with the normal sign-in.
 
 The card never shows local accounts, SSH keys, or the user who logged on last.

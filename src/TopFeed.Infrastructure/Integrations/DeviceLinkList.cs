@@ -1,3 +1,4 @@
+using TopFeed.Core.Classification;
 using TopFeed.Core.Model;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Persistence;
@@ -14,8 +15,9 @@ public static class DeviceLinkList
 {
     /// <param name="value">The merged values of the device.</param>
     /// <param name="records">Its records with their stored row.</param>
-    public static IReadOnlyList<DeviceLink> Of(Func<string, string?> value, bool server, IEnumerable<(SourceRecordEntity Entity, SourceRecord? Record)> records,
-        IReadOnlyList<IntegrationConfig> integrations)
+    /// <param name="support">The addresses from the Support links page.</param>
+    public static IReadOnlyList<DeviceLink> Of(DeviceEntity device, Func<string, string?> value, IEnumerable<(SourceRecordEntity Entity, SourceRecord? Record)> records,
+        IReadOnlyList<IntegrationConfig> integrations, SupportLinksConfig support)
     {
         var links = new List<DeviceLink>();
         // Only a computer that is certainly this device: a session with another one is worse than no button.
@@ -30,8 +32,13 @@ public static class DeviceLinkList
             if (SplashtopLinks.Console(config.Setting) is { } console)
                 links.Add(new("Splashtop web console", console, $"Opens the web console of Splashtop. This computer is called {splashtop.Ids.Hostname ?? splashtop.RecordId} there."));
         }
-        if (DeviceLinks.LenovoPage(value(FieldKeys.Manufacturer), value(FieldKeys.Serial), server) is { } lenovo)
-            links.Add(new("Lenovo page", lenovo, "Opens Lenovo's support page of this device: warranty, drivers and parts."));
+        if (!IsVirtual(device.DeviceClass, device.ServerType)
+            && SupportPages.Of(support, value(FieldKeys.Manufacturer), value(FieldKeys.Model), value(FieldKeys.Serial), device.DeviceType == nameof(DeviceType.Server)) is { } page)
+            links.Add(new(page.Text, page.Url, page.Help));
         return links;
     }
+
+    /// <summary>No manufacturer has a page for a virtual machine, also not Microsoft, which Hyper-V and Azure name.</summary>
+    public static bool IsVirtual(string? deviceClass, string? serverType) =>
+        deviceClass is nameof(DeviceClass.Virtual) or nameof(DeviceClass.VdiPersistent) || serverType == nameof(ServerType.Virtual);
 }

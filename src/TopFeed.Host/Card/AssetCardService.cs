@@ -64,9 +64,11 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             .OrderByDescending(a => a.Status == "open").ThenByDescending(a => a.FirstRaisedAt).Take(MaxAlerts)
             .Select(a => new { a.Title, a.FirstRaisedAt, a.Status }).ToListAsync(ct);
 
+        // People know a host and a virtual machine by the hostname; the name of the asset can be a mere number.
+        var hostnameOrName = DeviceValue.HostnameOrName(DeviceValue.HostnameFields(await settings.MappingAsync(ct)));
         var parent = await db.Relations.AsNoTracking().FirstOrDefaultAsync(r => r.ChildDeviceId == d.Id, ct);
         var host = parent?.ParentDeviceId is { } hostId
-            ? await db.Devices.AsNoTracking().Where(x => x.Id == hostId).Select(x => x.TopdeskName).FirstOrDefaultAsync(ct) : null;
+            ? await db.Devices.AsNoTracking().Where(x => x.Id == hostId).Select(hostnameOrName).FirstOrDefaultAsync(ct) : null;
         var machines = db.Relations.AsNoTracking().Where(r => r.ParentDeviceId == d.Id)
             .Join(db.Devices.AsNoTracking().Where(x => x.TopdeskReadAt != null), r => r.ChildDeviceId, x => x.Id, (r, x) => x);
         var machineCount = await machines.CountAsync(ct);
@@ -77,7 +79,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             Activity = d.ActivityState,
             LastSeen = d.LastSeenAt,
             Facts = Facts(Value, d.TopdeskName, Addresses(Value, records.Select(r => r.Record).OfType<SourceRecord>())),
-            Links = DeviceLinkList.Of(Value, d.DeviceType == nameof(DeviceType.Server), records, configs),
+            Links = DeviceLinkList.Of(d, Value, records, configs, await settings.SupportLinksAsync(ct)),
             Security = SecurityFacts.Of(Value, drives?.Drives ?? []),
             RemoteAccess = access is null ? [] : RemoteAccessText.Rows(access.Remote).ToList(),
             Sources = sources,
@@ -88,7 +90,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             Alerts = alerts.Select(a => new CardAlert(WithoutName(a.Title, d.TopdeskName), a.FirstRaisedAt, a.Status == "acknowledged")).ToList(),
             Changes = await ChangesAsync(db, d.Id, ct),
             RunsOn = parent is null ? null : new CardPlacement(host, parent.Cluster, parent.PlacementSince),
-            Machines = machineCount == 0 ? [] : await machines.Select(DeviceValue.HostnameOrName(DeviceValue.HostnameFields(await settings.MappingAsync(ct))))
+            Machines = machineCount == 0 ? [] : await machines.Select(hostnameOrName)
                 .OrderBy(n => n.ToLower()).ThenBy(n => n).Take(MaxMachines).ToListAsync(ct),
             MachineCount = machineCount,
         };

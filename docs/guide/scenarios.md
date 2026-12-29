@@ -28,11 +28,11 @@ Typical situations, step by step, with example devices. Short answers are under 
 
 | Field | Kind | Order | Result | Reason shown |
 | --- | --- | --- | --- | --- |
-| `model` | Priority | Push agent, vCenter, Intune, CrowdStrike | `21HD` from Intune | fallback (Push agent stale) |
+| `model` | Priority | Push agent, vCenter, Intune, CrowdStrike | `ThinkPad T14 Gen 4` from Intune, which has the number `21HD` | fallback (Push agent stale), [name of machine type 21HD](../admin/fields.md#model-names) |
 | `os_version` | Freshest wins | newest non-stale source | `26100.2033` from Intune, in the [one spelling](./merging.md#freshest-wins-fields) all sources get | freshest |
 | `hostname` | Priority | Active Directory, Intune, Push agent, vCenter, CrowdStrike | `NB-1013` from Active Directory | priority |
 
-The agent stopped reporting 26 days ago while other sources kept seeing the device. Its values are no longer trusted, and `model` falls back to Intune, although the agent's value looks better to a human. That is the price of not trusting old data. Fix the agent and the value returns.
+The agent stopped reporting 26 days ago while other sources kept seeing the device. Its values are no longer trusted, and `model` falls back to Intune. Intune only has the number of the model, but TopFeed knows the name for it. Values only the agent describes well, such as the processor, can look worse after a fallback. That is the price of not trusting old data. Fix the agent and the values return.
 
 **What if all sources are stale?** That cannot happen in the strict sense, because the freshest source is never stale against itself. But for a single field, all sources that could supply it can be stale. Example: only the push agent and vCenter can supply `server_role`. If both are stale, the field keeps its previous value with the reason "frozen (all sources stale)".
 

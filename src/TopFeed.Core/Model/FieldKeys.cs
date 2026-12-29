@@ -6,6 +6,11 @@ public static class FieldKeys
     public const string Hostname = "hostname";
     public const string Manufacturer = "manufacturer";
     public const string Model = "model";
+    /// <summary>
+    /// Lenovo's number for the configuration, such as 21D8006XMZ, where <see cref="Model"/> has the name. Taken from the
+    /// model a source reports when a device is merged (<see cref="Normalization.LenovoModels"/>).
+    /// </summary>
+    public const string ModelNumber = "model_number";
     public const string Serial = "serial_number";
     public const string ChassisType = "chassis_type";
     public const string OsFamily = "os_family";

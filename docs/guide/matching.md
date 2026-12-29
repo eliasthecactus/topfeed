@@ -167,7 +167,7 @@ The last point, and another Splashtop ID, do not apply to **Splashtop**: the sam
 | Same IP address within one hour (ignored IP ranges excluded) | 10 |
 | Record from Azure, vCenter or Splashtop: another source of the asset reports the same MAC address | 40 |
 | Both seen within the last 7 days | 15 |
-| Model differs | minus 15 |
+| Model differs. The [number and the name](../admin/fields.md#model-names) of a Lenovo model are the same model; two different numbers are two computers | minus 15 |
 | Hardware differs by more than 25 % | minus 10 |
 
 | Outcome | Condition | Result |

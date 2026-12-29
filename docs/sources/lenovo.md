@@ -2,7 +2,7 @@
 
 Looks up the warranty of your Lenovo devices by serial number. Unlike the other integrations it finds no devices of its own: it adds values to devices the sources report and that are in TOPdesk.
 
-You need it only for the warranty data. The button **Lenovo page** on a device works without it, see [Links to other systems](../guide/devices.md#links-to-other-systems).
+You need it only for the warranty data. The button **Lenovo page** on a device works without it, see [Support links](../admin/support-links.md).
 
 | | |
 | --- | --- |

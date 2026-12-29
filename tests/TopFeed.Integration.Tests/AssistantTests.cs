@@ -198,7 +198,7 @@ public sealed class AssistantTests
         await using var client = await s.ConnectAsync();
         await using var db = await p.DbFactory.CreateDbContextAsync();
         var row = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId != null && !r.IsDeleted && r.Serial != null && r.SupersededBy == null)
-            .Join(db.Devices.Where(d => !d.TopdeskArchived && d.TopdeskReadAt != null && db.DeviceSoftware.Any(x => x.DeviceId == d.Id)), r => r.DeviceId, d => d.Id, (r, d) => new { r.Serial, d.Id, d.TopdeskName }).FirstAsync();
+            .Join(db.Devices.Where(d => !d.TopdeskArchived && d.TopdeskReadAt != null && db.DeviceSoftware.Any(x => x.DeviceId == d.Id)), r => r.DeviceId, d => d.Id, (r, d) => new { r.Serial, d.Id, d.TopdeskName }).OrderBy(x => x.TopdeskName).ThenBy(x => x.Serial).FirstAsync();
 
         var found = (await AskAsync(client, "search", new { query = row.Serial })).GetProperty("devices").GetProperty("items").EnumerateArray().Single(d => d.GetProperty("id").GetGuid() == row.Id);
         Assert.Equal(row.TopdeskName, found.GetProperty("name").GetString());
@@ -209,7 +209,8 @@ public sealed class AssistantTests
         {
             var d = await AskAsync(client, "get_device", new { device });
             Assert.Equal(row.Id, d.GetProperty("id").GetGuid());
-            Assert.Contains(Rows(d.GetProperty("reportedValues")), v => v[0] == "Serial number" && v[1] == row.Serial);
+            // As the source writes it ("VMware-42 1f ..."); the record has it in the form used for matching ("VMWARE421F...").
+            Assert.Contains(Rows(d.GetProperty("reportedValues")), v => v[0] == "Serial number" && string.Concat(v[1]!.Where(char.IsLetterOrDigit)).ToUpperInvariant() == row.Serial);
             Assert.NotEmpty(Rows(d.GetProperty("topdeskFields")));
             Assert.False(d.TryGetProperty("software", out _));
         }
@@ -235,7 +236,7 @@ public sealed class AssistantTests
         }
         Assert.Equal(active, names.Count);
 
-        var product = (await db.SoftwareProducts.AsNoTracking().Where(x => !x.Excluded && db.SoftwareVersions.Any(v => v.ProductId == x.Id && v.InstallCount > 0)).FirstAsync()).DisplayName;
+        var product = (await db.SoftwareProducts.AsNoTracking().Where(x => !x.Excluded && db.SoftwareVersions.Any(v => v.ProductId == x.Id && v.InstallCount > 0)).OrderBy(x => x.DisplayName).FirstAsync()).DisplayName;
         var software = await AskAsync(client, "query_inventory", new { view = "software", filters = new[] { new { field = "sw.product", op = "Is", values = new[] { product } } }, sort = "sw.devices", descending = true });
         Assert.All(Rows(software.GetProperty("rows")), r => Assert.Equal(product, r[0]));
 
@@ -294,9 +295,11 @@ public sealed class AssistantTests
         await using var db = await p.DbFactory.CreateDbContextAsync();
         var mapping = await p.Services.GetRequiredService<SettingsStore>().MappingAsync();
 
-        // One device with values that are nowhere else, in the sources, in TOPdesk, in its history and in alerts.
-        var record = await db.SourceRecords.FirstAsync(r => r.DeviceId != null && !r.IsDeleted && r.SupersededBy == null && db.Devices.Any(d => d.Id == r.DeviceId && !d.TopdeskArchived && d.TopdeskReadAt != null));
-        var device = await db.Devices.SingleAsync(d => d.Id == record.DeviceId);
+        // One device with values that are nowhere else, in the sources, in TOPdesk, in its history and in alerts. A computer:
+        // the template of a phone has too few fields.
+        var device = await db.Devices.Where(d => d.DeviceType == "Computer" && !d.TopdeskArchived && d.TopdeskReadAt != null
+            && db.SourceRecords.Any(r => r.DeviceId == d.Id && !r.IsDeleted && r.SupersededBy == null)).OrderBy(d => d.TopdeskName).FirstAsync();
+        var record = await db.SourceRecords.Where(r => r.DeviceId == device.Id && !r.IsDeleted && r.SupersededBy == null).OrderBy(r => r.Source).ThenBy(r => r.RecordId).FirstAsync();
         var secrets = new Dictionary<string, string>
         {
             [FieldKeys.Hostname] = "ZZHOST77", [FieldKeys.Serial] = "ZZSERIAL77", [FieldKeys.PrimaryUser] = "zz.primary77", [FieldKeys.LastLoggedOnUser] = "zz.last77",

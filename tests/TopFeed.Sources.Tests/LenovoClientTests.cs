@@ -92,14 +92,6 @@ public class LenovoClientTests
         Assert.Contains("clientId", missing.Message);
     }
 
-    [Theory]
-    [InlineData("21CB000SMZ", "21CB")]
-    [InlineData("21cb", "21CB")]
-    [InlineData("ThinkPad T14 Gen 3", null)]
-    [InlineData("ThinkPad", null)]
-    [InlineData(null, null)]
-    public void The_machine_type_is_the_first_half_of_the_model_number(string? model, string? expected) => Assert.Equal(expected, LenovoClient.MachineType(model));
-
     [Fact]
     public async Task Demo_data_sends_nothing_and_stays_the_same()
     {

@@ -72,6 +72,9 @@ public sealed record MergePolicy
         return h[..end];
     }
 
+    /// <summary>Names for the model numbers of Lenovo.</summary>
+    public ModelNameBook ModelNames { get; init; } = ModelNameBook.Empty;
+
     public FieldPolicy For(string field) => Fields.TryGetValue(field, out var p) ? p : new FieldPolicy(Default);
     public TimeSpan TimeoutFor(SourceKind s) => Timeouts.TryGetValue(s, out var t) ? t : TimeSpan.FromDays(14);
 
@@ -130,8 +133,9 @@ public sealed class FieldMerger(MergePolicy policy)
     /// Goes up when the same records give other values or another type of device than before, so that every device is
     /// merged again in the first sync after an update. 2: one spelling for operating systems. 3: tablets by their model, and
     /// the family of the operating system from its name. 4: the longest DNS suffix goes from the hostname, not the first.
+    /// 5: names for the model numbers of Lenovo.
     /// </summary>
-    public const int Rules = 4;
+    public const int Rules = 5;
 
     public MergedDevice Merge(
         IReadOnlyList<LinkedRecord> records,
@@ -260,6 +264,7 @@ public sealed class FieldMerger(MergePolicy policy)
         }
 
         CompleteOperatingSystem(result, eligible, byName);
+        CompleteModel(result, eligible.Where(r => !IsStale(r, r.Fields.GetValueOrDefault(FieldKeys.Model))).ToList(), previous);
         if (AllDescriptions(eligible, byName) is { } descriptions) result[FieldKeys.AllDescriptions] = descriptions;
 
         var lastSeen = records
@@ -321,6 +326,34 @@ public sealed class FieldMerger(MergePolicy policy)
         if ((version ?? build) is not { } number) return;
         if (!result.ContainsKey(FieldKeys.OsRelease) && OsNames.WindowsRelease(label, number.Value) is { } release)
             result[FieldKeys.OsRelease] = number with { Value = release, Reason = "from the build" };
+    }
+
+    /// <summary>
+    /// The model of a Lenovo device: the name in <see cref="FieldKeys.Model"/>, the number in <see cref="FieldKeys.ModelNumber"/>.
+    /// A name an admin typed also replaces the one a source reports, so that all devices of a machine type have the same.
+    /// </summary>
+    /// <param name="current">The records whose model is not outdated.</param>
+    private void CompleteModel(Dictionary<string, MergedField> result, IReadOnlyList<SourceRecord> current, IReadOnlyDictionary<string, MergedField>? previous)
+    {
+        if (!result.TryGetValue(FieldKeys.Model, out var model)) return;
+        var manufacturer = result.GetValueOrDefault(FieldKeys.Manufacturer)?.Value ?? current.Select(r => r.Ids.Manufacturer).FirstOrDefault(m => m is not null);
+        var order = policy.For(FieldKeys.Model);
+        var number = current.Select(r => (Record: r, Number: LenovoModels.Number(manufacturer, r.Field(FieldKeys.Model)))).Where(r => r.Number is not null)
+            .OrderByDescending(r => r.Number!.Length).ThenBy(r => order.Rank(r.Record.Source))
+            .Select(r => new MergedField(r.Number!, r.Record.Source, r.Record.RecordId, r.Record.Fields[FieldKeys.Model].SourceUpdatedAt ?? r.Record.LastSeen, "reported as the model"))
+            .FirstOrDefault();
+        if (number is null && LenovoModels.Number(manufacturer, model.Value) is { } own) number = model with { Value = own };
+        // No source has it any more: it is still the number of this computer.
+        if (number is null && previous?.GetValueOrDefault(FieldKeys.ModelNumber) is { } before && previous.GetValueOrDefault(FieldKeys.Model)?.Value == model.Value
+            && previous.GetValueOrDefault(FieldKeys.Serial)?.Value == result.GetValueOrDefault(FieldKeys.Serial)?.Value)
+            number = before with { Reason = "kept (no current value)" };
+        if (number is null) return;
+
+        result.TryAdd(FieldKeys.ModelNumber, number);
+        if (policy.ModelNames.NameOf(number.Value) is not { } name || name == model.Value) return;
+        var typed = policy.ModelNames.IsTyped(number.Value);
+        if (!typed && LenovoModels.Number(manufacturer, model.Value) is null) return;
+        result[FieldKeys.Model] = model with { Value = name, Reason = $"{model.Reason}, {(typed ? "typed name" : "name")} of machine type {LenovoModels.MachineType(number.Value)}" };
     }
 
     /// <summary>A value from before, for a device whose sources give none now. It gets today's spelling too.</summary>

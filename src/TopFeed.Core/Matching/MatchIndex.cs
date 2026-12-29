@@ -21,6 +21,8 @@ public sealed record DeviceAttributes
 {
     public string? Manufacturer { get; init; }
     public string? ModelFamily { get; init; }
+    /// <summary>Lenovo's number for the configuration (<see cref="Normalization.LenovoModels"/>). Without a known name it is the <see cref="ModelFamily"/> too.</summary>
+    public string? ModelNumber { get; init; }
     public OsFamily OsFamily { get; init; }
     public string? OsBuild { get; init; }
     public string? Domain { get; init; }

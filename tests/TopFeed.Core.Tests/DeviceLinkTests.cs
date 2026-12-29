@@ -10,18 +10,6 @@ public class DeviceLinkTests
     private const string Gateway = "https://splashtop.corp.example.ch/";
 
     [Theory]
-    [InlineData("LENOVO", "PF3ABC12", false, "https://pcsupport.lenovo.com/products/pf3abc12")]
-    [InlineData("Lenovo Group Ltd.", " pf-3abc12 ", false, "https://pcsupport.lenovo.com/products/pf3abc12")]
-    [InlineData("Lenovo", "J301ABCD", true, "https://datacentersupport.lenovo.com/products/j301abcd")]
-    [InlineData("HP", "5CG1234ABC", false, null)]
-    [InlineData(null, "PF3ABC12", false, null)]
-    [InlineData("LENOVO", null, false, null)]
-    [InlineData("LENOVO", "To be filled by O.E.M.", false, null)]
-    [InlineData("LENOVO", "1S21CB000SMZPF3ABC12", false, null)] // product number and serial number in one
-    public void Lenovo_devices_link_to_their_support_page(string? manufacturer, string? serial, bool server, string? expected) =>
-        Assert.Equal(expected, DeviceLinks.LenovoPage(manufacturer, serial, server));
-
-    [Theory]
     [InlineData("st-business://com.splashtop.business?uuid={uuid}", "st-business://com.splashtop.business?uuid=a%26b%20c")]
     [InlineData("st-business://com.splashtop.business?account=&mac={mac}", "st-business://com.splashtop.business?account=&mac=3C5282AABBCC")]
     [InlineData("splashtop-onprem://connect/{macWithColons}/{uuid}", "splashtop-onprem://connect/3C:52:82:AA:BB:CC/a%26b%20c")]

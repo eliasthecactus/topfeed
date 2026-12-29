@@ -163,7 +163,7 @@ public static class ExploreFields
     public const string Os = "tf.os", OsVersion = "tf.osVersion";
     /// <summary>"Enterprise", "24H2", and the version with its patch level ("26100.2605").</summary>
     public const string OsEdition = "tf.osEdition", OsRelease = "tf.osRelease", OsBuild = "tf.osBuild";
-    public const string Manufacturer = "tf.manufacturer", Model = "tf.model";
+    public const string Manufacturer = "tf.manufacturer", Model = "tf.model", ModelNumber = "tf.modelNumber";
     /// <summary>Encryption of the drive with the operating system: On, Off, or Suspended or not finished.</summary>
     public const string Encryption = "tf.encryption";
     public const string EncryptionMethod = "tf.encryptionMethod";
@@ -173,7 +173,7 @@ public static class ExploreFields
     /// <summary>The fields above: they are the same values as TOPdesk fields can have, but not in the tables of the feed.</summary>
     public static readonly IReadOnlySet<string> Facts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        Os, OsVersion, OsEdition, OsRelease, OsBuild, Manufacturer, Model, Encryption, EncryptionMethod, Tpm, SecureBoot, Compliance, BiosPassword, PowerOnPassword,
+        Os, OsVersion, OsEdition, OsRelease, OsBuild, Manufacturer, Model, ModelNumber, Encryption, EncryptionMethod, Tpm, SecureBoot, Compliance, BiosPassword, PowerOnPassword,
         WarrantyEnd, WarrantyStart, WarrantyName, ShippedOn,
     };
     /// <summary>Prefix of the accounts and access values: "tf.access." and the field key (rdp_enabled ...), or "accountNames".</summary>
@@ -217,6 +217,7 @@ public static class ExploreFields
         new(OsBuild, "Operating system build (TopFeed)", ExploreScope.Device, ExploreKind.Version, "System"),
         new(Manufacturer, "Manufacturer (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
         new(Model, "Model (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
+        new(ModelNumber, "Model number (TopFeed)", ExploreScope.Device, ExploreKind.Text, "System"),
         new(Encryption, "Drive encryption", ExploreScope.Device, ExploreKind.Text, "Security"),
         new(EncryptionMethod, "Encryption method", ExploreScope.Device, ExploreKind.Text, "Security"),
         new(Tpm, "TPM", ExploreScope.Device, ExploreKind.Text, "Security"),
