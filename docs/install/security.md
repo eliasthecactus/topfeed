@@ -161,7 +161,7 @@ Off by default. See [Network access](../admin/network-access.md).
 
 - The rules are checked for every request before anything else answers: before sign-in, keys, links and the redirect to HTTPS. What belongs to no part of its own counts as the web interface, so nothing is open by accident.
 - The address comes from the connection. `X-Forwarded-For` counts only from a trusted proxy.
-- An address that stands for many clients (the gateway of a container's network, a proxy that is not trusted or does not name its client) counts only when it is in a list itself, never through a network around it.
+- An address that stands for many clients (the gateway of a container's network, a proxy that is not trusted or does not name its client) counts only when it is in a list itself, never through a network around it. A proxy that is not trusted and adds no header of its own cannot be told from a client.
 - An address is no proof of who somebody is. The rules replace neither sign-in nor keys.
 - When the rules are changed, open pages of addresses that are no longer allowed lose their connection.
 - Whoever can change the container's configuration can switch the rules off with `NetworkAccess__Enabled=false`.

@@ -1,4 +1,3 @@
-@inject NetworkAccess Access
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -17,7 +16,7 @@
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 <body>
-    <Routes Sender="@(HttpContext is null ? null : Access.SenderOf(HttpContext))" @rendermode="InteractiveServer" />
+    <Routes @rendermode="InteractiveServer" />
     @* Fluent UI loads IMask (number inputs) from unpkg.com unless window.IMask already exists.
        TopFeed must run without internet access, so it ships its own copy. If you add a FluentSortableList,
        ship SortableJS the same way (window.Sortable). *@
@@ -26,7 +25,3 @@
     <script src="app.js"></script>
 </body>
 </html>
-
-@code {
-    [CascadingParameter] private HttpContext? HttpContext { get; set; }
-}

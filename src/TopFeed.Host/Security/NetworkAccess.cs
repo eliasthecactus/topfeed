@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Microsoft.JSInterop;
 using TopFeed.Infrastructure.Sync;
 using IPNetwork = System.Net.IPNetwork;
 
@@ -14,7 +15,7 @@ public enum SenderKind
     ContainerGateway,
     /// <summary>A proxy that TopFeed does not trust, so what it says about its client is ignored.</summary>
     UntrustedProxy,
-    /// <summary>A trusted proxy that does not say who its client is.</summary>
+    /// <summary>A trusted proxy that does not say who its client is, or not in a way TopFeed can use.</summary>
     SilentProxy,
 }
 
@@ -33,17 +34,20 @@ public sealed record AccessAreas(IReadOnlyList<AccessArea> Areas);
 /// address that stands for many people only counts when it is in the list itself: Docker's networks lie in 172.16.0.0/12, and
 /// with that range allowed everybody would be internal whose connection Docker forwards.
 /// </summary>
-public sealed class NetworkAccess(SettingsStore settings, ReverseProxyTrust proxies, IConfiguration configuration, ILogger<NetworkAccess> log)
+public sealed class NetworkAccess(SettingsStore settings, IConfiguration configuration, ILogger<NetworkAccess> log)
 {
     /// <summary>Way back in for an admin who locked everybody out: false in the configuration switches the rules off.</summary>
     public const string Switch = "NetworkAccess:Enabled";
     private const int MaxRefused = 100;
+    private const int MaxLoggedPerHour = 100;
     private static readonly AccessAreas WebOnly = new([AccessArea.Web]);
 
     private readonly ConcurrentDictionary<HttpContext, Sender> openPages = new();
     private readonly Dictionary<(Sender, AccessArea), (RefusedSender Entry, DateTimeOffset LoggedAt)> refused = [];
+    private readonly SemaphoreSlim reloading = new(1, 1);
     private volatile Rules current = new(new NetworkAccessConfig());
-    private volatile IReadOnlyList<IPAddress> gateways = [];
+    private DateTimeOffset loggingSince = DateTimeOffset.MinValue;
+    private int logged;
 
     /// <summary>The rules with their addresses read.</summary>
     private sealed class Rules(NetworkAccessConfig config)
@@ -60,8 +64,8 @@ public sealed class NetworkAccess(SettingsStore settings, ReverseProxyTrust prox
         {
             if (!Enabled) return true;
             var address = IPAddress.TryParse(sender.Address, out var ip) ? ip : null;
-            // The health check of the container itself.
-            if (area == AccessArea.Monitoring && address is not null && IPAddress.IsLoopback(address)) return true;
+            // The health check of the container itself, but not what a proxy next to it passes on.
+            if (area == AccessArea.Monitoring && sender.Kind != SenderKind.UntrustedProxy && address is not null && IPAddress.IsLoopback(address)) return true;
             var (mode, networks) = byArea[area];
             return mode switch
             {
@@ -92,23 +96,24 @@ public sealed class NetworkAccess(SettingsStore settings, ReverseProxyTrust prox
     /// </summary>
     public async Task ReloadAsync(CancellationToken ct = default)
     {
-        var config = AllowedByConfiguration ? await settings.GetOrThrowAsync<NetworkAccessConfig>(SettingKeys.NetworkAccess, ct) : new NetworkAccessConfig();
-        gateways = ReverseProxyTrust.ContainerGateways();
-        current = new Rules(config);
-        foreach (var (context, sender) in openPages)
-            if (!current.Allow(AccessArea.Web, sender)) context.Abort();
+        // One at a time, each reading after it got its turn: of two saves shortly after each other the earlier rules must not stay.
+        await reloading.WaitAsync(ct);
+        try
+        {
+            var config = AllowedByConfiguration ? await settings.GetOrThrowAsync<NetworkAccessConfig>(SettingKeys.NetworkAccess, ct) : new NetworkAccessConfig();
+            current = new Rules(config);
+            foreach (var (context, sender) in openPages)
+            {
+                if (current.Allow(AccessArea.Web, sender)) continue;
+                try { context.Abort(); }
+                catch (ObjectDisposedException) { } // closed by itself just now
+            }
+        }
+        finally { reloading.Release(); }
     }
 
-    public Sender SenderOf(HttpContext context)
-    {
-        if (context.Connection.RemoteIpAddress is not { } remote) return new Sender("", SenderKind.Client);
-        var address = NetworkAddress.Normalize(remote);
-        return new Sender(address.ToString(),
-            ReverseProxyTrust.IsFromUntrustedProxy(context) ? SenderKind.UntrustedProxy
-            : gateways.Contains(address) ? SenderKind.ContainerGateway
-            : proxies.IsTrusted(address) ? SenderKind.SilentProxy
-            : SenderKind.Client);
-    }
+    public static Sender SenderOf(HttpContext context) => context.Connection.RemoteIpAddress is { } remote
+        ? new Sender(NetworkAddress.Normalize(remote).ToString(), ReverseProxyTrust.KindOf(context)) : new Sender("", SenderKind.Client);
 
     /// <summary>Whether these rules, saved or not, let the sender open a part.</summary>
     public static bool Allows(NetworkAccessConfig config, AccessArea area, Sender sender) => new Rules(config).Allow(area, sender);
@@ -175,7 +180,7 @@ public sealed class NetworkAccess(SettingsStore settings, ReverseProxyTrust prox
     private void Note(Sender sender, AccessArea area)
     {
         var now = DateTimeOffset.UtcNow;
-        bool write;
+        bool write, last;
         lock (refused)
         {
             var known = refused.TryGetValue((sender, area), out var before);
@@ -183,13 +188,31 @@ public sealed class NetworkAccess(SettingsStore settings, ReverseProxyTrust prox
             write = !known || now - before.LoggedAt > TimeSpan.FromHours(1);
             if (!known && refused.Count >= MaxRefused) refused.Remove(refused.MinBy(r => r.Value.Entry.LastAt).Key);
             refused[(sender, area)] = (new RefusedSender(sender, area, (known ? before.Entry.Times : 0) + 1, now), write ? now : before.LoggedAt);
+            // And not more than so many in all: an address that was pushed out of the list by others counts as a new one.
+            if (write && now - loggingSince > TimeSpan.FromHours(1)) (loggingSince, logged) = (now, 0);
+            write = write && ++logged <= MaxLoggedPerHour;
+            last = write && logged == MaxLoggedPerHour;
         }
         if (write) log.LogWarning("Network access: {Address} ({Kind}) was refused for {Area}", sender.Address, sender.Kind, Title(area));
+        if (last) log.LogWarning("Network access: {Count} refusals logged within an hour, no more until the hour is over. The page Network access has the latest ones", MaxLoggedPerHour);
     }
 }
 
 public static class NetworkAccessExtensions
 {
+    /// <summary>
+    /// Tells a page as which address TopFeed sees the browser now. The page cannot know: its connection stays open when the
+    /// computer changes the network or when another proxy is trusted.
+    /// </summary>
+    public static void MapSender(this IEndpointRouteBuilder app) => app.MapGet("/network-access/sender", (HttpContext context) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Text(Json.Write(NetworkAccess.SenderOf(context)), "application/json");
+    }).RequireAuthorization(Policies.Viewer);
+
+    /// <summary>The answer of <see cref="MapSender"/> for the browser of this page. Null: the browser does not get through to TopFeed, or the rules refuse it.</summary>
+    public static async Task<Sender?> SenderAsync(this IJSRuntime js) => Json.TryRead<Sender>(await js.InvokeAsync<string?>("topFeed.sender"));
+
     /// <summary>Says to which part of TopFeed an endpoint belongs, for the rules of the Network access page.</summary>
     public static TBuilder InArea<TBuilder>(this TBuilder builder, params AccessArea[] areas) where TBuilder : IEndpointConventionBuilder =>
         builder.WithMetadata(new AccessAreas(areas));

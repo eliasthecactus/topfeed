@@ -18,7 +18,13 @@ window.topFeed = {
             .then(buffer => window.topFeed.save(fileName, new Blob([buffer], { type: contentType || "text/csv" })))
             .catch(e => console.error("Download failed", e));
     },
-    copy: function (text) { return navigator.clipboard.writeText(text); }
+    copy: function (text) { return navigator.clipboard.writeText(text); },
+    // As which address TopFeed sees this browser, as JSON; null when it does not let it in.
+    sender: function () {
+        return fetch("network-access/sender", { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) })
+            .then(r => r.ok ? r.text() : null)
+            .catch(() => null);
+    }
 };
 
 // Tooltips: every element with a title shows it in a styled bubble, sooner than the browser does and also on

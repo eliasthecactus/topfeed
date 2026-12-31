@@ -2,6 +2,7 @@
 @inherits AppPage
 @inject SettingsStore Settings
 @inject NetworkAccess Access
+@inject IJSRuntime JS
 <PageTitle>Network access · TopFeed</PageTitle>
 
 <PageHeader Title="Network access" Docs="admin/network-access" Description="Which IP addresses and networks may open which part of TopFeed. For an installation without a reverse proxy that decides this, and as a second check behind one. Sign-in, keys and links stay as they are: this comes before them. Off by default." />
@@ -24,9 +25,9 @@ else
         <div class="tf-switch-row">
             <FluentSwitch Label="Limit access by address" @bind-Value="_enabled" Disabled="!IsAdmin" />
         </div>
-        @if (Sender is { Address.Length: > 0 })
+        @if (_sender is { Address.Length: > 0 })
         {
-            <p class="tf-help">TopFeed sees you as <code>@Sender.Address</code>.</p>
+            <p class="tf-help">TopFeed sees you as <code>@_sender.Address</code>.</p>
             @if (SenderProblem is { } hint)
             {
                 <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Class="tf-mt-s">@hint</FluentMessageBar>
@@ -96,9 +97,8 @@ else
 <SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="@(Problem is null)" OnSave="Save" OnDiscard="LoadAsync" SavedText="All changes saved. They apply at once." />
 
 @code {
-    /// <summary>Where this page was opened from.</summary>
-    [CascadingParameter] private Sender? Sender { get; set; }
-
+    /// <summary>As whom TopFeed sees this browser. Null until the browser has asked.</summary>
+    private Sender? _sender;
     private bool _enabled;
     private List<Row> _rows = [];
     private IReadOnlyList<RefusedSender> _refused = [];
@@ -115,10 +115,13 @@ else
         public List<string> Addresses { get; } = [.. rule.Addresses];
     }
 
-    private NetworkAccessConfig Build() => new()
+    private NetworkAccessConfig Build() => Build(_enabled, _rows);
+    /// <summary>What the page would save if nothing was changed: with the defaults of the parts that are not stored.</summary>
+    private static NetworkAccessConfig Build(NetworkAccessConfig stored) => Build(stored.Enabled, Rows(stored));
+    private static NetworkAccessConfig Build(bool enabled, List<Row> rows) => new()
     {
-        Enabled = _enabled,
-        Rules = _rows.ToDictionary(r => r.Area, r => new AccessRule { Mode = r.Mode, Addresses = [.. r.Addresses] }),
+        Enabled = enabled,
+        Rules = rows.ToDictionary(r => r.Area, r => new AccessRule { Mode = r.Mode, Addresses = [.. r.Addresses] }),
     };
 
     private bool IsDirty => Loaded && Json.Write(Build()) != _snapshot;
@@ -132,16 +135,16 @@ else
             if (_rows.Where(r => r.Mode == AccessMode.Listed).FirstOrDefault(r => !StringListEditor.IsValid(r.Addresses)) is { } odd)
                 return $"{NetworkAccess.Title(odd.Area)}: an entry is empty or listed twice.";
             // Nobody locks out themselves by mistake: the last one who could correct it would be gone.
-            return !draft.Enabled || Sender is null || NetworkAccess.Allows(draft, AccessArea.Web, Sender) ? null
-                : $"With these rules you could not open TopFeed any more. Add your address {Sender.Address} to the web interface{(Sender.Kind == SenderKind.Client ? ", or a network it is in" : " as it is; a network around it does not count, see above")}.";
+            return !draft.Enabled || _sender is null || NetworkAccess.Allows(draft, AccessArea.Web, _sender) ? null
+                : $"With these rules you could not open TopFeed any more. Add your address {_sender.Address} to the web interface{(_sender.Kind == SenderKind.Client ? ", or a network it is in" : " as it is; a network around it does not count, see above")}.";
         }
     }
 
-    private string? SenderProblem => Sender?.Kind switch
+    private string? SenderProblem => _sender?.Kind switch
     {
         SenderKind.ContainerGateway => "This is not your address but the gateway of the container's network. Docker forwarded your connection and hides who you are, as Docker Desktop, rootless Docker and connections over IPv6 or from the Docker host itself do. Everybody who comes in this way has this address, so rules cannot tell them apart. The documentation says what helps.",
         SenderKind.UntrustedProxy => "This is the address of a proxy TopFeed does not trust, so everybody behind it has this address. If it is your reverse proxy, name it on the Certificates page under \"Reverse proxy\". Then TopFeed sees the real addresses.",
-        SenderKind.SilentProxy => "This is the address of your reverse proxy: it does not tell TopFeed who its client is. Let it send X-Forwarded-For, otherwise everybody behind it has this address.",
+        SenderKind.SilentProxy => "This is the address of your reverse proxy: it does not tell TopFeed who its client is, so everybody behind it has this address. Let it send X-Forwarded-For; with several proxies in a row, the last one has to pass on the address of the client alone.",
         _ => null,
     };
 
@@ -149,7 +152,7 @@ else
     {
         SenderKind.ContainerGateway => "Gateway of the container's network, real address hidden by Docker",
         SenderKind.UntrustedProxy => "Proxy that is not trusted (Certificates page)",
-        SenderKind.SilentProxy => "Reverse proxy without X-Forwarded-For",
+        SenderKind.SilentProxy => "Reverse proxy that does not name its client",
         _ => "Client",
     };
 
@@ -168,15 +171,32 @@ else
     {
         var config = await Settings.GetAsync<NetworkAccessConfig>(SettingKeys.NetworkAccess);
         _enabled = config.Enabled;
-        _rows = [.. Enum.GetValues<AccessArea>().Select(a => new Row(a, config.RuleFor(a)))];
+        _rows = Rows(config);
         _refused = Access.Refused;
         _snapshot = Json.Write(Build());
     }
 
+    private static List<Row> Rows(NetworkAccessConfig config) => [.. Enum.GetValues<AccessArea>().Select(a => new Row(a, config.RuleFor(a)))];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { _sender = await JS.SenderAsync(); }
+        catch (JSException) { return; } // Save asks again
+        catch (JSDisconnectedException) { return; }
+        StateHasChanged();
+    }
+
     private Task Save() => AdminAsync(async () =>
     {
+        // Another admin may have changed the rules since this page was opened, for example switched them on.
+        if (Json.Write(Build(await Settings.GetAsync<NetworkAccessConfig>(SettingKeys.NetworkAccess))) != _snapshot)
+            throw new InvalidOperationException("Somebody else has changed these rules in the meantime. Nothing was saved. Load the page again and repeat your change.");
+        _sender = await JS.SenderAsync();
         if (Problem is { } problem) throw new InvalidOperationException(problem);
         var config = Build();
+        if (config.Enabled && _sender is null)
+            throw new InvalidOperationException("TopFeed could not find out as which address it sees you, so these rules might keep you out. Nothing was saved. Load the page again and repeat your change.");
         await Settings.SetAsync(SettingKeys.NetworkAccess, config, UserName);
         await Access.ReloadAsync();
         _snapshot = Json.Write(config);

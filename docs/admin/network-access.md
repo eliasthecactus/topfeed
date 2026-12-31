@@ -13,7 +13,7 @@ This is about addresses, not people. What a person may do after signing in depen
 3. Look through the other parts and choose who may open each of them.
 4. Switch on "Limit access by address" and save.
 
-The rules apply at once, without a restart. A page that is open at an address that is no longer allowed loses its connection. TopFeed does not save rules that would keep out the address you are working from.
+The rules apply at once, without a restart. A page that is open at an address that is no longer allowed loses its connection. TopFeed does not save rules that would keep out the address you are working from. The same goes for the setting of the reverse proxy on the Certificates page while the rules are on.
 
 ## The parts
 
@@ -44,7 +44,9 @@ An entry is an IP address (`10.0.10.5`) or a network (`10.0.10.0/24`, `fd12:3456
 
 ## Who was refused
 
-A refused address gets the answer 403 with a short text. The table "Refused" shows the addresses since the start of TopFeed, with the part they wanted. Look there when somebody cannot get in: it has the address TopFeed sees, which is not always the one the computer shows. The log has a warning for each address and part, at most once an hour.
+A refused address gets the answer 403 with a short text. The table "Refused" shows the addresses since the start of TopFeed, with the part they wanted. Look there when somebody cannot get in: it has the address TopFeed sees, which is not always the one the computer shows. The table keeps the latest 100. The log has a warning for each address and part, at most once an hour, and not more than 100 an hour in all.
+
+Inside TOPdesk the browser does not show the text of a refused card, only that it could not load it.
 
 A refused push agent writes "This device was rejected by an administrator" to its log, because older agents know no other reason for this answer. It keeps its credential and reports again once its address is allowed.
 
@@ -73,17 +75,30 @@ What helps instead:
 If your proxy already decides who gets where, you need nothing here. If you want both, or want to decide it in TopFeed only:
 
 1. Trust the proxy on the [Certificates](./certificates.md) page under "Reverse proxy", or in the [configuration](../install/configuration.md). Only then does TopFeed see the clients and not the proxy.
-2. The proxy has to send `X-Forwarded-For`. The bundled Caddy does.
+2. The proxy has to send `X-Forwarded-For` with the address of its client, **in place of what the client sent itself**. The bundled Caddy does. In nginx it is `proxy_set_header X-Forwarded-For $remote_addr;`: without that line nginx passes on the header of the client, and anybody could write an allowed address into it.
 3. Enter the addresses of the clients, not that of the proxy.
 
-If the proxy is not trusted, or does not say who its client is, its address stands for everybody behind it. As with the gateway of a container it then only counts when it is in a list itself, and the page and the table "Refused" say so.
+With several proxies in a row, TopFeed takes the client from the last one only, so that one has to pass on the address of the real client.
+
+A proxy that is trusted but does not say who its client is, and one that is not trusted, stand for everybody behind them. As with the gateway of a container, such an address only counts when it is in a list itself, and the page and the table "Refused" say so.
+
+> [!WARNING]
+> TopFeed recognises a proxy that is not trusted by the headers it adds (`X-Forwarded-*`, `X-Real-IP`, `Forwarded` or `Via`). nginx with nothing but `proxy_pass`, or a load balancer that passes on the bare connection, adds none and looks like a client. If its address lies in a network you allow, **everybody behind it gets in**. Trust the proxy, or allow no network it is in.
 
 > [!WARNING]
 > Whoever reaches TopFeed from an address you trust as a proxy can claim to be any client. With "Also trust the networks of this container" that includes every connection Docker forwards. Publish TopFeed's own port only on `127.0.0.1` then, so that the proxy is the only way in: see [Reverse proxy](../install/reverse-proxy.md).
 
 ## Locked out
 
-If nobody can open TopFeed any more, for example because your network has new addresses, set `NetworkAccess__Enabled=false` in `.env` or in the compose file and create the container again (`docker compose up -d`). The rules are then ignored and every part is open. Correct them on the page, remove the setting and create the container again.
+If nobody can open TopFeed any more, for example because your network has new addresses or another proxy in front, switch the rules off in the configuration and create the container again:
+
+| Installation | How |
+| --- | --- |
+| Compose stack | `NetworkAccess__Enabled=false` in `.env`, then `docker compose up -d` |
+| All-in-one stack | The same in `.env`, then `docker compose -f docker-compose.full.yml up -d`. A compose file from before this version does not pass it on: add `NetworkAccess__Enabled: "false"` under `environment`. |
+| `docker run` | Remove the container and start it again with the same options and `-e NetworkAccess__Enabled=false`. The data is in the volume. |
+
+The rules are then ignored and every part is open. Correct them on the page, remove the setting and create the container again.
 
 TopFeed does not start when the stored rules cannot be read, instead of being open to everybody. The same setting helps.
 

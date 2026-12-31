@@ -1,4 +1,3 @@
-<CascadingValue Value="Sender" IsFixed="true">
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)">
@@ -22,9 +21,3 @@
         </LayoutView>
     </NotFound>
 </Router>
-</CascadingValue>
-
-@code {
-    /// <summary>Where the page was opened from. An open page has no request of its own that could tell.</summary>
-    [Parameter] public Sender? Sender { get; set; }
-}

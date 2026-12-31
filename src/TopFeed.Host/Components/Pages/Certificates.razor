@@ -5,6 +5,7 @@
 @inject TrustedCaStore Cas
 @inject IJSRuntime JS
 @inject ReverseProxyTrust ProxyTrust
+@inject NetworkAccess Access
 @inject TopFeed.Infrastructure.Sync.SettingsStore SettingsStore
 @using TopFeed.Host.Security
 <PageTitle>Certificates · TopFeed</PageTitle>
@@ -262,15 +263,26 @@
         return buffer.ToArray();
     }
 
+    private async Task StoreProxy(TopFeed.Infrastructure.Sync.ReverseProxyConfig config)
+    {
+        await SettingsStore.SetAsync(TopFeed.Infrastructure.Sync.SettingKeys.ReverseProxy, config, UserName);
+        await ProxyTrust.ReloadAsync();
+    }
+
     private Task SaveProxy() => AdminAsync(async () =>
     {
         var entries = Names(_proxyText);
         if (entries.Select(ReverseProxyTrust.Check).FirstOrDefault(e => e is not null) is { } problem) throw new InvalidOperationException(problem);
         if (_proxyEnabled && entries.Count == 0 && !_proxyContainer)
             throw new InvalidOperationException("Name at least one proxy, or trust the networks of this container.");
-        await SettingsStore.SetAsync(TopFeed.Infrastructure.Sync.SettingKeys.ReverseProxy,
-            new TopFeed.Infrastructure.Sync.ReverseProxyConfig { Enabled = _proxyEnabled, Trusted = entries, TrustContainerNetworks = _proxyContainer }, UserName);
-        await ProxyTrust.ReloadAsync();
+        var before = await SettingsStore.GetAsync<TopFeed.Infrastructure.Sync.ReverseProxyConfig>(TopFeed.Infrastructure.Sync.SettingKeys.ReverseProxy);
+        await StoreProxy(new() { Enabled = _proxyEnabled, Trusted = entries, TrustContainerNetworks = _proxyContainer });
+        // The rules by address go by the address that follows from this setting. Only a request shows which one that is.
+        if (Access.Active && await JS.SenderAsync() is null)
+        {
+            await StoreProxy(before);
+            throw new InvalidOperationException("Not saved: with this setting the rules of the Network access page would keep you out. Change the rules first, or check the address of the proxy.");
+        }
     }, "Saved. TopFeed applies it to new requests.");
 
     private Task CreateCsr() => AdminAsync(async () =>

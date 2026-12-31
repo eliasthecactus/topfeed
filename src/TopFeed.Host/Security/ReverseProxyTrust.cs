@@ -21,19 +21,26 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
 {
     private static readonly TimeSpan RefreshAfter = TimeSpan.FromMinutes(2);
     private readonly ILogger log = loggers.CreateLogger<ReverseProxyTrust>();
-    private volatile State current = new(null, []);
+    private volatile State current = new(null, [], []);
     private DateTimeOffset loadedAt = DateTimeOffset.MinValue;
     private int refreshing;
 
-    private sealed record State(ForwardedHeadersMiddleware? Middleware, IReadOnlyList<TrustedProxy> Trusted);
+    private sealed record State(ForwardedHeadersMiddleware? Middleware, IReadOnlyList<TrustedProxy> Trusted, IReadOnlyList<IPAddress> Gateways)
+    {
+        private readonly List<IPNetwork> networks = [.. Trusted.Select(t => NetworkAddress.Read(t.Address, out _)).OfType<IPNetwork>()];
 
-    private static readonly object ProxyIgnored = new();
+        /// <param name="itself">Only an entry for this one address counts, not a network around it.</param>
+        public bool Trusts(IPAddress address, bool itself) =>
+            networks.Any(n => itself ? n.BaseAddress.Equals(address) && n.PrefixLength == address.GetAddressBytes().Length * 8 : n.Contains(address));
+    }
 
-    /// <summary>The request names another client behind its address, but the address is no trusted proxy, so that is ignored.</summary>
-    public static bool IsFromUntrustedProxy(HttpContext context) => context.Items.ContainsKey(ProxyIgnored);
+    /// <summary>What a proxy adds to the requests it passes on. One that adds nothing cannot be told from a client.</summary>
+    private static readonly string[] ProxyHeaders = ["X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "X-Real-IP", "Via"];
 
-    /// <summary>The address is one of a trusted proxy.</summary>
-    public bool IsTrusted(IPAddress address) => current.Trusted.Any(t => NetworkAddress.Read(t.Address, out _) is { } net && net.Contains(address));
+    private static readonly object Kind = new();
+
+    /// <summary>Whose address the request has, as <see cref="Apply"/> found out.</summary>
+    public static SenderKind KindOf(HttpContext context) => context.Items[Kind] is SenderKind kind ? kind : SenderKind.Client;
 
     /// <summary>What is trusted now, with its origin.</summary>
     public IReadOnlyList<TrustedProxy> Trusted => current.Trusted;
@@ -145,7 +152,7 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
             }
             middleware = new ForwardedHeadersMiddleware(_ => Task.CompletedTask, loggers, Options.Create(options));
         }
-        current = new State(middleware, trusted);
+        current = new State(middleware, trusted, ContainerGateways());
         loadedAt = DateTimeOffset.UtcNow;
     }
 
@@ -155,13 +162,26 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
     /// </summary>
     public void Apply(HttpContext context)
     {
-        var sender = context.Connection.RemoteIpAddress;
-        current.Middleware?.ApplyForwarders(context);
-        // What a trusted proxy said is taken out of X-Forwarded-For. A rest comes from somebody who is not trusted.
+        var state = current;
         var headers = context.Request.Headers;
-        var applied = !ReferenceEquals(sender, context.Connection.RemoteIpAddress);
-        if (headers.ContainsKey("X-Forwarded-For") || !applied && (headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Real-IP")))
-            context.Items[ProxyIgnored] = true;
+        var before = context.Connection.RemoteIpAddress;
+        var proxied = ProxyHeaders.Any(headers.ContainsKey);
+        state.Middleware?.ApplyForwarders(context);
+        if (context.Connection.RemoteIpAddress is { } remote)
+        {
+            // A trusted proxy named its client. What it said is taken out of X-Forwarded-For: a rest means that the client passes
+            // on requests of others too.
+            var named = !ReferenceEquals(before, remote);
+            if (named) proxied = headers.ContainsKey("X-Forwarded-For");
+            var address = NetworkAddress.Normalize(remote);
+            var gateway = state.Gateways.Contains(address);
+            context.Items[Kind] =
+                // A client that was named may well be in a network that is trusted because of the proxy in it.
+                state.Trusts(address, itself: named) && (proxied || !gateway) ? SenderKind.SilentProxy
+                : proxied ? SenderKind.UntrustedProxy
+                : gateway ? SenderKind.ContainerGateway
+                : SenderKind.Client;
+        }
         if (DateTimeOffset.UtcNow - loadedAt > RefreshAfter && Interlocked.Exchange(ref refreshing, 1) == 0)
             _ = Task.Run(async () =>
             {

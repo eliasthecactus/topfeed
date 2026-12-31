@@ -369,6 +369,7 @@ app.MapAssetCard();
 app.MapDashboardLinks();
 app.MapAgentScripts();
 app.MapDocsImages();
+app.MapSender();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);
 // Target of UseExceptionHandler: a plain answer without details.
 // A request the server could not read (body over the size limit, broken chunking, ...) is the client's error: 4xx.

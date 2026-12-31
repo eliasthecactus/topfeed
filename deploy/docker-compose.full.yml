@@ -21,6 +21,8 @@ services:
       Tls__Hostnames: ${TOPFEED_HOSTNAMES:-}
       # Address written into the agent install commands.
       Agent__PublicUrl: ${TOPFEED_PUBLIC_URL:-}
+      # false in .env ignores the rules of the page Network access: the way back in when they keep everybody out.
+      NetworkAccess__Enabled: "${NetworkAccess__Enabled:-true}"
     volumes:
       # Database, key ring and backups. Back it up as a whole, or run: docker compose exec topfeed topfeed-backup
       - data:/data

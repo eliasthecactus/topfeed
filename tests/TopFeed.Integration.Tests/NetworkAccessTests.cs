@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TopFeed.Host.Jobs;
 using TopFeed.Host.Security;
@@ -91,6 +92,9 @@ public sealed class NetworkAccessRuleTests
         var closed = Rules((AccessArea.Web, AccessMode.Listed, ["10.0.10.5"]), (AccessArea.Monitoring, AccessMode.Nobody, []));
         Assert.True(Allows(closed, AccessArea.Monitoring, "127.0.0.1"));
         Assert.True(Allows(closed, AccessArea.Monitoring, "::1"));
+        Assert.True(Allows(closed, AccessArea.Monitoring, "127.0.0.1", SenderKind.SilentProxy));
+        // What a proxy next to TopFeed passes on is no check of the container.
+        Assert.False(Allows(closed, AccessArea.Monitoring, "127.0.0.1", SenderKind.UntrustedProxy));
         Assert.False(Allows(closed, AccessArea.Monitoring, "10.0.10.5"));
         Assert.False(Allows(closed, AccessArea.Web, "127.0.0.1"));
     }
@@ -179,8 +183,8 @@ public sealed class NetworkAccessTests
     private static readonly (AccessArea Area, string[] Requests)[] Parts =
     [
         // "/agent" is a page, "/agent/windows" is not; what does not exist and what has no endpoint is the web interface.
-        (AccessArea.Web, ["GET /", "GET /login", "POST /login", "GET /setup", "GET /agent", "GET /docs", "POST /_blazor/negotiate", "GET /_framework/blazor.web.js.map", "POST /api/v1/admin/run", "GET /signin-oidc", "GET /nothing-here", "GET /viewer", "GET //view"]),
-        (AccessArea.Card, ["GET /embed/asset", "GET /EMBED/Asset/?key=x", "GET /embed/%61sset"]),
+        (AccessArea.Web, ["GET /", "GET /login", "POST /login", "GET /setup", "GET /agent", "GET /docs", "POST /_blazor/negotiate", "GET /_framework/blazor.web.js.map", "POST /api/v1/admin/run", "GET /signin-oidc", "GET /nothing-here", "GET /viewer", "GET /network-access/sender"]),
+        (AccessArea.Card, ["GET /embed/asset", "GET /EMBED/Asset/?key=x"]),
         (AccessArea.Dashboards, ["GET /view", "GET /View/?key=x"]),
         (AccessArea.Reporting, ["GET /odata/v1/", "GET /odata/v1/$metadata"]),
         (AccessArea.Assistants, ["POST /mcp"]),
@@ -217,6 +221,17 @@ public sealed class NetworkAccessTests
         using var plain = host.Browser("http");
         Assert.True(await RefusedAsync(plain, "GET /login", "203.0.113.7"));
 
+        // Paths an HTTP client would tidy up first belong to nothing, so to the web interface.
+        foreach (var path in new[] { "//view", "/x/../view", "/view//", "/view\\", "/health/live/../../login" })
+        {
+            var ctx = await host.Server.SendAsync(c =>
+            {
+                (c.Request.Method, c.Request.Scheme, c.Request.Host, c.Request.Path) = ("GET", "https", new HostString("localhost"), path);
+                c.Request.Headers[AddressHeader] = Of(AccessArea.Agents);
+            });
+            Assert.Equal((path, 403), (path, ctx.Response.StatusCode));
+        }
+
         // The page shows who was refused, and how often.
         var entry = Assert.Single(host.Access.Refused, r => r.Sender.Address == "203.0.113.7");
         Assert.Equal((AccessArea.Web, 1, SenderKind.Client), (entry.Area, entry.Times, entry.Sender.Kind));
@@ -238,6 +253,9 @@ public sealed class NetworkAccessTests
         Assert.True(await Via(("X-Forwarded-For", "10.0.10.5")));
         Assert.True(await Via(("X-Forwarded-For", "203.0.113.7"), ("X-Original-For", "10.0.50.2")));
         Assert.True(await Via(("X-Real-IP", "203.0.113.7")));
+        Assert.True(await Via(("X-Forwarded-Proto", "https")));
+        Assert.True(await Via(("X-Forwarded-Host", "topfeed.example.ch")));
+        Assert.True(await Via(("Via", "1.1 proxy")));
         Assert.Contains(host.Access.Refused, r => r.Sender == new Sender(proxy, SenderKind.UntrustedProxy));
 
         await host.Services.GetRequiredService<SettingsStore>().SetAsync(SettingKeys.ReverseProxy, new ReverseProxyConfig { Enabled = true, Trusted = [proxy] }, "test");
@@ -246,12 +264,71 @@ public sealed class NetworkAccessTests
         Assert.True(await Via(("X-Forwarded-For", "203.0.113.7"), ("X-Forwarded-Proto", "https")));
         // The client wrote an address of its own; the proxy added the real one at the end.
         Assert.True(await Via(("X-Forwarded-For", "10.0.10.5, 203.0.113.7")));
-        // A proxy that does not say who its client is.
+        // A proxy that does not say who its client is, or only in a way TopFeed does not read.
         Assert.True(await Via());
+        Assert.True(await Via(("X-Forwarded-Proto", "https")));
+        Assert.True(await Via(("X-Real-IP", "10.0.10.5")));
         Assert.Contains(host.Access.Refused, r => r.Sender == new Sender(proxy, SenderKind.SilentProxy));
         // Past the proxy: the headers of somebody else count for nothing.
         Assert.True(await RefusedAsync(browser, "GET /login", "203.0.113.7", ("X-Forwarded-For", "10.0.10.5")));
         Assert.False(await RefusedAsync(browser, "GET /login", "10.0.10.5"));
+    }
+
+    [Fact]
+    public async Task A_client_in_the_network_of_a_trusted_proxy_is_a_client_when_the_proxy_names_it()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var trust = new ReverseProxyTrust(p.Configuration, settings, NullLoggerFactory.Instance);
+        await settings.SetAsync(SettingKeys.ReverseProxy, new ReverseProxyConfig { Enabled = true, Trusted = ["192.168.1.0/24", "10.0.50.2", "10.0.50.3"] }, "test");
+        await trust.ReloadAsync();
+        Sender Seen(string from, params (string Name, string Value)[] headers)
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse(from);
+            foreach (var (name, value) in headers) ctx.Request.Headers[name] = value;
+            trust.Apply(ctx);
+            return NetworkAccess.SenderOf(ctx);
+        }
+        Assert.Equal(new("192.168.1.50", SenderKind.Client), Seen("192.168.1.2", ("X-Forwarded-For", "192.168.1.50"), ("Via", "1.1 proxy"), ("X-Real-IP", "192.168.1.50")));
+        // Without a name it may be the proxy or a client next to it.
+        Assert.Equal(new("192.168.1.50", SenderKind.SilentProxy), Seen("192.168.1.50"));
+        // Two proxies in a row: the last one names the first and not the client.
+        Assert.Equal(new("10.0.50.2", SenderKind.SilentProxy), Seen("10.0.50.3", ("X-Forwarded-For", "10.0.50.2")));
+        Assert.Equal(new("10.0.50.2", SenderKind.SilentProxy), Seen("10.0.50.3", ("X-Forwarded-For", "10.0.10.5, 10.0.50.2")));
+        Assert.Equal(new("10.0.60.9", SenderKind.UntrustedProxy), Seen("10.0.50.3", ("X-Forwarded-For", "10.0.10.5, 10.0.60.9")));
+        Assert.Equal(new("10.0.10.5", SenderKind.Client), Seen("10.0.50.3", ("X-Forwarded-For", "10.0.10.5")));
+        Assert.Equal(new("10.0.10.5", SenderKind.Client), Seen("10.0.10.5"));
+    }
+
+    private sealed class Lines : ILogger<NetworkAccess>
+    {
+        public readonly List<string> Written = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Written.Add(formatter(state, exception));
+    }
+
+    [Fact]
+    public async Task Many_refused_addresses_fill_neither_the_log_nor_the_list()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.NetworkAccess, new NetworkAccessConfig { Enabled = true, Rules = { [AccessArea.Web] = new AccessRule { Mode = AccessMode.Listed, Addresses = ["10.0.10.5"] } } }, "test");
+        var log = new Lines();
+        var access = new NetworkAccess(settings, p.Configuration, log);
+        await access.ReloadAsync();
+        for (var round = 0; round < 3; round++)
+            for (var n = 0; n < 500; n++)
+            {
+                var ctx = new DefaultHttpContext();
+                ctx.Connection.RemoteIpAddress = IPAddress.Parse($"10.1.{n / 250}.{n % 250 + 1}");
+                await access.HandleAsync(ctx, _ => throw new InvalidOperationException("let in"));
+                Assert.Equal(403, ctx.Response.StatusCode);
+            }
+        Assert.Equal(100, access.Refused.Count);
+        Assert.Equal(101, log.Written.Count);
+        Assert.Contains("no more until the hour is over", log.Written[^1]);
     }
 
     [Fact]
@@ -274,7 +351,7 @@ public sealed class NetworkAccessTests
         NetworkAccess Create(params (string, string?)[] values)
         {
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Item1, v => v.Item2)).Build();
-            return new NetworkAccess(settings, new ReverseProxyTrust(configuration, settings, NullLoggerFactory.Instance), configuration, NullLogger<NetworkAccess>.Instance);
+            return new NetworkAccess(settings, configuration, NullLogger<NetworkAccess>.Instance);
         }
         await settings.SetAsync(SettingKeys.NetworkAccess, new NetworkAccessConfig { Enabled = true, Rules = { [AccessArea.Web] = new AccessRule { Mode = AccessMode.Listed, Addresses = ["10.0.10.5"] } } }, "test");
         var access = Create();
@@ -284,6 +361,13 @@ public sealed class NetworkAccessTests
         await p.QueryAsync(db => db.Settings.Where(s => s.Key == SettingKeys.NetworkAccess).ExecuteUpdateAsync(s => s.SetProperty(x => x.ValueJson, "{\"enabled\":\"?\"}")));
         await Assert.ThrowsAsync<InvalidOperationException>(() => access.ReloadAsync());
         Assert.True(access.Active);
+
+        // The application itself does not start either, and says what helps.
+        await using (var host = await StartAsync(p))
+        {
+            var stopped = Assert.ThrowsAny<Exception>(() => host.Services);
+            Assert.Contains("NetworkAccess__Enabled=false", stopped.ToString());
+        }
 
         var off = Create((NetworkAccess.Switch, "false"));
         await off.ReloadAsync();
@@ -303,7 +387,7 @@ public sealed class NetworkAccessTests
     {
         await using var p = await Pipeline.CreateAsync();
         var settings = p.Services.GetRequiredService<SettingsStore>();
-        var access = new NetworkAccess(settings, new ReverseProxyTrust(p.Configuration, settings, NullLoggerFactory.Instance), p.Configuration, NullLogger<NetworkAccess>.Instance);
+        var access = new NetworkAccess(settings, p.Configuration, NullLogger<NetworkAccess>.Instance);
         await access.ReloadAsync();
         (Task Ends, Connection Connection) Open(string from)
         {
