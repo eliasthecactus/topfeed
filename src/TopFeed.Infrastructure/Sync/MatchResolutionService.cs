@@ -268,7 +268,7 @@ public sealed class MatchResolutionService(
         return new(true, "Serial added to the blocklist; affected records are re-matched in the next run.");
     }
 
-    /// <summary>Template and fields proposed for a new TOPdesk asset of an unknown cluster (TOPdesk field ID → value).</summary>
+    /// <summary>Name, template and fields proposed for a new TOPdesk asset of an unknown cluster (TOPdesk field ID → value).</summary>
     /// <param name="templateKey">Use this template instead of the one template routing chose.</param>
     public async Task<(string Name, AssetTemplate? Template, Dictionary<string, string?> Fields)> ProposeAssetAsync(Guid clusterId, CancellationToken ct = default,
         string? templateKey = null)
@@ -290,16 +290,6 @@ public sealed class MatchResolutionService(
         }
         var name = own ?? (c.Hostname ?? VmNames.Of(c) ?? c.Serial ?? c.ClusterKey).ToUpperInvariant();
         return (name, template, fields);
-    }
-
-    /// <summary>Fields for a new asset in another template, from the records of the unknown device.</summary>
-    public async Task<Dictionary<string, string?>> ProposeFieldsAsync(Guid clusterId, string? templateKey, CancellationToken ct = default)
-    {
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var c = await db.UnknownClusters.AsNoTracking().FirstOrDefaultAsync(x => x.Id == clusterId, ct)
-                ?? throw new InvalidOperationException("Unknown device not found.");
-        var mapping = await settings.MappingAsync(ct);
-        return (await ProposeAsync(db, c, mapping, (await settings.RulesAsync(ct)).ToMergePolicy(), mapping.Template(templateKey), ct)).Fields;
     }
 
     /// <summary>

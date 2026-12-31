@@ -229,7 +229,7 @@
                     else
                     {
                         <div class="tf-form-grid">
-                            <FluentSelect TOption="Opt" TValue="string" Label="Template" title="The TOPdesk template of the new asset. Another template loads its fields; values you typed for fields it also has are kept." Items="_templates" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                            <FluentSelect TOption="Opt" TValue="string" Label="Template" title="The TOPdesk template of the new asset. Another template loads its asset name and fields; a name you typed, and values you typed for fields it also has, are kept." Items="_templates" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
                                           Value="@_newTemplate" ValueChanged="TemplateChanged" />
                             <FluentTextInput Label="Asset name" @bind-Value="_newName" Required="true" Immediate="true"
                                              Message="@(string.IsNullOrWhiteSpace(_newName) ? "A name is required." : null)" MessageState="@(string.IsNullOrWhiteSpace(_newName) ? MessageState.Error : null)" />
@@ -283,7 +283,7 @@
             <FluentButton OnClick="() => _panelOpen = false">Close</FluentButton>
             @if (_sel.ClusterId is not null && _templates.Count > 0)
             {
-                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newTemplate))" Loading="Busy" OnClick="CreateAsset" Title="Creates the asset in TOPdesk with the template, name and values above, after a confirmation. While dry run is on, it is only recorded as a planned change.">Create asset</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || _proposing || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newTemplate))" Loading="Busy" OnClick="CreateAsset" Title="Creates the asset in TOPdesk with the template, name and values above, after a confirmation. While dry run is on, it is only recorded as a planned change.">Create asset</FluentButton>
             }
         }
         else
@@ -332,6 +332,8 @@
         public string FieldId { get; init; } = "";
         public string Label { get; init; } = "";
         public string? Value { get; set; }
+        /// <summary>What TopFeed proposed. Another value was typed by someone.</summary>
+        public string? Proposed { get; set; }
         /// <summary>Options of a TOPdesk dropdown field; null for a text field.</summary>
         public List<Opt>? Options { get; init; }
         /// <summary>The TopFeed value for which the dropdown field has no option.</summary>
@@ -374,6 +376,10 @@
     private TopdeskMappingConfig _mapping = new();
     private List<Opt> _templates = [];
     private string? _newTemplate, _newName;
+    /// <summary>The name TopFeed proposed for the chosen template. Another name was typed by someone.</summary>
+    private string? _proposedName;
+    /// <summary>The name and fields of another template are on their way: nothing is created with the old ones.</summary>
+    private bool _proposing;
     private List<FieldValueRow> _newFields = [];
 
     private DeviceTabs? _tabs;
@@ -769,8 +775,9 @@
         _vmNames = [];
         _software = [];
         _newFields = [];
-        _newName = null;
+        _newName = _proposedName = null;
         _newTemplate = null;
+        _proposing = false;
         await using var db = await DbFactory.CreateDbContextAsync();
         var q = row.ClusterId is { } cid
             ? db.SourceRecords.AsNoTracking().Where(x => x.ClusterId == cid && !x.IsDeleted)
@@ -805,7 +812,7 @@
             var (name, template, fields) = await svc.ProposeAssetAsync(clusterId);
             if (seq != _openSeq) return;
             _options = options;
-            _newName = name;
+            _newName = _proposedName = name;
             _newTemplate = template?.Key;
             FillFields(template, fields);
         }
@@ -816,25 +823,42 @@
 
     private async Task TemplateChanged(string? key)
     {
-        if (_sel?.ClusterId is not { } clusterId) return;
+        if (_sel?.ClusterId is not { } clusterId || string.IsNullOrEmpty(key) || key == _newTemplate) return;
         _newTemplate = key;
+        _proposing = true;
         var seq = _openSeq;
-        var proposed = await Create<MatchResolutionService>().ProposeFieldsAsync(clusterId, key);
-        // The answer of an earlier choice (or for a row that is no longer open) must not replace the current fields.
-        if (seq != _openSeq || _newTemplate != key) return;
-        var edited = _newFields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).ToDictionary(f => f.FieldId, f => f.Value);
-        // Values typed for a field that the new template also has are kept.
-        foreach (var id in proposed.Keys.ToList())
-            if (edited.TryGetValue(id, out var v)) proposed[id] = v;
-        FillFields(_mapping.Template(key), proposed);
+        // The answer of an earlier choice (or for a row that is no longer open) must not replace the current values.
+        bool Current() => seq == _openSeq && _newTemplate == key;
+        try
+        {
+            var (name, template, proposed) = await Create<MatchResolutionService>().ProposeAssetAsync(clusterId, templateKey: key);
+            if (!Current()) return;
+            // What someone typed stays. What TopFeed proposed for the other template does not: its name follows another
+            // pattern ("NB-0601" for a desktop), and its fields can hold other values.
+            if (string.IsNullOrWhiteSpace(_newName) || _newName == _proposedName) _newName = name;
+            _proposedName = name;
+            var typed = _newFields.Where(f => !string.IsNullOrWhiteSpace(f.Value) && f.Value != f.Proposed).ToDictionary(f => f.FieldId, f => f.Value);
+            FillFields(template, proposed, typed);
+        }
+        finally
+        {
+            if (Current()) _proposing = false;
+        }
     }
 
-    private void FillFields(AssetTemplate? template, IReadOnlyDictionary<string, string?> values)
+    private void FillFields(AssetTemplate? template, IReadOnlyDictionary<string, string?> values, IReadOnlyDictionary<string, string?>? typed = null)
     {
         var map = template?.Fields ?? [];
         var labels = map.GroupBy(m => m.TopdeskFieldId).ToDictionary(g => g.Key, g => Display.Field(g.First().FieldKey));
         var ids = map.Select(m => m.TopdeskFieldId).Concat(values.Keys).Distinct();
-        _newFields = ids.Select(id => Row(id, labels.GetValueOrDefault(id) ?? id, values.GetValueOrDefault(id), map.FirstOrDefault(m => m.TopdeskFieldId == id))).ToList();
+        _newFields = ids.Select(id =>
+        {
+            FieldValueRow Of(string? value) => Row(id, labels.GetValueOrDefault(id) ?? id, value, map.FirstOrDefault(m => m.TopdeskFieldId == id));
+            var proposed = Of(values.GetValueOrDefault(id));
+            var row = typed?.GetValueOrDefault(id) is { } mine ? Of(mine) : proposed;
+            row.Proposed = proposed.Value;
+            return row;
+        }).ToList();
     }
 
     private Dictionary<string, List<(string Id, string Name)>> _options = [];

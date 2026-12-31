@@ -72,7 +72,7 @@ Opening a machine shows its values, its records, its software (already in the so
 
 - **Link to this asset** for one of the proposed assets: all records of the machine are linked to it
 - **Link all records** to an asset you search for, or **Link** a single record
-- **Create asset** in TOPdesk with the template [template routing](../admin/template-routing.md) chooses (respects dry run). The template can be changed; values typed for fields that the other template also has are kept. Dropdown fields offer the known options of the TOPdesk field; a value without a matching option is shown as a note and left empty.
+- **Create asset** in TOPdesk with the template [template routing](../admin/template-routing.md) chooses (respects dry run). The template can be changed: the asset name then follows the [Asset-ID pattern](../admin/asset-ids.md) of the other template, and its fields are loaded. A name you typed is kept, and so are values you typed for fields that the other template also has. Dropdown fields offer the known options of the TOPdesk field; a value without a matching option is shown as a note and left empty.
 - **None of these assets**: closes the decision and leaves the records unlinked
 - **Ignore this serial number**, when the group only exists because of a meaningless serial
 

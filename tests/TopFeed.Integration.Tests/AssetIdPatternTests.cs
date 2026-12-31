@@ -148,6 +148,39 @@ public sealed class AssetIdPatternTests
         Assert.All(names, n => Assert.StartsWith("A-", n));
     }
 
+    /// <summary>The Devices page asks for the proposal again when someone chooses another template there.</summary>
+    [Fact]
+    public async Task Another_template_proposes_the_name_of_its_own_pattern()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var mapping = await settings.MappingAsync();
+        var first = mapping.HardwareTemplates[0];
+        await settings.SetAsync(SettingKeys.TopdeskMapping, mapping with
+        {
+            HardwareTemplates =
+            [
+                first with { Key = "nb", Name = "Notebook", AssetIdPattern = "LAP-{counter:4}" },
+                first with { Key = "pc", Name = "Desktop", AssetIdPattern = "DESK-{counter:5}" },
+                first with { Key = "plain", Name = "Without a pattern", AssetIdPattern = "" },
+            ],
+            TemplateRules = [], FallbackTemplate = "nb",
+        }, "test");
+        // Prefixes the demo assets do not have ("NB-1119").
+        p.Topdesk.OtherAssetNames.AddRange(["LAP-0600", "DESK-00041"]);
+        var cluster = await p.QueryAsync(db => db.UnknownClusters.AsNoTracking().OrderBy(c => c.Id).FirstAsync(c => !c.Resolved && c.Hostname != null));
+
+        var proposed = await p.Resolution.ProposeAssetAsync(cluster.Id);
+        Assert.Equal(("Notebook", "LAP-0601"), (proposed.Template?.Name, proposed.Name));
+        var other = await p.Resolution.ProposeAssetAsync(cluster.Id, templateKey: "pc");
+        Assert.Equal(("Desktop", "DESK-00042"), (other.Template?.Name, other.Name));
+        var plain = await p.Resolution.ProposeAssetAsync(cluster.Id, templateKey: "plain");
+        Assert.Equal(cluster.Hostname!.ToUpperInvariant(), plain.Name);
+        // Looking at a template takes no number.
+        Assert.Equal("LAP-0601", (await p.Resolution.ProposeAssetAsync(cluster.Id, templateKey: "nb")).Name);
+    }
+
     [Fact]
     public async Task A_new_hardware_asset_is_proposed_and_created_with_the_template_pattern()
     {
