@@ -1,0 +1,184 @@
+@page "/network-access"
+@inherits AppPage
+@inject SettingsStore Settings
+@inject NetworkAccess Access
+<PageTitle>Network access · TopFeed</PageTitle>
+
+<PageHeader Title="Network access" Docs="admin/network-access" Description="Which IP addresses and networks may open which part of TopFeed. For an installation without a reverse proxy that decides this, and as a second check behind one. Sign-in, keys and links stay as they are: this comes before them. Off by default." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (!Loaded)
+{
+    <SectionCard><LoadingSkeleton Rows="6" /></SectionCard>
+}
+else
+{
+    @if (!Access.AllowedByConfiguration)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Switched off by the configuration" Class="tf-block">
+            NetworkAccess__Enabled is false, so everybody can reach every part, whatever is set here. Correct the rules, then remove the setting and restart TopFeed.
+        </FluentMessageBar>
+    }
+
+    <SectionCard Title="Rules by address" Description="A change applies at once, also to pages that are open.">
+        <div class="tf-switch-row">
+            <FluentSwitch Label="Limit access by address" @bind-Value="_enabled" Disabled="!IsAdmin" />
+        </div>
+        @if (Sender is { Address.Length: > 0 })
+        {
+            <p class="tf-help">TopFeed sees you as <code>@Sender.Address</code>.</p>
+            @if (SenderProblem is { } hint)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Class="tf-mt-s">@hint</FluentMessageBar>
+            }
+        }
+        @if (Problem is { } problem)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Class="tf-mt-s">@problem</FluentMessageBar>
+        }
+    </SectionCard>
+
+    <SectionCard Title="Who may open what" Description="Enter IP addresses (10.0.10.5) or networks (10.0.10.0/24, fd12:3456::/48), one each. After a space you can add a note, for example: 10.0.10.0/24 Admins. Host names do not work here.">
+        @foreach (var row in _rows)
+        {
+            <div class="tf-access-row" @key="row.Area">
+                <div>
+                    <h3>@NetworkAccess.Title(row.Area)</h3>
+                    <p class="tf-help">@Help(row.Area)</p>
+                </div>
+                <div>
+                    <FluentSelect TOption="Opt" TValue="string" Items="@(row.Area == AccessArea.Web ? WebModes : Modes)" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                                  Value="@row.Mode.ToString()" ValueChanged="v => row.Mode = Enum.TryParse<AccessMode>(v, out var m) ? m : row.Mode" Disabled="!IsAdmin" Width="260px" aria-label="@($"Who may open: {NetworkAccess.Title(row.Area)}")" />
+                    @if (row.Mode == AccessMode.Listed)
+                    {
+                        <div class="tf-mt-s">
+                            <StringListEditor Items="row.Addresses" Validate="NetworkAccess.CheckEntry" ReadOnly="!IsAdmin" Monospace="true" ItemLabel="address" Placeholder="10.0.10.0/24 Admins" EmptyText="No address yet." OnChange="StateHasChanged" />
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </SectionCard>
+
+    <SectionCard Title="Refused" Description="Addresses the rules kept out since TopFeed started, the latest first (at most 100). If somebody is missing in a rule, this is where you find the address TopFeed sees.">
+        <Actions>
+            <FluentButton Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="() => _refused = Access.Refused" Title="Show the current list">Refresh</FluentButton>
+        </Actions>
+        <ChildContent>
+            @if (_refused.Count == 0)
+            {
+                <p class="tf-muted">Nobody was refused.</p>
+            }
+            else
+            {
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Address</th><th>Part</th><th>What it is</th><th>Times</th><th>Last</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in _refused)
+                            {
+                                <tr>
+                                    <td><code>@(r.Sender.Address.Length > 0 ? r.Sender.Address : "unknown")</code></td>
+                                    <td>@NetworkAccess.Title(r.Area)</td>
+                                    <td>@Kind(r.Sender.Kind)</td>
+                                    <td>@Fmt.Number(r.Times)</td>
+                                    <td title="@Fmt.Time(r.LastAt)">@Fmt.Ago(r.LastAt)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </ChildContent>
+    </SectionCard>
+}
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="@(Problem is null)" OnSave="Save" OnDiscard="LoadAsync" SavedText="All changes saved. They apply at once." />
+
+@code {
+    /// <summary>Where this page was opened from.</summary>
+    [CascadingParameter] private Sender? Sender { get; set; }
+
+    private bool _enabled;
+    private List<Row> _rows = [];
+    private IReadOnlyList<RefusedSender> _refused = [];
+    private string _snapshot = "";
+
+    private static readonly List<Opt> WebModes = [new(nameof(AccessMode.Listed), "Only these addresses"), new(nameof(AccessMode.Everyone), "Everyone")];
+    private static readonly List<Opt> Modes = [new(nameof(AccessMode.LikeWeb), "Same as the web interface"), new(nameof(AccessMode.Everyone), "Everyone"), new(nameof(AccessMode.Listed), "Only these addresses"), new(nameof(AccessMode.Nobody), "Nobody")];
+
+    private sealed class Row(AccessArea area, AccessRule rule)
+    {
+        public AccessArea Area { get; } = area;
+        public AccessMode Mode { get; set; } = rule.Mode;
+        /// <summary>Kept while another choice is made, so that going back does not lose them.</summary>
+        public List<string> Addresses { get; } = [.. rule.Addresses];
+    }
+
+    private NetworkAccessConfig Build() => new()
+    {
+        Enabled = _enabled,
+        Rules = _rows.ToDictionary(r => r.Area, r => new AccessRule { Mode = r.Mode, Addresses = [.. r.Addresses] }),
+    };
+
+    private bool IsDirty => Loaded && Json.Write(Build()) != _snapshot;
+
+    private string? Problem
+    {
+        get
+        {
+            var draft = Build();
+            if (NetworkAccess.Check(draft) is { } problem) return problem;
+            if (_rows.Where(r => r.Mode == AccessMode.Listed).FirstOrDefault(r => !StringListEditor.IsValid(r.Addresses)) is { } odd)
+                return $"{NetworkAccess.Title(odd.Area)}: an entry is empty or listed twice.";
+            // Nobody locks out themselves by mistake: the last one who could correct it would be gone.
+            return !draft.Enabled || Sender is null || NetworkAccess.Allows(draft, AccessArea.Web, Sender) ? null
+                : $"With these rules you could not open TopFeed any more. Add your address {Sender.Address} to the web interface{(Sender.Kind == SenderKind.Client ? ", or a network it is in" : " as it is; a network around it does not count, see above")}.";
+        }
+    }
+
+    private string? SenderProblem => Sender?.Kind switch
+    {
+        SenderKind.ContainerGateway => "This is not your address but the gateway of the container's network. Docker forwarded your connection and hides who you are, as Docker Desktop, rootless Docker and connections over IPv6 or from the Docker host itself do. Everybody who comes in this way has this address, so rules cannot tell them apart. The documentation says what helps.",
+        SenderKind.UntrustedProxy => "This is the address of a proxy TopFeed does not trust, so everybody behind it has this address. If it is your reverse proxy, name it on the Certificates page under \"Reverse proxy\". Then TopFeed sees the real addresses.",
+        SenderKind.SilentProxy => "This is the address of your reverse proxy: it does not tell TopFeed who its client is. Let it send X-Forwarded-For, otherwise everybody behind it has this address.",
+        _ => null,
+    };
+
+    private static string Kind(SenderKind kind) => kind switch
+    {
+        SenderKind.ContainerGateway => "Gateway of the container's network, real address hidden by Docker",
+        SenderKind.UntrustedProxy => "Proxy that is not trusted (Certificates page)",
+        SenderKind.SilentProxy => "Reverse proxy without X-Forwarded-For",
+        _ => "Client",
+    };
+
+    private static string Help(AccessArea area) => area switch
+    {
+        AccessArea.Web => "The sign-in and all pages of TopFeed. Whatever has no line of its own here belongs to it.",
+        AccessArea.Card => "The browsers of the people who work in TOPdesk, not the TOPdesk server.",
+        AccessArea.Dashboards => "The screens and browsers that show a dashboard link without signing in.",
+        AccessArea.Reporting => "Computers with Excel or Power BI, and the data gateway if there is one.",
+        AccessArea.Assistants => "Computers with an assistant, or the addresses of its provider when it runs in the cloud.",
+        AccessArea.Agents => "The devices with the push agent. A device that is kept out reports nothing any more and looks inactive after a while.",
+        _ => "Health checks for monitoring and load balancers. The check of the container itself always works.",
+    };
+
+    protected override async Task LoadAsync()
+    {
+        var config = await Settings.GetAsync<NetworkAccessConfig>(SettingKeys.NetworkAccess);
+        _enabled = config.Enabled;
+        _rows = [.. Enum.GetValues<AccessArea>().Select(a => new Row(a, config.RuleFor(a)))];
+        _refused = Access.Refused;
+        _snapshot = Json.Write(Build());
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        if (Problem is { } problem) throw new InvalidOperationException(problem);
+        var config = Build();
+        await Settings.SetAsync(SettingKeys.NetworkAccess, config, UserName);
+        await Access.ReloadAsync();
+        _snapshot = Json.Write(config);
+    }, "Network access saved.");
+}

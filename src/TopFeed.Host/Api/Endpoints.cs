@@ -61,7 +61,8 @@ public static class Endpoints
             })
             .RequireRateLimiting(EnrollRateLimit)
             .DisableAntiforgery()
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .InArea(AccessArea.Agents);
 
         // Check-in (agent 1.3+): the agent asks every few minutes whether a full report or an update is due. Small and
         // cheap on both sides; the server keeps the rhythm (Agent deployment page and device page).
@@ -107,7 +108,8 @@ public static class Endpoints
                 return Results.Bytes(json, "application/json; charset=utf-8");
             })
             .DisableAntiforgery()
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .InArea(AccessArea.Agents);
 
         // Extension download (agent 1.5+): the script of one extension the check-in answer listed. The agent checks it
         // against the SHA-256 in the signed answer, so the download itself needs no signature.
@@ -120,7 +122,8 @@ public static class Endpoints
                 var ext = await enrollments.ExtensionForAsync(auth.Enrollment.Id, name, ct);
                 return ext is null ? Results.NotFound() : Results.Bytes(AgentExtensions.Bytes(ext), "text/plain; charset=utf-8");
             })
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .InArea(AccessArea.Agents);
 
         // Push agent ingest (spec 8.2): authenticated with the agent's own credential (X-Agent-Id + X-Agent-Secret).
         // Approved: queued, processed in the sync cycle. Pending: kept on the request so the admin sees where it would go.
@@ -207,10 +210,11 @@ public static class Endpoints
                 return Results.Accepted(value: new { status = "accepted", ingest_id = entry.Id });
             })
             .DisableAntiforgery()
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .InArea(AccessArea.Agents);
 
         // Health (spec 8.3)
-        app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous();
+        app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous().InArea(AccessArea.Monitoring);
         app.MapGet("/health/ready", async (IDbContextFactory<TopFeedDbContext> dbf, CancellationToken ct) =>
         {
             try
@@ -223,7 +227,7 @@ public static class Endpoints
             {
                 return Results.Json(new { status = "Unhealthy", reason = "database unreachable" }, statusCode: 503);
             }
-        }).AllowAnonymous();
+        }).AllowAnonymous().InArea(AccessArea.Monitoring);
 
         api.MapGet("/health", async (HttpRequest req, ApiKeyService keys, IDbContextFactory<TopFeedDbContext> dbf, SyncOrchestrator orch, IConfiguration config, CancellationToken ct) =>
         {
@@ -247,7 +251,7 @@ public static class Endpoints
                 openMatchCandidates = await db.MatchCandidates.CountAsync(m => m.Status == "open", ct),
                 openAlerts = await db.Alerts.CountAsync(a => a.Status == "open", ct),
             });
-        }).AllowAnonymous();
+        }).AllowAnonymous().InArea(AccessArea.Monitoring);
 
         // Admin API
         var admin = api.MapGroup("/admin").RequireAuthorization(Policies.Admin);

@@ -60,6 +60,7 @@ A link opens one or several dashboards without signing in.
 - **The key in the link is the only way in.** Without a valid one there is an empty page (404), the same for no key, a wrong one, and one that is revoked or expired.
 - **Whoever has the link sees its dashboards**, also names of devices or users if you put such a list on one. TopFeed says so when you choose one. Give every screen its own link.
 - A link opens only its own dashboards, and no other page of TopFeed.
+- To let links work only from the network of your screens, use [Network access](../admin/network-access.md).
 - **Edit** changes what a link shows. The address stays the same, and screens follow within a minute.
 - **Revoke** stops it. A screen that shows it goes blank within a minute.
 - The list shows when each link was last used.

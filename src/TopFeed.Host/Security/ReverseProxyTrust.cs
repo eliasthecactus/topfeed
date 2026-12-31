@@ -27,6 +27,14 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
 
     private sealed record State(ForwardedHeadersMiddleware? Middleware, IReadOnlyList<TrustedProxy> Trusted);
 
+    private static readonly object ProxyIgnored = new();
+
+    /// <summary>The request names another client behind its address, but the address is no trusted proxy, so that is ignored.</summary>
+    public static bool IsFromUntrustedProxy(HttpContext context) => context.Items.ContainsKey(ProxyIgnored);
+
+    /// <summary>The address is one of a trusted proxy.</summary>
+    public bool IsTrusted(IPAddress address) => current.Trusted.Any(t => NetworkAddress.Read(t.Address, out _) is { } net && net.Contains(address));
+
     /// <summary>What is trusted now, with its origin.</summary>
     public IReadOnlyList<TrustedProxy> Trusted => current.Trusted;
 
@@ -59,7 +67,7 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
                 {
                     if (u.Address.IsIPv6LinkLocal || IPAddress.IsLoopback(u.Address)) continue;
                     if (u.Address.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)) continue;
-                    var net = new IPNetwork(Mask(u.Address, u.PrefixLength), u.PrefixLength);
+                    var net = new IPNetwork(NetworkAddress.Mask(u.Address, u.PrefixLength), u.PrefixLength);
                     if (!result.Contains(net.ToString())) result.Add(net.ToString());
                 }
             }
@@ -68,19 +76,32 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
         return result;
     }
 
+    /// <summary>
+    /// The gateways of the container's networks; empty outside a container. A connection Docker forwards itself (Docker
+    /// Desktop, rootless Docker, IPv6 to a network without it, a connection from the Docker host) comes from there, whoever
+    /// the client is. The first address of a network is its gateway unless somebody chose another one.
+    /// </summary>
+    public static IReadOnlyList<IPAddress> ContainerGateways()
+    {
+        if (!InContainer()) return [];
+        var result = new HashSet<IPAddress>();
+        foreach (var network in ContainerNetworks().Select(IPNetwork.Parse))
+        {
+            var first = network.BaseAddress.GetAddressBytes();
+            first[^1] |= 1;
+            result.Add(new IPAddress(first));
+        }
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+                foreach (var g in nic.GetIPProperties().GatewayAddresses) result.Add(NetworkAddress.Normalize(g.Address));
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException) { }
+        return [.. result];
+    }
+
     private static bool InContainer() =>
         string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase) || File.Exists("/.dockerenv");
-
-    private static IPAddress Mask(IPAddress address, int prefix)
-    {
-        var bytes = address.GetAddressBytes();
-        for (var i = 0; i < bytes.Length; i++)
-        {
-            var bits = Math.Clamp(prefix - i * 8, 0, 8);
-            bytes[i] &= (byte)(0xFF << (8 - bits));
-        }
-        return new IPAddress(bytes);
-    }
 
     /// <summary>
     /// Checks one entry of the page: an IP address or a network in CIDR notation, never one that covers every address.
@@ -134,7 +155,13 @@ public sealed class ReverseProxyTrust(IConfiguration configuration, SettingsStor
     /// </summary>
     public void Apply(HttpContext context)
     {
+        var sender = context.Connection.RemoteIpAddress;
         current.Middleware?.ApplyForwarders(context);
+        // What a trusted proxy said is taken out of X-Forwarded-For. A rest comes from somebody who is not trusted.
+        var headers = context.Request.Headers;
+        var applied = !ReferenceEquals(sender, context.Connection.RemoteIpAddress);
+        if (headers.ContainsKey("X-Forwarded-For") || !applied && (headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Real-IP")))
+            context.Items[ProxyIgnored] = true;
         if (DateTimeOffset.UtcNow - loadedAt > RefreshAfter && Interlocked.Exchange(ref refreshing, 1) == 0)
             _ = Task.Run(async () =>
             {

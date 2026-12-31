@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.HttpResults;
 using TopFeed.Host.Components.Card;
+using TopFeed.Host.Security;
 using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Host.Card;
@@ -15,7 +16,7 @@ public static class AssetCardEndpoints
     public const string RateLimit = "asset-card";
 
     public static void MapAssetCard(this WebApplication app) =>
-        app.MapGet(Path, HandleAsync).RequireRateLimiting(RateLimit).AllowAnonymous().ExcludeFromDescription();
+        app.MapGet(Path, HandleAsync).RequireRateLimiting(RateLimit).AllowAnonymous().InArea(AccessArea.Card).ExcludeFromDescription();
 
     /// <summary>The address for the widget, up to where the field with the card key goes.</summary>
     public static string WidgetAddress(string baseUri) => baseUri.TrimEnd('/') + Path + "?key=";

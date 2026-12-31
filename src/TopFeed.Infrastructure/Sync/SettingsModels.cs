@@ -53,6 +53,8 @@ public static class SettingKeys
     public const string Agent = "agent";
     public const string AgentExtensions = "agent_extensions";
     public const string ReverseProxy = "reverse_proxy";
+    /// <summary>Which addresses may open which part of TopFeed (<see cref="NetworkAccessConfig"/>).</summary>
+    public const string NetworkAccess = "network_access";
     public const string Syslog = "syslog";
     public const string Reporting = "reporting";
     /// <summary>Access for AI assistants (<see cref="Assistants.AssistantConfig"/>).</summary>
@@ -641,6 +643,66 @@ public sealed record ReverseProxyConfig
     /// network reaches TopFeed from there.
     /// </summary>
     public bool TrustContainerNetworks { get; init; }
+}
+
+/// <summary>The parts of TopFeed that can be open to different addresses (Network access page).</summary>
+public enum AccessArea
+{
+    /// <summary>The pages and the sign-in, and everything that is no part of its own.</summary>
+    Web,
+    /// <summary>The card inside TOPdesk.</summary>
+    Card,
+    /// <summary>Dashboards behind a link.</summary>
+    Dashboards,
+    /// <summary>The feed for Excel and Power BI.</summary>
+    Reporting,
+    /// <summary>The MCP server for AI assistants.</summary>
+    Assistants,
+    /// <summary>Registration, check-in, inventory and scripts of the push agents.</summary>
+    Agents,
+    /// <summary>Health checks.</summary>
+    Monitoring,
+}
+
+public enum AccessMode
+{
+    /// <summary>Whoever may open the web interface.</summary>
+    LikeWeb,
+    Everyone,
+    /// <summary>Only the addresses of the rule.</summary>
+    Listed,
+    Nobody,
+}
+
+/// <summary>Who may open one part of TopFeed.</summary>
+public sealed record AccessRule
+{
+    public AccessMode Mode { get; init; }
+    /// <summary>With <see cref="AccessMode.Listed"/>: an IP address or a network each, and after a space a note for people ("10.0.10.0/24 Admins").</summary>
+    public List<string> Addresses { get; init; } = [];
+}
+
+/// <summary>
+/// Which addresses may open which part of TopFeed: what a reverse proxy in front would otherwise decide. Off by default. It
+/// comes before sign-in and keys and replaces neither.
+/// </summary>
+public sealed record NetworkAccessConfig
+{
+    public bool Enabled { get; init; }
+    public Dictionary<AccessArea, AccessRule> Rules { get; init; } = [];
+
+    public AccessRule RuleFor(AccessArea area) => Rules.GetValueOrDefault(area) ?? Default(area);
+
+    /// <summary>Agents and monitoring stay open until an admin decides otherwise: switching the rules on must not cut off the devices.</summary>
+    public static AccessRule Default(AccessArea area) => new()
+    {
+        Mode = area switch
+        {
+            AccessArea.Web => AccessMode.Listed,
+            AccessArea.Agents or AccessArea.Monitoring => AccessMode.Everyone,
+            _ => AccessMode.LikeWeb,
+        },
+    };
 }
 
 /// <summary>What TopFeed does with a software asset that no device has any more.</summary>

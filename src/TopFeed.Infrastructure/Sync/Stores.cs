@@ -33,6 +33,17 @@ public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory,
         return new T();
     }
 
+    /// <summary>
+    /// Like <see cref="GetAsync{T}"/>, but a stored value that cannot be read is an error. For settings whose defaults would
+    /// open something an admin had closed.
+    /// </summary>
+    public async Task<T> GetOrThrowAsync<T>(string key, CancellationToken ct = default) where T : class, new()
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var json = await db.Settings.Where(s => s.Key == key).Select(s => s.ValueJson).FirstOrDefaultAsync(ct);
+        return string.IsNullOrWhiteSpace(json) ? new T() : Json.TryRead<T>(json) ?? throw new InvalidOperationException($"The setting {key} cannot be read.");
+    }
+
     /// <summary>Raised after a setting was saved, with its key (for example so open pages can refresh).</summary>
     public event Action<string>? Changed;
 

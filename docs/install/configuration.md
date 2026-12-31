@@ -67,6 +67,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `ForwardedHeaders__Enabled` | `false` | Trust `X-Forwarded-*` headers from a reverse proxy. Only needed with a proxy in front. The Certificates page ("Reverse proxy") does the same without a restart; TopFeed trusts what either names. |
 | `ForwardedHeaders__KnownNetworks__N` | none | Trusted proxy networks (CIDR) |
 | `ForwardedHeaders__KnownProxies__N` | none | Trusted proxy addresses |
+| `NetworkAccess__Enabled` | `true` | `false` ignores the rules of the page [Network access](../admin/network-access.md), so that every address can reach every part. The way back in when the rules keep everybody out. `true` alone limits nothing: the page does. |
 | `Agent__PublicUrl` | empty | Address written into the agent scripts. Without it the address of the request is used, but only when its host name is known: `localhost`, the machine name, a name from `Tls__Hostnames`, a name in the server certificate, or the host of an address on the Agent deployment page. Under any other name the downloaded script contains no address and needs `-Server` or `--server` (the commands on the Agent deployment page always pass it). |
 | `Scheduler__Enabled` | `true` | Run sync cycles automatically |
 | `Scheduler__IntervalMinutes` | `15` | Minutes between runs |

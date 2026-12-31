@@ -495,6 +495,7 @@ public static class Display
         "topdesk_mapping" => "TOPdesk mapping",
         "notifications" => "Notifications",
         "syslog" => "Syslog",
+        "network_access" => "Network access",
         "reporting" => "Excel and Power BI",
         "topdesk_card" => "TOPdesk card",
         "agent" => "Agent deployment",

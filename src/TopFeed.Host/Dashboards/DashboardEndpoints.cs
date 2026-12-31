@@ -1,6 +1,8 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using TopFeed.Host.Components.Dashboards;
+using TopFeed.Host.Security;
+using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Host.Dashboards;
 
@@ -18,7 +20,7 @@ public static class DashboardEndpoints
     public const string ContentPolicy = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
     public static void MapDashboardLinks(this WebApplication app) =>
-        app.MapGet(Path, HandleAsync).RequireRateLimiting(RateLimit).AllowAnonymous().ExcludeFromDescription();
+        app.MapGet(Path, HandleAsync).RequireRateLimiting(RateLimit).AllowAnonymous().InArea(AccessArea.Dashboards).ExcludeFromDescription();
 
     public static string Address(string baseUri, string token) => $"{baseUri.TrimEnd('/')}{Path}?key={token}";
 

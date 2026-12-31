@@ -6,6 +6,7 @@
 | "Inventory delivered. Waiting for approval" | The data was received and is held. | Approve the device. The held data is processed in the next run, and the agent sends fresh data at its next check-in. |
 | "Credential not accepted; registering again" | The server does not know the secret, or the agent was revoked. | The agent registers again by itself and needs a new approval. |
 | "This device was rejected by an administrator" | The request was rejected. | Nothing is accepted from this agent ID. Uninstall and reinstall the agent to get a new ID, then approve it. |
+| The same, but the device is approved | The page [Network access](../admin/network-access.md) does not let the address of the device in. | Look for the address in the table "Refused" there and allow it under "Push agents". The agent reports again by itself. |
 | "Server not reachable" | Network or DNS problem. | The next scheduled run tries again. |
 | "Server rejected the inventory (HTTP 400): invalid JSON ... `$.identity.intune_device_id`" | Agents up to 1.5.5 on Windows PowerShell 5.1 sent the Intune ID of an enrolled device as an object. TopFeed before 0.12 refused that. | Update TopFeed: from 0.12 it reads that form, and agent 1.6 sends plain text. Nothing to do on the device. |
 | "Server rejected the inventory (HTTP 400)" with another reason | The inventory breaks a [limit](./schedule-and-check-in.md#limits-on-the-server-side). | The Agent approvals page and the server log show the reason as well ("Last inventory refused"). |

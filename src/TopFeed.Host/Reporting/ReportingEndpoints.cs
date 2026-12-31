@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Primitives;
 using TopFeed.Host.Security;
 using TopFeed.Infrastructure.Reporting;
+using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Host.Reporting;
 
@@ -30,7 +31,7 @@ public static class ReportingEndpoints
 
     public static void MapReportingFeed(this WebApplication app)
     {
-        app.MapMethods(Path + "/{**path}", [HttpMethods.Get], HandleAsync).RequireRateLimiting(RateLimit).AllowAnonymous().ExcludeFromDescription();
+        app.MapMethods(Path + "/{**path}", [HttpMethods.Get], HandleAsync).RequireRateLimiting(RateLimit).AllowAnonymous().InArea(AccessArea.Reporting).ExcludeFromDescription();
     }
 
     private static async Task HandleAsync(HttpContext ctx, ApiKeyService keys, ReportingService reporting, IHostEnvironment environment, IConfiguration configuration, string? path)

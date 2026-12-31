@@ -6,6 +6,10 @@ What to do when installing, signing in or connecting fails. For problems on a de
 
 Start TopFeed once with `LocalAdmin__Reset=true`. The local administrator is removed and the setup form opens again for 5 minutes. Choose the new password, then remove the setting and restart. If you leave it in place, every start removes the account again. Nothing else is lost.
 
+## "This part of TopFeed is not open to your address"
+
+The page [Network access](../admin/network-access.md) limits who may open what, and your address is not in the list. An administrator finds the address TopFeed sees in the table "Refused" there and can add it. If nobody gets in any more, see [Locked out](../admin/network-access.md#locked-out).
+
 ## The times are one or two hours behind
 
 The container has no time zone and shows UTC. Set `TZ`, for example `TZ=Europe/Zurich`, in `.env` (compose stack), under `environment` in a compose file of your own, or with `-e TZ=Europe/Zurich` (`docker run`), and create the container again: `docker compose up -d`, or remove it and start it with the same volume. The stored times are right, so older entries are shown correctly too.

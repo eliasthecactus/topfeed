@@ -11,6 +11,7 @@ using TopFeed.Host.Reporting;
 using TopFeed.Host.Security;
 using TopFeed.Host.Startup;
 using TopFeed.Infrastructure;
+using TopFeed.Infrastructure.Sync;
 using System.Net.Security;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -244,6 +245,8 @@ builder.Services.AddRequestDecompression();
 // Behind a reverse proxy (TLS termination): trust X-Forwarded-For/Proto/Host from the proxies the configuration and the
 // Certificates page name (ReverseProxyTrust). The configuration is checked here, so a wrong value stops the start.
 builder.Services.AddSingleton<ReverseProxyTrust>();
+// Who may open which part of TopFeed, by address (Network access page). Off by default.
+builder.Services.AddSingleton<NetworkAccess>();
 var forwarded = builder.Configuration.GetSection("ForwardedHeaders");
 if (forwarded.GetValue("Enabled", false))
 {
@@ -274,6 +277,14 @@ await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.L
 await app.Services.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().WarmAsync();
 if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>().EnsureAsync();
 await app.Services.GetRequiredService<ReverseProxyTrust>().ReloadAsync();
+var networkAccess = app.Services.GetRequiredService<NetworkAccess>();
+try { await networkAccess.ReloadAsync(); }
+catch (InvalidOperationException ex)
+{
+    // Better not to start than to be open to everybody.
+    throw new InvalidOperationException("The rules of the Network access page cannot be read. To start without them, set NetworkAccess__Enabled=false; "
+                                        + "saving the page again replaces them, and the previous ones are in the audit log.", ex);
+}
 
 // Names of the custom fields for the pages; kept current when the Fields page is saved.
 {
@@ -327,6 +338,7 @@ app.Use((ctx, next) =>
     return next(ctx);
 });
 app.UseSecurityHeaders(entraConfigured);
+app.Use(networkAccess.HandleAsync);
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/error", createScopeForErrors: true);
@@ -348,7 +360,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 
-app.MapStaticAssets();
+// Style sheets, scripts and pictures: the card and the dashboards need some of them, and none is a secret.
+app.MapStaticAssets().InArea(AccessArea.Web, AccessArea.Card, AccessArea.Dashboards);
 app.MapTopFeedApi();
 app.MapReportingFeed();
 app.MapAssistants();

@@ -7,7 +7,7 @@ Path `/reset`, for admins (viewers only see what is stored). It starts TopFeed a
 | | |
 | --- | --- |
 | Cleared | Devices, source records and all links between them (also the ones you confirmed or removed by hand), software versions, alerts, sync runs, changes, history, the trends for Excel and Power BI, waiting agent reports |
-| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, the TOPdesk card, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator and the viewers, saved views, the choice of fields for Excel and Power BI and for AI assistants, syslog forwarding, the audit log |
+| Kept | Integrations with their passwords, TOPdesk mapping, rules, fields, the TOPdesk card, notifications, software that is not tracked, approved agents, enrollment and API keys, extensions, certificates, the administrator and the viewers, saved views, the choice of fields for Excel and Power BI and for AI assistants, the rules for network access, syslog forwarding, the audit log |
 | Afterwards | All integrations are off and dry run is on. Check the settings, switch the integrations on, start a sync, look at the planned changes, then go live. |
 
 TOPdesk assets are found again by serial number, MAC address and name as at the first sync, and existing software assets are [used again](../guide/software.md#software-assets-in-topdesk). Agents from version 1.3 send everything again at their next check-in, older ones with their next report.
@@ -22,7 +22,7 @@ You can tick more to reset at the same time:
 | Notifications | Mail server, recipients and templates |
 | Agents and enrollment keys | Approvals, enrollment keys, extensions and agent settings. Installed agents register again and wait for approval. Monitoring keys stay. |
 
-**Reset everything.** Empties the whole database: also every setting, the certificates with the private key, the administrator and the viewers, the key that signs agent updates and the audit log. What stays is outside the database: the settings in the compose file or `.env`, and the backup files. TopFeed then stops, and the restart policy of the container starts it again (without one, start it by hand). Open it at once: as after the installation, whoever comes first chooses the administrator password, within 5 minutes. Run the install command on the devices again, because the installed agents trust the old certificate and key.
+**Reset everything.** Empties the whole database: also every setting, the certificates with the private key, the administrator and the viewers, the key that signs agent updates and the audit log. What stays is outside the database: the settings in the compose file or `.env`, and the backup files. TopFeed then stops, and the restart policy of the container starts it again (without one, start it by hand). The rules for network access are gone as well, so every address can reach it. Open it at once: as after the installation, whoever comes first chooses the administrator password, within 5 minutes. Run the install command on the devices again, because the installed agents trust the old certificate and key.
 
 ## Start again from scratch
 

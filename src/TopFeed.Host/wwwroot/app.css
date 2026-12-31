@@ -1000,3 +1000,19 @@ body[data-theme="dark"] .tf-docs-article .markdown-alert-caution { --alert: #f17
     .tf-docs-select { display: block; }
     .tf-docs-main { padding: 16px; }
 }
+
+/* ---------- Network access: a part of TopFeed and who may open it ---------- */
+
+.tf-access-row {
+    display: grid;
+    grid-template-columns: minmax(220px, 2fr) minmax(260px, 3fr);
+    gap: 8px 24px;
+    padding: 14px 0;
+    border-top: 1px solid var(--colorNeutralStroke2);
+}
+
+.tf-access-row h3 { margin: 0; font-size: 14px; }
+
+@media (max-width: 700px) {
+    .tf-access-row { grid-template-columns: 1fr; }
+}

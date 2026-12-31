@@ -1,3 +1,4 @@
+using TopFeed.Host.Security;
 using TopFeed.Infrastructure.Sync;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -261,9 +262,9 @@ public static class AgentEndpoints
             return Results.Bytes(cached.Bytes, "text/plain; charset=utf-8");
         }
 
-        app.MapGet("/agent/windows", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
-        app.MapGet("/agent/topfeed-agent.ps1", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
-        app.MapGet("/agent/unix", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
-        app.MapGet("/agent/topfeed-agent.sh", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous();
+        app.MapGet("/agent/windows", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous().InArea(AccessArea.Agents, AccessArea.Web);
+        app.MapGet("/agent/topfeed-agent.ps1", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Windows)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous().InArea(AccessArea.Agents, AccessArea.Web);
+        app.MapGet("/agent/unix", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous().InArea(AccessArea.Agents, AccessArea.Web);
+        app.MapGet("/agent/topfeed-agent.sh", (HttpRequest r, AgentScripts s, SettingsStore st, AgentSigning sg) => Serve(r, s, st, sg, AgentPlatform.Unix)).RequireRateLimiting(ScriptRateLimit).AllowAnonymous().InArea(AccessArea.Agents, AccessArea.Web);
     }
 }

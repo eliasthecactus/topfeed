@@ -15,7 +15,7 @@ Navigation:
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
 | Settings | Integrations, TOPdesk mapping, TOPdesk card, Rules, Fields, Notifications, Dry run |
-| System | API keys, Certificates, Syslog, Audit log, Reset |
+| System | API keys, Certificates, Network access, Syslog, Audit log, Reset |
 | Help | Documentation |
 
 The pages have a **Help** link at the top right that opens the matching page of this documentation in a new tab. **Documentation** in the menu, and the book icon in the header, open all of it, with a search over every section.

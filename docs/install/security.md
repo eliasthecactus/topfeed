@@ -155,6 +155,17 @@ No link exists until an admin creates one. See [Dashboards](../guide/dashboards.
 - TopFeed's log has only the path of a request, not the key. A reverse proxy may log the whole address, and the browser of the screen keeps it in its history: see [Reverse proxy](./reverse-proxy.md#dashboards-behind-a-link).
 - Creating, changing and revoking a link and every change of a dashboard are in the audit log, without the key.
 
+### Limits by address
+
+Off by default. See [Network access](../admin/network-access.md).
+
+- The rules are checked for every request before anything else answers: before sign-in, keys, links and the redirect to HTTPS. What belongs to no part of its own counts as the web interface, so nothing is open by accident.
+- The address comes from the connection. `X-Forwarded-For` counts only from a trusted proxy.
+- An address that stands for many clients (the gateway of a container's network, a proxy that is not trusted or does not name its client) counts only when it is in a list itself, never through a network around it.
+- An address is no proof of who somebody is. The rules replace neither sign-in nor keys.
+- When the rules are changed, open pages of addresses that are no longer allowed lose their connection.
+- Whoever can change the container's configuration can switch the rules off with `NetworkAccess__Enabled=false`.
+
 ## What a hostile sender can and cannot do
 
 | Attempt | Result |
@@ -191,6 +202,7 @@ Consequences:
 - The application serves HTTPS itself on port 8443 (published as 443 by the compose files) with the certificate from the Certificates page. Plain HTTP on port 8080 is bound to `127.0.0.1` by the compose files. It redirects to HTTPS, except `/health/*`.
 - A reverse proxy in front is optional.
 - If forwarded headers are enabled, only the proxies and networks you list are trusted for `X-Forwarded-*`. Without that, rate limits and the recorded source address would see the proxy's address or a forged one.
+- Without a proxy that does it, the page Network access limits by address who may open the web interface, the cards, the dashboards, the feed, the assistants, the agent paths and the health checks. Off by default. See [Network access](../admin/network-access.md).
 - If agents report from outside, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` (`enroll`, `checkin`, `extensions`) and `/agent/*`. Keep the admin UI on the internal network. See [Reverse proxy](./reverse-proxy.md#publish-only-what-agents-need).
 - Excel and Power BI need `/odata/v1/*` over HTTPS and nothing else. Open it only for the networks that use it. See [Excel and Power BI behind a reverse proxy](./reverse-proxy.md#excel-and-power-bi).
 - AI assistants need `/mcp` over HTTPS and nothing else, and only when they are switched on. See [AI assistants behind a reverse proxy](./reverse-proxy.md#ai-assistants).

@@ -8,6 +8,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using TopFeed.Host.Security;
+using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Host.Assistants;
 
@@ -77,7 +78,7 @@ public static class AssistantEndpoints
     public static void MapAssistants(this WebApplication app)
     {
         var endpoints = app.MapMcp(Path);
-        endpoints.RequireRateLimiting(RateLimit).AllowAnonymous().WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes));
+        endpoints.RequireRateLimiting(RateLimit).AllowAnonymous().InArea(AccessArea.Assistants).WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes));
         // The checks are a part of the endpoint itself, so there is no way to it around them.
         endpoints.Add(builder =>
         {

@@ -29,7 +29,7 @@
     var address = location.pathname + '?key=' + key[1] + '&n=' + next + (state.stay ? '&stay=1' : '');
     var request = new XMLHttpRequest();
     request.onload = function () {
-      if (request.status === 404) { empty(); plan(everyMs); }
+      if (request.status === 404 || request.status === 403) { empty(); plan(everyMs); }
       else if (request.status === 200 && show(request.responseText, next, address)) plan(1000);
       else failed();
     };
@@ -57,7 +57,8 @@
     return true;
   }
 
-  // The link is not valid any more: nothing stays on the screen. It asks on, in case only a proxy said so.
+  // The link is not valid any more (404), or this address may not open it any more (403): nothing stays on the screen.
+  // It asks on, in case only a proxy said so.
   function empty() {
     document.getElementById('view').innerHTML = '';
     document.title = '';

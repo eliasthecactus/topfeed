@@ -95,6 +95,7 @@
       "admin/notifications",
       "admin/api-keys",
       "admin/certificates",
+      "admin/network-access",
       "admin/audit-log",
       "admin/reset"
     ]

@@ -55,6 +55,7 @@ public static class NavPages
         [
             new("API keys", "api-keys", "Keys that let push agents register without approval, monitoring tools read detailed health, and Excel, Power BI and AI assistants read data.", () => new Icons.Regular.Size20.Key(), () => new Icons.Filled.Size20.Key()),
             new("Certificates", "certificates", "The HTTPS certificate of this server, the reverse proxy and the certificate authorities TopFeed trusts.", () => new Icons.Regular.Size20.Certificate(), () => new Icons.Filled.Size20.Certificate()),
+            new("Network access", "network-access", "Which IP addresses and networks may open which part of TopFeed: the pages, the cards, the dashboards and more.", () => new Icons.Regular.Size20.ShieldGlobe(), () => new Icons.Filled.Size20.ShieldGlobe()),
             new("Syslog", "syslog", "Send the audit log, alerts and errors to a syslog server or SIEM.", () => new Icons.Regular.Size20.DocumentArrowRight(), () => new Icons.Filled.Size20.DocumentArrowRight()),
             new("Audit log", "audit", "Every configuration change and manual decision: who did what and when.", () => new Icons.Regular.Size20.History(), () => new Icons.Filled.Size20.History()),
             new("Reset", "reset", "Start again: clear what TopFeed has collected and keep the settings, or clear everything. Nothing is deleted in TOPdesk.", () => new Icons.Regular.Size20.ArrowReset(), () => new Icons.Filled.Size20.ArrowReset()),

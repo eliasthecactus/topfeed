@@ -1,6 +1,6 @@
 # Reverse proxy
 
-You do not need a reverse proxy: the application terminates TLS itself. Use one if you want public certificates obtained automatically, or if you already have a proxy in front of everything.
+You do not need a reverse proxy: the application terminates TLS itself. Use one if you want public certificates obtained automatically, or if you already have a proxy in front of everything. To decide which addresses may open which part of TopFeed you do not need one either: the page [Network access](../admin/network-access.md) does that.
 
 **Bundled Caddy.** With the `proxy` profile, Caddy obtains a certificate for `TOPFEED_DOMAIN` automatically and forwards to the application's plain HTTP port. Ports 80 and 443 must be reachable for the certificate challenge. Because the application itself also publishes HTTPS on 443 by default, move it away first and keep it off the network, otherwise it bypasses Caddy and any access rule in the Caddyfile:
 
