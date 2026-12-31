@@ -79,7 +79,7 @@ public class DocsTests
     [Fact]
     public void Help_links_of_the_app_lead_to_pages_that_exist()
     {
-        var links = Directory.EnumerateFiles(Path.Combine(Root, "src", "TopFeed.Host", "Components"), "*.razor", SearchOption.AllDirectories)
+        var links = new[] { "TopFeed.Host", "TopFeed.Web", "TopFeed.Proxy" }.SelectMany(p => Directory.EnumerateFiles(Path.Combine(Root, "src", p, "Components"), "*.razor", SearchOption.AllDirectories))
             .SelectMany(f => Regex.Matches(File.ReadAllText(f), "<PageHeader [^>]*Docs=\"([^\"]+)\"").Select(m => (File: Path.GetFileName(f), Link: m.Groups[1].Value))).ToList();
         Assert.True(links.Count >= 24);
         Assert.DoesNotContain(links, l => !Exists(l.Link));

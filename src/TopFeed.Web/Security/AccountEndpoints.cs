@@ -32,7 +32,7 @@ public static class AccountEndpoints
     }
 
     /// <summary>Paths that stay reachable while no administrator exists.</summary>
-    private static readonly string[] OpenDuringSetup = ["/setup", "/health", "/api/v1/ingest", "/api/v1/agent", "/agent/", "/favicon.svg"];
+    private static readonly string[] OpenDuringSetup = ["/setup", "/health", "/api/v1/ingest", "/api/v1/agent", "/api/v1/proxy", "/agent/", "/favicon.svg"];
 
     /// <summary>Sends every page to the setup form until the administrator exists.</summary>
     public static IApplicationBuilder UseFirstStartSetup(this IApplicationBuilder app) => app.Use(async (ctx, next) =>

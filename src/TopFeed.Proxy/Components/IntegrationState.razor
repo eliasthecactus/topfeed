@@ -1,0 +1,26 @@
+@* How an integration of this proxy does, in one badge and a line below it. *@
+@inherits ProxyPage
+
+<StatusBadge Text="@_now.Text" Color="@_now.Color" Tip="@_now.Tip" />
+@if (_now.Detail is not null) { <div class="@(_now.Color == BadgeColor.Danger ? "tf-danger" : "tf-muted") tf-small" title="@_now.Detail">@Fmt.Short(_now.Detail, 160)</div> }
+
+@code {
+    [Parameter, EditorRequired] public StoredIntegration Integration { get; set; } = default!;
+
+    private (string Text, BadgeColor Color, string Tip, string? Detail) _now => Of(Integration, Worker.StateOf(Integration.Id), Worker.Contact);
+
+    public static (string Text, BadgeColor Color, string Tip, string? Detail) Of(StoredIntegration i, ReadingState s, Contact contact)
+    {
+        if (!i.Enabled) return ("Off", BadgeColor.Subtle, "Switched off here: nothing is read or sent. TopFeed shows it as off.", null);
+        if (!contact.Works) return ("Waiting for TopFeed", BadgeColor.Subtle, "Nothing is read as long as TopFeed does not take the data of this proxy. See the status page.", null);
+        if (s.Refused is { } refused) return ("Not taken", BadgeColor.Danger, "TopFeed does not take this integration.", refused);
+        if (s.Paused) return ("Paused in TopFeed", BadgeColor.Warning, "An administrator of TopFeed paused this integration: nothing is read or sent.", null);
+        if (s.Reading) return ("Reading", BadgeColor.Informative, "The system is being read now.", null);
+        if (s.Last?.Error is { } error) return ("Read failed", BadgeColor.Danger, "The last read failed. The proxy tries again by itself.", error);
+        if (s.DeliveryProblem is { } problem) return (s.Waiting ? "Not sent yet" : "Refused", s.Waiting ? BadgeColor.Warning : BadgeColor.Danger, "The records were read, but TopFeed does not have them.", problem);
+        if (s.Waiting) return ("Sending", BadgeColor.Informative, "The records are being sent to TopFeed.", null);
+        if (s.DeliveredAt is null) return ("Starts soon", BadgeColor.Subtle, "It is read at the next contact with TopFeed.", null);
+        return s.Warnings.Count > 0 ? ("Works, with warnings", BadgeColor.Warning, "TopFeed has the records of the last read.", string.Join(" ", s.Warnings))
+            : ("Works", BadgeColor.Success, "TopFeed has the records of the last read.", null);
+    }
+}

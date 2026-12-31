@@ -1,0 +1,50 @@
+@* Light, dark or as the system: one button that goes through the three. *@
+@inject IThemeService ThemeService
+<FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" Class="tf-header-button"
+              Title="@ThemeTitle" aria-label="@ThemeTitle" OnClick="CycleTheme"
+              IconStart="@ThemeIcon" />
+
+@code {
+    private ThemeMode _mode = ThemeMode.System;
+
+    private string ThemeTitle => _mode switch
+    {
+        ThemeMode.Light => "Theme: light (click for dark)",
+        ThemeMode.Dark => "Theme: dark (click to follow the system)",
+        _ => "Theme: follows the system (click for light)",
+    };
+
+    private Icon ThemeIcon => _mode switch
+    {
+        ThemeMode.Light => new Icons.Regular.Size20.WeatherSunny(),
+        ThemeMode.Dark => new Icons.Regular.Size20.WeatherMoon(),
+        _ => new Icons.Regular.Size20.DarkTheme(),
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var settings = await ThemeService.GetThemeSettingsAsync();
+            if (settings is not null && settings.Mode != _mode)
+            {
+                _mode = settings.Mode;
+                StateHasChanged();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private async Task CycleTheme()
+    {
+        _mode = _mode switch
+        {
+            ThemeMode.System => ThemeMode.Light,
+            ThemeMode.Light => ThemeMode.Dark,
+            _ => ThemeMode.System,
+        };
+        await ThemeService.SetThemeAsync(_mode);
+    }
+}

@@ -5,14 +5,18 @@
 | Path | Content |
 | --- | --- |
 | `src/TopFeed.Core` | Pure domain logic without I/O: normalisation, matching, merging, software, alert rules, dry run policy, TOPdesk diff, classification. |
-| `src/TopFeed.Infrastructure` | Database (EF Core, migrations), source adapters, TOPdesk client, notifications, the sync pipeline, demo data. |
+| `src/TopFeed.Sources` | Source adapters, trusted certificate authorities, demo data, and the protocol between TopFeed and an integration proxy. No database. |
+| `src/TopFeed.Infrastructure` | Database (EF Core, migrations), TOPdesk client, notifications, the sync pipeline, TopFeed's side of the integration proxies. |
+| `src/TopFeed.Web` | What the web interfaces of TopFeed and of the proxy share: sign-in, certificates, layout parts, the forms of the integrations. |
 | `src/TopFeed.Host` | The process: API endpoints, scheduler, authentication, agent script delivery, Blazor admin UI. |
+| `src/TopFeed.Proxy` | The [integration proxy](../admin/integration-proxies.md), a program of its own without a database. |
 | `agent/` | The push agent scripts and their README. |
 | `deploy/` | Docker Compose stack, backup scripts, Caddy configuration. |
 | `tests/TopFeed.Core.Tests` | Unit tests for the domain logic. |
 | `tests/TopFeed.Sources.Tests` | Adapter tests with canned responses. |
 | `tests/TopFeed.Topdesk.Tests` | TOPdesk client, throttling and notification tests. |
-| `tests/TopFeed.Integration.Tests` | Pipeline and enrolment tests on PostgreSQL. |
+| `tests/TopFeed.Proxy.Tests` | The whole proxy against a stand-in for TopFeed. |
+| `tests/TopFeed.Integration.Tests` | Pipeline and enrolment tests on PostgreSQL, and the proxy together with TopFeed. |
 | `spec.md`, `plan.md` | Specification and implementation plan. Where they differ from the code, the code is right. |
 
 Where to look for a behaviour:
@@ -29,7 +33,9 @@ Where to look for a behaviour:
 | Agent enrolment and identity pinning | `src/TopFeed.Infrastructure/Sync/AgentEnrollmentService.cs` |
 | Inventory payload and validation | `src/TopFeed.Infrastructure/Sync/PushIngest.cs` |
 | Defaults of all settings | `src/TopFeed.Infrastructure/Sync/SettingsModels.cs` |
-| HTTP endpoints | `src/TopFeed.Host/Api/Endpoints.cs` |
+| HTTP endpoints | `src/TopFeed.Host/Api/Endpoints.cs`, `src/TopFeed.Host/Api/ProxyEndpoints.cs` |
+| Integration proxies: approval, what they say, their deliveries | `src/TopFeed.Infrastructure/Proxies/` |
+| When a proxy reads and sends | `src/TopFeed.Proxy/Reading/ProxyWorker.cs` |
 | TOPdesk calls and their unverified assumptions | `src/TopFeed.Infrastructure/Topdesk/TopdeskClient.cs` |
 
 ## Requirements
@@ -70,6 +76,15 @@ Start a run by hand:
 curl -X POST -H "X-Requested-With: curl" http://localhost:5080/api/v1/admin/run
 ```
 
+An integration proxy next to it, on `http://localhost:5206`:
+
+```sh
+ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5206 \
+  dotnet run --project src/TopFeed.Proxy --no-launch-profile
+```
+
+Everybody is an administrator there too, and only in this environment does the proxy accept an address of TopFeed that starts with `http://`.
+
 The demo fleet is generated with a fixed seed, so every start produces the same devices and the same problem cases. See [Sources](../sources/overview.md#demo-data).
 
 ## Tests
@@ -107,11 +122,12 @@ DOTNET_ROLL_FORWARD=Major dotnet ef migrations add <Name> -p src/TopFeed.Infrast
 
 ## Container image
 
-The `Dockerfile` in the repository root has two targets. The build stage runs on the build machine's architecture and cross-compiles. The agent scripts from `agent/` are part of the images, because the application serves them.
+The `Dockerfile` in the repository root has three targets. The build stage runs on the build machine's architecture and cross-compiles. The agent scripts from `agent/` are part of the images, because the application serves them.
 
 ```sh
 docker build -t topfeed:local .                        # standard image: the application only
 docker build -t topfeed-full:local --target full .     # all-in-one image: application and PostgreSQL 17
+docker build -t topfeed-proxy:local --target proxy .   # integration proxy
 ```
 
 Or build the standard image through the compose file with `docker compose build` in `deploy/`.
@@ -120,7 +136,7 @@ The all-in-one image starts through `deploy/full/entrypoint.sh`, which creates t
 
 ## Adding a source
 
-A source adapter turns the answer of an external system into source records. To add one, follow an existing adapter in `src/TopFeed.Infrastructure/Sources/`, declare what the source can be trusted with in `src/TopFeed.Core/` (`SourceCapabilities`: hardware identifiers, unknown devices, field values, activity, name-only links), give it a place in the default priority of `FieldMerger`, and add a demo adapter and tests with canned responses.
+A source adapter turns the answer of an external system into source records. To add one, follow an existing adapter in `src/TopFeed.Sources/`, declare what the source can be trusted with in `src/TopFeed.Core/` (`SourceCapabilities`: hardware identifiers, unknown devices, field values, activity, name-only links), give it a place in the default priority of `FieldMerger`, and add a demo adapter and tests with canned responses.
 
 ## Writing these docs
 

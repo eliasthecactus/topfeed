@@ -1,0 +1,67 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ProxyWorker Worker
+@inject ProxyConnection Connection
+
+<FluentLayout Class="tf-layout">
+    <FluentLayoutItem Area="LayoutArea.Header" Sticky="true" Class="tf-header">
+        <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8px" Style="height:100%">
+            <FluentLayoutHamburger IconTitle="Show the navigation menu" />
+            <a href="" class="tf-brand" title="Go to the status page">
+                <img src="favicon.svg" alt="" width="22" height="22" />
+                <span>TopFeed proxy</span>
+            </a>
+            <FluentSpacer />
+            @if (!Worker.Contact.Works)
+            {
+                <a href="" class="tf-header-pill" title="No data is sent to TopFeed at the moment. Opens the status page.">@(Connection.Settings.Url is null ? "Not set up" : "Not connected")</a>
+            }
+            <ThemeButton />
+            <AuthorizeView>
+                <Authorized>
+                    <a href="account" class="tf-user" title="@($"Signed in as {context.User.Identity?.Name}. Opens your account page, where you can sign out.")">@context.User.Identity?.Name</a>
+                </Authorized>
+            </AuthorizeView>
+        </FluentStack>
+    </FluentLayoutItem>
+
+    <FluentLayoutItem Area="LayoutArea.Navigation" Width="248px" Class="tf-nav-area">
+        <FluentNav Width="100%" Density="NavDensity.Small" Class="tf-nav">
+            <FluentNavItem Href="/" Match="NavLinkMatch.All" Tooltip="Whether TopFeed takes the data of this proxy, and how its integrations do." IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Status</FluentNavItem>
+            <FluentNavItem Href="integrations" Tooltip="The systems this proxy reads devices from." IconRest="@(new Icons.Regular.Size20.PlugConnected())" IconActive="@(new Icons.Filled.Size20.PlugConnected())">Integrations</FluentNavItem>
+            <FluentNavItem Href="agents" Tooltip="Lets the push agents of this network report through the proxy." IconRest="@(new Icons.Regular.Size20.WindowConsole())" IconActive="@(new Icons.Filled.Size20.WindowConsole())">Push agents</FluentNavItem>
+            <FluentNavItem Href="connection" Tooltip="The TopFeed this proxy belongs to, and how it reaches it." IconRest="@(new Icons.Regular.Size20.Link())" IconActive="@(new Icons.Filled.Size20.Link())">Connection</FluentNavItem>
+            <FluentNavItem Href="certificates" Tooltip="The HTTPS certificate of this proxy, and the certificate authorities it trusts." IconRest="@(new Icons.Regular.Size20.Certificate())" IconActive="@(new Icons.Filled.Size20.Certificate())">Certificates</FluentNavItem>
+            <FluentNavItem Href="audit" Tooltip="Who changed what in this proxy, and when." IconRest="@(new Icons.Regular.Size20.History())" IconActive="@(new Icons.Filled.Size20.History())">Audit log</FluentNavItem>
+        </FluentNav>
+    </FluentLayoutItem>
+
+    <FluentLayoutItem Area="LayoutArea.Content" Class="tf-content">
+        <div class="tf-page">
+            @Body
+        </div>
+    </FluentLayoutItem>
+</FluentLayout>
+
+<FluentProviders />
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong. <a href="." class="reload">Reload the page</a>
+    <span class="dismiss">✕</span>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Worker.Changed += Refresh;
+        Connection.Changed += Refresh;
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Worker.Changed -= Refresh;
+        Connection.Changed -= Refresh;
+    }
+}

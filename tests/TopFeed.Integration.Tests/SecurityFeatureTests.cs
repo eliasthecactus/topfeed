@@ -689,11 +689,11 @@ public sealed class AgentOneLinerTests
     public void Unix_one_liner_keeps_the_enrollment_key_off_the_command_line()
     {
         var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
-        var (_, unix) = scripts.OneLiners("https://topfeed.example.ch", "tf_secret_key", insecure: false);
+        var (_, unix) = TopFeed.Web.Agents.AgentCommands.OneLiners("https://topfeed.example.ch", "tf_secret_key", insecure: false);
         Assert.Equal("(echo \"TOPFEED_ENROLLMENT_KEY='tf_secret_key'\"; curl -fsSL https://topfeed.example.ch/agent/unix) | sudo bash -s -- --install --server https://topfeed.example.ch", unix);
         Assert.DoesNotContain("--enrollment-key", unix);
 
-        var (_, insecure) = scripts.OneLiners("https://topfeed.example.ch", null, insecure: true);
+        var (_, insecure) = TopFeed.Web.Agents.AgentCommands.OneLiners("https://topfeed.example.ch", null, insecure: true);
         Assert.Equal("curl -fsSLk https://topfeed.example.ch/agent/unix | sudo bash -s -- --install --server https://topfeed.example.ch --insecure", insecure);
     }
 
@@ -701,7 +701,7 @@ public sealed class AgentOneLinerTests
     public void Windows_one_liner_skips_the_check_with_a_compiled_callback_not_a_script_block()
     {
         var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
-        var (windows, _) = scripts.OneLiners("https://topfeed.example.ch", null, insecure: true);
+        var (windows, _) = TopFeed.Web.Agents.AgentCommands.OneLiners("https://topfeed.example.ch", null, insecure: true);
         // A script block runs on .NET's thread without a runspace in Windows PowerShell 5.1 and closes the connection.
         Assert.DoesNotContain("{ $true }", windows);
         Assert.Contains("[Net.ServicePointManager]::ServerCertificateValidationCallback = [TopFeedTrustAll]::Callback", windows);
@@ -717,7 +717,7 @@ public sealed class AgentOneLinerTests
     public void One_liners_name_the_chosen_address_so_a_reverse_proxy_works()
     {
         var scripts = new TopFeed.Host.Agent.AgentScripts(new ConfigurationBuilder().Build());
-        var (windows, unix) = scripts.OneLiners("https://proxy.example.ch", null);
+        var (windows, unix) = TopFeed.Web.Agents.AgentCommands.OneLiners("https://proxy.example.ch", null);
         Assert.Equal("$env:TOPFEED_SERVER='https://proxy.example.ch'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://proxy.example.ch/agent/windows | iex", windows);
         Assert.EndsWith("--install --server https://proxy.example.ch", unix);
     }

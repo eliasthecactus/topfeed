@@ -3,14 +3,15 @@
 #
 #   docker build -t topfeed:local .                       standard image: the app, bring your own PostgreSQL
 #   docker build -t topfeed-full:local --target full .    all-in-one image: the app and PostgreSQL in one container
+#   docker build -t topfeed-proxy:local --target proxy .  integration proxy for a network TopFeed does not reach, no database
 #
-# Published by .github/workflows/release.yml as ghcr.io/<owner>/topfeed and ghcr.io/<owner>/topfeed-full.
+# Published by .github/workflows/release.yml as ghcr.io/<owner>/topfeed, topfeed-full and topfeed-proxy.
 
 ARG DOTNET_VERSION=10.0
 
 # ---------- build ----------
 # Runs on the build machine's architecture and cross-compiles, so multi-arch builds do not compile under emulation.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS source
 ARG TARGETARCH
 ARG VERSION=0.0.0-dev
 WORKDIR /src
@@ -22,10 +23,19 @@ COPY src/TopFeed.Sources/TopFeed.Sources.csproj src/TopFeed.Sources/
 COPY src/TopFeed.Web/TopFeed.Web.csproj src/TopFeed.Web/
 COPY src/TopFeed.Infrastructure/TopFeed.Infrastructure.csproj src/TopFeed.Infrastructure/
 COPY src/TopFeed.Host/TopFeed.Host.csproj src/TopFeed.Host/
+COPY src/TopFeed.Proxy/TopFeed.Proxy.csproj src/TopFeed.Proxy/
 RUN --mount=type=cache,id=topfeed-nuget,target=/root/.nuget/packages \
-    dotnet restore src/TopFeed.Host/TopFeed.Host.csproj -a "$TARGETARCH"
+    dotnet restore src/TopFeed.Host/TopFeed.Host.csproj -a "$TARGETARCH" \
+    && dotnet restore src/TopFeed.Proxy/TopFeed.Proxy.csproj -a "$TARGETARCH"
 
 COPY src/ src/
+
+FROM source AS build-proxy
+RUN --mount=type=cache,id=topfeed-nuget,target=/root/.nuget/packages \
+    dotnet publish src/TopFeed.Proxy/TopFeed.Proxy.csproj -c Release --no-restore -a "$TARGETARCH" \
+        -o /app/publish /p:UseAppHost=false /p:Version="${VERSION}"
+
+FROM source AS build
 COPY agent/ agent/
 COPY docs/ docs/
 RUN --mount=type=cache,id=topfeed-nuget,target=/root/.nuget/packages \
@@ -81,6 +91,19 @@ COPY --from=build --chown=root:root /app/publish ./
 USER $APP_UID
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/topfeed-full"]
+
+# ---------- integration proxy ----------
+FROM base AS proxy
+ENV Data__Directory=/data
+
+# Settings, encrypted credentials, certificate and key ring. The inventory it reads is never written to disk.
+RUN mkdir -p /data && chown "$APP_UID":"$APP_UID" /data && chmod 700 /data
+VOLUME ["/data"]
+
+COPY --from=build-proxy --chown=root:root /app/publish ./
+
+USER $APP_UID
+ENTRYPOINT ["/usr/bin/tini", "--", "dotnet", "TopFeed.Proxy.dll"]
 
 # ---------- standard image: app only (default target) ----------
 FROM base AS runtime

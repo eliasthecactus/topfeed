@@ -1016,3 +1016,6 @@ body[data-theme="dark"] .tf-docs-article .markdown-alert-caution { --alert: #f17
 @media (max-width: 700px) {
     .tf-access-row { grid-template-columns: 1fr; }
 }
+
+/* The code of an integration proxy, which an admin compares in two windows. */
+.proxy-code { font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 18px; font-weight: 600; letter-spacing: 1px; white-space: nowrap; }

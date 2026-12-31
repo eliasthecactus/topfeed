@@ -43,6 +43,7 @@ public static class NavPages
         new("Settings",
         [
             new("Integrations", "integrations", "The systems TopFeed reads devices from, and the TOPdesk instance it writes to.", () => new Icons.Regular.Size20.PlugConnected(), () => new Icons.Filled.Size20.PlugConnected()),
+            new("Integration proxies", "integration-proxies", "Programs in networks TopFeed does not reach, which read integrations there and send the records here. New ones wait for approval.", () => new Icons.Regular.Size20.CloudArrowUp(), () => new Icons.Filled.Size20.CloudArrowUp()),
             new("TOPdesk mapping", "topdesk-mapping", "Which asset templates TopFeed uses, which template a device goes to and which TOPdesk field receives each value.", () => new Icons.Regular.Size20.TableSimple(), () => new Icons.Filled.Size20.TableSimple()),
             new("TOPdesk card", "topdesk-card", "Show live data from TopFeed on the asset itself, inside TOPdesk.", () => new Icons.Regular.Size20.ContactCard(), () => new Icons.Filled.Size20.ContactCard()),
             new("Rules", "rules", "How TopFeed picks the best value for each field, matches records to devices and decides when a device is inactive.", () => new Icons.Regular.Size20.Options(), () => new Icons.Filled.Size20.Options()),

@@ -15,6 +15,8 @@ All-in-one container: run `docker exec topfeed topfeed-backup`, copy the two fil
 
 Database migrations are applied when the new container starts. The local administrator, the certificate and all settings are in the database and stay.
 
+With [integration proxies](../admin/integration-proxies.md#update): update TopFeed first, then the proxies. They go on working with the older version meanwhile.
+
 ## The backup before an upgrade
 
 When a new version changes the database, TopFeed saves it first, as `topfeed-<yyyyMMdd-HHmmss>-before-upgrade.dump`. The log says so ("This version changes the database ... Writing a backup to"). It is a safety net for a forgotten backup, not a replacement: it does not contain the key ring, and it lies on the same host.

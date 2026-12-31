@@ -14,14 +14,16 @@ TopFeed runs as a container. There are two images, and the `deploy/` folder of t
 | `ghcr.io/eliasthecactus/topfeed-full` | The application and PostgreSQL 17 in one container, one volume `/data` | You want one container and no separate database: small installations, trying it out |
 | `ghcr.io/eliasthecactus/topfeed` | The application only | You run PostgreSQL yourself or use the compose stack with its scheduled backups |
 
-Both images:
+A third image, `ghcr.io/eliasthecactus/topfeed-proxy`, is the [integration proxy](../admin/integration-proxies.md) for a network that TopFeed does not reach. It runs in that network and needs no database.
+
+Both images of TopFeed:
 
 - run as a non-root user (UID 1654)
 - serve HTTPS on port 8443 and plain HTTP on port 8080
 - apply database migrations at start
 - exist for `linux/amd64` and `linux/arm64`
 
-**Tags.** A release `v1.2.3` publishes both images with the tags `1.2.3`, `1.2`, `1` and `latest`. Versions `0.x` get no major tag. A pre-release such as `v1.2.3-rc.1` only gets its exact version. Pin a full version in production so that upgrades are deliberate.
+**Tags.** A release `v1.2.3` publishes all images with the tags `1.2.3`, `1.2`, `1` and `latest`. Versions `0.x` get no major tag. A pre-release such as `v1.2.3-rc.1` only gets its exact version. Pin a full version in production so that upgrades are deliberate.
 
 > [!NOTE]
 > **Images are published with a release**

@@ -32,4 +32,6 @@ Formerly Tenable.ot. Tenable Vulnerability Management and Security Center are no
 | `assets` | `all` | `ot` reads only controllers and IoT |
 | `includeModules` | off | Read the modules of a rack as devices of their own |
 
+If TopFeed does not reach the console, read it through an [integration proxy](../admin/integration-proxies.md) in the OT network.
+
 If the console has a certificate of your own CA, upload the root under [Certificates](../admin/certificates.md).

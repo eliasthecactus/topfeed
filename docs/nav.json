@@ -83,6 +83,7 @@
     "title": "Administration",
     "pages": [
       "admin/integrations",
+      "admin/integration-proxies",
       "admin/topdesk-mapping",
       "admin/template-routing",
       "admin/asset-ids",

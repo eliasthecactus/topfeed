@@ -1,0 +1,168 @@
+@page "/integrations"
+@inherits ProxyPage
+@inject ISourceAdapterFactory Adapters
+<PageTitle>Integrations · TopFeed proxy</PageTitle>
+
+<PageHeader Title="Integrations" Description="The systems this proxy reads devices from. Their credentials stay in the proxy. Dry run, pause and what TopFeed does with the records are set in TopFeed.">
+    <Actions>
+        @if (IsAdmin) { <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="New">Add integration</FluentButton> }
+    </Actions>
+</PageHeader>
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<div class="tf-grid-card">
+    @if (Integrations.List.Count == 0)
+    {
+        <EmptyState Title="No integrations yet" Text="Add a system of this network, for example vCenter, Active Directory or Tenable OT Security. It appears in TopFeed by itself and starts there in dry run." Icon="@(new Icons.Regular.Size32.PlugConnected())" />
+    }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead><tr><th>Name</th><th>State</th><th style="width:80px" title="Off: nothing is read or sent. TopFeed shows the integration as off.">On</th><th>Last read</th><th style="width:140px"></th></tr></thead>
+                <tbody>
+                    @foreach (var i in Integrations.List)
+                    {
+                        var s = Worker.StateOf(i.Id);
+                        <tr @key="i.Id">
+                            <td>
+                                <a href="integrations" @onclick="() => Edit(i)" @onclick:preventDefault="true"><strong>@i.Name</strong></a>
+                                <div class="tf-muted tf-small">@IntegrationText.Name(i.Type) · every @i.IntervalMinutes min@(i.UseFake ? " · demo data" : "")</div>
+                            </td>
+                            <td><IntegrationState Integration="i" /></td>
+                            <td><FluentSwitch Value="i.Enabled" ValueChanged="v => Toggle(i, v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{i.Name} on")" /></td>
+                            <td>
+                                <span title="@Fmt.Time(s.ReadAt)">@Fmt.Ago(s.ReadAt)</span>
+                                @if (s.Records is { } n) { <div class="tf-muted tf-small">@Fmt.Number(n) records@(s.Took is { } took ? $" in {took.TotalSeconds:0.0} s" : "")</div> }
+                            </td>
+                            <td class="tf-nowrap">
+                                @if (IsAdmin)
+                                {
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.PlugConnected())" Title="Test connection" Disabled="Busy" OnClick="() => TestStored(i)" />
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Read this integration now and send the records to TopFeed" Disabled="@(Busy || !i.Enabled || s.Reading || s.Paused || !Worker.Contact.Works)" OnClick="() => Worker.ReadNow(i.Id)" />
+                                }
+                                <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Edit())" Title="@(IsAdmin ? "Edit" : "View")" OnClick="() => Edit(i)" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<SidePanel @bind-Open="_open" Title="@(_isNew ? "Add integration" : _name)" Subtitle="@(_isNew ? null : IntegrationText.Name(_connection.Type))" Width="680px">
+    <ChildContent>
+        <h3>General</h3>
+        <div class="tf-form-grid">
+            @if (_isNew)
+            {
+                <FluentSelect TOption="IntegrationType" TValue="IntegrationType" Label="Type" Items="ProxyIntegrations.Types" OptionText="t => IntegrationText.Name(t)" Value="_connection.Type" ValueChanged="TypeChanged" />
+                <FluentTextInput Label="ID" @bind-Value="_id" Immediate="true" Placeholder="e.g. vcenter-ot" Message="@(IdError ?? "Lowercase letters, digits and dashes. Cannot be changed later.")" MessageState="@(IdError is null ? null : MessageState.Error)" />
+            }
+            <FluentTextInput Label="Name" @bind-Value="_name" Immediate="true" ReadOnly="!IsAdmin" Required="true" MaxLength="100" />
+            <FluentNumberInput TValue="int" Label="Read every (minutes)" @bind-Value="_interval" Min="5" Max="10080" ReadOnly="!IsAdmin" Width="160px" />
+        </div>
+        <p class="tf-help tf-mt-s">@IntegrationText.Help(_connection.Type)</p>
+        <IntegrationSetupGuide Type="_connection.Type" Open="_isNew" />
+        <div class="tf-switch-row"><FluentSwitch Label="On" @bind-Value="_enabled" Disabled="!IsAdmin" /></div>
+        @if (Integrations.FakeAllowed || _fake)
+        {
+            <div class="tf-switch-row"><FluentSwitch Label="Use demo data instead of the real system" @bind-Value="_fake" Disabled="!IsAdmin" /></div>
+        }
+        <h3>Connection</h3>
+        <ConnectionFields @key="_connection" Form="_connection" ReadOnly="!IsAdmin" OnChange="StateHasChanged" />
+        @if (_test is not null)
+        {
+            <FluentMessageBar Intent="@(_test.Ok ? MessageBarIntent.Success : MessageBarIntent.Error)" Title="@(_test.Ok ? "Connection works" : "Connection failed")" Class="tf-mt">@_test.Message</FluentMessageBar>
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin)
+        {
+            @if (!_isNew) { <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="Delete">Delete</FluentButton> }
+            <FluentButton IconStart="@(new Icons.Regular.Size20.PlugConnected())" Disabled="Busy" Loading="_testing" OnClick="TestForm" Title="Tests the values in this form, unsaved ones included, without saving them.">Test connection</FluentButton>
+            <FluentSpacer />
+            <FluentButton OnClick="() => _open = false">Cancel</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || Problem is not null)" Title="@Problem" Loading="Busy" OnClick="Save">Save</FluentButton>
+        }
+        else
+        {
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _open = false">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    private bool _open, _isNew, _enabled, _fake, _testing;
+    private string _id = "", _name = "";
+    private int _interval = 60;
+    private ConnectionForm _connection = new(IntegrationType.VCenter, []);
+    private ConnectionTestResult? _test;
+
+    private string? IdError => !_isNew || _id.Length == 0 ? null : Integrations.CheckId(_id);
+    private string? Problem => string.IsNullOrWhiteSpace(_name) ? "A name is required." : _isNew && _id.Length == 0 ? "An ID is required." : IdError ?? _connection.Problem(_enabled && !_fake);
+
+    private void New()
+    {
+        (_isNew, _id, _name, _interval, _enabled, _fake) = (true, "", "", 60, true, false);
+        TypeChanged(ProxyIntegrations.Types[0]);
+        _open = true;
+    }
+
+    // Values typed for the previous type would be stored as unused settings, so the form starts empty.
+    private void TypeChanged(IntegrationType type) => Show(new(type, Adapters.SettingsFor(type)));
+
+    private void Show(ConnectionForm form) => (_connection, _test, _testing) = (form, null, false);
+
+    private void Edit(StoredIntegration i)
+    {
+        (_isNew, _id, _name, _interval, _enabled, _fake) = (false, i.Id, i.Name, i.IntervalMinutes, i.Enabled, i.UseFake);
+        Show(ConnectionForm.Of(Integrations.ConfigOf(i), Adapters.SettingsFor(i.Type)));
+        _open = true;
+    }
+
+    private Task Save() => AdminAsync(async () =>
+    {
+        if (Problem is { } problem) throw new InvalidOperationException(problem);
+        await Integrations.SaveAsync(new() { Id = _id, Type = _connection.Type, Name = _name, Enabled = _enabled, UseFake = _fake, IntervalMinutes = _interval, Settings = _connection.Settings() }, _isNew, _connection.NewSecrets(), UserName);
+        _open = false;
+    }, $"{_name} saved.");
+
+    private Task Toggle(StoredIntegration i, bool on) => AdminAsync(() =>
+    {
+        if (on && ConnectionForm.Of(Integrations.ConfigOf(i), Adapters.SettingsFor(i.Type)).Problem(!i.UseFake) is { } problem) throw new InvalidOperationException(problem);
+        return Integrations.SetEnabledAsync(i.Id, on, UserName);
+    }, $"{i.Name} is {(on ? "on" : "off")}.");
+
+    private async Task Delete()
+    {
+        var (id, name) = (_id, _name);
+        if (!await ConfirmAsync("Delete integration", $"Delete {name} with its credentials? TopFeed is told that it is gone; its records stay there until the integration is deleted in TopFeed too. This cannot be undone.", "Delete", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Integrations.DeleteAsync(id, UserName);
+            _open = false;
+        }, $"{name} deleted.");
+    }
+
+    private Task TestStored(StoredIntegration i) => AdminAsync(async () =>
+    {
+        await ToastInfo($"Testing {i.Name}...");
+        var config = Integrations.ConfigOf(i);
+        var r = await ConnectionForm.TestAsync(ct => Adapters.Get(config).TestAsync(config, ct));
+        await Report(r.Ok, $"{i.Name}: {r.Message}");
+    });
+
+    private async Task TestForm()
+    {
+        if (!IsAdmin || _testing) return;
+        // While the test runs, another integration can be opened: the result must not appear there.
+        var form = _connection;
+        var stored = _isNew ? null : Integrations.List.FirstOrDefault(i => i.Id == _id);
+        var config = form.ForTest(_id, _name, _fake, stored is null ? null : Integrations.ConfigOf(stored).Secrets);
+        _testing = true;
+        var result = await ConnectionForm.TestAsync(ct => Adapters.Get(config).TestAsync(config, ct));
+        if (form == _connection) (_test, _testing) = (result, false);
+    }
+}

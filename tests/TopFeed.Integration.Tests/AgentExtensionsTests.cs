@@ -75,12 +75,12 @@ public sealed class AgentExtensionRulesTests
     public void Commands_and_scripts_carry_the_switches_only_when_asked()
     {
         var scripts = new AgentScripts(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
-        var off = scripts.OneLiners("https://topfeed.example.ch");
+        var off = TopFeed.Web.Agents.AgentCommands.OneLiners("https://topfeed.example.ch");
         Assert.DoesNotContain("ALLOW", off.Windows);
         Assert.DoesNotContain("--allow", off.Unix);
         Assert.DoesNotContain("COLLECT", off.Windows);
         Assert.DoesNotContain("--collect", off.Unix);
-        var on = scripts.OneLiners("https://topfeed.example.ch", allowUpdate: true, allowExtensions: true, collectAccess: true);
+        var on = TopFeed.Web.Agents.AgentCommands.OneLiners("https://topfeed.example.ch", allowUpdate: true, allowExtensions: true, collectAccess: true);
         Assert.Contains("$env:TOPFEED_ALLOW_UPDATE='1'", on.Windows);
         Assert.Contains("$env:TOPFEED_ALLOW_EXTENSIONS='1'", on.Windows);
         Assert.Contains("$env:TOPFEED_COLLECT_ACCESS='1'", on.Windows);

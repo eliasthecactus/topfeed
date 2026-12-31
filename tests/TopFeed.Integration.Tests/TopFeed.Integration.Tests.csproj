@@ -11,6 +11,12 @@
     <ProjectReference Include="..\..\src\TopFeed.Core\TopFeed.Core.csproj" />
     <ProjectReference Include="..\..\src\TopFeed.Infrastructure\TopFeed.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\TopFeed.Host\TopFeed.Host.csproj" />
+    <ProjectReference Include="..\..\src\TopFeed.Proxy\TopFeed.Proxy.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The whole proxy, for the tests that run it together with TopFeed. -->
+    <Compile Include="..\TopFeed.Proxy.Tests\ProxyHost.cs" Link="ProxyHost.cs" />
   </ItemGroup>
 
   <ItemGroup>

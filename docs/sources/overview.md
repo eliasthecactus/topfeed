@@ -23,6 +23,8 @@ A source is an integration that delivers records. This page describes each sourc
 
 [Lenovo warranty](./lenovo.md) is not in this table: it reports no devices, it only adds the warranty to those of the sources.
 
+A source in a network that TopFeed does not reach, for example the OT network, is read by an [integration proxy](../admin/integration-proxies.md) there.
+
 What the columns mean:
 
 - **Hardware identifiers**: the source reports a serial number, SMBIOS UUID or MAC addresses. Active Directory knows a device only by name and by its own object ID, and so does Splashtop without the gateway's inventory.

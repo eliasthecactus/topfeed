@@ -1,0 +1,87 @@
+@page "/connection"
+@inherits ProxyPage
+@inject TopFeedClient TopFeed
+<PageTitle>Connection · TopFeed proxy</PageTitle>
+
+<PageHeader Title="Connection" Description="The TopFeed this proxy belongs to. The proxy needs an outgoing HTTPS connection to it, and nothing else." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<SectionCard Title="TopFeed">
+    <div class="tf-form-stack">
+        <FluentTextInput Label="Address of TopFeed" @bind-Value="_url" @bind-Value:after="Forget" Immediate="true" ReadOnly="!IsAdmin" Required="true" Placeholder="https://topfeed.example.ch" Width="min(420px, 100%)"
+                         Message="@(_url.Length > 0 ? Connection.CheckUrl(_url) : null)" MessageState="@(_url.Length > 0 && Connection.CheckUrl(_url) is not null ? MessageState.Error : null)" />
+        <FluentTextInput Label="Name of this proxy" @bind-Value="_name" Immediate="true" ReadOnly="!IsAdmin" Required="true" Placeholder="e.g. OT network" Width="min(420px, 100%)" MaxLength="100"
+                         Message="Shown in TopFeed when this proxy registers. An administrator can change it there." />
+        <FluentTextInput Label="HTTP proxy on the way to TopFeed (optional)" @bind-Value="_httpProxy" @bind-Value:after="Forget" Immediate="true" ReadOnly="!IsAdmin" Placeholder="http://proxy.example.ch:3128" Width="min(420px, 100%)"
+                         Message="@ProxyConnection.CheckHttpProxy(_httpProxy)" MessageState="@(ProxyConnection.CheckHttpProxy(_httpProxy) is null ? null : MessageState.Error)" />
+    </div>
+    @if (Connection.Settings is { TrustedKey: { } key } s)
+    {
+        <p class="tf-help">Trusted without a certificate authority since @Fmt.Time(s.TrustedAt), confirmed by @s.TrustedBy: the server with the key <code class="tf-fingerprint">@key</code>.</p>
+    }
+    @if (_seen is { Trusted: false })
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Is this your TopFeed?" AllowDismiss="false" Class="tf-block tf-mt">
+            <p>No certificate authority this proxy knows vouches for the certificate of the server. Compare the fingerprint with the one in TopFeed under <strong>System &gt; Certificates</strong>. If they are not the same, somebody else answers at this address.</p>
+            <dl class="tf-kv">
+                <dt>Issued to</dt><dd>@_seen.Subject</dd>
+                <dt>Valid until</dt><dd>@Fmt.Date(_seen.NotAfter)</dd>
+                <dt>SHA-256 fingerprint</dt><dd><code class="tf-fingerprint">@_seen.Sha256</code></dd>
+            </dl>
+            <p>You can also upload your certificate authority under <a href="certificates">Certificates</a> and save again.</p>
+        </FluentMessageBar>
+    }
+    @if (IsAdmin)
+    {
+        <div class="tf-row tf-mt">
+            @if (_seen is { Trusted: false })
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="Busy" Loading="Busy" OnClick="() => Save(_seen.Key)" Title="From now on this proxy trusts the server with this key, also after it renews its certificate">The fingerprint is the same: trust and save</FluentButton>
+                <FluentButton Disabled="Busy" OnClick="Forget">Cancel</FluentButton>
+            }
+            else
+            {
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || Problem is not null)" Title="@Problem" Loading="Busy" OnClick="CheckAndSave">Check and save</FluentButton>
+            }
+        </div>
+        <p class="tf-help">With another address this proxy registers anew and has to be approved again. Its integrations stay.</p>
+    }
+</SectionCard>
+
+@code {
+    private string _url = "", _name = "", _httpProxy = "";
+    private SeenCertificate? _seen;
+
+    private string? Problem => Connection.CheckUrl(_url) ?? ProxyConnection.CheckHttpProxy(_httpProxy) ?? (string.IsNullOrWhiteSpace(_name) ? "Enter a name for this proxy." : null);
+
+    protected override Task LoadAsync()
+    {
+        var s = Connection.Settings;
+        (_url, _name, _httpProxy) = (s.Url ?? "", s.Name, s.HttpProxy ?? "");
+        return Task.CompletedTask;
+    }
+
+    private void Forget() => _seen = null;
+
+    private Task CheckAndSave() => AdminAsync(async () =>
+    {
+        var seen = await TopFeed.LookAsync(_url, _httpProxy);
+        // Confirmed before: the same server, whatever its certificate is now.
+        if (seen is { Trusted: false } && seen.Key != Connection.Settings.TrustedKey)
+        {
+            _seen = seen;
+            return;
+        }
+        await StoreAsync(seen is { Trusted: false } ? seen.Key : null);
+    });
+
+    private Task Save(string key) => AdminAsync(() => StoreAsync(key));
+
+    private async Task StoreAsync(string? key)
+    {
+        await Connection.SaveAsync(_url, _name, _httpProxy, key, UserName);
+        _seen = null;
+        await LoadAsync();
+        await ToastSuccess("Saved. The status page shows how the contact goes.");
+    }
+}

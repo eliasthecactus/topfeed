@@ -1,6 +1,5 @@
 @inherits LayoutComponentBase
 @implements IDisposable
-@inject IThemeService ThemeService
 @inject SettingsStore Settings
 @inject NavigationManager Nav
 
@@ -19,9 +18,7 @@
                 <a href="dry-run" class="tf-header-pill" title="Global dry run is on: nothing is written to TOPdesk and nothing is sent.">Dry run</a>
             }
             <a href="docs" class="tf-header-docs" title="Documentation" aria-label="Documentation"><FluentIcon Value="@(new Icons.Regular.Size20.BookOpen())" Color="Color.Custom" CustomColor="currentColor" /></a>
-            <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" Class="tf-header-button"
-                          Title="@ThemeTitle" aria-label="@ThemeTitle" OnClick="CycleTheme"
-                          IconStart="@ThemeIcon" />
+            <ThemeButton />
             <AuthorizeView>
                 <Authorized>
                     <a href="account" class="tf-user" title="@($"Signed in as {context.User.Identity?.Name}. Opens your account page, where you can sign out.")">@context.User.Identity?.Name</a>
@@ -49,56 +46,14 @@
 </div>
 
 @code {
-    private ThemeMode _mode = ThemeMode.System;
     private bool _dryRun;
     private bool _disposed;
-
-    private string ThemeTitle => _mode switch
-    {
-        ThemeMode.Light => "Theme: light (click for dark)",
-        ThemeMode.Dark => "Theme: dark (click to follow the system)",
-        _ => "Theme: follows the system (click for light)",
-    };
-
-    private Icon ThemeIcon => _mode switch
-    {
-        ThemeMode.Light => new Icons.Regular.Size20.WeatherSunny(),
-        ThemeMode.Dark => new Icons.Regular.Size20.WeatherMoon(),
-        _ => new Icons.Regular.Size20.DarkTheme(),
-    };
 
     protected override async Task OnInitializedAsync()
     {
         Nav.LocationChanged += OnLocationChanged;
         Settings.Changed += OnSettingChanged;
         await RefreshDryRunAsync();
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!firstRender) return;
-        try
-        {
-            var settings = await ThemeService.GetThemeSettingsAsync();
-            if (settings is not null && settings.Mode != _mode)
-            {
-                _mode = settings.Mode;
-                StateHasChanged();
-            }
-        }
-        catch (JSDisconnectedException) { }
-        catch (InvalidOperationException) { }
-    }
-
-    private async Task CycleTheme()
-    {
-        _mode = _mode switch
-        {
-            ThemeMode.System => ThemeMode.Light,
-            ThemeMode.Light => ThemeMode.Dark,
-            _ => ThemeMode.System,
-        };
-        await ThemeService.SetThemeAsync(_mode);
     }
 
     // The dry-run state is the same for every signed-in user. It is read once and shared by all open pages: saving it

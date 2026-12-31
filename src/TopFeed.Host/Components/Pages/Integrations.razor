@@ -8,9 +8,10 @@
 @inject ITopdeskClientFactory TopdeskFactory
 @inject SyncOrchestrator Orchestrator
 @inject IWebHostEnvironment Env
+@inject TopFeed.Infrastructure.Proxies.IntegrationProxies ProxyStore
 <PageTitle>Integrations · TopFeed</PageTitle>
 
-<PageHeader Title="Integrations" Docs="admin/integrations" Description="The systems TopFeed reads devices from, and the TOPdesk instance it writes to. Credentials are stored encrypted and are never shown again.">
+<PageHeader Title="Integrations" Docs="admin/integrations" Description="The systems TopFeed reads devices from, and the TOPdesk instance it writes to. Credentials are stored encrypted and are never shown again. Systems in a network TopFeed does not reach are added in an integration proxy there, and appear here too.">
     <Actions>
         @if (IsAdmin)
         {
@@ -54,33 +55,47 @@
                         var e = i;
                         var h = Display.HealthOf(e, SchedulerMinutes);
                         var known = Enum.TryParse<IntegrationType>(e.Type, out var et);
+                        var proxy = e.ProxyId is { } proxyId ? _proxies.GetValueOrDefault(proxyId) : null;
+                        var off = ProxyText.Off(e, proxy);
                         <tr>
                             <td>
                                 <a href="@($"integrations?edit={Uri.EscapeDataString(e.Id)}")" @onclick="() => Edit(e)" @onclick:preventDefault="true"><strong>@e.Name</strong></a>
                                 <div class="tf-muted tf-small">@Display.Integration(e.Type) · @(known && !IntegrationRules.HasOwnInterval(et) ? "every sync run" : $"every {e.IntervalMinutes} min")</div>
+                                @if (e.ProxyId is not null) { <div class="tf-small"><a href="@($"integration-proxies?id={e.ProxyId}")" title="An integration proxy reads this system and sends the records.">through @(proxy?.Name ?? "a proxy")</a></div> }
                             </td>
                             <td>
+                                @if (off is { } why) { <StatusBadge Text="@why.Text" Color="why.Color" Tip="@why.Tip" /> }
+                                else
+                                {
                                 <StatusBadge Status="@h" Text="@Display.Health(h)" Tip="@(h switch { "Healthy" => "The last read succeeded and is on time.", "Degraded" => "The last read is late or reported an error, or there was no successful read yet.", "Unhealthy" => "Three or more reads in a row failed. Check the error and test the connection.", "Disabled" => "Switched off: sync runs skip this integration.", _ => null })" />
+                                }
                                 @if (!string.IsNullOrEmpty(e.LastError)) { <div class="tf-danger tf-small" title="@e.LastError">@Fmt.Short(e.LastError, 80)</div> }
                             </td>
-                            <td><FluentSwitch Value="e.Enabled" ValueChanged="v => Toggle(e, x => x.Enabled = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} on")" /></td>
+                            <td>
+                                @if (e.ProxyId is null) { <FluentSwitch Value="e.Enabled" ValueChanged="v => Toggle(e, x => x.Enabled = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} on")" /> }
+                                else { <FluentSwitch Value="@(e.ProxyState == ProxiedState.On && !e.Paused)" ValueChanged="v => SetProxied(e, e.DryRun, !v)" Disabled="@(!IsAdmin || Busy || e.ProxyState != ProxiedState.On && !e.Paused)" AriaLabel="@($"{e.Name} not paused")" title="@(e.ProxyState == ProxiedState.On ? "Off: paused, the proxy reads and sends nothing for this integration." : "It is switched on and off in the proxy.")" /> }
+                            </td>
                             <td>
                                 @if (HasOwnDryRun(e.Type))
                                 {
-                                    <FluentSwitch Value="e.DryRun" ValueChanged="v => Toggle(e, x => x.DryRun = v)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} dry run")" />
+                                    <FluentSwitch Value="e.DryRun" ValueChanged="v => e.ProxyId is null ? Toggle(e, x => x.DryRun = v) : SetProxied(e, v, e.Paused)" Disabled="@(!IsAdmin || Busy)" AriaLabel="@($"{e.Name} dry run")" />
                                 }
                                 else
                                 {
                                     <span class="tf-muted" title="@(e.Type == nameof(IntegrationType.Lenovo) ? "Lenovo has no records that cause changes. Its values are written with the other fields of a device, once they are mapped to a TOPdesk field." : "TOPdesk is the target. Use the global or per-kind dry run switches on the Dry run page.")">–</span>
                                 }
                             </td>
-                            <td><FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" title="@(FakeAllowed(e) ? null : "Demo data cannot be switched on in production.")" /></td>
+                            <td>@if (e.ProxyId is not null) { <span class="tf-muted" title="Set in the proxy.">@(e.UseFake ? "On" : "Off")</span> } else { <FluentSwitch Value="e.UseFake" ValueChanged="v => Toggle(e, x => x.UseFake = v)" Disabled="@(!IsAdmin || Busy || !FakeAllowed(e))" AriaLabel="@($"{e.Name} demo data")" title="@(FakeAllowed(e) ? null : "Demo data cannot be switched on in production.")" /> }</td>
                             <td>
                                 <span title="@Fmt.Time(e.LastRunAt)">@(e.LastRunAt is null ? "Never" : Fmt.Ago(e.LastRunAt))</span>
                                 <div class="tf-muted tf-small">@(e.LastRecordCount is { } n ? $"{Fmt.Number(n)} {(e.Type == nameof(IntegrationType.Lenovo) ? "warranties" : "records")}" : "")</div>
                             </td>
                             <td class="tf-nowrap">
-                                @if (IsAdmin)
+                                @if (IsAdmin && e.ProxyId is not null)
+                                {
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Play())" Title="Sync this integration now: the proxy reads it at its next contact (within 30 seconds), and TopFeed uses the records as soon as they are here. Dry run still applies." Disabled="@(Busy || !e.Enabled)" OnClick="() => ReadNow(e)" />
+                                }
+                                else if (IsAdmin)
                                 {
                                     @if (CanTest(e.Type))
                                     {
@@ -98,6 +113,8 @@
         <div class="tf-grid-footer"><span>Dry run: changes caused by this source are only planned. Demo data: the integration returns generated test devices instead of calling the real system.</span></div>
     }
 </div>
+
+<ProxiedIntegrationPanel @bind-Open="_proxiedOpen" Integration="_proxied" Proxy="@(_proxied?.ProxyId is { } shownProxy ? _proxies.GetValueOrDefault(shownProxy) : null)" OnChange="LoadAsync" />
 
 <SidePanel @bind-Open="_panelOpen" Title="@(_isNew ? "Add integration" : _form?.Name)" Subtitle="@(_isNew ? null : Display.Integration(_type))" Width="680px">
     <ChildContent>
@@ -191,6 +208,9 @@
     private long _limited;
     private string? _health;
     private List<IntegrationEntity> _list = [];
+    private Dictionary<Guid, IntegrationProxyEntity> _proxies = [];
+    private IntegrationEntity? _proxied;
+    private bool _proxiedOpen;
     private IntegrationEntity? _form;
     private bool _isNew, _panelOpen, _testing, _editHandled;
     private IntegrationType _type;
@@ -217,6 +237,7 @@
             .OrderByDescending(r => r.StartedAt).Select(r => r.Summary).FirstOrDefaultAsync();
         _limited = Registry.Responses;
         _list = (await Store.ListAsync()).OrderBy(i => i.Name).ToList();
+        _proxies = (await ProxyStore.ListAsync()).ToDictionary(p => p.Id);
         if (!_editHandled && EditParam is not null && _list.FirstOrDefault(i => i.Id == EditParam) is { } e)
         {
             _editHandled = true;
@@ -260,6 +281,11 @@
 
     private async Task Edit(IntegrationEntity e)
     {
+        if (e.ProxyId is not null)
+        {
+            (_proxied, _proxiedOpen) = (e, true);
+            return;
+        }
         if (!Enum.TryParse<IntegrationType>(e.Type, out var type))
         {
             await ToastWarning($"{e.Name} has the type '{e.Type}', which this version does not know. Delete it.");
@@ -374,6 +400,27 @@
             if (seq == _formSeq) _testing = false;
         }
     }
+
+    /// <summary>Dry run and pause: the two things TopFeed decides about an integration of a proxy.</summary>
+    private async Task SetProxied(IntegrationEntity e, bool dryRun, bool paused)
+    {
+        if (e.DryRun && !dryRun && !await ConfirmAsync("Leave dry run", $"Switch {e.Name} to live? Changes caused by its data are written to TOPdesk, unless dry run is on globally or for that kind of change.", "Go live", destructive: true))
+        {
+            StateHasChanged();
+            return;
+        }
+        await AdminAsync(async () =>
+        {
+            await ProxyStore.SetAsync(e.Id, dryRun, paused, UserName);
+            await LoadAsync();
+        }, $"{e.Name} updated.");
+    }
+
+    private Task ReadNow(IntegrationEntity e) => AdminAsync(async () =>
+    {
+        await ProxyStore.ReadNowAsync(e.Id);
+        await LoadAsync();
+    }, $"{e.Name}: its proxy reads it at its next contact.");
 
     private Task RunNow(IntegrationEntity e) => AdminAsync(async () =>
     {

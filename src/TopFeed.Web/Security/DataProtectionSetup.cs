@@ -16,12 +16,14 @@ public static class DataProtectionSetup
     /// <c>CertificatePassword</c> or <c>CertificatePasswordFile</c>; works in every container and with a self-signed
     /// certificate) or from the certificate store (<c>CertificateThumbprint</c>).
     /// </summary>
-    public static IReadOnlyList<string> Configure(IDataProtectionBuilder dp, IConfiguration config, string contentRoot)
+    /// <param name="application">What one program encrypts, another one with the same keys cannot read.</param>
+    /// <param name="secretsIn">Where the encrypted values are, for the warnings.</param>
+    public static IReadOnlyList<string> Configure(IDataProtectionBuilder dp, IConfiguration config, string contentRoot, string application = "TopFeed", string secretsIn = "the database")
     {
         var warnings = new List<string>();
         var configuredDir = config["DataProtection:KeyDirectory"];
         var keyDir = string.IsNullOrWhiteSpace(configuredDir) ? Path.Combine(contentRoot, ".keys") : configuredDir;
-        dp.SetApplicationName("TopFeed").PersistKeysToFileSystem(new DirectoryInfo(keyDir));
+        dp.SetApplicationName(application).PersistKeysToFileSystem(new DirectoryInfo(keyDir));
         if (string.IsNullOrWhiteSpace(configuredDir))
             warnings.Add($"DataProtection:KeyDirectory is not set: the key ring is stored in {keyDir}. In a container this folder is lost when the container is replaced, "
                          + "and with it every stored password, token and private key. Point DataProtection__KeyDirectory at a volume.");
@@ -43,7 +45,7 @@ public static class DataProtectionSetup
         }
         else
         {
-            warnings.Add($"The Data Protection key ring in {keyDir} is not encrypted: whoever can read that folder and the database can read every stored password, "
+            warnings.Add($"The Data Protection key ring in {keyDir} is not encrypted: whoever can read that folder and {secretsIn} can read every stored password, "
                          + "token and private key. Set DataProtection__CertificatePath (a PFX file) or DataProtection__CertificateThumbprint, or keep the folder on protected storage.");
         }
         return warnings;

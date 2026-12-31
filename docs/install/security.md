@@ -11,6 +11,7 @@ This page describes the security model as it is implemented: who can do what, ho
 flowchart LR
     subgraph Outside["Device networks"]
         AG["Push agents"]
+        IP["Integration proxies"]
     end
     subgraph Internal["Admin network"]
         AD["Admins and viewers"]
@@ -26,6 +27,7 @@ flowchart LR
         KEY[("Key ring")]
     end
     AG -->|"/api/v1/ingest/*, /api/v1/agent/*, /agent/*"| PX
+    IP -->|"/api/v1/proxy/*"| PX
     AD -->|"Admin UI, sign-in"| PX
     MON -->|"/health/*, /api/v1/health"| PX
     BI -->|"/odata/*"| PX
@@ -45,6 +47,7 @@ flowchart LR
 | Admins and viewers from Entra ID (optional) | OpenID Connect with app roles | Admin UI and `POST /api/v1/admin/run` |
 | Push agent, reporting | `X-Agent-Id` and `X-Agent-Secret`, one credential per device | `POST /api/v1/ingest/device` |
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
+| [Integration proxy](../admin/integration-proxies.md#security) | `X-Proxy-Secret`, one secret per proxy, after an admin approved it | `/api/v1/proxy/*`: registration, contact, records of its integrations, requests of push agents behind it |
 | Monitoring | API key with purpose `monitoring` | Details of `GET /api/v1/health` |
 | Excel and Power BI | API key with purpose `reporting`, as the password of a Basic sign-in or in `X-API-Key` | `GET /odata/v1/*` |
 | AI assistants (off by default) | API key with purpose `assistant`, in `Authorization: Bearer` or in `X-API-Key` | `POST /mcp` |

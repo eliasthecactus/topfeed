@@ -496,7 +496,7 @@ public sealed class IntegrationProxyTests
         Assert.Contains("https://ot-proxy.example.ch:8443", await script.Content.ReadAsStringAsync());
 
         // Nothing else of TopFeed is behind this address, also not with another way to write it.
-        foreach (var path in new[] { "/", "/login", "/api/v1/admin/run", "/api/v1/proxy/checkin", "/health/ready", "/agent", "//agent/unix", "/agent/unix/", "/agent/../login" })
+        foreach (var path in new[] { "/", "/login", "/api/v1/admin/run", "/api/v1/proxy/checkin", "/health/ready", "/agent", "/api/v1/agent/extensions/..%2Flogin", "//agent/unix", "/agent/unix/", "/agent/../login" })
         {
             var ctx = await host.Server.SendAsync(c =>
             {

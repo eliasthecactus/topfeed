@@ -1,0 +1,30 @@
+@page "/audit"
+@inherits AppPage
+@inject FileStateStore Store
+<PageTitle>Audit log · TopFeed proxy</PageTitle>
+
+<PageHeader Title="Audit log" Description="Who changed what in this proxy, and when. The latest 500 entries." />
+
+<div class="tf-grid-card">
+    @if (!Loaded) { <LoadingSkeleton /> }
+    else if (_lines.Count == 0) { <EmptyState Title="Nothing yet" Text="Changes appear here." /> }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead><tr><th style="width:150px">Time</th><th>User</th><th>Area</th><th>What</th><th>Before</th><th>After</th></tr></thead>
+                <tbody>
+                    @foreach (var (at, note) in _lines)
+                    {
+                        <tr><td class="tf-nowrap">@Fmt.Time(at)</td><td>@note.User</td><td>@note.Area</td><td class="tf-wrap">@note.Key</td><td class="tf-wrap tf-cell-long" title="@Fmt.MaskSecrets(note.OldValue)">@Fmt.Short(Fmt.MaskSecrets(note.OldValue), 200)</td><td class="tf-wrap tf-cell-long" title="@Fmt.MaskSecrets(note.NewValue)">@Fmt.Short(Fmt.MaskSecrets(note.NewValue), 200)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<AuditLine> _lines = [];
+    protected override async Task LoadAsync() => _lines = await Store.AuditAsync(500);
+}

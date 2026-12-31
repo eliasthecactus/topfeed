@@ -53,6 +53,12 @@
     </FluentMessageBar>
 }
 
+@if (_pendingProxies > 0)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="@(_pendingProxies == 1 ? "1 integration proxy is waiting for approval" : $"{_pendingProxies} integration proxies are waiting for approval")" Class="tf-block">
+        Nothing it sends is used until you approve it. <a href="integration-proxies">Review</a>
+    </FluentMessageBar>
+}
 @if (_pendingAgents > 0)
 {
     <FluentMessageBar Intent="MessageBarIntent.Warning" Title="@(_pendingAgents == 1 ? "1 device is waiting for approval" : $"{_pendingAgents} devices are waiting for approval")" Class="tf-block">
@@ -153,7 +159,7 @@
 }
 
 @code {
-    private int _pendingAgents;
+    private int _pendingAgents, _pendingProxies;
     private sealed record Counts(int Devices, int TopdeskOnly, int UnknownDevices, int OpenCandidates, int OpenAlerts, int PlannedActions, int IngestBacklog, int DirtyDevices);
     private sealed record RunRow(SyncRunEntity Run, int Actions);
 
@@ -179,6 +185,7 @@
         _review = await Settings.GetAsync<WriteReview>(WriteReview.Setting);
         await using var db = await DbFactory.CreateDbContextAsync();
         _pendingAgents = await db.AgentEnrollments.CountAsync(e => e.Status == "pending");
+        _pendingProxies = await db.IntegrationProxies.CountAsync(p => p.Status == TopFeed.Sources.Proxies.ProxyStatus.Pending);
         var inventory = db.Devices.Where(d => d.TopdeskReadAt != null);
         _c = new Counts(
             await inventory.CountAsync(),

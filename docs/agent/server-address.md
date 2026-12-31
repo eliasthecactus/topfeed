@@ -39,6 +39,10 @@ curl -fsSLk https://topfeed.example.com/agent/unix | sudo bash -s -- --install -
 sudo bash topfeed-agent.sh --server https://topfeed.example.com --insecure --install
 ```
 
+## Devices that do not reach TopFeed
+
+An [integration proxy](../admin/integration-proxies.md#push-agents) in their network can pass on their reports. Install the agent with the command that the proxy shows: it has the address of the proxy in it.
+
 ## Several server addresses
 
 Some devices reach TopFeed under another address, for example through a reverse proxy from outside the network. Add such addresses on the Agent deployment page under "Server address":

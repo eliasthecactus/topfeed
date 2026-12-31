@@ -96,5 +96,6 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Assistants__RequestsPerAddressPerMinute` | `300` | Requests of [AI assistants](../guide/ai-assistants.md) per client address and minute |
 | `AssetCard__RequestsPerAddressPerMinute` | `600` | Requests to the [card inside TOPdesk](../admin/topdesk-card.md) per client address and minute |
 | `Dashboards__RequestsPerAddressPerMinute` | `300` | Requests to [dashboards behind a link](../guide/dashboards.md#links) per client address and minute. A screen needs one to six. |
+| `Proxies__EnrollPerAddressPerHour`, `Proxies__RequestsPerAddressPerMinute`, `Proxies__AgentRequestsPerAddressPerMinute` | `30`, `1200`, `3000` | Limits for [integration proxies](../admin/integration-proxies.md#configuration) |
 | `Seed__Demo` | `false` | Create demo integrations at start. Keep `false` in production. |
 | `Serilog__MinimumLevel__Default` | `Information` | Log level |

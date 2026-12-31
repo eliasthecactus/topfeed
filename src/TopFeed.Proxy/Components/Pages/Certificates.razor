@@ -1,0 +1,8 @@
+@page "/certificates"
+@inherits AppPage
+<PageTitle>Certificates · TopFeed proxy</PageTitle>
+
+<PageHeader Title="Certificates" Description="The HTTPS certificate this proxy presents to browsers and push agents, and the certificate authorities it trusts when it connects to other systems." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+<ServerCertificateCards Example="topfeed-proxy.ot.example.ch" />
+<TrustedCaCard Systems="TopFeed, vCenter, a domain controller or a TLS-inspecting proxy" />

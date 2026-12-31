@@ -2,12 +2,14 @@
 
 The full guide is on the documentation site: <https://eliasthecactus.github.io/topfeed/install/installation>. This file is the reference for the files in this directory.
 
-There are two images, both for `linux/amd64` and `linux/arm64`, both non-root (UID 1654), both serving HTTPS on 8443 and plain HTTP on 8080:
+There are two images of TopFeed, both for `linux/amd64` and `linux/arm64`, both non-root (UID 1654), both serving HTTPS on 8443 and plain HTTP on 8080:
 
 | Image | Contains | Compose file |
 |---|---|---|
 | `ghcr.io/eliasthecactus/topfeed` | The application; bring your own PostgreSQL | `docker-compose.yml` |
 | `ghcr.io/eliasthecactus/topfeed-full` | The application and PostgreSQL 17 in one container, one volume `/data` | `docker-compose.full.yml` |
+
+`ghcr.io/eliasthecactus/topfeed-proxy` with `docker-compose.proxy.yml` is the [integration proxy](https://eliasthecactus.github.io/topfeed/admin/integration-proxies). It runs in a network that TopFeed does not reach, not on this server. Optional variables in `.env` next to it: `TOPFEED_PROXY_IMAGE`, `TOPFEED_PROXY_HTTPS_PORT` (443), `TOPFEED_PROXY_HTTP_PORT` (8080, only on `127.0.0.1`), `TOPFEED_PROXY_HOSTNAME`, `TOPFEED_PROXY_HOSTNAMES`, `TOPFEED_PROXY_RESET_ADMIN`, `TZ`.
 
 They are published by `.github/workflows/release.yml` when a version tag is pushed (tags `1.2.3`, `1.2`, `latest`; `1` from version 1.0). To build them yourself, in the repository root: `docker build -t topfeed:local .` and `docker build -t topfeed-full:local --target full .`, then set `TOPFEED_IMAGE`.
 

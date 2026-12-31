@@ -98,7 +98,7 @@
 
     <SectionCard Title="Self-signed certificate" Description="@($"Go back to a certificate {Product.Name} creates and renews by itself, or create a new one for other names.")">
         <div class="tf-row">
-            <FluentTextInput Label="Names or IP addresses (optional)" @bind-Value="_selfNames" Placeholder="@($"{Example}, 10.0.0.5")" Width="420px" />
+            <FluentTextInput Label="Names or IP addresses (optional)" @bind-Value="_selfNames" Placeholder="@($"{Example}, 10.0.0.5")" Width="min(420px, 100%)" />
             <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" Disabled="Busy" OnClick="SelfSign" Title="Replace the server certificate with a new self-signed one. Devices that trusted the old one must trust the new one. Asks for confirmation.">Create self-signed certificate</FluentButton>
         </div>
         <FluentCheckbox Label="Also create a new key" @bind-Value="_newKey" Disabled="Busy" title="Only needed when the old key may have got into the wrong hands. Whoever trusts the key, for example an integration proxy, must confirm the new one." />

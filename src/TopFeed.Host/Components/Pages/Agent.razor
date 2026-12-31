@@ -484,7 +484,7 @@
     {
         try
         {
-            _oneLiners = Scripts.OneLiners(_serverUrl, _key, _insecure, _allowUpdate, _allowExtensions, _collectAccess);
+            _oneLiners = TopFeed.Web.Agents.AgentCommands.OneLiners(_serverUrl, _key, _insecure, _allowUpdate, _allowExtensions, _collectAccess);
         }
         catch (ArgumentException)
         {

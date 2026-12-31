@@ -39,7 +39,7 @@ jobs:
 
       - name: Test
         run: |
-          for project in Core Sources Topdesk; do
+          for project in Core Sources Topdesk Proxy; do
             dotnet test --project "tests/TopFeed.$project.Tests" --configuration Release --no-build
           done
 

@@ -10,6 +10,8 @@ Path `/integrations`. A table of all integrations with three switches each: **On
 
 Switching "Dry run" off asks for confirmation.
 
+An integration marked "through" and a name is read by an [integration proxy](./integration-proxies.md) in another network. Its connection and its credentials are set there. Here you decide about dry run and can pause it.
+
 ## Properties of an integration
 
 Edited on the **Integrations** page. Common properties of every integration:

@@ -1,0 +1,93 @@
+@page "/"
+@inherits ProxyPage
+<PageTitle>Status · TopFeed proxy</PageTitle>
+
+<PageHeader Title="Status" Description="This proxy reads integrations in its own network and sends their records to TopFeed. It opens the connection itself: TopFeed never connects to the proxy.">
+    <Actions>
+        @if (IsAdmin && Connection.Settings.Url is not null)
+        {
+            <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowSync())" OnClick="Worker.Wake" Title="Contact TopFeed now instead of waiting for the next time (every 30 seconds)">Contact now</FluentButton>
+        }
+    </Actions>
+</PageHeader>
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (Connection.Settings.Url is not { } url)
+{
+    <SectionCard>
+        <EmptyState Title="Connect this proxy to TopFeed" Text="Enter the address of TopFeed. The proxy then registers itself, and an administrator approves it there." Icon="@(new Icons.Regular.Size32.Link())">
+            @if (IsAdmin) { <FluentAnchorButton Appearance="ButtonAppearance.Primary" Href="connection">Set up the connection</FluentAnchorButton> }
+        </EmptyState>
+    </SectionCard>
+}
+else
+{
+    var c = Worker.Contact;
+    var (text, color, help) = Of(c);
+    <SectionCard Title="TopFeed">
+        @if (c.Error is not null)
+        {
+            <FluentMessageBar AllowDismiss="false" Intent="MessageBarIntent.Error" Title="No contact with TopFeed" Class="tf-block">@c.Error @(c.ErrorSince is { } since && DateTimeOffset.UtcNow - since > TimeSpan.FromMinutes(1) ? $"(since {Fmt.Time(since)})" : "")</FluentMessageBar>
+        }
+        else if (c.Status == ProxyStatus.Pending)
+        {
+            <FluentMessageBar AllowDismiss="false" Intent="MessageBarIntent.Info" Title="Approve this proxy in TopFeed" Class="tf-block">
+                In TopFeed, open <strong>Settings &gt; Integration proxies</strong>. Compare the code below with the one shown there and approve this proxy only if both are the same.
+            </FluentMessageBar>
+        }
+        else if (help is not null)
+        {
+            <FluentMessageBar AllowDismiss="false" Intent="@(color == BadgeColor.Danger ? MessageBarIntent.Error : MessageBarIntent.Info)" Class="tf-block">@help</FluentMessageBar>
+        }
+        <dl class="tf-kv">
+            <dt>State</dt><dd><StatusBadge Text="@text" Color="color" /></dd>
+            <dt>Code</dt><dd><code class="proxy-code" title="Belongs to this proxy only. TopFeed shows the same one.">@Connection.Code</code></dd>
+            <dt>Address of TopFeed</dt><dd>@url@(Connection.Settings.HttpProxy is { } via ? $", through {via}" : "")</dd>
+            <dt>Name</dt><dd>@(c.NameInTopFeed ?? Connection.Settings.Name)</dd>
+            <dt>Last contact</dt><dd title="@Fmt.Time(c.At)">@Fmt.Ago(c.At)</dd>
+            <dt>Version</dt><dd>@ProxyApp.Version</dd>
+        </dl>
+    </SectionCard>
+
+    <SectionCard Title="Integrations">
+        <Actions><FluentAnchorButton Href="integrations">@(IsAdmin ? "Manage" : "View")</FluentAnchorButton></Actions>
+        <ChildContent>
+            @if (Integrations.List.Count == 0)
+            {
+                <p class="tf-help">None yet. Add the systems of this network that TopFeed shall know about.</p>
+            }
+            else
+            {
+                <table class="tf-table">
+                    <thead><tr><th>Name</th><th>State</th><th>Last sent to TopFeed</th></tr></thead>
+                    <tbody>
+                        @foreach (var i in Integrations.List)
+                        {
+                            var s = Worker.StateOf(i.Id);
+                            <tr @key="i.Id">
+                                <td><strong>@i.Name</strong><div class="tf-muted tf-small">@IntegrationText.Name(i.Type)</div></td>
+                                <td><IntegrationState Integration="i" /></td>
+                                <td title="@Fmt.Time(s.DeliveredAt)">@(s.DeliveredAt is null ? "-" : $"{Fmt.Ago(s.DeliveredAt)}, {Fmt.Number(s.Records ?? 0)} records")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </ChildContent>
+    </SectionCard>
+}
+
+@code {
+    private static (string Text, BadgeColor Color, string? Help) Of(Contact c) => c.Status switch
+    {
+        null => ("No contact yet", BadgeColor.Subtle, null),
+        ProxyStatus.Approved => (c.Error is null ? "Connected" : "No contact", c.Error is null ? BadgeColor.Success : BadgeColor.Danger, null),
+        ProxyStatus.Pending => ("Waits for approval", BadgeColor.Warning, null),
+        ProxyStatus.Rejected => ("Rejected", BadgeColor.Danger, "An administrator of TopFeed rejected this proxy. It reads and sends nothing. They can still approve it there."),
+        ProxyStatus.Revoked => ("Revoked", BadgeColor.Danger, "An administrator of TopFeed revoked this proxy. It reads and sends nothing until they approve it again."),
+        ProxyStatus.UpdateTopFeed => ("TopFeed is too old", BadgeColor.Danger, c.Message ?? "This proxy is newer than TopFeed. Update TopFeed."),
+        ProxyStatus.UpdateProxy => ("This proxy is too old", BadgeColor.Danger, c.Message ?? "TopFeed no longer understands this proxy. Update the proxy."),
+        ProxyStatus.Throttled => ("Too many attempts", BadgeColor.Warning, c.Message ?? "TopFeed got too many registrations from this address. The proxy tries again by itself."),
+        _ => (c.Status, BadgeColor.Warning, c.Message),
+    };
+}

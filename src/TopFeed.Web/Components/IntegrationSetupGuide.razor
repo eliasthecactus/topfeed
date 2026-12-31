@@ -1,4 +1,5 @@
 @* How to prepare the account or app an integration uses, with the least rights it needs, and what TopFeed must reach. *@
+@inject Product Product
 @if (Type != IntegrationType.PushAgent)
 {
     <details class="tf-guide" open="@Open">
@@ -23,14 +24,14 @@
                         <li><strong>Certificates &amp; secrets</strong>, one of:
                             <ul>
                                 <li><strong>Client secrets &gt; New client secret</strong> (at most 24 months). Copy the <strong>Value</strong>, not the Secret ID, into "Client secret". It is shown only once. Note the expiry date: the integration stops when it expires.</li>
-                                <li>Or, preferred, a certificate: upload the public part under <strong>Certificates &gt; Upload certificate</strong>, mount the <code>.pfx</code> into the TopFeed container (for example <code>./certs/intune.pfx:/etc/topfeed/intune.pfx:ro</code>) and enter that path and its password below. To create one:
+                                <li>Or, preferred, a certificate: upload the public part under <strong>Certificates &gt; Upload certificate</strong>, mount the <code>.pfx</code> into the @Product.Container container (for example <code>./certs/intune.pfx:/etc/topfeed/intune.pfx:ro</code>) and enter that path and its password below. To create one:
                                     <CopyField Value="@CertCommand" />
                                 </li>
                             </ul>
                         </li>
                         <li>No Entra or Intune role is needed: application permissions apply without one. The tenant needs an Intune license.</li>
                     </ol>
-                    <h4>TopFeed must reach (HTTPS, port 443)</h4>
+                    <h4>@Product.Name must reach (HTTPS, port 443)</h4>
                     <ul>
                         <li><code>https://login.microsoftonline.com</code>: sign-in (token).</li>
                         <li><code>https://graph.microsoft.com</code>: devices (<code>/v1.0/deviceManagement/managedDevices</code>) and the report export (<code>/v1.0/deviceManagement/reports/exportJobs</code>).</li>
@@ -46,7 +47,7 @@
                         <li>Optional: deny interactive and remote desktop logon for this account by group policy.</li>
                         <li>"Bind DN or UPN": the user's UPN (<code>svc-topfeed@corp.example.ch</code>). "Search base": the domain or the OU with the computers.</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul>
                         <li>The domain controller on port <code>636</code> (LDAPS) or <code>389</code> (StartTLS). Its certificate must name the server you enter. If it comes from your company CA, upload the root certificate under <a href="certificates">Certificates</a>.</li>
                     </ul>
@@ -64,7 +65,7 @@
                         </li>
                         <li>Copy the client ID and the secret (shown only once) below. "API base URL": the one the console shows for your cloud, for example <code>https://api.crowdstrike.com</code> (US-1), <code>https://api.us-2.crowdstrike.com</code> (US-2), <code>https://api.eu-1.crowdstrike.com</code> (EU-1).</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul><li>That API base URL over HTTPS (port 443).</li></ul>
                     break;
 
@@ -75,7 +76,7 @@
                         <li>Copy the API token (shown only once) below. Note the expiration date: after it, reading fails with HTTP 401 until you enter a new token.</li>
                         <li>"Console URL": the address you open the console with, for example <code>https://example.sentinelone.net</code>.</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul><li>The console over HTTPS (port 443), path <code>/web/api/v2.1/</code>.</li></ul>
                     break;
 
@@ -83,9 +84,9 @@
                     <ol>
                         <li>In Tenable OT Security: create a local user for TopFeed with the role <strong>Read Only</strong>, sign in as that user and generate an API key under <strong>Local Settings &gt; System Configuration &gt; API Keys</strong>. The key has the rights of the user who creates it and is valid for at most 365 days.</li>
                         <li>Copy the key (shown only once) below. "Tenable OT Security URL": the address of the web console. With an Enterprise Manager, use its address to read all sites at once.</li>
-                        <li><strong>Before you create assets from it:</strong> controllers, network devices and IoT devices are types of their own. Add a template and a routing rule "Type (TopFeed) is OT device" (also "Network device", "IoT device") under <a href="topdesk-mapping">TOPdesk mapping</a>. Without a rule, TopFeed suggests the fallback template for them.</li>
+                        <li><strong>Before you create assets from it:</strong> controllers, network devices and IoT devices are types of their own. Add a template and a routing rule "Type (TopFeed) is OT device" (also "Network device", "IoT device") under @if (Product == Product.TopFeed) { <a href="topdesk-mapping">TOPdesk mapping</a> } else { <text>TOPdesk mapping in TopFeed</text> }. Without a rule, TopFeed suggests the fallback template for them.</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul>
                         <li>The console over HTTPS, path <code>/graphql</code>. TopFeed sends queries only, never a change.</li>
                         <li>If its certificate is self-signed or from your company CA, upload the root certificate under <a href="certificates">Certificates</a>.</li>
@@ -100,7 +101,7 @@
                         <li>In the gateway's web console, open the <strong>API</strong> page and create an API client for TopFeed. Give it the narrowest scope that can read computers and, for serial numbers and hardware, the inventory; TopFeed sends no write requests.</li>
                         <li>Copy the client ID and secret below. "Gateway URL": the address of the web console, for example <code>https://splashtop.corp.example.ch</code> (with <code>:port</code> if not 443).</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul>
                         <li>The gateway over HTTPS: <code>/api/oauth/v1/token</code> (sign-in), <code>/api/open/v1/computers</code> (list) and <code>/api/open/v1/computers/inventory</code> (serial numbers and hardware).</li>
                         <li>If the gateway's certificate is self-signed or from your company CA, upload its root certificate under <a href="certificates">Certificates</a>.</li>
@@ -112,7 +113,7 @@
                         <li>In the Splashtop web console: <strong>Account settings &gt; Web API tokens</strong>, create a token with <strong>Read only</strong> switched on.</li>
                         <li>Enter the token and your team ID below. The cloud API's field names are not verified: check the first computers after "Test connection".</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul><li><code>https://webapi.splashtop.com</code> (port 443).</li></ul>
                     break;
 
@@ -121,7 +122,7 @@
                         <li>Create a user, for example in <code>vsphere.local</code>: <strong>Administration &gt; Single Sign On &gt; Users and Groups &gt; Add</strong>. An Active Directory account works too, unless vCenter signs users in through an external provider (AD FS, Entra ID, Okta). Enter the user name with its domain: <code>svc-topfeed@vsphere.local</code>.</li>
                         <li><strong>Administration &gt; Access Control &gt; Global Permissions &gt; Add</strong>: that user, role <strong>Read-only</strong>, "Propagate to children" ticked. That also covers the ESXi serial numbers through SOAP.</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul>
                         <li>vCenter over HTTPS (port 443): <code>/api</code> (REST) and, with "host hardware via SOAP", <code>/sdk</code>.</li>
                         <li>Keep certificate validation on: download vCenter's root certificate from <code>https://&lt;vcenter&gt;/certs/download.zip</code> and upload it under <a href="certificates">Certificates</a>.</li>
@@ -133,7 +134,7 @@
                     <ol>
                         <li>In the <a href="https://entra.microsoft.com" target="_blank" rel="noopener">Microsoft Entra admin center</a>: <strong>Entra ID &gt; App registrations &gt; New registration</strong>. Name: for example <code>TopFeed Azure</code>. <strong>Accounts in this organizational directory only</strong>, no redirect URI. You can also use the app you have for Intune; a separate one keeps the rights apart.</li>
                         <li>On the app's <strong>Overview</strong>, copy the <strong>Directory (tenant) ID</strong> and the <strong>Application (client) ID</strong> into the form below. Under <strong>API permissions</strong>, remove the delegated <code>User.Read</code> that Entra adds by default.</li>
-                        <li><strong>Certificates &amp; secrets</strong>: create a client secret and copy its <strong>Value</strong> (shown only once, note the expiry date), or, preferred, upload a certificate and mount its <code>.pfx</code> into the TopFeed container.</li>
+                        <li><strong>Certificates &amp; secrets</strong>: create a client secret and copy its <strong>Value</strong> (shown only once, note the expiry date), or, preferred, upload a certificate and mount its <code>.pfx</code> into the @Product.Container container.</li>
                         <li>In the <a href="https://portal.azure.com" target="_blank" rel="noopener">Azure portal</a>, open the subscription, or the management group that holds all of them: <strong>Access control (IAM) &gt; Add role assignment</strong>, role <strong>Reader</strong>, member: the app (search for its name). This needs the role Owner or User Access Administrator there.</li>
                         <li>
                             Reader can read every resource in that scope. To allow less, create a custom role with only these actions and assign it instead:
@@ -145,7 +146,7 @@
                             </ul>
                         </li>
                     </ol>
-                    <h4>TopFeed must reach (HTTPS, port 443)</h4>
+                    <h4>@Product.Name must reach (HTTPS, port 443)</h4>
                     <ul>
                         <li><code>https://login.microsoftonline.com</code>: sign-in (token).</li>
                         <li><code>https://management.azure.com</code>: the subscriptions (<code>/subscriptions</code>) and Azure Resource Graph (<code>/providers/Microsoft.ResourceGraph/resources</code>).</li>
@@ -160,7 +161,7 @@
                     </ol>
                     <h4>TopFeed sends</h4>
                     <p>The serial numbers of the Lenovo devices that are in TOPdesk, and the machine type when Lenovo has several devices with the same serial number. No names, users or addresses.</p>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul><li><code>https://supportapi.lenovo.com</code> (port 443).</li></ul>
                     break;
 
@@ -170,7 +171,7 @@
                         <li>Its permission group needs the <strong>REST API</strong> right and, in Asset Management, read, edit and create on the asset templates you map; archive, and delete only if "Remove from TOPdesk" is set to Delete. Incident Management create only if TopFeed sends alerts as incidents.</li>
                         <li>Sign in as that operator and create an <strong>application password</strong> under your user menu (<strong>My settings &gt; Application passwords</strong>). Copy it below with the operator's login name. It expires after one year by default.</li>
                     </ol>
-                    <h4>TopFeed must reach</h4>
+                    <h4>@Product.Name must reach</h4>
                     <ul><li>Your TOPdesk URL over HTTPS (<code>/tas/api/...</code>).</li></ul>
                     break;
             }

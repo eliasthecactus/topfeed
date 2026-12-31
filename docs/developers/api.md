@@ -296,6 +296,18 @@ curl -sS -X POST https://topfeed.example.com/api/v1/ingest/device \
 
 An accepted inventory is processed in the next sync run, not at once.
 
+## Integration proxies
+
+`/api/v1/proxy/*` is the interface between TopFeed and its own [integration proxies](../admin/integration-proxies.md). It is not meant for other programs and can change with every version. The two sides say which version they speak (`X-Proxy-Protocol`), and the types are in `src/TopFeed.Sources/Proxies/ProxyProtocol.cs`.
+
+| Request | Purpose |
+| --- | --- |
+| `POST /api/v1/proxy/enroll` | Registers a proxy, which then waits for an admin |
+| `POST /api/v1/proxy/checkin` | Every 30 seconds: the state of the integrations; the answer says what is approved, paused or to be read now |
+| `POST /api/v1/proxy/snapshots` | Announces the records of a read; the answer names the parts that are missing |
+| `PUT /api/v1/proxy/snapshots/{id}/parts/{n}` | One part, compressed. With the last one the delivery counts. |
+| `/api/v1/proxy/agents/...` | The requests of push agents that the proxy passes on |
+
 ## Agent script downloads
 
 | Path | Returns |

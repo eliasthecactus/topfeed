@@ -63,9 +63,15 @@ public static class ProxyProtocol
     {
         "POST" => path is "/api/v1/agent/enroll" or "/api/v1/agent/checkin" or "/api/v1/ingest/device",
         "GET" => path is "/agent/windows" or "/agent/unix" or "/agent/topfeed-agent.ps1" or "/agent/topfeed-agent.sh"
-            || path.StartsWith("/api/v1/agent/extensions/", StringComparison.Ordinal) && path.LastIndexOf('/') == "/api/v1/agent/extensions".Length,
+            || path.StartsWith(Extensions, StringComparison.Ordinal) && IsExtensionName(path[Extensions.Length..]),
         _ => false,
     };
+
+    private const string Extensions = "/api/v1/agent/extensions/";
+
+    // The rule for the names of extensions. Without it an encoded slash (..%2F) would get through, which something in front of
+    // TopFeed could take for another page.
+    private static bool IsExtensionName(string name) => name.Length is > 0 and <= 40 && name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '_' or '-');
 }
 
 /// <summary>Where a proxy stands in TopFeed.</summary>

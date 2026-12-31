@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The integration proxy: reads integrations in a network that TopFeed does not reach and sends the records to TopFeed.
+       No database: settings are in small files, the inventory only in memory. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\TopFeed.Core\TopFeed.Core.csproj" />
+    <ProjectReference Include="..\TopFeed.Sources\TopFeed.Sources.csproj" />
+    <ProjectReference Include="..\TopFeed.Web\TopFeed.Web.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!-- Ship _framework/blazor.web.js with the published app (.NET 10 serves it as a static web asset). -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="TopFeed.Core.Model" />
+    <Using Include="TopFeed.Sources" />
+    <Using Include="TopFeed.Sources.Proxies" />
+    <Using Include="TopFeed.Sources.Security" />
+    <Using Include="TopFeed.Sources.Storage" />
+    <Using Include="TopFeed.Web" />
+    <Using Include="TopFeed.Web.Components" />
+    <Using Include="TopFeed.Web.Security" />
+  </ItemGroup>
+
+</Project>

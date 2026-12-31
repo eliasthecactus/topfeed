@@ -7,10 +7,11 @@ name: Release
 # Images (linux/amd64 and linux/arm64):
 #   ghcr.io/<owner>/topfeed        the app; bring your own PostgreSQL
 #   ghcr.io/<owner>/topfeed-full   the app and PostgreSQL in one container
-# Tags of both: 1.2.3, 1.2, 1 and latest. A pre-release tag (v1.2.3-rc.1) only gets its exact version.
+#   ghcr.io/<owner>/topfeed-proxy  the integration proxy for a network TopFeed does not reach
+# Tags of all: 1.2.3, 1.2, 1 and latest. A pre-release tag (v1.2.3-rc.1) only gets its exact version.
 # Version 0.x gets no major tag ("0" would promise nothing).
 #
-# "Run workflow" in the Actions tab builds and tests both images without publishing anything.
+# "Run workflow" in the Actions tab builds and tests the images without publishing anything.
 
 on:
   push:
@@ -54,6 +55,8 @@ jobs:
             target: runtime
           - image: topfeed-full
             target: full
+          - image: topfeed-proxy
+            target: proxy
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -107,6 +110,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
 
       - name: Smoke test
+        if: matrix.target != 'proxy'
         run: |
           set -euo pipefail
           if [ "${{ matrix.target }}" = "full" ]; then
@@ -129,6 +133,31 @@ jobs:
           test "$(docker exec smoke id -u)" != "0"
           # The backup before an upgrade needs a pg_dump of the version of the server.
           docker exec smoke pg_dump --version | grep -F ") 17."
+          docker logs smoke 2>&1 | tail -n 20
+
+      # The proxy has no database: it must start with an empty volume, show the setup page and keep its data over a restart.
+      - name: Smoke test of the proxy
+        if: matrix.target == 'proxy'
+        run: |
+          set -euo pipefail
+          docker run -d --name smoke -p 8080:8080 -p 8443:8443 -v smoke:/data smoke:${{ matrix.image }}
+          ready() {
+            for _ in $(seq 1 60); do
+              curl -fsS http://localhost:8080/health/live > /dev/null 2>&1 && return 0
+              sleep 2
+            done
+            docker logs smoke; return 1
+          }
+          fingerprint() { openssl s_client -connect localhost:8443 < /dev/null 2> /dev/null | openssl x509 -noout -fingerprint -sha256; }
+          ready
+          curl -fsSk https://localhost:8443/setup -o setup.html
+          grep -q "Set up TopFeed proxy" setup.html
+          docker exec smoke test -s /app/wwwroot/_framework/blazor.web.js
+          test "$(docker exec smoke id -u)" != "0"
+          before="$(fingerprint)"
+          docker restart -t 30 smoke
+          ready
+          test -n "$before" && test "$before" = "$(fingerprint)"
           docker logs smoke 2>&1 | tail -n 20
 
       # An upgrade over the data of the last release: TopFeed must start, and have saved the database first if it changed it.
@@ -205,6 +234,7 @@ jobs:
             echo '```sh'
             echo "docker pull ghcr.io/${owner}/topfeed:${version}        # the app, bring your own PostgreSQL"
             echo "docker pull ghcr.io/${owner}/topfeed-full:${version}   # the app and PostgreSQL in one container"
+            echo "docker pull ghcr.io/${owner}/topfeed-proxy:${version}  # the integration proxy for another network"
             echo '```'
             echo
             echo "See the [deployment guide](https://${owner}.github.io/topfeed/install/installation)."

@@ -47,6 +47,7 @@ If agents report from outside your network, publish only these paths to the outs
 - `/api/v1/ingest/*`: the inventory
 - `/api/v1/agent/*`: registration (`enroll`), the check-in every 10 minutes (`checkin`) and the download of extensions (`extensions/<name>`)
 - `/agent/*`: the agent scripts, for the install command and for agents that update themselves
+- `/api/v1/proxy/*`: only if an [integration proxy](../admin/integration-proxies.md) reports from there. Allow requests of 10 MB.
 
 Without the check-in an agent reports only on its own interval and gets no update, no "Request data now" and no extensions.
 

@@ -52,7 +52,7 @@
                                     <TemplateColumn Title="Decided" HeaderTooltip="When the request was decided, and by whom or by which enrollment key." SortBy="_sDecided">@Fmt.Date(context.DecidedAt)<div class="tf-muted tf-small">@Via(context)</div></TemplateColumn>
                                     <TemplateColumn Title="Last contact" HeaderTooltip="When the agent last reached TopFeed." SortBy="_sContact"><SeenAt At="context.LastContactAt" /></TemplateColumn>
                                 }
-                                <TemplateColumn Title="Address" HeaderTooltip="The IP address the agent registered from." SortBy="_sAddress"><span class="tf-mono tf-small">@(context.RemoteIp ?? "-")</span></TemplateColumn>
+                                <TemplateColumn Title="Address" HeaderTooltip="The IP address the agent registered from." SortBy="_sAddress"><span class="tf-mono tf-small">@(context.RemoteIp ?? "-")</span>@if (context.Proxy is not null) { <div class="tf-muted tf-small">through @context.Proxy</div> }</TemplateColumn>
                             </ChildContent>
                             <EmptyContent>
                                 <EmptyState Title="@EmptyTitle(status)" Text="@EmptyText(status)" Icon="@(new Icons.Regular.Size32.ShieldCheckmark())" />
@@ -118,7 +118,7 @@
                 <div><dt>Manufacturer and model</dt><dd>@Model(s)</dd></div>
                 <div><dt>Operating system</dt><dd>@(s.OsName ?? "-")</dd></div>
                 <div><dt>Agent</dt><dd><span class="tf-mono tf-small">@s.AgentId</span><div class="tf-muted tf-small">Version @(s.AgentVersion ?? "-")@(AgentVersions.IsOlder(s.AgentVersion, TopFeed.Host.Agent.AgentScripts.Version) ? $" ({TopFeed.Host.Agent.AgentScripts.Version} is available)" : "")</div></dd></div>
-                <div><dt title="The IP address the agent registered from.">Address</dt><dd class="tf-mono">@(s.RemoteIp ?? "-")</dd></div>
+                <div><dt title="The IP address the agent registered from.">Address</dt><dd><span class="tf-mono">@(s.RemoteIp ?? "-")</span>@if (s.Proxy is not null) { <div class="tf-muted tf-small">through the integration proxy @s.Proxy</div> }</dd></div>
                 <div><dt>Last contact</dt><dd><SeenAt At="s.LastContactAt" /></dd></div>
                 @if (s.DecidedAt is not null)
                 {
@@ -170,7 +170,7 @@
     private readonly GridSort<Row> _sAddress = GridSort<Row>.ByAscending(r => r.RemoteIp);
     private sealed record Row(Guid Id, string AgentId, string Status, string? Hostname, string? Serial, string? SmbiosUuid, string? Manufacturer, string? Model,
         string? OsName, string? AgentVersion, string? RemoteIp, DateTimeOffset RequestedAt, DateTimeOffset? LastContactAt, DateTimeOffset? DecidedAt,
-        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview, string? LastRefusal, DateTimeOffset? LastRefusedAt, string? RegisterReason, string? NotesJson);
+        string? DecidedBy, string? DecisionNote, string? ApprovedVia, string? Warning, AgentPreview? Preview, string? LastRefusal, DateTimeOffset? LastRefusedAt, string? RegisterReason, string? NotesJson, string? Proxy);
 
     private static readonly (string Status, string Label)[] _tabs = [("pending", "Waiting"), ("approved", "Approved"), ("rejected", "Rejected"), ("revoked", "Revoked")];
 
@@ -191,6 +191,7 @@
         // The limit applies to each tab on its own: with one limit for all, many new requests hid older approved agents.
         var rows = new List<Row>();
         var capped = new HashSet<string>();
+        var proxies = await db.IntegrationProxies.AsNoTracking().ToDictionaryAsync(p => p.Id, p => p.Name);
         foreach (var (status, _) in _tabs)
         {
             var part = await db.AgentEnrollments.AsNoTracking().Where(e => e.Status == status).OrderByDescending(e => e.RequestedAt).Take(MaxPerStatus + 1)
@@ -198,12 +199,12 @@
                 {
                     e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
                     e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning, e.PreviewJson,
-                    e.LastRefusal, e.LastRefusedAt, e.RegisterReason, e.NotesJson,
+                    e.LastRefusal, e.LastRefusedAt, e.RegisterReason, e.NotesJson, e.ProxyId,
                 }).ToListAsync();
             if (part.Count > MaxPerStatus) capped.Add(status);
             rows.AddRange(part.Take(MaxPerStatus).Select(e => new Row(e.Id, e.AgentId, e.Status, e.Hostname, e.Serial, e.SmbiosUuid, e.Manufacturer, e.Model, e.OsName, e.AgentVersion,
                 e.RemoteIp, e.RequestedAt, e.LastContactAt, e.DecidedAt, e.DecidedBy, e.DecisionNote, e.ApprovedVia, e.Warning,
-                Json.TryRead<AgentPreview>(e.PreviewJson), e.LastRefusal, e.LastRefusedAt, e.RegisterReason, e.NotesJson)));
+                Json.TryRead<AgentPreview>(e.PreviewJson), e.LastRefusal, e.LastRefusedAt, e.RegisterReason, e.NotesJson, e.ProxyId is { } proxy ? proxies.GetValueOrDefault(proxy) : null)));
         }
         _rows = rows;
         _capped = capped;

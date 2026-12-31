@@ -1,0 +1,84 @@
+@page "/agents"
+@inherits ProxyPage
+@inject AgentForwarder Forwarder
+@inject ServerCertificateService Certificate
+@inject NavigationManager Nav
+@using TopFeed.Web.Agents
+<PageTitle>Push agents · TopFeed proxy</PageTitle>
+
+<PageHeader Title="Push agents" Description="Devices of this network that do not reach TopFeed can report through this proxy. They are approved and managed in TopFeed like all others." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<SectionCard Title="Pass on push agents" Description="The proxy passes on what push agents ask, and nothing else of TopFeed. It does not store what they report.">
+    <div class="tf-form-stack">
+        <FluentSwitch Label="Pass on the requests of push agents to TopFeed" @bind-Value="_on" Disabled="@(!IsAdmin || Busy)" />
+        <FluentTextInput Label="Address of this proxy for the devices" @bind-Value="_address" Immediate="true" ReadOnly="!IsAdmin" Required="_on" Width="min(420px, 100%)" Placeholder="https://topfeed-proxy.ot.example.ch"
+                         Message="@(AddressError ?? "The name must be in the certificate of this proxy.")" MessageState="@(AddressError is null ? null : MessageState.Error)" />
+    </div>
+    @if (IsAdmin)
+    {
+        <div class="tf-row tf-mt-s"><FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || _on && ProxyConnection.CheckAgentAddress(_address) is not null)" OnClick="Save">Save</FluentButton></div>
+    }
+</SectionCard>
+
+@if (Connection.Settings is { PassesOnAgents: true, AgentAddress: { } address })
+{
+    <SectionCard Title="Install the agent" Description="Run the command on the device, as an administrator or as root. The script comes from TopFeed through this proxy.">
+        @if (Certificate is { Enabled: true, Info.IsSelfSigned: true })
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Title="This proxy uses a self-signed certificate" Class="tf-block">
+                Devices do not trust it. Best: install a certificate from your certificate authority under <a href="certificates">Certificates</a>. Until then the agents can skip the check.
+            </FluentMessageBar>
+        }
+        <div class="tf-form-stack">
+            <FluentSwitch Label="Agents accept an untrusted server certificate" @bind-Value="_insecure" title="The connection is still encrypted, but a device cannot tell the real proxy from someone pretending to be it." />
+            <FluentTextInput Label="Enrollment key (optional)" @bind-Value="_key" Immediate="true" TextInputType="TextInputType.Password" Width="min(420px, 100%)" Placeholder="tf_..." autocomplete="off"
+                             Message="@(KeyError ?? "Made in TopFeed under API keys. Without one, each device waits for approval in TopFeed. Nothing is saved here.")" MessageState="@(KeyError is null ? null : MessageState.Error)" />
+        </div>
+        @if (KeyError is null)
+        {
+            var (windows, unix) = AgentCommands.OneLiners(address, string.IsNullOrWhiteSpace(_key) ? null : _key.Trim(), _insecure);
+            <CopyField Label="Windows (PowerShell)" Value="@windows" />
+            <CopyField Label="Linux and macOS" Value="@unix" />
+        }
+    </SectionCard>
+
+    <SectionCard Title="Seen since the start of the proxy">
+        @if (Forwarder.Seen is { Count: > 0 } seen)
+        {
+            <table class="tf-table tf-table-compact">
+                <thead><tr><th>Address</th><th>Last request</th><th>Requests</th><th>Last answer</th></tr></thead>
+                <tbody>
+                    @foreach (var a in seen.Take(200))
+                    {
+                        <tr @key="a.Address"><td>@a.Address</td><td title="@Fmt.Time(a.LastAt)">@Fmt.Ago(a.LastAt)</td><td>@Fmt.Number(a.Requests)</td>
+                            <td><StatusBadge Text="@(a.LastAnswer switch { < 300 => "Taken", 502 or 503 => "TopFeed not reached", 401 or 403 => "Refused", _ => $"Error {a.LastAnswer}" })" Color="@(a.LastAnswer < 300 ? BadgeColor.Success : BadgeColor.Danger)" Tip="@($"TopFeed's answer: {a.LastAnswer}")" /></td></tr>
+                    }
+                </tbody>
+            </table>
+            @if (seen.Count > 200) { <p class="tf-help">The latest 200 of @Fmt.Number(seen.Count). TopFeed shows every agent.</p> }
+        }
+        else
+        {
+            <p class="tf-help">None yet.</p>
+        }
+    </SectionCard>
+}
+
+@code {
+    private bool _on, _insecure;
+    private string _address = "", _key = "";
+
+    private string? AddressError => _address.Length == 0 && !_on ? null : ProxyConnection.CheckAgentAddress(_address);
+    private string? KeyError => string.IsNullOrWhiteSpace(_key) || AgentCommands.IsSafeKey(_key.Trim()) ? null : "This is no enrollment key. It begins with tf_.";
+
+    protected override Task LoadAsync()
+    {
+        _on = Connection.Settings.PassesOnAgents;
+        // The browser's own address is a good guess: the devices are in the same network.
+        _address = Connection.Settings.AgentAddress ?? Nav.BaseUri.TrimEnd('/');
+        return Task.CompletedTask;
+    }
+
+    private Task Save() => AdminAsync(() => Connection.SaveAgentsAsync(_on, _address, UserName), _on ? "Saved. Push agents can report through this proxy." : "Saved. Push agents are no longer passed on.");
+}

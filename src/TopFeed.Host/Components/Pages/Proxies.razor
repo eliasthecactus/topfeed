@@ -1,0 +1,217 @@
+@page "/integration-proxies"
+@inherits AppPage
+@implements IDisposable
+@using TopFeed.Infrastructure.Proxies
+@using TopFeed.Sources.Proxies
+@inject IntegrationProxies Store
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+<PageTitle>Integration proxies · TopFeed</PageTitle>
+
+<PageHeader Title="Integration proxies" Docs="admin/integration-proxies" Description="A proxy runs in a network that TopFeed does not reach, for example the OT network. It reads the integrations there and sends their records here. Only the proxy opens connections, never TopFeed." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+<div class="tf-grid-card">
+    @if (!Loaded) { <LoadingSkeleton Rows="4" /> }
+    else if (_rows.Count == 0)
+    {
+        <EmptyState Title="No integration proxies" Text="Start the container topfeed-proxy in the other network and enter the address of this TopFeed there. It then appears here and waits for your approval." Icon="@(new Icons.Regular.Size32.PlugConnected())">
+            <FluentAnchorButton Href="docs/admin/integration-proxies" Target="LinkTarget.Blank">How to set one up</FluentAnchorButton>
+        </EmptyState>
+    }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead><tr><th>Name</th><th>State</th><th title="Integrations the proxy reads for TopFeed.">Integrations</th><th title="Approved push agents that last reported through this proxy.">Push agents</th><th>Last contact</th><th style="width:120px"></th></tr></thead>
+                <tbody>
+                    @foreach (var r in _rows)
+                    {
+                        var (text, color, tip) = ProxyText.Status(r.Proxy, DateTimeOffset.UtcNow);
+                        <tr @key="r.Proxy.Id">
+                            <td>
+                                <a href="@($"integration-proxies?id={r.Proxy.Id}")" @onclick="() => Show(r)" @onclick:preventDefault="true"><strong>@r.Proxy.Name</strong></a>
+                                <div class="tf-muted tf-small">@string.Join(" · ", new[] { r.Proxy.Hostname, r.Proxy.RemoteIp, r.Proxy.ProgramVersion is { } v ? $"version {v}" : null }.Where(x => !string.IsNullOrEmpty(x)))</div>
+                            </td>
+                            <td>
+                                <StatusBadge Text="@text" Color="color" Tip="@tip" />
+                                @if (r.Proxy.Status == ProxyStatus.Approved && ProxyText.Clock(r.Proxy) is { } clock) { <div class="tf-danger tf-small">Its clock is @clock</div> }
+                            </td>
+                            <td>@(r.Integrations.Count == 0 ? "-" : string.Join(", ", r.Integrations.Select(i => i.Name)))</td>
+                            <td>@(r.Proxy.PassesOnAgents || r.Agents > 0 ? Fmt.Number(r.Agents) : "-")</td>
+                            <td title="@Fmt.Time(r.Proxy.LastContactAt)">@Fmt.Ago(r.Proxy.LastContactAt)</td>
+                            <td class="tf-nowrap"><FluentButton Appearance="@(r.Proxy.Status == ProxyStatus.Pending ? ButtonAppearance.Primary : ButtonAppearance.Default)" OnClick="() => Show(r)">@(r.Proxy.Status == ProxyStatus.Pending && IsAdmin ? "Review" : "Open")</FluentButton></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<SidePanel @bind-Open="_open" Title="@_shown?.Proxy.Name" Subtitle="@(_shown is null ? null : ProxyText.Status(_shown.Proxy, DateTimeOffset.UtcNow).Text)" Width="640px">
+    <ChildContent>
+        @if (_shown is { Proxy: { } p } row)
+        {
+            @if (p.Status != ProxyStatus.Approved)
+            {
+                <h3>Is it the right one?</h3>
+                <p>The status page of the proxy shows a code. Approve this proxy only if it is the same as here:</p>
+                <p><code class="proxy-code">@ProxyProtocol.Code(p.SecretHash)</code></p>
+            }
+            else if (ProxyText.Clock(p) is { } clock)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" Title="@($"The clock of the proxy is {clock}")" Class="tf-block">TopFeed corrects the times of its reads, but not the times inside the records. Set the clock of the machine it runs on.</FluentMessageBar>
+            }
+            <dl class="tf-props">
+                <div><dt>Machine</dt><dd>@(p.Hostname ?? "-")</dd></div>
+                <div><dt>Address</dt><dd class="tf-mono">@(p.RemoteIp ?? "-")</dd></div>
+                <div><dt>Version</dt><dd>@(p.ProgramVersion ?? "-")</dd></div>
+                <div><dt>Registered</dt><dd>@Fmt.Time(p.RequestedAt)</dd></div>
+                <div><dt>Last contact</dt><dd title="@Fmt.Time(p.LastContactAt)">@Fmt.Ago(p.LastContactAt)</dd></div>
+                @if (p.DecidedAt is not null) { <div><dt>Decision</dt><dd>@Fmt.Time(p.DecidedAt) by @(p.DecidedBy ?? "-")</dd></div> }
+                @if (p.Status == ProxyStatus.Approved)
+                {
+                    <div><dt>Code</dt><dd class="tf-mono">@ProxyProtocol.Code(p.SecretHash)</dd></div>
+                    <div><dt>Push agents</dt><dd>@(p.PassesOnAgents ? $"Passed on under {p.AgentAddress}, {Fmt.Number(row.Agents)} approved" : "Not passed on")</dd></div>
+                }
+            </dl>
+            @if (row.Integrations.Count > 0)
+            {
+                <h3>Integrations</h3>
+                <ul>
+                    @foreach (var i in row.Integrations)
+                    {
+                        <li @key="i.Id"><a href="@($"integrations?edit={Uri.EscapeDataString(i.Id)}")">@i.Name</a> <span class="tf-muted">@Display.Integration(i.Type)@(ProxyText.Off(i, p) is { } off ? $", {off.Text.ToLowerInvariant()}" : i.DryRun ? ", dry run" : "")</span></li>
+                    }
+                </ul>
+            }
+            @if (IsAdmin)
+            {
+                <h3>@(p.Status == ProxyStatus.Approved ? "Name" : "Approve")</h3>
+                <FluentTextInput Label="Name in TopFeed" @bind-Value="_name" Immediate="true" Required="true" MaxLength="100" Width="100%" />
+                @if (p.Status != ProxyStatus.Approved && row.Integrations.Count == 0 && Older(p) is { Count: > 0 } older)
+                {
+                    <FluentSelect TOption="Opt" TValue="string" Label="Replaces" Items="@([new("", "None, it is a new one"), .. older.Select(o => new Opt(o.Proxy.Id.ToString(), $"{o.Proxy.Name} ({string.Join(", ", o.Integrations.Select(i => i.Name))})"))])"
+                                  OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" @bind-Value="_replaces" Width="100%" Class="tf-mt-s" />
+                    <p class="tf-help">After a new installation, choose the old proxy: its integrations and their records go on with this one, as soon as the integrations have the same IDs in the new proxy. The old proxy is then forgotten.</p>
+                }
+            }
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && _shown is { Proxy: { } p })
+        {
+            @if (p.Status == ProxyStatus.Approved)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="Revoke" Title="Takes the approval back. The proxy reads and sends nothing any more, and its push agents do not get through.">Revoke</FluentButton>
+                <FluentSpacer />
+                <FluentButton OnClick="() => _open = false">Close</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name) || _name.Trim() == p.Name)" Loading="Busy" OnClick="Rename">Save name</FluentButton>
+            }
+            else
+            {
+                @if (p.Status == ProxyStatus.Pending) { <FluentButton IconStart="@(new Icons.Regular.Size20.Prohibited())" Disabled="Busy" OnClick="Revoke" Title="Nothing this proxy sends is used. It can still be approved later.">Reject</FluentButton> }
+                else { <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="Delete" Title="Forgets this proxy with its integrations and their records, after confirmation.">Delete</FluentButton> }
+                <FluentSpacer />
+                <FluentButton OnClick="() => _open = false">Close</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Checkmark())" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name))" Loading="Busy" OnClick="Approve" Title="The code is the same: TopFeed takes the data of this proxy. Its integrations start in dry run.">Approve</FluentButton>
+            }
+        }
+        else
+        {
+            <FluentSpacer />
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => _open = false">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    [SupplyParameterFromQuery(Name = "id")] public string? IdParam { get; set; }
+
+    private sealed record Row(IntegrationProxyEntity Proxy, IReadOnlyList<IntegrationEntity> Integrations, int Agents);
+
+    private readonly CancellationTokenSource _closed = new();
+    private List<Row> _rows = [];
+    private Row? _shown;
+    private bool _open, _opened;
+    private string _name = "";
+    private string? _replaces = "";
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var integrations = (await db.Integrations.AsNoTracking().Where(i => i.ProxyId != null).OrderBy(i => i.Name).ToListAsync()).ToLookup(i => i.ProxyId!.Value);
+        var agents = await db.AgentEnrollments.Where(a => a.ProxyId != null && a.Status == "approved").GroupBy(a => a.ProxyId!.Value).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count);
+        _rows = [.. (await Store.ListAsync()).OrderBy(p => p.Status switch { ProxyStatus.Pending => 0, ProxyStatus.Approved => 1, _ => 2 }).Select(p => new Row(p, [.. integrations[p.Id]], agents.GetValueOrDefault(p.Id)))];
+        if (_shown is not null) _shown = _rows.FirstOrDefault(r => r.Proxy.Id == _shown.Proxy.Id) ?? _shown;
+        if (!_opened && Guid.TryParse(IdParam, out var id) && _rows.FirstOrDefault(r => r.Proxy.Id == id) is { } asked) Show(asked);
+        _opened = true;
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = FollowAsync();
+    }
+
+    /// <summary>A proxy that is being set up appears without a click, and its state follows.</summary>
+    private async Task FollowAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_closed.Token))
+            {
+                if (Busy) continue;
+                try { await InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); }); }
+                catch (Exception ex) when (ex is not ObjectDisposedException) { Log.LogDebug(ex, "The list of integration proxies could not be refreshed"); }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private void Show(Row r)
+    {
+        (_shown, _name, _replaces, _open) = (r, r.Proxy.Name, "", true);
+    }
+
+    /// <summary>The proxies whose integrations a new one can go on with.</summary>
+    private List<Row> Older(IntegrationProxyEntity p) => [.. _rows.Where(r => r.Proxy.Id != p.Id && r.Integrations.Count > 0)];
+
+    private Task Decide(Func<IntegrationProxyEntity, Task> action, string done) => _shown is not { Proxy: { } p } ? Task.CompletedTask : AdminAsync(async () =>
+    {
+        await action(p);
+        _open = false;
+        await LoadAsync();
+    }, done);
+
+    private async Task Approve()
+    {
+        var old = Guid.TryParse(_replaces, out var id) ? _rows.FirstOrDefault(r => r.Proxy.Id == id) : null;
+        if (old is { Proxy.Status: ProxyStatus.Approved } && !await ConfirmAsync("Replace proxy", $"{old.Proxy.Name} is still approved and last contacted TopFeed {Fmt.Ago(old.Proxy.LastContactAt)}. It is no longer accepted once this one replaces it.", "Replace", destructive: true)) return;
+        await Decide(p => Store.ApproveAsync(p.Id, _name, old?.Proxy.Id, UserName), $"{_name.Trim()} is approved. Its integrations appear within a minute.");
+    }
+
+    private Task Rename() => Decide(p => Store.RenameAsync(p.Id, _name, UserName), "Name saved.");
+
+    private async Task Revoke()
+    {
+        if (_shown is not { Proxy: { } p }) return;
+        var pending = p.Status == ProxyStatus.Pending;
+        if (!pending && !await ConfirmAsync("Revoke proxy", $"Revoke {p.Name}? Its {_shown.Integrations.Count} integration(s) are no longer read, and {Fmt.Number(_shown.Agents)} push agent(s) behind it no longer get through. You can approve it again later.", "Revoke", destructive: true)) return;
+        await Decide(x => Store.RevokeAsync(x.Id, UserName), $"{p.Name} is {(pending ? "rejected" : "revoked")}.");
+    }
+
+    private async Task Delete()
+    {
+        if (_shown is not { Proxy: { } p }) return;
+        var with = _shown.Integrations.Count == 0 ? "It registers again if it is still running." : $"Its integrations ({string.Join(", ", _shown.Integrations.Select(i => i.Name))}) are deleted too, and their records marked as deleted.";
+        if (!await ConfirmAsync("Delete proxy", $"Delete {p.Name}? {with} This cannot be undone.", "Delete", destructive: true)) return;
+        await Decide(x => Store.DeleteAsync(x.Id, UserName), $"{p.Name} deleted.");
+    }
+
+    public void Dispose()
+    {
+        _closed.Cancel();
+        _closed.Dispose();
+    }
+}

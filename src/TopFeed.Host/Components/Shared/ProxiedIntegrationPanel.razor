@@ -1,0 +1,98 @@
+@* An integration that an integration proxy reads: what it is, and the few things TopFeed decides about it. *@
+@inherits AppPage
+@using TopFeed.Infrastructure.Proxies
+@inject IntegrationProxies Proxies
+@inject IntegrationStore Store
+@inject ISourceAdapterFactory Adapters
+
+<SidePanel Open="Open" OpenChanged="OpenChanged" Title="@Integration?.Name" Subtitle="@(Integration is null ? null : $"{Display.Integration(Integration.Type)}, read by the integration proxy {Proxy?.Name}")" Width="640px">
+    <ChildContent>
+        @if (Integration is { } i)
+        {
+            @if (ProxyText.Off(i, Proxy) is { } off)
+            {
+                <FluentMessageBar Intent="@(off.Color == BadgeColor.Danger ? MessageBarIntent.Error : MessageBarIntent.Info)" Title="@off.Text" Class="tf-block">@off.Tip</FluentMessageBar>
+            }
+            @if (!string.IsNullOrEmpty(i.LastError))
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" Title="The last read failed" Class="tf-block">@i.LastError</FluentMessageBar>
+            }
+            <h3>In TopFeed</h3>
+            <div class="tf-switch-row"><FluentSwitch Label="Dry run (only plan changes caused by this source)" @bind-Value="_dryRun" Disabled="!IsAdmin" /></div>
+            <div class="tf-switch-row"><FluentSwitch Label="Paused" @bind-Value="_paused" Disabled="!IsAdmin" title="The proxy reads and sends nothing for this integration until you end the pause." /></div>
+
+            <h3>In the proxy</h3>
+            <p class="tf-help">The connection, the credentials and the interval are set in the web interface of the proxy. TopFeed never gets the credentials.</p>
+            <dl class="tf-props">
+                <div><dt>Proxy</dt><dd><a href="@($"integration-proxies?id={i.ProxyId}")">@(Proxy?.Name ?? "-")</a></dd></div>
+                <div><dt>On</dt><dd>@(i.ProxyState switch { ProxiedState.On => "Yes", ProxiedState.Off => "No", _ => "It no longer exists there" })</dd></div>
+                <div><dt>Read every</dt><dd>@i.IntervalMinutes minutes</dd></div>
+                <div><dt>Demo data</dt><dd>@(i.UseFake ? "Yes" : "No")</dd></div>
+                <div><dt>Last read</dt><dd title="@Fmt.Time(i.LastSuccessAt)">@Fmt.Ago(i.LastSuccessAt)@(i.LastRecordCount is { } n ? $", {Fmt.Number(n)} records" : "")</dd></div>
+                <div><dt>ID</dt><dd class="tf-mono">@i.Id</dd></div>
+                @foreach (var (label, value) in _settings) { <div><dt>@label</dt><dd>@value</dd></div> }
+            </dl>
+        }
+    </ChildContent>
+    <Footer>
+        @if (IsAdmin && Integration is { } i)
+        {
+            @if (i.ProxyState == ProxiedState.Removed || Proxy?.Status != TopFeed.Sources.Proxies.ProxyStatus.Approved)
+            {
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Delete())" Disabled="Busy" OnClick="Delete" Title="Deletes this integration after confirmation. Its records are marked deleted and the devices are checked again in the next sync run. Cannot be undone.">Delete</FluentButton>
+            }
+            <FluentSpacer />
+            <FluentButton OnClick="() => OpenChanged.InvokeAsync(false)">Cancel</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || _dryRun == i.DryRun && _paused == i.Paused)" Loading="Busy" OnClick="Save">Save</FluentButton>
+        }
+        else
+        {
+            <FluentSpacer />
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="() => OpenChanged.InvokeAsync(false)">Close</FluentButton>
+        }
+    </Footer>
+</SidePanel>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+    [Parameter] public IntegrationEntity? Integration { get; set; }
+    [Parameter] public IntegrationProxyEntity? Proxy { get; set; }
+    /// <summary>Raised after something was saved.</summary>
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    private bool _dryRun, _paused;
+    private IntegrationEntity? _shown;
+    private List<(string Label, string Value)> _settings = [];
+
+    protected override void OnParametersSet()
+    {
+        if (Integration is not { } i || ReferenceEquals(i, _shown)) return;
+        (_shown, _dryRun, _paused) = (i, i.DryRun, i.Paused);
+        var labels = Enum.TryParse<IntegrationType>(i.Type, out var type) ? Adapters.SettingsFor(type).ToDictionary(s => s.Key, s => s) : [];
+        _settings = [.. (Json.TryRead<Dictionary<string, string>>(i.SettingsJson) ?? []).Select(s => labels.TryGetValue(s.Key, out var d) ? (d.Label, d.Options?.FirstOrDefault(o => o.Value == s.Value)?.Text ?? s.Value) : (s.Key, s.Value))];
+    }
+
+    private async Task Save()
+    {
+        if (Integration is not { } i) return;
+        if (i.DryRun && !_dryRun && !await ConfirmAsync("Leave dry run", $"Switch {i.Name} to live? Changes caused by its data are written to TOPdesk, unless dry run is on globally or for that kind of change.", "Go live", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Proxies.SetAsync(i.Id, _dryRun, _paused, UserName);
+            await OpenChanged.InvokeAsync(false);
+            await OnChange.InvokeAsync();
+        }, $"{i.Name} saved.");
+    }
+
+    private async Task Delete()
+    {
+        if (Integration is not { } i || !await ConfirmAsync("Delete integration", $"Delete {i.Name}? Records it already delivered stay in the database, marked as deleted. This cannot be undone.", "Delete", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            await Store.DeleteAsync(i.Id, UserName);
+            await OpenChanged.InvokeAsync(false);
+            await OnChange.InvokeAsync();
+        }, $"{i.Name} deleted.");
+    }
+}

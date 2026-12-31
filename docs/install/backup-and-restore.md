@@ -16,6 +16,8 @@ Files older than `BACKUP_RETENTION_DAYS` (14) are deleted.
 >
 > Without the key ring, the encrypted secrets in a database dump cannot be decrypted. You would have to enter every integration password again and install the HTTPS certificate again. Copy `BACKUP_DIR` to another system, and protect it: whoever has both files has your integration credentials.
 
+An [integration proxy](../admin/integration-proxies.md#move-or-reinstall-a-proxy) has its own data folder, which is not part of this backup.
+
 Before an upgrade that changes the database, TopFeed makes one more by itself: see [Upgrading](./upgrading.md#the-backup-before-an-upgrade).
 
 Run a backup now:

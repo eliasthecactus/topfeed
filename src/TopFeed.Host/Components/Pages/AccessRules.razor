@@ -164,6 +164,7 @@ else
         AccessArea.Reporting => "Computers with Excel or Power BI, and the data gateway if there is one.",
         AccessArea.Assistants => "Computers with an assistant, or the addresses of its provider when it runs in the cloud.",
         AccessArea.Agents => "The devices with the push agent. A device that is kept out reports nothing any more and looks inactive after a while.",
+        AccessArea.Proxies => "The integration proxies in other networks. The push agents behind a proxy are not limited by their own address: they come through the proxy.",
         _ => "Health checks for monitoring and load balancers. The check of the container itself always works.",
     };
 

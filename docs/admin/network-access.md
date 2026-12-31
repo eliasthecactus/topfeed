@@ -25,6 +25,7 @@ The rules apply at once, without a restart. A page that is open at an address th
 | Excel and Power BI | `/odata/v1/` | Same as the web interface |
 | AI assistants | `/mcp` | Same as the web interface |
 | Push agents | `/api/v1/agent/*`, `/api/v1/ingest/*` and the scripts under `/agent/*` | Everyone |
+| Integration proxies | `/api/v1/proxy/*`, opened by the [proxies](./integration-proxies.md) in other networks | Everyone |
 | Monitoring | `/health/*` and `/api/v1/health` | Everyone |
 
 For each part you choose one of these:
@@ -36,7 +37,8 @@ For each part you choose one of these:
 | Only these addresses | The addresses and networks in the list of this part. The list of the web interface does not count here in addition. |
 | Nobody | No address |
 
-- **Push agents and monitoring start with "Everyone"**, so that switching the rules on does not cut off your devices. Agents have a credential of their own. If you limit them, remember the devices at home and on the road: a device that is kept out reports nothing any more.
+- **Push agents, integration proxies and monitoring start with "Everyone"**, so that switching the rules on does not cut off your devices. Agents have a credential of their own. If you limit them, remember the devices at home and on the road: a device that is kept out reports nothing any more.
+- Push agents that report through an integration proxy are not limited by the rule for push agents: the proxy has to be allowed.
 - The agent scripts are also open to whoever may open the web interface, and the style sheets to whoever may open the web interface, the cards or the dashboards.
 - The health check of the container itself always works.
 
