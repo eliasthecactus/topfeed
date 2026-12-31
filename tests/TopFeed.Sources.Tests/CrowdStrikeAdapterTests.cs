@@ -1,7 +1,7 @@
 using System.Net;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.CrowdStrike;
+using TopFeed.Sources.CrowdStrike;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace TopFeed.Sources.Tests;

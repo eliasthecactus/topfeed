@@ -1,4 +1,4 @@
-using TopFeed.Infrastructure.Sources.Common;
+using TopFeed.Sources.Common;
 using TopFeed.Core.Classification;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Matching;

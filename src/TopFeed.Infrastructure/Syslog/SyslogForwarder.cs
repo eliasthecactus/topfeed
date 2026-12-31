@@ -5,7 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Infrastructure.Syslog;

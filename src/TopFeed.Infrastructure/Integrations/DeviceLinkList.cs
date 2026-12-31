@@ -2,7 +2,7 @@ using TopFeed.Core.Classification;
 using TopFeed.Core.Model;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Persistence;
-using TopFeed.Infrastructure.Sources.Splashtop;
+using TopFeed.Sources.Splashtop;
 
 namespace TopFeed.Infrastructure.Integrations;
 

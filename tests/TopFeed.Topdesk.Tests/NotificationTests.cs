@@ -126,7 +126,7 @@ public class NotificationTests
         Assert.Null(request.CallerEmail);
         Assert.Contains("1 attachment(s) not transferred", request.Request);
 
-        var fake = new FakeTopdeskClient(TopFeed.Infrastructure.Fake.FakeFleet.Create(1, 10, Now));
+        var fake = new FakeTopdeskClient(TopFeed.Sources.Fake.FakeFleet.Create(1, 10, Now));
         var number = await notifier.SendAsync(fake, msg, options, CancellationToken.None);
         var write = Assert.Single(fake.Writes);
         Assert.Equal(("incident", number), (write.Kind, write.Target));

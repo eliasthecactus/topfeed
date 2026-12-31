@@ -3,19 +3,10 @@ using TopFeed.Infrastructure.Integrations;
 using TopFeed.Core.Normalization;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Persistence;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace TopFeed.Infrastructure.Sync;
-
-/// <summary>Encrypts secrets at rest (ASP.NET Data Protection).</summary>
-public sealed class SecretProtector(IDataProtectionProvider provider)
-{
-    private readonly IDataProtector _p = provider.CreateProtector("TopFeed.Secrets.v1");
-    public string Protect(string plain) => _p.Protect(plain);
-    public string? Unprotect(string? protectedValue) => string.IsNullOrEmpty(protectedValue) ? null : _p.Unprotect(protectedValue);
-}
 
 /// <summary>Typed settings with audit log.</summary>
 public sealed class SettingsStore(IDbContextFactory<TopFeedDbContext> dbFactory, ILogger<SettingsStore>? log = null)

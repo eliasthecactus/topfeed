@@ -1,6 +1,6 @@
 # HTTPS and certificates
 
-The application serves HTTPS itself. At the first start it creates a **self-signed certificate** and renews it by itself 30 days before it expires.
+The application serves HTTPS itself. At the first start it creates a **self-signed certificate** and renews it by itself 30 days before it expires. The key stays the same.
 
 > [!WARNING]
 > **Replace the self-signed certificate before you roll out agents**

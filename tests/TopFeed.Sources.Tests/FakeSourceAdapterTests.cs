@@ -1,10 +1,9 @@
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
-using TopFeed.Infrastructure.Fake;
+using TopFeed.Sources.Fake;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources;
-using TopFeed.Infrastructure.Sources.Fake;
-using TopFeed.Infrastructure.Sources.Splashtop;
+using TopFeed.Sources;
+using TopFeed.Sources.Splashtop;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace TopFeed.Sources.Tests;

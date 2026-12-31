@@ -7,7 +7,7 @@ using System.Text;
 using Serilog.Events;
 using Serilog.Parsing;
 using TopFeed.Host.Startup;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Syslog;

@@ -8,6 +8,7 @@ using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using LocalAccount = TopFeed.Core.Model.LocalAccount;
 
 namespace TopFeed.Integration.Tests;
 

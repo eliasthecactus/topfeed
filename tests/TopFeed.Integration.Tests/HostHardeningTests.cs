@@ -7,10 +7,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using TopFeed.Infrastructure.Persistence;
 using TopFeed.Host.Agent;
 using TopFeed.Host.Api;
 using TopFeed.Host.Security;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Integration.Tests;
@@ -211,15 +212,15 @@ public sealed class HostHardeningTests
         new ConfigurationBuilder().AddInMemoryCollection(v.ToDictionary(x => x.Key, x => (string?)x.Value)).Build();
 
     private static ServerCertificateService Certificates(Pipeline p, params (string Key, string Value)[] settings) =>
-        new(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(), Config(settings), new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
+        new(new DbStateStore(p.DbFactory), p.Services.GetRequiredService<SecretProtector>(), Config(settings), new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
 
     [Fact]
     public async Task Local_admin_service_is_enabled_next_to_entra_id_unless_switched_off()
     {
         await using var p = await Pipeline.CreateAsync();
         var entra = ("AzureAd:ClientId", "11111111-1111-1111-1111-111111111111");
-        Assert.True(new LocalAdminService(p.DbFactory, Config(entra), NullLogger<LocalAdminService>.Instance).Enabled);
-        Assert.False(new LocalAdminService(p.DbFactory, Config(entra, ("LocalAdmin:Enabled", "false")), NullLogger<LocalAdminService>.Instance).Enabled);
+        Assert.True(new LocalAdminService(new DbStateStore(p.DbFactory), Config(entra), NullLogger<LocalAdminService>.Instance).Enabled);
+        Assert.False(new LocalAdminService(new DbStateStore(p.DbFactory), Config(entra, ("LocalAdmin:Enabled", "false")), NullLogger<LocalAdminService>.Instance).Enabled);
     }
 
     [Fact]
@@ -227,7 +228,7 @@ public sealed class HostHardeningTests
     {
         await using var p = await Pipeline.CreateAsync();
         var time = new ManualTime(DateTimeOffset.UtcNow);
-        var admin = new LocalAdminService(p.DbFactory, Config(), NullLogger<LocalAdminService>.Instance, time);
+        var admin = new LocalAdminService(new DbStateStore(p.DbFactory), Config(), NullLogger<LocalAdminService>.Instance, time);
         Assert.Null(await admin.CreateAsync("admin", Password, Password, null));
 
         // Many addresses at once, several attempts each: nothing throws, and every address is counted on its own.
@@ -256,7 +257,7 @@ public sealed class HostHardeningTests
         var config = Config(("LocalAdmin:Password", Password), ("LocalAdmin:Username", "operator"));
         for (var round = 0; round < 5; round++)
         {
-            var instances = Enumerable.Range(0, 4).Select(_ => new LocalAdminService(p.DbFactory, config, NullLogger<LocalAdminService>.Instance)).ToList();
+            var instances = Enumerable.Range(0, 4).Select(_ => new LocalAdminService(new DbStateStore(p.DbFactory), config, NullLogger<LocalAdminService>.Instance)).ToList();
             var created = await Task.WhenAll(instances.Select(i => Task.Run(() => i.ProvisionFromConfigurationAsync(config))));
             Assert.Equal(1, created.Count(c => c));
             Assert.All(instances, i => Assert.True(i.ExistsAsync().AsTask().Result));
@@ -317,7 +318,7 @@ public sealed class HostHardeningTests
     {
         await using var p = await Pipeline.CreateAsync();
         var config = Config(("Tls:Hostnames", "topfeed.example.ch"));
-        var certificates = new ServerCertificateService(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(), config, new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
+        var certificates = new ServerCertificateService(new DbStateStore(p.DbFactory), p.Services.GetRequiredService<SecretProtector>(), config, new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
         await certificates.UseSelfSignedAsync(["inventory.example.ch"], "admin");
         // The script service only reads the certificate here, not Tls:Hostnames.
         var scripts = new AgentScripts(Config(), new TestEnvironment(), certificates);

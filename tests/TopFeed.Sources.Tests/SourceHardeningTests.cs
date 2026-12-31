@@ -7,12 +7,12 @@ using Novell.Directory.Ldap;
 using Novell.Directory.Ldap.Controls;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.ActiveDirectory;
-using TopFeed.Infrastructure.Sources.Common;
-using TopFeed.Infrastructure.Sources.CrowdStrike;
-using TopFeed.Infrastructure.Sources.Intune;
-using TopFeed.Infrastructure.Sources.Splashtop;
-using TopFeed.Infrastructure.Sources.VCenter;
+using TopFeed.Sources.ActiveDirectory;
+using TopFeed.Sources.Common;
+using TopFeed.Sources.CrowdStrike;
+using TopFeed.Sources.Intune;
+using TopFeed.Sources.Splashtop;
+using TopFeed.Sources.VCenter;
 
 namespace TopFeed.Sources.Tests;
 

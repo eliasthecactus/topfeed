@@ -1,6 +1,5 @@
 @page "/integrations"
 @inherits AppPage
-@using TopFeed.Infrastructure.Sources.Splashtop
 @using TopFeed.Infrastructure.Topdesk
 @using System.Text.RegularExpressions
 @inject IntegrationStore Store
@@ -53,7 +52,7 @@
                     @foreach (var i in _list)
                     {
                         var e = i;
-                        var h = Fmt.Health(e, SchedulerMinutes);
+                        var h = Display.HealthOf(e, SchedulerMinutes);
                         var known = Enum.TryParse<IntegrationType>(e.Type, out var et);
                         <tr>
                             <td>
@@ -135,16 +134,10 @@
             {
                 <div class="tf-switch-row"><FluentSwitch Label="Dry run (only plan changes caused by this source)" @bind-Value="_form.DryRun" Disabled="!IsAdmin" /></div>
             }
-            @if (_secretsUnreadable)
-            {
-                <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Stored secrets cannot be read" Class="tf-mt-s">
-                    The encryption keys changed (for example a database restored without its key volume). Enter the secrets again and save.
-                </FluentMessageBar>
-            }
             <div class="tf-switch-row"><FluentSwitch Label="Use demo data instead of the real system" @bind-Value="_form.UseFake" Disabled="@(!IsAdmin || (Env.IsProduction() && !_form.UseFake))" title="@(Env.IsProduction() && !_form.UseFake ? "Demo data cannot be switched on in production." : "The integration returns generated test devices; the connection settings are not used.")" /></div>
 
             <h3>Connection</h3>
-            @if (_descriptors.Count == 0)
+            @if (_connection.Fields.Count == 0)
             {
                 <p class="tf-help">
                     @(_type switch
@@ -157,38 +150,7 @@
             }
             else
             {
-                <div class="tf-stack">
-                    @foreach (var d in _descriptors.Where(Visible))
-                    {
-                        var desc = d;
-                        @if (desc.IsSecret)
-                        {
-                            <FluentTextInput Label="@desc.Label" TextInputType="TextInputType.Password" Value="@_newSecrets.GetValueOrDefault(desc.Key)" ValueChanged="v => _newSecrets[desc.Key] = v ?? string.Empty"
-                                             Immediate="true" ReadOnly="!IsAdmin" Required="desc.Required" autocomplete="new-password" Width="100%"
-                                             Placeholder="@(_secretSet.Contains(desc.Key) ? "Saved. Type to replace it" : desc.Placeholder)"
-                                             Message="@(desc.Help ?? (_secretSet.Contains(desc.Key) ? "Stored encrypted. Leave empty to keep it." : null))" />
-                        }
-                        else if (desc.Options is { Count: > 0 } opts)
-                        {
-                            <FluentSelect TOption="SettingOption" TValue="string" Label="@desc.Label" Items="opts" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                          Value="@(_settings.GetValueOrDefault(desc.Key) is { Length: > 0 } sv ? sv : opts[0].Value)" ValueChanged="v => _settings[desc.Key] = v ?? opts[0].Value"
-                                          Disabled="!IsAdmin" Message="@desc.Help" Width="100%" />
-                        }
-                        else
-                        {
-                            var wrong = desc.Key == SplashtopLinks.SessionSetting ? LinkError : null;
-                            <FluentTextInput Label="@desc.Label" Value="@_settings.GetValueOrDefault(desc.Key)" ValueChanged="v => _settings[desc.Key] = v ?? string.Empty"
-                                             Immediate="true" ReadOnly="!IsAdmin" Required="desc.Required" Placeholder="@desc.Placeholder" Message="@(wrong ?? desc.Help)" MessageState="@(wrong is null ? null : MessageState.Error)" Width="100%" />
-                        }
-                    }
-                </div>
-            }
-            @if (_extraSettings.Count > 0)
-            {
-                <h3>Other stored settings</h3>
-                <dl class="tf-props">
-                    @foreach (var k in _extraSettings) { <div><dt>@k</dt><dd>@_settings.GetValueOrDefault(k)</dd></div> }
-                </dl>
+                <ConnectionFields Form="_connection" ReadOnly="!IsAdmin" OnChange="StateHasChanged" />
             }
             @if (_testResult is not null)
             {
@@ -232,16 +194,10 @@
     private IntegrationEntity? _form;
     private bool _isNew, _panelOpen, _testing, _editHandled;
     private IntegrationType _type;
-    private IReadOnlyList<SettingDescriptor> _descriptors = [];
-    private Dictionary<string, string> _settings = [];
-    private List<string> _extraSettings = [];
-    private Dictionary<string, string> _newSecrets = [];
-    private HashSet<string> _secretSet = [];
+    private ConnectionForm _connection = new(IntegrationType.ActiveDirectory, []);
     private ConnectionTestResult? _testResult;
     // Counts the forms opened (and type changes): a test or a load that finishes for an earlier form is dropped.
     private int _formSeq;
-
-    private bool _secretsUnreadable;
 
     /// <summary>Types that can be added: TOPdesk and the push agent only once.</summary>
     private IEnumerable<IntegrationType> AvailableTypes => Enum.GetValues<IntegrationType>()
@@ -283,7 +239,6 @@
     {
         _isNew = true;
         _form = new IntegrationEntity { Id = "", Type = "", Name = "", Enabled = false, DryRun = true, IntervalMinutes = 60 };
-        _secretsUnreadable = false;
         TypeChanged(AvailableTypes.Contains(IntegrationType.ActiveDirectory) ? IntegrationType.ActiveDirectory : AvailableTypes.First());
         _panelOpen = true;
     }
@@ -291,12 +246,8 @@
     private void TypeChanged(IntegrationType t)
     {
         _type = t;
-        _descriptors = DescriptorsFor(t);
-        // Values typed for the previous type would be stored as unused settings.
-        _settings = [];
-        _newSecrets = [];
-        _secretSet = [];
-        _extraSettings = [];
+        // Values typed for the previous type would be stored as unused settings, so the form starts empty.
+        _connection = new(t, DescriptorsFor(t));
         _testResult = null;
         _testing = false;
         _formSeq++;
@@ -320,31 +271,16 @@
         {
             Id = e.Id, Type = e.Type, Name = e.Name, Enabled = e.Enabled, DryRun = e.DryRun, UseFake = e.UseFake, IntervalMinutes = e.IntervalMinutes, SettingsJson = e.SettingsJson,
         };
-        _settings = Json.TryRead<Dictionary<string, string>>(e.SettingsJson) ?? [];
-        _descriptors = DescriptorsFor(_type);
-        _extraSettings = _settings.Keys.Where(k => _descriptors.All(d => d.Key != k)).ToList();
-        _newSecrets = [];
+        _connection = new(_type, DescriptorsFor(_type));
         _testResult = null;
         _testing = false;
-        _secretSet = [];
-        _secretsUnreadable = false;
         var seq = ++_formSeq;
-        // Only the names of stored secrets are used; values never leave the server or reach a form field.
         var cfg = await Store.GetConfigAsync(e.Id);
         if (seq != _formSeq) return;
-        _secretSet = cfg?.Secrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).Select(kv => kv.Key).ToHashSet() ?? [];
-        _secretsUnreadable = cfg?.SecretsUnreadable ?? false;
+        if (cfg is not null) _connection = ConnectionForm.Of(cfg, DescriptorsFor(_type));
         _panelOpen = true;
         StateHasChanged();
     }
-
-    /// <summary>A setting that belongs to another choice (for example the Splashtop cloud while the gateway is chosen) is hidden.</summary>
-    private bool Visible(SettingDescriptor d) => d.ShowWhen is not { } w || string.Equals(CurrentValue(w.Key), w.Value, StringComparison.OrdinalIgnoreCase);
-
-    private string CurrentValue(string key) => _settings.GetValueOrDefault(key) is { Length: > 0 } v ? v
-        : _descriptors.FirstOrDefault(x => x.Key == key)?.Options?.FirstOrDefault()?.Value ?? "";
-
-    private string? LinkError => _type == IntegrationType.Splashtop ? SplashtopLinks.Error(k => _settings.GetValueOrDefault(k)) : null;
 
     private string? Validate()
     {
@@ -353,27 +289,18 @@
         if (_isNew && string.IsNullOrEmpty(_form.Id)) return "An ID is required.";
         if (IdError is { } idErr) return idErr;
         if (IntegrationRules.HasOwnInterval(_type) && _form.IntervalMinutes < 5) return "The interval must be at least 5 minutes.";
-        if (LinkError is { } linkError) return linkError;
-        if (_form.Enabled && !_form.UseFake)
-        {
-            var missing = _descriptors.Where(d => Visible(d) && d.Required && (d.IsSecret
-                ? !_secretSet.Contains(d.Key) && string.IsNullOrEmpty(_newSecrets.GetValueOrDefault(d.Key))
-                : string.IsNullOrWhiteSpace(_settings.GetValueOrDefault(d.Key)))).Select(d => d.Label).ToList();
-            if (missing.Count > 0) return "Required when the integration is on: " + string.Join(", ", missing);
-        }
-        return null;
+        return _connection.Problem(_form.Enabled && !_form.UseFake);
     }
 
     private Task Save() => AdminAsync(async () =>
     {
         if (Validate() is { } err) { await ToastWarning(err); return; }
-        var settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
         if (HasOwnDryRun(_type.ToString()) && !_form!.DryRun &&
             (_isNew || (await Store.GetConfigAsync(_form.Id))?.DryRun != false) &&
             !await ConfirmAsync("Leave dry run", $"Allow live changes from {_form.Name}?", "Go live", destructive: true)) return;
         _form!.Type = _type.ToString();
-        _form.SettingsJson = Json.Write(settings);
-        await Store.SaveAsync(_form, _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary(), UserName);
+        _form.SettingsJson = Json.Write(_connection.Settings());
+        await Store.SaveAsync(_form, _connection.NewSecrets(), UserName);
         await ToastSuccess($"{_form.Name} saved.");
         _panelOpen = false;
         await LoadAsync();
@@ -413,23 +340,12 @@
         }, $"{e.Name} deleted.");
     }
 
-    private async Task<ConnectionTestResult> TestAsync(IntegrationConfig cfg)
+    private Task<ConnectionTestResult> TestAsync(IntegrationConfig cfg) => ConnectionForm.TestAsync(ct => cfg.Type switch
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        try
-        {
-            return cfg.Type switch
-            {
-                IntegrationType.Topdesk => await TopdeskFactory.Create(cfg).TestAsync(cts.Token),
-                IntegrationType.Lenovo => await Lenovo.TestAsync(cfg, cts.Token),
-                _ => await Adapters.Get(cfg).TestAsync(cfg, cts.Token),
-            };
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || cts.IsCancellationRequested)
-        {
-            return new ConnectionTestResult(false, ex.Message);
-        }
-    }
+        IntegrationType.Topdesk => TopdeskFactory.Create(cfg).TestAsync(ct),
+        IntegrationType.Lenovo => Lenovo.TestAsync(cfg, ct),
+        _ => Adapters.Get(cfg).TestAsync(cfg, ct),
+    });
 
     private Task TestStored(IntegrationEntity e) => AdminAsync(async () =>
     {
@@ -443,24 +359,14 @@
     private async Task TestForm()
     {
         if (_form is not { } form || !IsAdmin || _testing) return;
-        // Everything the test uses is taken from the form now: while the test runs, the user can open another one.
-        var seq = _formSeq;
-        var (isNew, type) = (_isNew, _type);
-        var settings = _settings.Where(kv => !string.IsNullOrWhiteSpace(kv.Value)).ToDictionary();
-        var newSecrets = _newSecrets.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary();
-        var (id, name, useFake, interval) = (form.Id, form.Name, form.UseFake, form.IntervalMinutes);
+        // While the test runs, the user can open another form: its result must not appear there.
+        var (seq, connection) = (_formSeq, _connection);
+        var (id, name, useFake) = (form.Id, form.Name, form.UseFake);
         _testing = true;
         try
         {
-            var stored = isNew ? null : await Store.GetConfigAsync(id);
-            var secrets = new Dictionary<string, string>(stored?.Secrets ?? new Dictionary<string, string>());
-            foreach (var (k, v) in newSecrets) secrets[k] = v;
-            var cfg = new IntegrationConfig
-            {
-                Id = string.IsNullOrWhiteSpace(id) ? "test" : id, Type = type, Name = name, Enabled = true, DryRun = true, UseFake = useFake,
-                IntervalMinutes = interval, Settings = settings, Secrets = secrets,
-            };
-            var result = await TestAsync(cfg);
+            var stored = _isNew ? null : await Store.GetConfigAsync(id);
+            var result = await TestAsync(connection.ForTest(id, name, useFake, stored?.Secrets));
             if (seq == _formSeq) _testResult = result;
         }
         finally

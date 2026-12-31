@@ -10,8 +10,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using TopFeed.Infrastructure.Persistence;
 using TopFeed.Host.Security;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 using TopFeed.Infrastructure.Sync;
 
 namespace TopFeed.Integration.Tests;
@@ -201,7 +202,7 @@ public sealed class LocalAdminTests
     private const string Password = "correct horse battery staple";
 
     private static LocalAdminService Service(Pipeline p, ManualTime time) =>
-        new(p.DbFactory, new ConfigurationBuilder().Build(), NullLogger<LocalAdminService>.Instance, time);
+        new(new DbStateStore(p.DbFactory), new ConfigurationBuilder().Build(), NullLogger<LocalAdminService>.Instance, time);
 
     [Fact]
     public async Task Admin_can_only_be_created_once_and_only_inside_the_setup_window()
@@ -363,7 +364,7 @@ public sealed class LocalAdminTests
         Assert.Contains("viewer", await admin.CreateAsync("Anna", Password, Password, null));
         Assert.False(await admin.ExistsAsync());
 
-        var entraOnly = new LocalAdminService(p.DbFactory, new ConfigurationBuilder().AddInMemoryCollection(
+        var entraOnly = new LocalAdminService(new DbStateStore(p.DbFactory), new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["LocalAdmin:Enabled"] = "false" }).Build(), NullLogger<LocalAdminService>.Instance, time);
         Assert.False(await entraOnly.IsSessionValidAsync(viewer!.Stamp));
         Assert.NotNull(await entraOnly.AddViewerAsync("beat", Password, Password, "admin"));
@@ -414,7 +415,7 @@ public sealed class LocalAdminTests
 public sealed class ServerCertificateTests
 {
     private static ServerCertificateService Service(Pipeline p, params (string Key, string Value)[] settings) =>
-        new(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(),
+        new(new DbStateStore(p.DbFactory), p.Services.GetRequiredService<SecretProtector>(),
             new ConfigurationBuilder().AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value)).Build(),
             new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
 
@@ -456,6 +457,42 @@ public sealed class ServerCertificateTests
         await renewing.EnsureAsync();
         Assert.True(renewing.Info!.DaysLeft > 390);
         Assert.Contains("kept.example.ch", renewing.Info.Names);
+    }
+
+    [Fact]
+    public async Task The_self_signed_certificate_keeps_its_key_until_an_admin_asks_for_a_new_one()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        static string Key(ServerCertificateService service) => ServerCertificateService.KeySha256(service.Context.TargetCertificate);
+
+        // An installation from before the key was stored on its own, with a certificate that is due for renewal.
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=old", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var old = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-377), DateTimeOffset.UtcNow.AddDays(20));
+        var protector = p.Services.GetRequiredService<SecretProtector>();
+        await p.QueryAsync(async db =>
+        {
+            await db.Settings.Where(x => x.Key == ServerCertificateService.SettingKey).ExecuteDeleteAsync();
+            db.Settings.Add(new() { Key = ServerCertificateService.SettingKey, ValueJson = Json.Write(new ServerCertificateState { PfxProtected = protector.Protect(Convert.ToBase64String(old.Export(X509ContentType.Pkcs12))) }) });
+            return await db.SaveChangesAsync();
+        });
+        var service = Service(p);
+        await service.EnsureAsync();
+        Assert.True(service.Info!.DaysLeft > 390);
+        Assert.Equal(ServerCertificateService.KeySha256(old), Key(service));
+
+        // Other names, and an uploaded certificate in between, do not change it either.
+        await service.UseSelfSignedAsync(["other.example.ch"], "tester");
+        Assert.Equal(ServerCertificateService.KeySha256(old), Key(service));
+        using var ca = new TestCa();
+        using (var server = ca.IssueServer("topfeed.example.ch"))
+            await service.InstallAsync(server.Export(X509ContentType.Pkcs12), null, null, "tester");
+        Assert.NotEqual(ServerCertificateService.KeySha256(old), Key(service));
+        await service.UseSelfSignedAsync([], "tester");
+        Assert.Equal(ServerCertificateService.KeySha256(old), Key(service));
+
+        await service.UseSelfSignedAsync([], "tester", newKey: true);
+        Assert.NotEqual(ServerCertificateService.KeySha256(old), Key(service));
     }
 
     [Fact]
@@ -569,7 +606,7 @@ public sealed class CertificateExpiryAlertTests
     {
         await using var p = await Pipeline.CreateAsync(live: true);
         using var ca = new TestCa("Short Lived CA", validDays: 9);
-        var certificates = new ServerCertificateService(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(),
+        var certificates = new ServerCertificateService(new DbStateStore(p.DbFactory), p.Services.GetRequiredService<SecretProtector>(),
             new ConfigurationBuilder().Build(), new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
         await certificates.EnsureAsync();
 
@@ -626,7 +663,7 @@ public sealed class FailedRunTests
 
         // An uploaded HTTPS certificate that expires soon: its alert must not depend on TOPdesk.
         using var ca = new TestCa();
-        var certificates = new ServerCertificateService(p.DbFactory, p.Services.GetRequiredService<SecretProtector>(),
+        var certificates = new ServerCertificateService(new DbStateStore(p.DbFactory), p.Services.GetRequiredService<SecretProtector>(),
             new ConfigurationBuilder().Build(), new TestEnvironment(), NullLogger<ServerCertificateService>.Instance);
         await certificates.EnsureAsync();
         using (var server = ca.IssueServer(10, "topfeed.example.ch"))

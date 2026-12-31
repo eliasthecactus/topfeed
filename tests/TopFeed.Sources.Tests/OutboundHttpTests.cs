@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
-using TopFeed.Infrastructure.Security;
-using TopFeed.Infrastructure.Sources;
-using TopFeed.Infrastructure.Sources.Common;
+using TopFeed.Sources.Security;
+using TopFeed.Sources;
+using TopFeed.Sources.Common;
 
 namespace TopFeed.Sources.Tests;
 

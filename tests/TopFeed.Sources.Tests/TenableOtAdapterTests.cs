@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using TopFeed.Core.Classification;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.Common;
-using TopFeed.Infrastructure.Sources.TenableOt;
+using TopFeed.Sources.Common;
+using TopFeed.Sources.TenableOt;
 
 namespace TopFeed.Sources.Tests;
 

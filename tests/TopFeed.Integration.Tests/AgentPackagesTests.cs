@@ -159,7 +159,7 @@ public sealed class AgentPackagesTests
         {
             // PyYAML (when installed) reads the playbook; !unsafe is Ansible's tag, so it is mapped to a plain string here.
             var (code, output) = Run(python, ["-c",
-                "import sys,yaml\n" +
+                "import sys\n" +
                 "try:\n import yaml\nexcept ImportError:\n sys.exit(0)\n" +
                 "yaml.SafeLoader.add_constructor('!unsafe', lambda l, n: l.construct_scalar(n))\n" +
                 $"d = yaml.safe_load(open('{file}'))\n" +

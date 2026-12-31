@@ -1,5 +1,5 @@
 using TopFeed.Core.Model;
-using TopFeed.Infrastructure.Sources.ActiveDirectory;
+using TopFeed.Sources.ActiveDirectory;
 
 namespace TopFeed.Sources.Tests;
 

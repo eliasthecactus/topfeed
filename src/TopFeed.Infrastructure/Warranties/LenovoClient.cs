@@ -4,7 +4,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.Common;
+using TopFeed.Sources.Common;
 
 namespace TopFeed.Infrastructure.Warranties;
 

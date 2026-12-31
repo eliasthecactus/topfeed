@@ -1,0 +1,52 @@
+@* The fields for the connection of an integration, from what its type needs. *@
+@if (Form.SecretsUnreadable)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Warning" Title="Stored secrets cannot be read" Class="tf-block">
+        The encryption keys changed (for example data restored without its key volume). Enter the secrets again and save.
+    </FluentMessageBar>
+}
+<div class="tf-stack">
+    @foreach (var d in Form.Fields.Where(Form.Visible))
+    {
+        var desc = d;
+        @if (desc.IsSecret)
+        {
+            <FluentTextInput Label="@desc.Label" TextInputType="TextInputType.Password" Value="@Form.NewSecret(desc.Key)" ValueChanged="v => Changed(() => Form.SetSecret(desc.Key, v))"
+                             Immediate="true" ReadOnly="@ReadOnly" Required="desc.Required" autocomplete="new-password" Width="100%"
+                             Placeholder="@(Form.HasStoredSecret(desc.Key) ? "Saved. Type to replace it" : desc.Placeholder)"
+                             Message="@(desc.Help ?? (Form.HasStoredSecret(desc.Key) ? "Stored encrypted. Leave empty to keep it." : null))" />
+        }
+        else if (desc.Options is { Count: > 0 } opts)
+        {
+            <FluentSelect TOption="SettingOption" TValue="string" Label="@desc.Label" Items="opts" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                          Value="@(Form.Setting(desc.Key) is { Length: > 0 } sv ? sv : opts[0].Value)" ValueChanged="v => Changed(() => Form.Set(desc.Key, v ?? opts[0].Value))"
+                          Disabled="@ReadOnly" Message="@desc.Help" Width="100%" />
+        }
+        else
+        {
+            var wrong = Form.ErrorOf(desc);
+            <FluentTextInput Label="@desc.Label" Value="@Form.Setting(desc.Key)" ValueChanged="v => Changed(() => Form.Set(desc.Key, v))"
+                             Immediate="true" ReadOnly="@ReadOnly" Required="desc.Required" Placeholder="@desc.Placeholder" Message="@(wrong ?? desc.Help)" MessageState="@(wrong is null ? null : MessageState.Error)" Width="100%" />
+        }
+    }
+</div>
+@if (Form.OtherSettings.Count > 0)
+{
+    <h3>Other stored settings</h3>
+    <dl class="tf-props">
+        @foreach (var (key, value) in Form.OtherSettings) { <div><dt>@key</dt><dd>@value</dd></div> }
+    </dl>
+}
+
+@code {
+    [Parameter, EditorRequired] public ConnectionForm Form { get; set; } = default!;
+    [Parameter] public bool ReadOnly { get; set; }
+    /// <summary>Raised after a value changed: the page checks the form again.</summary>
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    private Task Changed(Action change)
+    {
+        change();
+        return OnChange.InvokeAsync();
+    }
+}

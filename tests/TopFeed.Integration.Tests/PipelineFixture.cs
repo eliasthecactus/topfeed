@@ -25,7 +25,7 @@ public sealed class Pipeline : IAsyncDisposable
     private readonly string _dbName;
     public IConfiguration Configuration { get; } = new ConfigurationBuilder().AddInMemoryCollection().Build();
     public ServiceProvider Services { get; }
-    public FakeTopdeskClient Topdesk { get; } = new(TopFeed.Infrastructure.Fake.FakeFleet.Default);
+    public FakeTopdeskClient Topdesk { get; } = new(TopFeed.Sources.Fake.FakeFleet.Default);
     public RecordingEmailSender Email { get; } = new();
     /// <summary>Set to make the orchestrator use another TOPdesk client (e.g. one that fails).</summary>
     public ITopdeskClient? TopdeskOverride { get; set; }
@@ -42,8 +42,8 @@ public sealed class Pipeline : IAsyncDisposable
         services.AddSingleton(Configuration);
         services.AddTopFeedInfrastructure(cs);
         services.AddSingleton<ITopdeskClientFactory>(new FixedTopdeskFactory(this));
-        services.AddSingleton<TopFeed.Infrastructure.Sources.SourceAdapterFactory>();
-        services.AddSingleton<ISourceAdapterFactory>(sp => new EmptyingAdapterFactory(this, sp.GetRequiredService<TopFeed.Infrastructure.Sources.SourceAdapterFactory>()));
+        services.AddSingleton<TopFeed.Sources.SourceAdapterFactory>();
+        services.AddSingleton<ISourceAdapterFactory>(sp => new EmptyingAdapterFactory(this, sp.GetRequiredService<TopFeed.Sources.SourceAdapterFactory>()));
         services.AddSingleton<IEmailSender>(Email);
         Services = services.BuildServiceProvider();
     }

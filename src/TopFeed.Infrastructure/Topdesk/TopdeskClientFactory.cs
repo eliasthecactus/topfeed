@@ -1,7 +1,7 @@
 using System.Net;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Notifications;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;

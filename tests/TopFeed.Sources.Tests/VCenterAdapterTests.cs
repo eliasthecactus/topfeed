@@ -2,7 +2,7 @@ using System.Net;
 using System.Xml.Linq;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.VCenter;
+using TopFeed.Sources.VCenter;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace TopFeed.Sources.Tests;

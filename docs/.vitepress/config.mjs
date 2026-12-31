@@ -23,7 +23,7 @@ export default {
   srcExclude: ['node_modules/**'],
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
   // The app's own static files: its icon and its copy of the diagram library.
-  vite: { publicDir: path.resolve(root, '../src/TopFeed.Host/wwwroot') },
+  vite: { publicDir: path.resolve(root, '../src/TopFeed.Web/wwwroot') },
   markdown: {
     anchor: { slugify },
     toc: { slugify },

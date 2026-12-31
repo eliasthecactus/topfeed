@@ -46,11 +46,11 @@ public sealed class SecondReviewFixTests
         var text = $"subject=C = CH, L = Zürich, CN = Root\n{Pem("Root")}\nsubject=C = CH, L = Zürich, CN = Issuing\n{Pem("Issuing")}\n";
         var bytes = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(System.Text.Encoding.UTF8.GetBytes(text)).ToArray();
 
-        Assert.True(TopFeed.Infrastructure.Security.CertificateParsing.LooksLikeText(bytes));
-        var certs = TopFeed.Infrastructure.Security.CertificateParsing.ReadCertificates(bytes);
+        Assert.True(TopFeed.Sources.Security.CertificateParsing.LooksLikeText(bytes));
+        var certs = TopFeed.Sources.Security.CertificateParsing.ReadCertificates(bytes);
         Assert.Equal(["CN=Root", "CN=Issuing"], certs.Select(c => c.Subject));
         // DER is not text.
-        Assert.False(TopFeed.Infrastructure.Security.CertificateParsing.LooksLikeText(certs[0].RawData));
+        Assert.False(TopFeed.Sources.Security.CertificateParsing.LooksLikeText(certs[0].RawData));
     }
 
     [Fact]

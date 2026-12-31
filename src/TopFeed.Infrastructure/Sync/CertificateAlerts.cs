@@ -1,5 +1,5 @@
 using TopFeed.Core.Alerts;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 
 namespace TopFeed.Infrastructure.Sync;
 

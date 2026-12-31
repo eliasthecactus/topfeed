@@ -2,8 +2,8 @@ using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.Common;
-using TopFeed.Infrastructure.Sources.SentinelOne;
+using TopFeed.Sources.Common;
+using TopFeed.Sources.SentinelOne;
 
 namespace TopFeed.Sources.Tests;
 

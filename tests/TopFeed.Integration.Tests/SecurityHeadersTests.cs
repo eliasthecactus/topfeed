@@ -37,7 +37,7 @@ public sealed class SecurityHeadersTests
     {
         var root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "TopFeed.slnx"))) root = Path.GetDirectoryName(root)!;
-        var files = Directory.EnumerateFiles(Path.Combine(root, "src", "TopFeed.Host"), "*.*", SearchOption.AllDirectories)
+        var files = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.*", SearchOption.AllDirectories)
             .Where(f => f.EndsWith(".razor") || f.EndsWith(".cs")).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")).ToList();
         Assert.NotEmpty(files);
         Assert.DoesNotContain(files, f => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"<script(?![^>]*\ssrc=)[^>]*>|\son(click|load|error|submit)="""));

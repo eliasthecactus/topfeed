@@ -3,8 +3,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.CrowdStrike;
-using TopFeed.Infrastructure.Sources.Splashtop;
+using TopFeed.Sources.CrowdStrike;
+using TopFeed.Sources.Splashtop;
 
 namespace TopFeed.Sources.Tests;
 

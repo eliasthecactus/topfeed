@@ -3,8 +3,8 @@ using System.Net;
 using System.Text;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.Common;
-using TopFeed.Infrastructure.Sources.Intune;
+using TopFeed.Sources.Common;
+using TopFeed.Sources.Intune;
 using Azure.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 

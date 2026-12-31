@@ -91,7 +91,7 @@
                 <ul class="tf-health">
                     @foreach (var i in _integrations)
                     {
-                        var h = Fmt.Health(i, SchedulerMinutes);
+                        var h = Display.HealthOf(i, SchedulerMinutes);
                         <li>
                             <a class="tf-health-name" href="@($"integrations?edit={Uri.EscapeDataString(i.Id)}")">@i.Name</a>
                             <span class="tf-muted tf-small">@Display.Integration(i.Type)</span>

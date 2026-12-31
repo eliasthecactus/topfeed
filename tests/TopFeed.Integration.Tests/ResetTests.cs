@@ -61,7 +61,7 @@ public sealed class ResetTests
     {
         // Constants that name a setting: all in SettingKeys, and elsewhere those called Setting, ...Key or ...KeyPrefix.
         string[] notSettings = ["drives:"];   // a label in a Splashtop note
-        var keys = new[] { typeof(SettingsStore).Assembly, typeof(TopFeed.Host.Security.LocalAdminService).Assembly }
+        var keys = new[] { typeof(SettingsStore).Assembly, typeof(LocalAdminService).Assembly, typeof(TopFeed.Host.Security.NetworkAccess).Assembly, typeof(ISourceAdapter).Assembly }
             .SelectMany(a => a.GetTypes())
             .SelectMany(t => t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             .Where(f => f.IsLiteral && f.FieldType == typeof(string)
@@ -193,7 +193,7 @@ public sealed class ResetTests
         await using var p = await Pipeline.CreateAsync(live: true);
         await p.RunAsync();
         var links = await p.QueryAsync(db => db.SourceRecords.CountAsync(r => r.DeviceId != null));
-        var other = new FakeTopdeskClient(TopFeed.Infrastructure.Fake.FakeFleet.Default);
+        var other = new FakeTopdeskClient(TopFeed.Sources.Fake.FakeFleet.Default);
         var before = p.Topdesk.Writes.Count;
 
         await Resets(p).ResetDataAsync([ResetGroup.Topdesk], "admin");

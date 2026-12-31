@@ -2,7 +2,7 @@ using TopFeed.Core.Alerts;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Model;
 using TopFeed.Core.Transformation;
-using TopFeed.Infrastructure.Fake;
+using TopFeed.Sources.Fake;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
@@ -677,7 +677,7 @@ internal sealed class HookedTopdesk(FakeTopdeskClient inner) : ITopdeskClient
     public IAsyncEnumerable<TopdeskAsset> GetAssetsAsync(IReadOnlyCollection<string> templateIds, DateTimeOffset? modifiedSince, CancellationToken ct) =>
         HideDelta && modifiedSince is not null ? AsyncEnumerable.Empty<TopdeskAsset>() : inner.GetAssetsAsync(templateIds, modifiedSince, ct);
 
-    public Task<TopFeed.Infrastructure.Integrations.ConnectionTestResult> TestAsync(CancellationToken ct) => inner.TestAsync(ct);
+    public Task<ConnectionTestResult> TestAsync(CancellationToken ct) => inner.TestAsync(ct);
     public Task<TopdeskAsset?> GetAssetAsync(string id, CancellationToken ct) => inner.GetAssetAsync(id, ct);
     public Task UpdateAssetAsync(string id, IReadOnlyDictionary<string, string?> fields, CancellationToken ct) => inner.UpdateAssetAsync(id, fields, ct);
     public Task<string> CreateAssetAsync(string templateId, string name, IReadOnlyDictionary<string, string?> fields, CancellationToken ct, bool keepName = false) => inner.CreateAssetAsync(templateId, name, fields, ct, keepName);

@@ -13,4 +13,11 @@
     <ProjectReference Include="..\..\src\TopFeed.Host\TopFeed.Host.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="TopFeed.Sources" />
+    <Using Include="TopFeed.Sources.Storage" />
+    <Using Include="TopFeed.Web.Components" />
+    <Using Include="TopFeed.Web.Security" />
+  </ItemGroup>
+
 </Project>

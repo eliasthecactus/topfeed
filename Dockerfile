@@ -18,6 +18,8 @@ WORKDIR /src
 # Restore layer: only project files and shared build props, so code changes do not invalidate the package cache.
 COPY Directory.Build.props ./
 COPY src/TopFeed.Core/TopFeed.Core.csproj src/TopFeed.Core/
+COPY src/TopFeed.Sources/TopFeed.Sources.csproj src/TopFeed.Sources/
+COPY src/TopFeed.Web/TopFeed.Web.csproj src/TopFeed.Web/
 COPY src/TopFeed.Infrastructure/TopFeed.Infrastructure.csproj src/TopFeed.Infrastructure/
 COPY src/TopFeed.Host/TopFeed.Host.csproj src/TopFeed.Host/
 RUN --mount=type=cache,id=topfeed-nuget,target=/root/.nuget/packages \

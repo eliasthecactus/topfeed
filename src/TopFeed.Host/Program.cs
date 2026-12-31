@@ -12,10 +12,8 @@ using TopFeed.Host.Security;
 using TopFeed.Host.Startup;
 using TopFeed.Infrastructure;
 using TopFeed.Infrastructure.Sync;
-using System.Net.Security;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Identity.Web;
@@ -48,6 +46,7 @@ builder.Services.AddSingleton<DashboardLinkService>();
 // The feed is text that repeats itself, and a table can have several hundred thousand rows.
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 builder.Services.AddSingleton<AgentRateLimiter>();
+builder.Services.AddSingleton(TopFeed.Web.Product.TopFeed);
 builder.Services.AddSingleton<LocalAdminService>();
 builder.Services.AddSingleton<ServerCertificateService>();
 builder.Services.AddHostedService<ServerCertificateRenewal>();
@@ -96,48 +95,7 @@ else
     var tlsCookieSecure = !builder.Environment.IsDevelopment()
         && (ServerCertificateService.IsEnabled(builder.Configuration, builder.Environment) || builder.Configuration.GetValue("ForwardedHeaders:Enabled", false));
     builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o =>
-    {
-        o.Cookie.Name = "topfeed_session";
-        o.Cookie.HttpOnly = true;
-        o.Cookie.SameSite = SameSiteMode.Lax;
-        o.Cookie.SecurePolicy = tlsCookieSecure ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
-        o.ExpireTimeSpan = TimeSpan.FromHours(12);
-        o.SlidingExpiration = true;
-        o.AccessDeniedPath = "/access-denied";
-        if (localAdminEnabled)
-        {
-            o.LoginPath = "/login";
-            o.ReturnUrlParameter = "returnUrl";
-        }
-        // API endpoints return 401/403 instead of redirecting to HTML sign-in / access-denied pages.
-        var prevLoginRedirect = o.Events.OnRedirectToLogin;
-        o.Events.OnRedirectToLogin = ctx =>
-        {
-            if (ctx.Request.Path.StartsWithSegments("/api"))
-            {
-                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                return Task.CompletedTask;
-            }
-            return prevLoginRedirect(ctx);
-        };
-        var prevDeniedRedirect = o.Events.OnRedirectToAccessDenied;
-        o.Events.OnRedirectToAccessDenied = ctx =>
-        {
-            if (ctx.Request.Path.StartsWithSegments("/api"))
-            {
-                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
-                return Task.CompletedTask;
-            }
-            return prevDeniedRedirect(ctx);
-        };
-        // Local sessions end when the password changes, the account is reset, or local sign-in is switched off.
-        var previous = o.Events.OnValidatePrincipal;
-        o.Events.OnValidatePrincipal = async ctx =>
-        {
-            await previous(ctx);
-            if (ctx.Principal is not null) await AccountEndpoints.ValidateLocalSessionAsync(ctx);
-        };
-    });
+        LocalSignIn.ConfigureSession(o, "topfeed_session", tlsCookieSecure, localAdminEnabled));
     // Open Blazor circuits are checked again every minute with the same rule.
     builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, LocalSessionRevalidator>();
     if (entraConfigured)
@@ -146,7 +104,7 @@ else
         // TLS-inspecting proxy). Configure runs before the handler builds its backchannel client.
         builder.Services.AddOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
             // The identity provider may answer metadata, key and token requests with a redirect; only this backchannel follows them.
-            .Configure<TopFeed.Infrastructure.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false, allowAutoRedirect: true))
+            .Configure<TopFeed.Sources.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false, allowAutoRedirect: true))
             // Cancelled at Microsoft, a form that is too old, a token that is refused: a page instead of an error 500.
             .PostConfigure<ILogger<Program>>((o, log) => o.Events.OnRemoteFailure = ctx =>
             {
@@ -158,7 +116,7 @@ else
         // The check of the token's issuer reads the metadata once more, with a client of its own.
         const string issuerClient = "TopFeed.EntraIssuer";
         builder.Services.AddHttpClient(issuerClient).ConfigurePrimaryHttpMessageHandler(sp =>
-            sp.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().CreateHandler(useCookies: false, allowAutoRedirect: true));
+            sp.GetRequiredService<TopFeed.Sources.Security.TrustedCaStore>().CreateHandler(useCookies: false, allowAutoRedirect: true));
         builder.Services.Configure<AadIssuerValidatorOptions>(o => o.HttpClientName = issuerClient);
     }
 }
@@ -221,24 +179,7 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Ingest:EnrollPerAddressPerHour", 30), Window = TimeSpan.FromHours(1) }));
 });
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o => o.MultipartBodyLengthLimit = 10 * 1024 * 1024);
-// Built-in HTTPS (default outside Development): Kestrel presents the certificate managed in the admin UI. The plain
-// HTTP port stays for health checks and for a TLS-terminating reverse proxy.
-var tlsEnabled = ServerCertificateService.IsEnabled(builder.Configuration, builder.Environment);
-// The ports come from Tls:HttpPort and Tls:HttpsPort; drop the base image's ASPNETCORE_HTTP_PORTS so Kestrel does not warn.
-if (tlsEnabled) builder.WebHost.UseSetting(WebHostDefaults.HttpPortsKey, string.Empty);
-builder.WebHost.ConfigureKestrel(k =>
-{
-    k.Limits.MaxRequestBodySize = 10 * 1024 * 1024;
-    if (!tlsEnabled) return;
-    var certificates = k.ApplicationServices.GetRequiredService<ServerCertificateService>();
-    k.ListenAnyIP(builder.Configuration.GetValue("Tls:HttpPort", 8080));
-    k.ListenAnyIP(builder.Configuration.GetValue("Tls:HttpsPort", 8443), listen => listen.UseHttps(new TlsHandshakeCallbackOptions
-    {
-        OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions { ServerCertificateContext = certificates.Context }),
-    }));
-});
-if (builder.Configuration.GetValue<int?>("Tls:PublicPort") is { } publicHttpsPort)
-    builder.Services.Configure<Microsoft.AspNetCore.HttpsPolicy.HttpsRedirectionOptions>(o => o.HttpsPort = publicHttpsPort);
+var tlsEnabled = builder.ConfigureWeb(maxRequestBody: 10 * 1024 * 1024);
 // Agents may send gzip; the 10 MB limit applies to the decompressed body.
 builder.Services.AddRequestDecompression();
 
@@ -274,7 +215,7 @@ if (app.Environment.IsProduction())
     foreach (var warning in dataProtectionWarnings) app.Logger.LogWarning("{Warning}", warning);
 app.Services.GetRequiredService<TopFeed.Infrastructure.Sync.IntegrationStore>().FakeAllowed = !app.Environment.IsProduction();
 await DatabaseInitializer.InitializeAsync(app.Services, app.Configuration, app.Logger);
-await app.Services.GetRequiredService<TopFeed.Infrastructure.Security.TrustedCaStore>().WarmAsync();
+await app.Services.GetRequiredService<TopFeed.Sources.Security.TrustedCaStore>().WarmAsync();
 if (tlsEnabled) await app.Services.GetRequiredService<ServerCertificateService>().EnsureAsync();
 await app.Services.GetRequiredService<ReverseProxyTrust>().ReloadAsync();
 var networkAccess = app.Services.GetRequiredService<NetworkAccess>();
@@ -316,20 +257,8 @@ catch (InvalidOperationException ex)
     };
 }
 
-var localAdmin = app.Services.GetRequiredService<LocalAdminService>();
 var firstStartSetup = !devAuth && localAdminEnabled;
-if (firstStartSetup)
-{
-    if (app.Configuration.GetValue("LocalAdmin:Reset", false)) await localAdmin.ResetAsync();
-    await localAdmin.ProvisionFromConfigurationAsync(app.Configuration);
-    app.Lifetime.ApplicationStarted.Register(() =>
-    {
-        localAdmin.StartSetupWindow();
-        if (!localAdmin.ExistsAsync().AsTask().GetAwaiter().GetResult())
-            app.Logger.LogWarning("No administrator yet. Open TopFeed in a browser within {Minutes} minutes (until {Deadline:HH:mm:ss} UTC) and choose the password. After that a restart is needed.",
-                localAdmin.SetupWindow.TotalMinutes, localAdmin.SetupDeadline);
-    });
-}
+if (firstStartSetup) await app.PrepareAdministratorAsync();
 
 var proxyTrust = app.Services.GetRequiredService<ReverseProxyTrust>();
 app.Use((ctx, next) =>

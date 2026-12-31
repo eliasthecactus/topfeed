@@ -420,7 +420,7 @@ public sealed class WarrantyEntity
     public DateTimeOffset CheckedAt { get; set; }
 
     /// <summary>The values for the device; null when Lenovo has none.</summary>
-    public Core.Model.Warranty? Read() => !Found ? null : Core.Model.Warranty.Of(Sync.Json.TryRead<List<Core.Model.WarrantyPeriod>>(PeriodsJson) ?? [], ShippedOn);
+    public Core.Model.Warranty? Read() => !Found ? null : Core.Model.Warranty.Of(Json.TryRead<List<Core.Model.WarrantyPeriod>>(PeriodsJson) ?? [], ShippedOn);
 
     /// <summary>Takes over an answer.</summary>
     /// <returns>True when a value of the device is different now.</returns>
@@ -433,7 +433,7 @@ public sealed class WarrantyEntity
         if (answer.Warranty is not { } w) return false;
         Found = true;
         ShippedOn = w.Shipped;
-        PeriodsJson = Sync.Json.Write(w.Periods);
+        PeriodsJson = Json.Write(w.Periods);
         return !before.SequenceEqual(w.Fields());
     }
 }

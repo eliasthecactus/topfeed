@@ -88,11 +88,11 @@ public sealed class InventoryTools(AssistantService assistants, IDbContextFactor
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var d = await FindAsync(db, access, device, ct);
         var asset = data.DevicesById.GetValueOrDefault(d.Id);
-        var merged = Infrastructure.Sync.Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [];
+        var merged = TopFeed.Sources.Storage.Json.TryRead<Dictionary<string, MergedField>>(d.MergedJson) ?? [];
 
         var entities = await db.SourceRecords.AsNoTracking().Where(r => r.DeviceId == d.Id && !r.IsDeleted && r.SupersededBy == null)
             .Select(r => new { r.Source, r.LastSeenAt, r.IsDisabled, r.NormalizedJson }).ToListAsync(ct);
-        var records = entities.Select(e => (e.LastSeenAt, Record: Infrastructure.Sync.Json.TryRead<SourceRecord>(e.NormalizedJson))).Where(r => r.Record is not null).ToList();
+        var records = entities.Select(e => (e.LastSeenAt, Record: TopFeed.Sources.Storage.Json.TryRead<SourceRecord>(e.NormalizedJson))).Where(r => r.Record is not null).ToList();
         bool macs = access.Value(AssistantAccess.MacAddresses), ips = access.Value(FieldKeys.IpAddress);
         var adapters = !macs && !ips ? [] : AdapterList.Merge(records.SelectMany(r => r.Record!.Adapters.Select(a => new ReportedAdapter(a, r.Record.Source, r.LastSeenAt)))).Take(50).ToList();
 

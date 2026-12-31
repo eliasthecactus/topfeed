@@ -18,7 +18,7 @@ public enum AgentPlatform
 /// enrollment key are written into the script's configuration placeholders, so a downloaded copy runs without parameters.
 /// </summary>
 public sealed partial class AgentScripts(IConfiguration config, IHostEnvironment? environment = null,
-    TopFeed.Host.Security.ServerCertificateService? certificates = null)
+    ServerCertificateService? certificates = null)
 {
     public const string ServerPlaceholder = "__TOPFEED_SERVER__";
     public const string ApiKeyPlaceholder = "__TOPFEED_ENROLLMENT_KEY__";

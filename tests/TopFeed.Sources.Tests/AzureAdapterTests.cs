@@ -6,9 +6,9 @@ using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.AzureVms;
-using TopFeed.Infrastructure.Sources.Common;
-using TopFeed.Infrastructure.Sources.Intune;
+using TopFeed.Sources.AzureVms;
+using TopFeed.Sources.Common;
+using TopFeed.Sources.Intune;
 using Azure.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 

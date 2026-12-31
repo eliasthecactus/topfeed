@@ -1,7 +1,7 @@
 using System.Net;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.Common;
+using TopFeed.Sources.Common;
 using TopFeed.Infrastructure.Warranties;
 
 namespace TopFeed.Sources.Tests;

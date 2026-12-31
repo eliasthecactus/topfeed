@@ -1,10 +1,11 @@
 using TopFeed.Infrastructure.Notifications;
 using TopFeed.Infrastructure.Persistence;
-using TopFeed.Infrastructure.Security;
-using TopFeed.Infrastructure.Sources;
+using TopFeed.Sources.Security;
+using TopFeed.Sources;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Syslog;
 using TopFeed.Infrastructure.Topdesk;
+using TopFeed.Infrastructure.Warranties;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -24,6 +25,7 @@ public static class DependencyInjection
             .AddInterceptors(sp.GetRequiredService<SyslogAuditInterceptor>()));
 
         services.AddSingleton<SecretProtector>();
+        services.AddSingleton<IStateStore, DbStateStore>();
         services.AddSingleton<TrustedCaStore>();
         services.AddSingleton<SettingsStore>();
         services.AddSingleton<IntegrationStore>();
@@ -39,6 +41,8 @@ public static class DependencyInjection
         services.AddSingleton<AssetCardKeys>();
 
         services.AddTopFeedSources();
+        services.AddSingleton<LenovoClient>();
+        services.AddSingleton<WarrantyLookup>();
         services.AddTopFeedTopdesk();
         return services;
     }

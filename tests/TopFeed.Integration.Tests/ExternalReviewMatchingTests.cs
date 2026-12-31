@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using TopFeed.Core.Matching;
 using TopFeed.Core.Model;
-using TopFeed.Infrastructure.Fake;
+using TopFeed.Sources.Fake;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;

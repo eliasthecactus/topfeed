@@ -1,4 +1,4 @@
-using TopFeed.Infrastructure.Fake;
+using TopFeed.Sources.Fake;
 using TopFeed.Infrastructure.Topdesk;
 
 namespace TopFeed.Topdesk.Tests;

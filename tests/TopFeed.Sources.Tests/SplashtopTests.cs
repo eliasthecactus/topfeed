@@ -1,6 +1,6 @@
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.Splashtop;
+using TopFeed.Sources.Splashtop;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace TopFeed.Sources.Tests;

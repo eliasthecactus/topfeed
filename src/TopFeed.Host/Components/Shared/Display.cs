@@ -62,40 +62,14 @@ public static class Display
     public static IReadOnlyList<SourceKind> DataSources { get; } =
         [SourceKind.PushAgent, SourceKind.ActiveDirectory, SourceKind.Intune, SourceKind.CrowdStrike, SourceKind.Splashtop, SourceKind.VCenter, SourceKind.Azure, SourceKind.SentinelOne, SourceKind.TenableOt];
 
-    public static string Integration(IntegrationType t) => t switch
-    {
-        IntegrationType.PushAgent => "Push agent",
-        IntegrationType.ActiveDirectory => "Active Directory",
-        IntegrationType.Intune => "Intune",
-        IntegrationType.CrowdStrike => "CrowdStrike Falcon",
-        IntegrationType.Splashtop => "Splashtop",
-        IntegrationType.VCenter => "vCenter",
-        IntegrationType.Azure => "Azure",
-        IntegrationType.SentinelOne => "SentinelOne",
-        IntegrationType.TenableOt => "Tenable OT Security",
-        IntegrationType.Lenovo => "Lenovo warranty",
-        IntegrationType.Topdesk => "TOPdesk",
-        _ => t.ToString(),
-    };
+    public static string Integration(IntegrationType t) => IntegrationText.Name(t);
 
-    public static string Integration(string? t) =>
-        string.IsNullOrEmpty(t) ? "-" : Enum.TryParse<IntegrationType>(t, true, out var k) ? Integration(k) : t;
+    public static string Integration(string? t) => IntegrationText.Name(t);
 
-    public static string IntegrationHelp(IntegrationType t) => t switch
-    {
-        IntegrationType.PushAgent => "Devices report themselves with the push agent script. Each agent registers with its own secret; an admin approves new devices.",
-        IntegrationType.ActiveDirectory => "Reads computer accounts over LDAP.",
-        IntegrationType.Intune => "Reads managed devices from Microsoft Graph.",
-        IntegrationType.CrowdStrike => "Reads hosts from the CrowdStrike Falcon API.",
-        IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers and hardware.",
-        IntegrationType.VCenter => "Reads virtual machines and hosts from vCenter. Add one per vCenter.",
-        IntegrationType.Azure => "Reads virtual machines from Microsoft Azure. Add one per tenant.",
-        IntegrationType.SentinelOne => "Reads agents from the SentinelOne management console.",
-        IntegrationType.TenableOt => "Reads assets of the industrial network from Tenable OT Security (formerly Tenable.ot).",
-        IntegrationType.Lenovo => "Looks up the warranty of Lenovo devices by their serial number. It finds no devices of its own: it adds the warranty to those the sources report.",
-        IntegrationType.Topdesk => "The asset register that TopFeed reads from and writes to.",
-        _ => "",
-    };
+    public static string IntegrationHelp(IntegrationType t) => IntegrationText.Help(t);
+
+    /// <summary>Health of an integration from its failures and the age of the last success, a raw value for <see cref="Health"/>.</summary>
+    public static string HealthOf(Infrastructure.Persistence.IntegrationEntity i, int schedulerMinutes) => IntegrationHealth.Of(i, schedulerMinutes, DateTimeOffset.UtcNow);
 
     // ---------- Fields ----------
 

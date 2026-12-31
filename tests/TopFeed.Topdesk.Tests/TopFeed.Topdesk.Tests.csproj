@@ -5,4 +5,9 @@
     <ProjectReference Include="..\..\src\TopFeed.Infrastructure\TopFeed.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="TopFeed.Sources" />
+    <Using Include="TopFeed.Sources.Storage" />
+  </ItemGroup>
+
 </Project>

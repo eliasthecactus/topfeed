@@ -1,6 +1,6 @@
 using System.Net.Security;
 using TopFeed.Infrastructure.Integrations;
-using TopFeed.Infrastructure.Sources.ActiveDirectory;
+using TopFeed.Sources.ActiveDirectory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Novell.Directory.Ldap;
 

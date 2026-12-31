@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure;
-using TopFeed.Infrastructure.Fake;
+using TopFeed.Sources.Fake;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Notifications;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Search;
-using TopFeed.Infrastructure.Sources;
+using TopFeed.Sources;
 using TopFeed.Infrastructure.Sync;
 using TopFeed.Infrastructure.Topdesk;
 using Microsoft.AspNetCore.DataProtection;

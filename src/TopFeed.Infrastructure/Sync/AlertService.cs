@@ -321,7 +321,7 @@ public static class AlertService
         // Certificates an administrator uploaded (the self-signed one renews itself). Never part of the baseline.
         candidates.AddRange(CertificateAlerts.Evaluate(
             Json.TryRead<StoredServerCertificate>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.ServerCertificateKey, ct))?.ValueJson),
-            Json.TryRead<Security.TrustedCaConfig>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.TrustedCasKey, ct))?.ValueJson)?.Items ?? [],
+            Json.TryRead<TopFeed.Sources.Security.TrustedCaConfig>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.TrustedCasKey, ct))?.ValueJson)?.Items ?? [],
             now));
 
         // Only enabled types

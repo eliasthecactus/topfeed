@@ -13,7 +13,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using TopFeed.Host.Jobs;
-using TopFeed.Infrastructure.Security;
+using TopFeed.Sources.Security;
 
 namespace TopFeed.Integration.Tests;
 

@@ -14,7 +14,7 @@ Path `/certificates`. Changes here apply at once, without a restart. Viewers see
 
 A confirmation is asked before the current certificate is replaced. Uploaded certificates are not renewed automatically; the alert "Certificate expires" announces the end 30 days ahead.
 
-**Self-signed certificate.** Go back to a certificate TopFeed creates and renews itself, optionally for further names.
+**Self-signed certificate.** Go back to a certificate TopFeed creates and renews itself, optionally for further names. The key stays the same when TopFeed renews the certificate or you create one for other names; "Also create a new key" replaces it, which is only needed when the old key may have got into the wrong hands.
 
 **Trusted certificate authorities.** Add the root certificate of your company PKI (and intermediate certificates, if a server does not send them) so that TopFeed accepts internal systems when it connects to them. The list shows name, kind (root or intermediate), expiry, fingerprint and who added it. See [Trusted certificate authorities](../install/security.md#trusted-certificate-authorities).
 
