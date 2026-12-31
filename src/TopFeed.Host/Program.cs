@@ -136,6 +136,7 @@ builder.Services.AddRateLimiter(o =>
     // Check-ins come every 10 minutes from every device: 6 per hour and device, so a generous limit per address.
     var checkInPerAddress = builder.Configuration.GetValue("Ingest:CheckInPerAddressPerHour", 20000);
     var extensionPerAddress = builder.Configuration.GetValue("Ingest:ExtensionDownloadsPerAddressPerHour", 20000);
+    var proxyPerAddress = builder.Configuration.GetValue("Proxies:RequestsPerAddressPerMinute", 1200);
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
         ctx.Request.Path.StartsWithSegments("/api/v1/ingest")
             ? RateLimitPartition.GetFixedWindowLimiter("ingest:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
@@ -146,7 +147,15 @@ builder.Services.AddRateLimiter(o =>
                 : ctx.Request.Path.StartsWithSegments("/api/v1/agent/extensions")
                     ? RateLimitPartition.GetFixedWindowLimiter("extension:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
                         _ => new FixedWindowRateLimiterOptions { PermitLimit = extensionPerAddress, Window = TimeSpan.FromHours(1) })
-                    : RateLimitPartition.GetNoLimiter("other"));
+                    // Integration proxies: two contacts a minute each, and the parts of their deliveries.
+                    : ctx.Request.Path.StartsWithSegments(TopFeed.Sources.Proxies.ProxyProtocol.Root)
+                        ? RateLimitPartition.GetFixedWindowLimiter("proxy:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                            _ => new FixedWindowRateLimiterOptions { PermitLimit = proxyPerAddress, Window = TimeSpan.FromMinutes(1) })
+                        : RateLimitPartition.GetNoLimiter("other"));
+    // Anonymous registration of integration proxies: per client address.
+    o.AddPolicy(ProxyEndpoints.EnrollRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "proxy-enroll:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = builder.Configuration.GetValue("Proxies:EnrollPerAddressPerHour", 30), Window = TimeSpan.FromHours(1) }));
     // Agent script downloads: per client address (protects RSA signing from anonymous floods).
     o.AddPolicy(AgentEndpoints.ScriptRateLimit, ctx => RateLimitPartition.GetFixedWindowLimiter(
         "script:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
@@ -188,6 +197,8 @@ builder.Services.AddRequestDecompression();
 builder.Services.AddSingleton<ReverseProxyTrust>();
 // Who may open which part of TopFeed, by address (Network access page). Off by default.
 builder.Services.AddSingleton<NetworkAccess>();
+builder.Services.AddSingleton<AgentRelay>();
+builder.Services.AddSingleton<RequestedSync>();
 var forwarded = builder.Configuration.GetSection("ForwardedHeaders");
 if (forwarded.GetValue("Enabled", false))
 {
@@ -266,6 +277,9 @@ app.Use((ctx, next) =>
     proxyTrust.Apply(ctx);
     return next(ctx);
 });
+// Changes the path of what integration proxies pass on, so the routing comes after it (and not on its own at the very start).
+app.Use(app.Services.GetRequiredService<AgentRelay>().HandleAsync);
+app.UseRouting();
 app.UseSecurityHeaders(entraConfigured);
 app.Use(networkAccess.HandleAsync);
 if (!app.Environment.IsDevelopment())
@@ -297,6 +311,7 @@ app.MapAssistants();
 app.MapAssetCard();
 app.MapDashboardLinks();
 app.MapAgentScripts();
+app.MapProxies();
 app.MapDocsImages();
 app.MapSender();
 if (!devAuth) app.MapAccountEndpoints(entraConfigured);

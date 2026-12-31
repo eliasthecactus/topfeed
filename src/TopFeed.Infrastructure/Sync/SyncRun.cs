@@ -6,6 +6,7 @@ using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
+using TopFeed.Infrastructure.Proxies;
 using TopFeed.Infrastructure.Topdesk;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -69,6 +70,8 @@ internal sealed class SyncRun(
     private Dictionary<string, int?> _priorCounts = [];
     private readonly List<string> _empty = [];
     private IReadOnlyCollection<string> _acceptEmpty = [];
+    // Integrations of a proxy with a delivery that was not used yet; true: held back because it is empty.
+    private Dictionary<string, bool> _delivered = [];
 
     // For the stages that write.
     private ProcessContext _context = null!;
@@ -205,7 +208,8 @@ internal sealed class SyncRun(
 
     /// <summary>
     /// Reads the sources. Scheduled runs only pull integrations whose interval has elapsed (1 min tolerance);
-    /// manual runs pull everything (or only the requested integration).
+    /// manual runs pull everything (or only the requested integration). An integration of a proxy is due when a delivery waits:
+    /// the proxy itself decides when to read.
     /// </summary>
     private async Task PullSourcesAsync()
     {
@@ -213,10 +217,13 @@ internal sealed class SyncRun(
         _empty.AddRange(await _db.Integrations.Where(i => i.Enabled && i.LastError != null && i.LastError.StartsWith("Empty snapshot"))
             .Select(i => i.Id).ToListAsync(ct));
         var emptyBefore = _empty.ToHashSet();
-        bool Due(IntegrationConfig c) => trigger != "scheduled" || onlyIntegrationId is not null
+        _delivered = await ProxyDelivery.WaitingAsync(_db, ct);
+        bool Due(IntegrationConfig c) => c.ReadByProxy ? _delivered.TryGetValue(c.Id, out var held) && (!held || _acceptEmpty.Contains(c.Id)) : trigger != "scheduled" || onlyIntegrationId is not null
             || lastRuns.GetValueOrDefault(c.Id) is not { } last || _now - last >= TimeSpan.FromMinutes(Math.Max(1, c.IntervalMinutes - 1));
         var toPull = _pullable.Where(Due).ToList();
         progress.OnlySources(toPull.Select(c => c.Id));
+        if (trigger != "scheduled")
+            foreach (var c in _pullable.Where(c => c.ReadByProxy && !toPull.Contains(c))) _summary.Add($"{c.Name}: nothing new from its integration proxy");
         foreach (var cfg in toPull)
         {
             progress.Step(SyncProgress.SourceStep(cfg.Id), toPull.Count == 1 ? $"Reading {cfg.Name}" : $"Reading {cfg.Name} (source {toPull.IndexOf(cfg) + 1} of {toPull.Count})");
@@ -227,10 +234,12 @@ internal sealed class SyncRun(
     /// <summary>Reads one source. A failure is kept with the integration, and the run goes on with the last good records.</summary>
     private async Task PullAsync(IntegrationConfig cfg, HashSet<string> emptyBefore)
     {
+        ProxyDelivery? delivery = null;
         try
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            var result = await adapters.Get(cfg).FetchAsync(cfg, ct);
+            if (cfg.ReadByProxy && (delivery = await ProxyDelivery.OpenAsync(_db, cfg, ct)) is null) return;
+            var result = delivery?.Result ?? await adapters.Get(cfg).FetchAsync(cfg, ct);
             var last = _priorCounts.GetValueOrDefault(cfg.Id);
             _summary.Add($"{cfg.Name} fetched in {timer.ElapsedMilliseconds} ms, previous count {last?.ToString() ?? "unknown"}");
             if (result.Records.Count == 0 && last > 0)
@@ -241,6 +250,7 @@ internal sealed class SyncRun(
                 // taken (the first live run still asks for a review). The record store then removes the
                 // records only after a further confirmation.
                 var accepted = _acceptEmpty.Contains(cfg.Id) || _dry.Global && emptyBefore.Contains(cfg.Id);
+                if (!accepted && delivery is not null) await delivery.HoldAsync(ct);
                 if (!accepted)
                     throw new InvalidOperationException("Empty snapshot after nonempty inventory. Retaining last good records. " +
                         (_dry.Global ? "The next empty result is accepted." : "Approve the write review on the Changes page or on Home if the source is really empty."));
@@ -251,7 +261,8 @@ internal sealed class SyncRun(
             _partial |= !result.IsComplete;
             foreach (var w in result.Warnings) _summary.Add($"{cfg.Name} warning: {w}");
             var stats = await RecordStore.UpsertAsync(_db, cfg.Id, result.Records, isFullSnapshot: true, result.IsComplete, _matchSettings, _now, ct);
-            await MarkIntegrationAsync(_db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, _now, ct);
+            await MarkIntegrationAsync(_db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, _now, ct, delivery?.ReadAt);
+            if (delivery is not null) await delivery.FinishAsync(ct);
             _partial |= stats.DeletionGuardTriggered;
             _run.RecordsReturned += stats.Returned;
             _run.RecordsChanged += stats.New + stats.Changed;
@@ -264,8 +275,18 @@ internal sealed class SyncRun(
             _partial = true;
             log.LogWarning(ex, "Integration {Integration} failed", cfg.Name);
             var reason = SyncOrchestrator.Reason(ex);
+            // Nothing of a delivery that failed is stored, and what this run noted about it goes with it.
+            if (delivery is not null)
+            {
+                await delivery.DisposeAsync();
+                foreach (var entry in _db.ChangeTracker.Entries<IntegrationEntity>().Where(e => e.Entity.Id == cfg.Id).ToList()) entry.State = EntityState.Detached;
+            }
             await MarkIntegrationAsync(_db, cfg.Id, reason, null, _now, ct);
             _summary.Add($"{cfg.Name}: FAILED ({reason})");
+        }
+        finally
+        {
+            if (delivery is not null) await delivery.DisposeAsync();
         }
     }
 
@@ -672,7 +693,7 @@ internal sealed class SyncRun(
         if (e?.LastSuccessAt is null) return c.Type != IntegrationType.PushAgent;
         if (c.Type == IntegrationType.PushAgent) return false; // push agents report individually
         // A source is read at the first scheduled run after its interval, so it is late after twice the larger of both.
-        return now - e.LastSuccessAt.Value > TimeSpan.FromMinutes(2 * Math.Max(c.IntervalMinutes, SchedulerMinutes));
+        return now - e.LastSuccessAt.Value > IntegrationHealth.LateAfter(c.IntervalMinutes, SchedulerMinutes, c.ReadByProxy);
     }
 
     /// <summary>
@@ -755,16 +776,21 @@ internal sealed class SyncRun(
         return count;
     }
 
-    private static async Task MarkIntegrationAsync(TopFeedDbContext db, string id, string? error, int? count, DateTimeOffset now, CancellationToken ct)
+    /// <param name="readAt">When an integration proxy read the system, some time before this run.</param>
+    private static async Task MarkIntegrationAsync(TopFeedDbContext db, string id, string? error, int? count, DateTimeOffset now, CancellationToken ct, DateTimeOffset? readAt = null)
     {
         var e = await db.Integrations.FirstOrDefaultAsync(i => i.Id == id, ct);
         if (e is null) return;
         e.LastRunAt = now;
         if (error is null)
         {
-            e.LastSuccessAt = now;
-            e.LastError = null;
-            e.ConsecutiveFailures = 0;
+            e.LastSuccessAt = readAt ?? now;
+            // The proxy may have failed since the read that is stored now: that error stays.
+            if (readAt is null || e.ProxyFailedAt is null || e.ProxyFailedAt < readAt)
+            {
+                e.LastError = null;
+                e.ConsecutiveFailures = 0;
+            }
         }
         else
         {

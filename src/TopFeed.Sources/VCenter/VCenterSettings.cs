@@ -9,7 +9,7 @@ internal sealed record VCenterSettings(Uri BaseUri, string User, string Password
 
     public static IReadOnlyList<SettingDescriptor> Descriptors { get; } =
     [
-        new("baseUrl", "vCenter URL", Placeholder: "https://vcenter.corp.example.ch"),
+        new("baseUrl", "vCenter URL", Placeholder: "https://vcenter.corp.example.ch", Shared: true),
         new("username", "User (read-only role)", Placeholder: "svc-topfeed@vsphere.local"),
         new("password", "Password", IsSecret: true),
         new("validateCertificate", "Validate TLS certificate", Required: false, Placeholder: "true"),

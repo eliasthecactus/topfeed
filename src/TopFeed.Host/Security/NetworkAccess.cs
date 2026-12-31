@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.JSInterop;
+using TopFeed.Host.Api;
 using TopFeed.Infrastructure.Sync;
 using IPNetwork = System.Net.IPNetwork;
 
@@ -142,12 +143,19 @@ public sealed class NetworkAccess(SettingsStore settings, IConfiguration configu
         AccessArea.Reporting => "Excel and Power BI",
         AccessArea.Assistants => "AI assistants",
         AccessArea.Agents => "Push agents",
+        AccessArea.Proxies => "Integration proxies",
         _ => "Monitoring",
     };
 
     /// <summary>The check of every request. Runs after the forwarded headers were applied and before anything answers.</summary>
     public async Task HandleAsync(HttpContext context, RequestDelegate next)
     {
+        // Asked about already, as the proxy that passed it on. The agent's own address is one of the other network.
+        if (AgentRelay.ProxyOf(context) is not null)
+        {
+            await next(context);
+            return;
+        }
         // The endpoint and not the path: there is no second way to spell it. What has no part of its own is the web interface.
         var areas = (context.GetEndpoint()?.Metadata.GetMetadata<AccessAreas>() ?? WebOnly).Areas;
         var sender = SenderOf(context);
@@ -164,6 +172,15 @@ public sealed class NetworkAccess(SettingsStore settings, IConfiguration configu
         {
             if (page) openPages.TryRemove(context, out _);
         }
+    }
+
+    /// <summary>Lets the sender of a request open this part, or answers that it may not.</summary>
+    public async Task<bool> CheckAsync(HttpContext context, AccessArea area)
+    {
+        var sender = SenderOf(context);
+        if (current.Allow(area, sender)) return true;
+        await RefuseAsync(context, sender, area);
+        return false;
     }
 
     private Task RefuseAsync(HttpContext context, Sender sender, AccessArea area)

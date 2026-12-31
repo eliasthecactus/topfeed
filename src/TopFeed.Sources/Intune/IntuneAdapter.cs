@@ -19,7 +19,7 @@ public sealed class IntuneAdapter(IHttpClientFactory httpFactory, IGraphCredenti
         new("certificateThumbprint", "Client certificate thumbprint (certificate store)", Required: false),
         new("certificatePassword", "Certificate password", IsSecret: true, Required: false),
         new("clientSecret", "Client secret", IsSecret: true, Required: false),
-        new("includeSoftware", "Import discovered apps (reports export AppInvRawData)", Required: false, Placeholder: "false"),
+        new("includeSoftware", "Import discovered apps (reports export AppInvRawData)", Required: false, Placeholder: "false", Shared: true),
         new("softwareReportTimeoutMinutes", "Report export timeout (minutes)", Required: false, Placeholder: "15"),
         new("includeNotes", "Import device notes as description", Required: false,
             Help: "Notes from the device's properties in Intune. They win over the description in Active Directory. Graph returns them one device at a time, so the sync takes longer (about 50 more calls per 1'000 devices).",

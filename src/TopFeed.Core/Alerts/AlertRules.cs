@@ -30,6 +30,10 @@ public enum AlertType
     ValueNotWritten,
     /// <summary>The push agent logged errors on the device and sent them with its last report (agent 1.8 and later).</summary>
     AgentErrors,
+    /// <summary>An integration proxy registered and waits for an admin.</summary>
+    ProxyApprovalPending,
+    /// <summary>TopFeed has not heard from an approved integration proxy for a while.</summary>
+    ProxySilent,
 }
 
 /// <summary>The three groups of TOPdesk statuses TopFeed checks. Other statuses (for example "in stock") are left alone.</summary>

@@ -19,10 +19,10 @@ public sealed class CrowdStrikeAdapter(IHttpClientFactory httpFactory, FalconTok
     public IReadOnlyList<SettingDescriptor> Settings { get; } =
     [
         new("baseUrl", "API base URL (region)", Required: false, Placeholder: DefaultBaseUrl,
-            Help: "US-1 api.crowdstrike.com, US-2 api.us-2.crowdstrike.com, EU-1 api.eu-1.crowdstrike.com, US-GOV-1 api.laggar.gcw.crowdstrike.com"),
+            Help: "US-1 api.crowdstrike.com, US-2 api.us-2.crowdstrike.com, EU-1 api.eu-1.crowdstrike.com, US-GOV-1 api.laggar.gcw.crowdstrike.com", Shared: true),
         new("clientId", "API client ID", Help: "Scopes: Hosts read, (optional) Assets/Discover read, (optional) Zero Trust Assessment read. Never Hosts write or RTR."),
         new("clientSecret", "API client secret", IsSecret: true),
-        new("includeSoftware", "Import Discover applications", Required: false, Placeholder: "false"),
+        new("includeSoftware", "Import Discover applications", Required: false, Placeholder: "false", Shared: true),
         new("softwareFilter", "Discover FQL filter", Required: false),
         new("includeZeroTrust", "Import Zero Trust scores", Required: false,
             Help: "A score from 1 to 100 per host, higher is better. The API client needs the scope Zero Trust Assessment read.",

@@ -23,6 +23,8 @@ public sealed record IntegrationConfig
     public IReadOnlyDictionary<string, string> Secrets { get; init; } = new Dictionary<string, string>();
     /// <summary>Stored secrets exist but cannot be decrypted (Data Protection keys changed). They must be entered again.</summary>
     public bool SecretsUnreadable { get; init; }
+    /// <summary>An integration proxy reads the system and sends the records; TopFeed has neither its address nor its credentials.</summary>
+    public bool ReadByProxy { get; init; }
 
     public string? Setting(string key) => Settings.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : null;
     public string RequiredSetting(string key) => Setting(key) ?? throw new InvalidOperationException($"Integration '{Name}': setting '{key}' is missing.");
@@ -78,8 +80,9 @@ public static class IntegrationRules
 /// <summary>Describes a setting or secret an integration type needs, so the admin UI can render the form.</summary>
 /// <param name="Options">A fixed choice instead of free text; the first option is the default.</param>
 /// <param name="ShowWhen">Shown (and checked) only while the setting <c>Key</c> has the value <c>Value</c>; an empty setting counts as its first option.</param>
+/// <param name="Shared">TopFeed itself needs the value (a link on a device, whether software is read), so an integration proxy sends it along. Never a secret.</param>
 public sealed record SettingDescriptor(string Key, string Label, bool IsSecret = false, bool Required = true, string? Placeholder = null, string? Help = null,
-    IReadOnlyList<SettingOption>? Options = null, (string Key, string Value)? ShowWhen = null);
+    IReadOnlyList<SettingOption>? Options = null, (string Key, string Value)? ShowWhen = null, bool Shared = false);
 
 public sealed record SettingOption(string Value, string Text);
 

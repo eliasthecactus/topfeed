@@ -47,7 +47,8 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
     public static string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
 
     /// <param name="approvedVia">Name of a valid enrollment key, or null for manual approval.</param>
-    public async Task<EnrollResult> EnrollAsync(EnrollRequest req, string? approvedVia, string? remoteIp, CancellationToken ct = default)
+    /// <param name="proxyId">The integration proxy that passed the request on.</param>
+    public async Task<EnrollResult> EnrollAsync(EnrollRequest req, string? approvedVia, string? remoteIp, Guid? proxyId = null, CancellationToken ct = default)
     {
         if (req.AgentId == Guid.Empty) return new("invalid", "agent_id is required.");
         if (string.IsNullOrEmpty(req.Secret) || req.Secret.Length is < 32 or > 200) return new("invalid", "secret must be 32 to 200 characters.");
@@ -61,6 +62,7 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         {
             // Repeated enrolment with the same secret (agent restarted before it saved the answer): idempotent.
             same.LastContactAt = now;
+            same.ProxyId = proxyId;
             await db.SaveChangesAsync(ct);
             return new(same.Status, Describe(same.Status));
         }
@@ -75,7 +77,7 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
 
         var e = new AgentEnrollmentEntity
         {
-            Id = Guid.CreateVersion7(), AgentId = agentId, SecretHash = hash, RequestedAt = now, LastContactAt = now, RemoteIp = remoteIp,
+            Id = Guid.CreateVersion7(), AgentId = agentId, SecretHash = hash, RequestedAt = now, LastContactAt = now, RemoteIp = remoteIp, ProxyId = proxyId,
             Hostname = Clip(req.Hostname, 255), Serial = Clip(req.SerialNumber, 100), SmbiosUuid = Clip(req.SmbiosUuid, 64),
             Manufacturer = Clip(req.Manufacturer, 100), Model = Clip(req.Model, 200), OsName = Clip(req.OsName, 200), AgentVersion = Clip(req.AgentVersion, 40),
             RegisterReason = Clip(req.Reason, 1000),
@@ -131,7 +133,8 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
         return new(e.Status, Describe(e.Status));
     }
 
-    public async Task<AgentAuthResult> AuthenticateAsync(string? agentId, string? secret, CancellationToken ct = default)
+    /// <param name="proxyId">The integration proxy that passed the request on.</param>
+    public async Task<AgentAuthResult> AuthenticateAsync(string? agentId, string? secret, Guid? proxyId = null, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(agentId) || string.IsNullOrEmpty(secret) || !Guid.TryParse(agentId, out var g)) return new(AgentAuthStatus.Unknown, null);
         var id = g.ToString();
@@ -147,8 +150,8 @@ public sealed partial class AgentEnrollmentService(IDbContextFactory<TopFeedDbCo
             "rejected" => AgentAuthStatus.Rejected,
             _ => AgentAuthStatus.Revoked,
         };
-        if (match.LastContactAt is null || DateTimeOffset.UtcNow - match.LastContactAt > TimeSpan.FromMinutes(5))
-            await db.AgentEnrollments.Where(e => e.Id == match.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.LastContactAt, DateTimeOffset.UtcNow), ct);
+        if (match.LastContactAt is null || match.ProxyId != proxyId || DateTimeOffset.UtcNow - match.LastContactAt > TimeSpan.FromMinutes(5))
+            await db.AgentEnrollments.Where(e => e.Id == match.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.LastContactAt, DateTimeOffset.UtcNow).SetProperty(e => e.ProxyId, proxyId), ct);
         return new(status, match);
     }
 

@@ -50,7 +50,7 @@ public static class Endpoints
                     if (name is null) return Results.Json(new { status = "invalid_enrollment_key", message = "The enrollment key is not valid." }, statusCode: 401);
                     via = $"enrollment key {name}";
                 }
-                var r = await enrollments.EnrollAsync(body, via, req.HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+                var r = await enrollments.EnrollAsync(body, via, req.HttpContext.Connection.RemoteIpAddress?.ToString(), AgentRelay.ProxyOf(req.HttpContext)?.Id, ct);
                 return r.Status switch
                 {
                     "invalid" => Results.Json(new { status = r.Status, message = r.Message }, statusCode: 400),
@@ -70,7 +70,7 @@ public static class Endpoints
         // agent can tell it came from TopFeed and is not an old answer played again.
         api.MapPost("/agent/checkin", async (HttpRequest req, AgentEnrollmentService enrollments, AgentSigning signing, AgentRateLimiter limits, CancellationToken ct) =>
             {
-                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
+                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), AgentRelay.ProxyOf(req.HttpContext)?.Id, ct);
                 switch (auth.Status)
                 {
                     case AgentAuthStatus.Unknown:
@@ -115,7 +115,7 @@ public static class Endpoints
         // against the SHA-256 in the signed answer, so the download itself needs no signature.
         api.MapGet("/agent/extensions/{name}", async (string name, HttpRequest req, AgentEnrollmentService enrollments, AgentRateLimiter limits, CancellationToken ct) =>
             {
-                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
+                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), AgentRelay.ProxyOf(req.HttpContext)?.Id, ct);
                 if (auth.Status is AgentAuthStatus.Unknown or AgentAuthStatus.Revoked) return Results.Json(new { status = "enrollment_required" }, statusCode: 401);
                 if (auth.Status != AgentAuthStatus.Approved) return Results.Json(new { status = "not_approved" }, statusCode: 403);
                 if (!limits.TryAcquire(AgentLimit.Extension, auth.Enrollment!.Id.ToString())) return TooManyRequests();
@@ -130,7 +130,7 @@ public static class Endpoints
         api.MapPost("/ingest/device", async (HttpRequest req, AgentEnrollmentService enrollments, IDbContextFactory<TopFeedDbContext> dbf, AgentRateLimiter limits,
                 SettingsStore settings, ILoggerFactory loggers, CancellationToken ct) =>
             {
-                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), ct);
+                var auth = await enrollments.AuthenticateAsync(req.Headers["X-Agent-Id"].FirstOrDefault(), req.Headers["X-Agent-Secret"].FirstOrDefault(), AgentRelay.ProxyOf(req.HttpContext)?.Id, ct);
                 switch (auth.Status)
                 {
                     case AgentAuthStatus.Unknown:
@@ -266,10 +266,10 @@ public static class Endpoints
     private const long MaxSmallBodyBytes = 16 * 1024;
     private const long MaxIngestBodyBytes = 10 * 1024 * 1024;
 
-    private static async Task<T?> ReadJsonAsync<T>(Stream body, long maxBytes, CancellationToken ct)
+    internal static async Task<T?> ReadJsonAsync<T>(Stream body, long maxBytes, CancellationToken ct, JsonSerializerOptions? options = null)
     {
         await using var limited = new LimitedReadStream(body, maxBytes);
-        return await JsonSerializer.DeserializeAsync<T>(limited, IngestJson, ct);
+        return await JsonSerializer.DeserializeAsync<T>(limited, options ?? IngestJson, ct);
     }
 
     /// <summary>Like <see cref="ReadJsonAsync"/> for a small body that may be missing: no bytes (or only white space) is null.</summary>

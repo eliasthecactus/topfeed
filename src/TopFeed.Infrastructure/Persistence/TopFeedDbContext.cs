@@ -33,6 +33,9 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<DashboardLinkEntity> DashboardLinks => Set<DashboardLinkEntity>();
     public DbSet<SoftwareTrendEntity> SoftwareTrends => Set<SoftwareTrendEntity>();
     public DbSet<WarrantyEntity> Warranties => Set<WarrantyEntity>();
+    public DbSet<IntegrationProxyEntity> IntegrationProxies => Set<IntegrationProxyEntity>();
+    public DbSet<ProxySnapshotEntity> ProxySnapshots => Set<ProxySnapshotEntity>();
+    public DbSet<ProxySnapshotPartEntity> ProxySnapshotParts => Set<ProxySnapshotPartEntity>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) =>
         // SourceRecordSoftwareEntity shares the row of its record and has one nullable column. That a record without a
@@ -52,6 +55,23 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.SettingsJson).HasColumnType("jsonb");
+            e.HasIndex(x => new { x.ProxyId, x.ProxyKey }).IsUnique();
+        });
+        b.Entity<IntegrationProxyEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.SecretHash).IsUnique();
+        });
+        b.Entity<ProxySnapshotEntity>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.IntegrationId);
+            e.Property(x => x.WarningsJson).HasColumnType("jsonb");
+        });
+        b.Entity<ProxySnapshotPartEntity>(e =>
+        {
+            e.HasKey(x => new { x.SnapshotId, x.Number });
+            e.HasOne<ProxySnapshotEntity>().WithMany().HasForeignKey(x => x.SnapshotId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<SettingEntity>(e =>
         {

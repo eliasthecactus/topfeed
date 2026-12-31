@@ -37,6 +37,7 @@ public static class DependencyInjection
         services.AddSingleton<MatchResolutionService>();
         services.AddSingleton<AdminActionsService>();
         services.AddSingleton<AgentEnrollmentService>();
+        services.AddSingleton<Proxies.IntegrationProxies>();
         services.AddSingleton<AgentSigning>();
         services.AddSingleton<AssetCardKeys>();
 

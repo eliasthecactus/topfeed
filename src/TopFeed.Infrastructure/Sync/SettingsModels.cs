@@ -535,6 +535,8 @@ public sealed record NotificationConfig
         [AlertType.DuplicateSerial] = new() { RecipientGroup = "asset_manager" },
         [AlertType.ValueNotWritten] = new() { RecipientGroup = "admins" },
         [AlertType.AgentErrors] = new() { RecipientGroup = "admins" },
+        [AlertType.ProxyApprovalPending] = new() { RecipientGroup = "admins", Digest = false },
+        [AlertType.ProxySilent] = new() { RecipientGroup = "admins", Digest = false },
     };
 
     public Dictionary<string, List<string>> RecipientGroups { get; init; } = new()
@@ -632,6 +634,8 @@ public enum AccessArea
     Assistants,
     /// <summary>Registration, check-in, inventory and scripts of the push agents.</summary>
     Agents,
+    /// <summary>Registration, contact and deliveries of the integration proxies, and the push agents behind them.</summary>
+    Proxies,
     /// <summary>Health checks.</summary>
     Monitoring,
 }
@@ -665,13 +669,13 @@ public sealed record NetworkAccessConfig
 
     public AccessRule RuleFor(AccessArea area) => Rules.GetValueOrDefault(area) ?? Default(area);
 
-    /// <summary>Agents and monitoring stay open until an admin decides otherwise: switching the rules on must not cut off the devices.</summary>
+    /// <summary>Agents, proxies and monitoring stay open until an admin decides otherwise: switching the rules on must not cut off the devices.</summary>
     public static AccessRule Default(AccessArea area) => new()
     {
         Mode = area switch
         {
             AccessArea.Web => AccessMode.Listed,
-            AccessArea.Agents or AccessArea.Monitoring => AccessMode.Everyone,
+            AccessArea.Agents or AccessArea.Proxies or AccessArea.Monitoring => AccessMode.Everyone,
             _ => AccessMode.LikeWeb,
         },
     };

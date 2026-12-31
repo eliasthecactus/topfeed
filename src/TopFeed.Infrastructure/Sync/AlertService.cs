@@ -319,6 +319,7 @@ public static class AlertService
         }
 
         // Certificates an administrator uploaded (the self-signed one renews itself). Never part of the baseline.
+        candidates.AddRange(ProxyAlerts.Evaluate(await db.IntegrationProxies.AsNoTracking().ToListAsync(ct), integrations, now));
         candidates.AddRange(CertificateAlerts.Evaluate(
             Json.TryRead<StoredServerCertificate>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.ServerCertificateKey, ct))?.ValueJson),
             Json.TryRead<TopFeed.Sources.Security.TrustedCaConfig>((await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == CertificateAlerts.TrustedCasKey, ct))?.ValueJson)?.Items ?? [],
@@ -357,7 +358,7 @@ public static class AlertService
                 continue;
             }
             // Operational/immediate alert types are never absorbed into a one-time baseline cleanup report.
-            var baselineEligible = c.Type is not (AlertType.AgentApprovalPending or AlertType.CertificateExpiry or AlertType.SyncFailure or AlertType.Anomaly);
+            var baselineEligible = c.Type is not (AlertType.AgentApprovalPending or AlertType.ProxyApprovalPending or AlertType.ProxySilent or AlertType.CertificateExpiry or AlertType.SyncFailure or AlertType.Anomaly);
             a = new AlertEntity
             {
                 Id = Guid.CreateVersion7(), Type = c.Type.ToString(), DedupKey = c.DedupKey, Title = c.Title, Details = c.Details, DeviceId = c.DeviceId,

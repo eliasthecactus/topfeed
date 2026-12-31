@@ -70,7 +70,9 @@ public sealed class ResetService(IDbContextFactory<TopFeedDbContext> dbFactory, 
                 .SetProperty(i => i.Enabled, false)
                 .SetProperty(i => i.LastRunAt, (DateTimeOffset?)null).SetProperty(i => i.LastSuccessAt, (DateTimeOffset?)null)
                 .SetProperty(i => i.LastError, (string?)null).SetProperty(i => i.LastRecordCount, (int?)null)
-                .SetProperty(i => i.ConsecutiveFailures, 0).SetProperty(i => i.UpdatedAt, now), ct);
+                .SetProperty(i => i.ConsecutiveFailures, 0).SetProperty(i => i.UpdatedAt, now)
+                // Switched on in a proxy it would be on again at the proxy's next contact: here it is paused.
+                .SetProperty(i => i.Paused, i => i.ProxyId != null).SetProperty(i => i.ReadRequestedAt, (DateTimeOffset?)null), ct);
 
             if (groups.Contains(ResetGroup.Agents)) await db.ApiKeys.Where(k => k.Scope == EnrollmentScope).ExecuteDeleteAsync(ct);
             else

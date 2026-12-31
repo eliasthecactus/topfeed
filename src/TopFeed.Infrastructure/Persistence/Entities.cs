@@ -21,6 +21,86 @@ public sealed class IntegrationEntity
     public int ConsecutiveFailures { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+
+    // Only for an integration of an integration proxy. The proxy decides about everything except the dry run and the pause;
+    // Enabled is worked out from both sides (IntegrationProxies.IsOn).
+    public Guid? ProxyId { get; set; }
+    /// <summary>Its ID in the proxy.</summary>
+    public string? ProxyKey { get; set; }
+    /// <summary><see cref="ProxiedState"/>: what the proxy says about it.</summary>
+    public string? ProxyState { get; set; }
+    /// <summary>Why TopFeed does not take it, although it is on in the proxy.</summary>
+    public string? ProxyProblem { get; set; }
+    /// <summary>Paused in TopFeed: the proxy sends nothing.</summary>
+    public bool Paused { get; set; }
+    /// <summary>Somebody asked for a read now; cleared when the proxy has read.</summary>
+    public DateTimeOffset? ReadRequestedAt { get; set; }
+    /// <summary>The last failed read TopFeed counted, and when it was.</summary>
+    public Guid? ProxyFailureId { get; set; }
+    public DateTimeOffset? ProxyFailedAt { get; set; }
+    /// <summary>The last delivery TopFeed has completely, applied or not: it is not taken a second time.</summary>
+    public Guid? ProxySnapshotId { get; set; }
+}
+
+/// <summary>Values of <see cref="IntegrationEntity.ProxyState"/>.</summary>
+public static class ProxiedState
+{
+    public const string On = "on", Off = "off";
+    /// <summary>The proxy does not have it any more.</summary>
+    public const string Removed = "removed";
+}
+
+/// <summary>A program in another network that reads integrations there and sends the records to TopFeed.</summary>
+public sealed class IntegrationProxyEntity
+{
+    public Guid Id { get; set; }
+    /// <summary>Hash of the secret the proxy made for itself. It is the proxy's identity.</summary>
+    public string SecretHash { get; set; } = "";
+    /// <summary><see cref="TopFeed.Sources.Proxies.ProxyStatus"/>: pending, approved, rejected or revoked.</summary>
+    public string Status { get; set; } = TopFeed.Sources.Proxies.ProxyStatus.Pending;
+    public string Name { get; set; } = "";
+    public string? Hostname { get; set; }
+    public string? ProgramVersion { get; set; }
+    public string? RemoteIp { get; set; }
+    public DateTimeOffset RequestedAt { get; set; }
+    public DateTimeOffset LastContactAt { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+    /// <summary>It passes on requests of push agents, which reach it under <see cref="AgentAddress"/>.</summary>
+    public bool PassesOnAgents { get; set; }
+    public string? AgentAddress { get; set; }
+    /// <summary>How far its clock is ahead of the one of TopFeed (negative: behind).</summary>
+    public int ClockAheadSeconds { get; set; }
+}
+
+/// <summary>What an integration of a proxy returned in one read, until the next sync run applied it.</summary>
+public sealed class ProxySnapshotEntity
+{
+    /// <summary>Given by the proxy: the ID of the read.</summary>
+    public Guid Id { get; set; }
+    public Guid ProxyId { get; set; }
+    public string IntegrationId { get; set; } = "";
+    /// <summary>When the proxy read the system, on the clock of TopFeed.</summary>
+    public DateTimeOffset ReadAt { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    /// <summary>All parts are there. Until then nothing is applied.</summary>
+    public DateTimeOffset? CompletedAt { get; set; }
+    public int Parts { get; set; }
+    public int Records { get; set; }
+    public bool IsComplete { get; set; }
+    public string WarningsJson { get; set; } = "[]";
+    public string? Answers { get; set; }
+    /// <summary>It was empty although there were records before, so it was not applied. Only an approved review applies it.</summary>
+    public bool Held { get; set; }
+}
+
+public sealed class ProxySnapshotPartEntity
+{
+    public Guid SnapshotId { get; set; }
+    public int Number { get; set; }
+    public int Records { get; set; }
+    /// <summary>As it was sent (<see cref="TopFeed.Sources.Proxies.ProxyRecords"/>).</summary>
+    public byte[] Data { get; set; } = [];
 }
 
 public sealed class SettingEntity
@@ -566,6 +646,8 @@ public sealed class AgentEnrollmentEntity
     /// <summary>Approved with "create the TOPdesk asset": the sync run creates it once the device shows up as unknown.</summary>
     public bool CreateAssetOnApproval { get; set; }
     public bool AssetCreated { get; set; }
+    /// <summary>The integration proxy its last request came through; null when it reached TopFeed itself.</summary>
+    public Guid? ProxyId { get; set; }
     /// <summary>Last check-in (agent 1.3 and later ask every few minutes whether a report is due).</summary>
     public DateTimeOffset? LastCheckInAt { get; set; }
     /// <summary>Last full inventory the server received from this agent.</summary>

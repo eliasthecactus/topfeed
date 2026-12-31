@@ -329,6 +329,8 @@ public static class Display
         Core.Alerts.AlertType.DuplicateSerial => "Duplicate serial number in Splashtop",
         Core.Alerts.AlertType.ValueNotWritten => "Value not written to TOPdesk",
         Core.Alerts.AlertType.AgentErrors => "Push agent reports errors",
+        Core.Alerts.AlertType.ProxyApprovalPending => "Integration proxy waiting for approval",
+        Core.Alerts.AlertType.ProxySilent => "Integration proxy not heard from",
         _ => t.ToString(),
     };
 
@@ -355,6 +357,8 @@ public static class Display
         Core.Alerts.AlertType.DuplicateSerial => "Splashtop lists several computers with the same serial number. TopFeed keeps using the same one.",
         Core.Alerts.AlertType.ValueNotWritten => "A value cannot be written to a TOPdesk field, mostly because the dropdown has no option for it. One alert per field and value, naming the devices.",
         Core.Alerts.AlertType.AgentErrors => "The push agent on a device logged errors (a failed update, a refused report, a broken installation) and sent them with its last report. Agent 1.8 and later.",
+        Core.Alerts.AlertType.ProxyApprovalPending => "An integration proxy registered and waits for an admin to approve it.",
+        Core.Alerts.AlertType.ProxySilent => "An approved integration proxy has not contacted TopFeed for 30 minutes, so its sources are not read.",
         _ => "",
     };
 

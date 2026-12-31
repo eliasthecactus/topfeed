@@ -35,7 +35,11 @@ public static class ResetCatalog
         [typeof(SoftwareTrendEntity)] = ResetGroup.Data,
         [typeof(WarrantyEntity)] = ResetGroup.Data,
         [typeof(IngestQueueEntity)] = ResetGroup.Data,
+        [typeof(ProxySnapshotEntity)] = ResetGroup.Data,
+        [typeof(ProxySnapshotPartEntity)] = ResetGroup.Data,
         [typeof(AgentEnrollmentEntity)] = ResetGroup.Agents,
+        // Its integrations go with it. The proxy registers again and waits for an admin.
+        [typeof(IntegrationProxyEntity)] = ResetGroup.Sources,
         [typeof(ConfigAuditEntity)] = ResetGroup.Kept,
         // A screen in the office keeps its link; its dashboards fill again with the next sync runs.
         [typeof(DashboardEntity)] = ResetGroup.Kept,

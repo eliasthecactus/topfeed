@@ -1,3 +1,4 @@
+using TopFeed.Host.Api;
 using TopFeed.Host.Security;
 using TopFeed.Infrastructure.Sync;
 using System.Reflection;
@@ -238,7 +239,8 @@ public static class AgentEndpoints
         {
             var ct = req.HttpContext.RequestAborted;
             var addresses = (await settings.AgentAsync(ct)).Addresses.Select(a => a.Url).ToList();
-            var serverUrl = scripts.ServerFor(req, addresses);
+            // Through an integration proxy the agent goes on talking to that proxy: it may not reach TopFeed itself.
+            var serverUrl = AgentRelay.ProxyOf(req.HttpContext) is { } proxy ? proxy.AgentAddress?.TrimEnd('/') ?? "" : scripts.ServerFor(req, addresses);
             var current = await signing.CurrentAsync(ct);
             var currentKey = current.PublicKey;
             // The key the caller names is checked before it is used for anything: only a key TopFeed has gets its own

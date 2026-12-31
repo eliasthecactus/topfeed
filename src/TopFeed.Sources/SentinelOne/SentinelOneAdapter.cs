@@ -24,13 +24,13 @@ public sealed class SentinelOneAdapter(IHttpClientFactory httpFactory, ILogger<S
 
     public IReadOnlyList<SettingDescriptor> Settings { get; } =
     [
-        new("baseUrl", "Console URL", Placeholder: "https://example.sentinelone.net", Help: "The address of your SentinelOne management console."),
+        new("baseUrl", "Console URL", Placeholder: "https://example.sentinelone.net", Help: "The address of your SentinelOne management console.", Shared: true),
         new("apiToken", "API token", IsSecret: true, Help: "Of a service user with the role Viewer. It expires on the date chosen when it was created."),
         new("decommissioned", "Decommissioned agents", Required: false,
             Options: [new(Keep, "Keep, with the date they were last active"), new(LeaveOut, "Leave out")],
             Help: "SentinelOne can decommission agents by itself when they are offline for a while, so this alone does not mark a device as inactive."),
         new("includeSoftware", "Import installed applications", Required: false, Placeholder: "false",
-            Help: "One request per agent in every run. With many agents, choose a longer interval."),
+            Help: "One request per agent in every run. With many agents, choose a longer interval.", Shared: true),
     ];
 
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)

@@ -32,15 +32,15 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
 
     public IReadOnlyList<SettingDescriptor> Settings { get; } =
     [
-        new("deployment", "Splashtop", Required: false, Options: [new(Cloud, "Splashtop cloud (webapi.splashtop.com)"), new(OnPrem, "Splashtop On-Prem gateway")]),
+        new("deployment", "Splashtop", Required: false, Options: [new(Cloud, "Splashtop cloud (webapi.splashtop.com)"), new(OnPrem, "Splashtop On-Prem gateway")], Shared: true),
         new("gatewayUrl", "Gateway URL", Required: false, Placeholder: "https://splashtop.corp.example.ch",
-            Help: "The address of the gateway's web console, https only. A port other than 443 goes into the URL.", ShowWhen: IsOnPrem),
+            Help: "The address of the gateway's web console, https only. A port other than 443 goes into the URL.", ShowWhen: IsOnPrem, Shared: true),
         new("clientId", "API client ID", Required: false, ShowWhen: IsOnPrem),
         new("clientSecret", "API client secret", IsSecret: true, Required: false, ShowWhen: IsOnPrem),
         new("readInventory", "Inventory", Required: false, ShowWhen: IsOnPrem,
             Options: [new("true", "Read (gateway 3.38 or later)"), new("false", "Do not read")],
             Help: "Serial number, hardware, operating system, domain and last user. Without a serial number, a computer is linked automatically only if its name and MAC address both match; otherwise you confirm it on the Devices page. Software is not read."),
-        new("baseUrl", "API base URL", Required: false, Placeholder: DefaultBaseUrl, ShowWhen: IsCloud),
+        new("baseUrl", "API base URL", Required: false, Placeholder: DefaultBaseUrl, ShowWhen: IsCloud, Shared: true),
         new("teamId", "Team ID", Required: false, ShowWhen: IsCloud),
         new("pathTemplate", "Computer list path", Required: false, Placeholder: DefaultPathTemplate,
             Help: "Placeholders {teamId}, {page} (1-based), {pageSize}. Without {page} only one request is made.", ShowWhen: IsCloud),
@@ -48,7 +48,7 @@ public sealed class SplashtopAdapter(IHttpClientFactory httpFactory, ILogger<Spl
         new("apiToken", "API token (read-only)", IsSecret: true, Required: false, ShowWhen: IsCloud),
         new("csvPath", "CSV export file (fallback instead of API)", Required: false, Placeholder: "/data/splashtop/computers.csv"),
         new(SplashtopLinks.SessionSetting, "Link that starts a session", Required: false, Placeholder: "Optional",
-            Help: "For the \"Start session\" button on devices. Placeholders: {uuid} (the ID of the computer in Splashtop), {mac} (001122AABBCC) and {macWithColons} (00:11:22:AA:BB:CC). Without it, devices only have a link to the web console."),
+            Help: "For the \"Start session\" button on devices. Placeholders: {uuid} (the ID of the computer in Splashtop), {mac} (001122AABBCC) and {macWithColons} (00:11:22:AA:BB:CC). Without it, devices only have a link to the web console.", Shared: true),
     ];
 
     private static bool OnPremMode(IntegrationConfig config) => string.Equals(config.Setting("deployment"), OnPrem, StringComparison.OrdinalIgnoreCase);

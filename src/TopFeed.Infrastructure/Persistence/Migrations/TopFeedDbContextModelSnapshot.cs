@@ -135,6 +135,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("preview_json");
 
+                    b.Property<Guid?>("ProxyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proxy_id");
+
                     b.Property<string>("RegisterReason")
                         .HasColumnType("text")
                         .HasColumnName("register_reason");
@@ -924,6 +928,42 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<bool>("Paused")
+                        .HasColumnType("boolean")
+                        .HasColumnName("paused");
+
+                    b.Property<DateTimeOffset?>("ProxyFailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("proxy_failed_at");
+
+                    b.Property<Guid?>("ProxyFailureId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proxy_failure_id");
+
+                    b.Property<Guid?>("ProxyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proxy_id");
+
+                    b.Property<string>("ProxyKey")
+                        .HasColumnType("text")
+                        .HasColumnName("proxy_key");
+
+                    b.Property<string>("ProxyProblem")
+                        .HasColumnType("text")
+                        .HasColumnName("proxy_problem");
+
+                    b.Property<Guid?>("ProxySnapshotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proxy_snapshot_id");
+
+                    b.Property<string>("ProxyState")
+                        .HasColumnType("text")
+                        .HasColumnName("proxy_state");
+
+                    b.Property<DateTimeOffset?>("ReadRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_requested_at");
+
                     b.Property<string>("SecretsProtected")
                         .HasColumnType("text")
                         .HasColumnName("secrets_protected");
@@ -949,7 +989,83 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_integrations");
 
+                    b.HasIndex("ProxyId", "ProxyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_integrations_proxy_id_proxy_key");
+
                     b.ToTable("integrations", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.IntegrationProxyEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AgentAddress")
+                        .HasColumnType("text")
+                        .HasColumnName("agent_address");
+
+                    b.Property<int>("ClockAheadSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("clock_ahead_seconds");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<string>("DecidedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("decided_by");
+
+                    b.Property<string>("Hostname")
+                        .HasColumnType("text")
+                        .HasColumnName("hostname");
+
+                    b.Property<DateTimeOffset>("LastContactAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_contact_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<bool>("PassesOnAgents")
+                        .HasColumnType("boolean")
+                        .HasColumnName("passes_on_agents");
+
+                    b.Property<string>("ProgramVersion")
+                        .HasColumnType("text")
+                        .HasColumnName("program_version");
+
+                    b.Property<string>("RemoteIp")
+                        .HasColumnType("text")
+                        .HasColumnName("remote_ip");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<string>("SecretHash")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("secret_hash");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_integration_proxies");
+
+                    b.HasIndex("SecretHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_integration_proxies_secret_hash");
+
+                    b.ToTable("integration_proxies", (string)null);
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.MacEntryEntity", b =>
@@ -1205,6 +1321,93 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasFilter("device_id is not null");
 
                     b.ToTable("planned_actions", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.ProxySnapshotEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Answers")
+                        .HasColumnType("text")
+                        .HasColumnName("answers");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<bool>("Held")
+                        .HasColumnType("boolean")
+                        .HasColumnName("held");
+
+                    b.Property<string>("IntegrationId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("integration_id");
+
+                    b.Property<bool>("IsComplete")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_complete");
+
+                    b.Property<int>("Parts")
+                        .HasColumnType("integer")
+                        .HasColumnName("parts");
+
+                    b.Property<Guid>("ProxyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proxy_id");
+
+                    b.Property<DateTimeOffset>("ReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_at");
+
+                    b.Property<int>("Records")
+                        .HasColumnType("integer")
+                        .HasColumnName("records");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("WarningsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("warnings_json");
+
+                    b.HasKey("Id")
+                        .HasName("pk_proxy_snapshots");
+
+                    b.HasIndex("IntegrationId")
+                        .HasDatabaseName("ix_proxy_snapshots_integration_id");
+
+                    b.ToTable("proxy_snapshots", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.ProxySnapshotPartEntity", b =>
+                {
+                    b.Property<Guid>("SnapshotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("snapshot_id");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer")
+                        .HasColumnName("number");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("data");
+
+                    b.Property<int>("Records")
+                        .HasColumnType("integer")
+                        .HasColumnName("records");
+
+                    b.HasKey("SnapshotId", "Number")
+                        .HasName("pk_proxy_snapshot_parts");
+
+                    b.ToTable("proxy_snapshot_parts", (string)null);
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SettingEntity", b =>
@@ -1941,6 +2144,16 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_planned_actions_sync_runs_run_id");
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.ProxySnapshotPartEntity", b =>
+                {
+                    b.HasOne("TopFeed.Infrastructure.Persistence.ProxySnapshotEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SnapshotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_proxy_snapshot_parts_proxy_snapshots_snapshot_id");
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.SoftwareVersionEntity", b =>

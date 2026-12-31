@@ -41,7 +41,7 @@ public sealed class TenableOtAdapter(IHttpClientFactory httpFactory, ILogger<Ten
 
     public IReadOnlyList<SettingDescriptor> Settings { get; } =
     [
-        new("baseUrl", "Tenable OT Security URL", Placeholder: "https://tenable-ot.corp.example.ch", Help: "The address of the web console (ICP or Enterprise Manager), https only."),
+        new("baseUrl", "Tenable OT Security URL", Placeholder: "https://tenable-ot.corp.example.ch", Help: "The address of the web console (ICP or Enterprise Manager), https only.", Shared: true),
         new("apiKey", "API key", IsSecret: true, Help: "Of a user with the role Read Only. It is valid for at most 365 days."),
         new("assets", "Assets to read", Required: false,
             Options: [new(All, "All"), new(OtOnly, "Only controllers and IoT (no computers, servers or network devices)")]),

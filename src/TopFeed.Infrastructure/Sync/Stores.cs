@@ -169,6 +169,7 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
             Settings = Json.TryRead<Dictionary<string, string>>(e.SettingsJson) ?? new(),
             Secrets = secrets,
             SecretsUnreadable = unreadable,
+            ReadByProxy = e.ProxyId is not null,
         };
     }
 
@@ -193,6 +194,7 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
         if (!Enum.TryParse<IntegrationType>(input.Type, out var type)) return $"Unknown integration type '{input.Type}'.";
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var existing = await db.Integrations.AsNoTracking().FirstOrDefaultAsync(i => i.Id == input.Id, ct);
+        if (existing?.ProxyId is not null) return "This integration is set up in its integration proxy. TopFeed only decides about dry run and pause.";
         if (existing is not null && existing.Type != input.Type) return "The type of an integration cannot be changed.";
         if (existing is null)
         {
@@ -248,7 +250,11 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var e = await db.Integrations.FirstOrDefaultAsync(i => i.Id == id, ct);
         if (e is null) return;
+        // The proxy would bring it back at its next contact.
+        if (e.ProxyState is ProxiedState.On or ProxiedState.Off && await db.IntegrationProxies.AnyAsync(p => p.Id == e.ProxyId && p.Status == TopFeed.Sources.Proxies.ProxyStatus.Approved, ct))
+            throw new InvalidOperationException($"{e.Name} is still set up in its integration proxy. Delete it there first.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.ProxySnapshots.Where(s => s.IntegrationId == id).ExecuteDeleteAsync(ct);
         var affectedDevices = await db.SourceRecords.AsNoTracking()
             .Where(r => r.IntegrationId == id && r.DeviceId != null && !r.IsDeleted)
             .Select(r => r.DeviceId!.Value).Distinct().ToListAsync(ct);

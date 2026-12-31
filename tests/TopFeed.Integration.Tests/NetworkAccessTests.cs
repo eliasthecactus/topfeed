@@ -114,60 +114,9 @@ public sealed class NetworkAccessRuleTests
 [Collection("pipeline")]
 public sealed class NetworkAccessTests
 {
-    private const string AddressHeader = "X-Test-Address";
+    private const string AddressHeader = AppHost.AddressHeader;
 
-    private sealed class Host(string connectionString) : WebApplicationFactory<Program>
-    {
-        private readonly string _keys = Directory.CreateTempSubdirectory("topfeed-keys-").FullName;
-
-        /// <summary>The test server has no connections, so the address of the sender comes from a header.</summary>
-        private sealed class AddressFilter : IStartupFilter
-        {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-            {
-                app.Use((ctx, go) =>
-                {
-                    if (ctx.Request.Headers.TryGetValue(AddressHeader, out var address)) ctx.Connection.RemoteIpAddress = IPAddress.Parse(address.ToString());
-                    return go(ctx);
-                });
-                next(app);
-            };
-        }
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:TopFeed", connectionString);
-            builder.UseSetting("DataProtection:KeyDirectory", _keys);
-            builder.UseSetting("LocalAdmin:Password", Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) + "-aZ");
-            builder.ConfigureTestServices(s =>
-            {
-                s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(SchedulerService)));
-                s.AddSingleton<IStartupFilter, AddressFilter>();
-            });
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await base.DisposeAsync();
-            Directory.Delete(_keys, recursive: true);
-        }
-
-        public HttpClient Browser(string scheme = "https") => CreateClient(new() { BaseAddress = new Uri(scheme + "://localhost"), AllowAutoRedirect = false });
-        public NetworkAccess Access => Services.GetRequiredService<NetworkAccess>();
-
-        public async Task SetAsync(NetworkAccessConfig config)
-        {
-            await Services.GetRequiredService<SettingsStore>().SetAsync(SettingKeys.NetworkAccess, config, "test");
-            await Access.ReloadAsync();
-        }
-    }
-
-    private static async Task<Host> StartAsync(Pipeline p)
-    {
-        await using var db = await p.DbFactory.CreateDbContextAsync();
-        return new Host(db.Database.GetConnectionString()!);
-    }
+    private static Task<AppHost> StartAsync(Pipeline p) => AppHost.StartAsync(p);
 
     /// <summary>True when the rules refused the request; any other answer means it got past them.</summary>
     private static async Task<bool> RefusedAsync(HttpClient browser, string request, string from, params (string Name, string Value)[] headers)
@@ -189,6 +138,7 @@ public sealed class NetworkAccessTests
         (AccessArea.Reporting, ["GET /odata/v1/", "GET /odata/v1/$metadata"]),
         (AccessArea.Assistants, ["POST /mcp"]),
         (AccessArea.Agents, ["POST /api/v1/agent/enroll", "POST /api/v1/agent/checkin", "GET /api/v1/agent/extensions/x", "POST /api/v1/ingest/device"]),
+        (AccessArea.Proxies, ["POST /api/v1/proxy/enroll", "POST /api/v1/proxy/checkin", "POST /api/v1/proxy/snapshots", "PUT /api/v1/proxy/snapshots/6f0b7a1c-6e0e-4a41-9f55-0a9d5a5b7c11/parts/0", "POST /api/v1/proxy/agents/api/v1/agent/checkin"]),
         (AccessArea.Monitoring, ["GET /health/live", "GET /health/ready", "GET /api/v1/health"]),
     ];
 
