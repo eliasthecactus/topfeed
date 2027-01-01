@@ -1,0 +1,15 @@
+@* Before and after of a change in TOPdesk. A list names its rows (a product, a device), every other change its fields. *@
+@if (Enum.TryParse<WriteKind>(Kind, out var kind) && ActionDispatcher.IsGrid(kind))
+{
+    <DiffTable Before="@Before" After="@After" KeyHeader="@Display.ListRow(kind)" EmptyText="(not in the list)" />
+}
+else
+{
+    <DiffTable Before="@Before" After="@After" KeyText="Display.Field" />
+}
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter] public string? Before { get; set; }
+    [Parameter] public string? After { get; set; }
+}

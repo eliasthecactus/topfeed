@@ -463,7 +463,7 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
         var repair = v.GridHash == "";
         var gridRows = rows.Select(r => GridRow(r, withLastSeen: true)).ToList();
         var target = v.TopdeskAssetId ?? name;
-        var gridPlan = new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", null,
+        var gridPlan = new PlannedAction(WriteKind.TopdeskSoftwareGrid, target, $"Grid of {name}: {rows.Count} device(s)", v.GridHash is null ? null : GridChange.NotRead,
             string.Join(", ", rows.Take(50).Select(r => r.TopdeskAssetName + (r.MissingSince is null ? "" : $" ({InstallStatus.Text(r.MissingSince).ToLowerInvariant()})")))
                 + (rows.Count > 50 ? $" … (+{rows.Count - 50})" : ""), reason,
             CausingIntegrations: causing);
@@ -477,9 +477,9 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
                 await actions.HoldAsync(gridPlan, gridSlot);
             return;
         }
-        if (await actions.RunAsync(gridPlan,
+        if (await actions.RunListAsync(gridPlan,
                 () => client.SetGridAsync(v.TopdeskAssetId, mapping.SoftwareGridFieldId, gridRows, SoftwareInstalledOnRowKey, ct),
-                gridSlot, ct))
+                SoftwareInstalledOnRowKey, gridSlot, ct))
         {
             v.GridHash = hash; // only when really written (dry run never marks state as pushed)
             _grids++;
@@ -548,7 +548,7 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
         }
 
         var plan = new PlannedAction(WriteKind.TopdeskSoftwareLinks, v.TopdeskAssetId ?? name,
-            targets.Count == 0 ? $"Remove the links of {name} to devices" : $"Link {name} to {targets.Count} device(s)", null,
+            targets.Count == 0 ? $"Remove the links of {name} to devices" : $"Link {name} to {targets.Count} device(s)", v.LinksHash is null ? null : "(not read: TopFeed sets all links at once)",
             targets.Count == 0 ? "no links" : string.Join(", ", rows.Select(r => r.TopdeskAssetName).Distinct().Take(50)) + (targets.Count > 50 ? $" … (+{targets.Count - 50})" : ""),
             reason, CausingIntegrations: causing);
         var slot = PendingSlot.Software(v.Id, "links");

@@ -946,16 +946,16 @@ public sealed class DeviceProcessor
         var hash = SourcesGridBuilder.Hash(fieldId, rows);
         // Nothing written yet and nothing to write: leave the asset alone.
         if (hash == d.SourcesGridHash || (rows.Count == 0 && d.SourcesGridHash is null)) return;
-        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+        var ok = await ctx.Actions.RunListAsync(new PlannedAction(
                 WriteKind.TopdeskSourcesGrid, d.TopdeskAssetId,
                 rows.Count == 0 ? $"Sources of {d.TopdeskName}: none" : $"Sources of {d.TopdeskName}: {string.Join(", ", rows.Select(r => r.Source).Distinct())}",
-                null, Json.Write(rows), GridReason(d, fieldId, before, "the list of sources changed", ctx), d.Id, causing),
+                ListBefore(before), GridChange.Rows(rows), GridReason(d, fieldId, before, "the list of sources changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, SourcesGridBuilder.RowKey, ct);
+                return await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, SourcesGridBuilder.RowKey, ct);
             },
-            PendingSlot.Device(d.Id, "sources"), ct);
+            SourcesGridBuilder.RowKey, PendingSlot.Device(d.Id, "sources"), ct);
         if (!ok) return;
         d.SourcesGridHash = hash; // only when really written
         await SettleAsync(d, fieldId, before, gridRows, SourcesGridBuilder.RowKey, ctx, ct);
@@ -981,16 +981,16 @@ public sealed class DeviceProcessor
         var missing = rows.Count(r => r.MissingSince is not null);
         var hash = InstalledSoftwareGrid.Hash(fieldId, rows);
         if (hash == d.SoftwareGridHash || (rows.Count == 0 && d.SoftwareGridHash is null)) return;
-        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+        var ok = await ctx.Actions.RunListAsync(new PlannedAction(
                 WriteKind.TopdeskInstalledSoftwareGrid, d.TopdeskAssetId,
                 $"Installed software of {d.TopdeskName}: {rows.Count} title(s)" + (missing > 0 ? $", {missing} no longer reported" : ""),
-                null, Json.Write(rows), GridReason(d, fieldId, before, "the installed software changed", ctx), d.Id, causing),
+                ListBefore(before), GridChange.Rows(rows), GridReason(d, fieldId, before, "the installed software changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, InstalledSoftwareGrid.RowKey, ct);
+                return await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, InstalledSoftwareGrid.RowKey, ct);
             },
-            PendingSlot.Device(d.Id, "software"), ct);
+            InstalledSoftwareGrid.RowKey, PendingSlot.Device(d.Id, "software"), ct);
         if (!ok) return;
         d.SoftwareGridHash = hash; // only when really written
         await SettleAsync(d, fieldId, before, gridRows, InstalledSoftwareGrid.RowKey, ctx, ct);
@@ -1010,16 +1010,16 @@ public sealed class DeviceProcessor
         var gridRows = rows.Select(NetworkGrid.ToTopdesk).ToList();
         var hash = NetworkGrid.Hash(fieldId, rows);
         if (hash == d.NetworkGridHash || (rows.Count == 0 && d.NetworkGridHash is null)) return;
-        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+        var ok = await ctx.Actions.RunListAsync(new PlannedAction(
                 WriteKind.TopdeskNetworkGrid, d.TopdeskAssetId,
                 $"Network adapters of {d.TopdeskName}: {rows.Count}",
-                null, Json.Write(rows), GridReason(d, fieldId, before, "the network adapters changed", ctx), d.Id, causing),
+                ListBefore(before), GridChange.Rows(rows), GridReason(d, fieldId, before, "the network adapters changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, NetworkGrid.RowKey, ct);
+                return await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, NetworkGrid.RowKey, ct);
             },
-            PendingSlot.Device(d.Id, "network"), ct);
+            NetworkGrid.RowKey, PendingSlot.Device(d.Id, "network"), ct);
         if (!ok) return;
         d.NetworkGridHash = hash; // only when really written
         await SettleAsync(d, fieldId, before, gridRows, NetworkGrid.RowKey, ctx, ct);
@@ -1039,16 +1039,16 @@ public sealed class DeviceProcessor
         var gridRows = rows.Select(DrivesGrid.ToTopdesk).ToList();
         var hash = DrivesGrid.Hash(fieldId, rows);
         if (hash == d.DrivesGridHash || (rows.Count == 0 && d.DrivesGridHash is null)) return;
-        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+        var ok = await ctx.Actions.RunListAsync(new PlannedAction(
                 WriteKind.TopdeskDrivesGrid, d.TopdeskAssetId,
                 $"Drives of {d.TopdeskName}: {rows.Count}",
-                null, Json.Write(rows), GridReason(d, fieldId, before, "the drives changed", ctx), d.Id, causing),
+                ListBefore(before), GridChange.Rows(rows), GridReason(d, fieldId, before, "the drives changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, DrivesGrid.RowKey, ct);
+                return await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, DrivesGrid.RowKey, ct);
             },
-            PendingSlot.Device(d.Id, "drives"), ct);
+            DrivesGrid.RowKey, PendingSlot.Device(d.Id, "drives"), ct);
         if (!ok) return;
         d.DrivesGridHash = hash; // only when really written
         await SettleAsync(d, fieldId, before, gridRows, DrivesGrid.RowKey, ctx, ct);
@@ -1068,20 +1068,23 @@ public sealed class DeviceProcessor
         var gridRows = rows.Select(AccountsGrid.ToTopdesk).ToList();
         var hash = AccountsGrid.Hash(fieldId, rows);
         if (hash == d.AccountsGridHash || (rows.Count == 0 && d.AccountsGridHash is null)) return;
-        var ok = await ctx.Actions.RunAsync(new PlannedAction(
+        var ok = await ctx.Actions.RunListAsync(new PlannedAction(
                 WriteKind.TopdeskAccountsGrid, d.TopdeskAssetId,
                 $"Local accounts of {d.TopdeskName}: {rows.Count}",
-                null, Json.Write(rows), GridReason(d, fieldId, before, "the local accounts changed", ctx), d.Id, causing),
+                ListBefore(before), GridChange.Rows(rows), GridReason(d, fieldId, before, "the local accounts changed", ctx), d.Id, causing),
             async () =>
             {
                 await CheckTargetAsync(d, ctx, ct);
-                await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, AccountsGrid.RowKey, ct);
+                return await ctx.Topdesk.SetGridAsync(d.TopdeskAssetId, fieldId, gridRows, AccountsGrid.RowKey, ct);
             },
-            PendingSlot.Device(d.Id, "accounts"), ct);
+            AccountsGrid.RowKey, PendingSlot.Device(d.Id, "accounts"), ct);
         if (!ok) return;
         d.AccountsGridHash = hash; // only when really written
         await SettleAsync(d, fieldId, before, gridRows, AccountsGrid.RowKey, ctx, ct);
     }
+
+    /// <summary>The "before" of a list until it is written (<see cref="ActionDispatcher.RunListAsync"/>): nothing when TopFeed never wrote it.</summary>
+    private static string? ListBefore(string? writtenHash) => writtenHash is null ? null : GridChange.NotRead;
 
     /// <summary>
     /// Why a grid is written: someone changed it in TOPdesk (<see cref="CheckGridsAsync"/>), its columns changed there

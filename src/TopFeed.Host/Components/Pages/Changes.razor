@@ -156,7 +156,7 @@ else
             <div><dt>Last checked</dt><dd>@Fmt.Time(pc.CheckedAt)</dd></div>
             @if (pc.DeviceId is { } pd) { <div><dt>Device</dt><dd><a href="@($"inventory/{pd}")">Open device</a></dd></div> }
         </dl>
-        <DiffTable Before="@pc.Before" After="@pc.After" KeyText="Display.Field" />
+        <ChangeDiff Kind="@pc.Kind" Before="@pc.Before" After="@pc.After" />
     }
 </SidePanel>
 
@@ -170,7 +170,7 @@ else
             <div><dt>Caused by</dt><dd>@(a.CausingIntegrations ?? "-")</dd></div>
             @if (a.DeviceId is { } d) { <div><dt>Device</dt><dd><a href="@($"inventory/{d}")">Open device</a></dd></div> }
         </dl>
-        <DiffTable Before="@a.Before" After="@a.After" KeyText="Display.Field" />
+        <ChangeDiff Kind="@a.Kind" Before="@a.Before" After="@a.After" />
     }
 </SidePanel>
 

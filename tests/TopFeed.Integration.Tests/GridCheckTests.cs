@@ -94,6 +94,66 @@ public sealed class GridCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task A_written_list_shows_what_TOPdesk_had_before_and_has_now()
+    {
+        await using var p = await StartAsync();
+        var device = (await DeviceAsync(p)).TopdeskAssetId;
+        var asset = (await BiggestAsync(p)).TopdeskAssetId!;
+        // The first write: nothing was there, every row is new.
+        var first = (await WritesAsync(p)).Single(a => a.Target == device && a.Kind == "TopdeskInstalledSoftwareGrid");
+        Assert.All(Json.Read<Dictionary<string, string?>>(first.Before!).Values, Assert.Null);
+        Assert.Equal(p.Topdesk.GetGrid(device, FakeTopdeskClient.SoftwareGridField).Count, Json.Read<Dictionary<string, string?>>(first.After!).Count);
+
+        string changed = "", version = "", removed = "";
+        p.Topdesk.EditGrid(device, FakeTopdeskClient.SoftwareGridField, rows =>
+        {
+            (changed, version, removed) = (rows[0]["product"]!, rows[0]["version"]!, rows[1]["product"]!);
+            rows[0] = new Dictionary<string, string?>(rows[0]) { ["version"] = "0.0.1" };
+            rows.RemoveAt(1);
+            rows.Add(new Dictionary<string, string?> { ["product"] = "By hand & by me", ["version"] = "9", ["source"] = "Me" });
+        });
+        var gone = "";
+        p.Topdesk.EditGrid(asset, OnSoftware, rows => { gone = rows[0]["device"]!; rows.RemoveAt(0); });
+        foreach (var (field, _) in OnDevices.Skip(1)) p.Topdesk.EditGrid(device, field, rows => rows.RemoveAt(0));
+        await LetAnHourPassAsync(p);
+        await p.RunAsync();
+
+        var writes = (await WritesAsync(p)).Where(a => a.Id > first.Id && a.RunId != first.RunId).ToList();
+        var software = writes.Single(a => a.Target == device && a.Kind == "TopdeskInstalledSoftwareGrid");
+        var (before, after) = (Json.Read<Dictionary<string, string?>>(software.Before!), Json.Read<Dictionary<string, string?>>(software.After!));
+        Assert.Equal(new[] { changed, removed, "By hand & by me" }.Order(), before.Keys.Order());
+        Assert.Equal(before.Keys.Order(), after.Keys.Order());
+        Assert.Equal(("version: 0.0.1", $"version: {version}"), (before[changed], after[changed]));
+        Assert.Null(before[removed]);
+        Assert.Contains("version: ", after[removed]);
+        Assert.Equal(("version: 9, source: Me", null), (before["By hand & by me"], after["By hand & by me"]));
+        // The other lists as well: one row that was missing in each.
+        Assert.Equal(gone, Assert.Single(Json.Read<Dictionary<string, string?>>(writes.Single(a => a.Target == asset).After!)).Key);
+        foreach (var (_, kind) in OnDevices.Skip(1))
+            Assert.Null(Assert.Single(Json.Read<Dictionary<string, string?>>(writes.Single(a => a.Target == device && a.Kind == kind).Before!)).Value);
+    }
+
+    [Fact]
+    public async Task A_list_that_is_only_planned_says_that_the_one_in_TOPdesk_was_not_read()
+    {
+        await using var p = await StartAsync(live: false);
+        var never = await p.QueryAsync(db => db.PendingChanges.AsNoTracking().Where(c => c.Kind == "TopdeskInstalledSoftwareGrid").ToListAsync());
+        Assert.NotEmpty(never);
+        Assert.All(never, c => Assert.Null(c.Before));   // never written
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.SoftwareGridHash, "written before").SetProperty(d => d.Dirty, true)));
+        await p.RunAsync();
+        Assert.All(await p.QueryAsync(db => db.PendingChanges.AsNoTracking().Where(c => c.Kind == "TopdeskInstalledSoftwareGrid").ToListAsync()), c => Assert.Equal(GridChange.NotRead, c.Before));
+    }
+
+    [Fact]
+    public void Signs_are_shown_as_they_are()
+    {
+        var shown = TopFeed.Host.Components.Shared.JsonView.Pretty("""[{"product":"Veeam Backup \u0026 Replication"},{"product":"Notepad\u002B\u002B"}]""");
+        Assert.Contains("Veeam Backup & Replication", shown);
+        Assert.Contains("Notepad++", shown);
+    }
+
+    [Fact]
     public async Task Only_so_many_are_compared_in_a_run_and_the_others_have_their_turn_next()
     {
         await using var p = await StartAsync();
@@ -199,7 +259,9 @@ public sealed class GridCheckTests : IDisposable
         Assert.Equal("Not reported since 2026-11-03", rows.Single(r => r["device"] == deviceName)["status"]);
         Assert.Equal(rows.Count - 1, rows.Count(r => r["status"] == "Installed"));
         var write = Assert.Single((await WritesAsync(p)).OrderByDescending(a => a.CreatedAt).Take((await WritesAsync(p)).Count - written));
-        Assert.Contains($"{deviceName} (not reported since 2026-11-03)", write.After ?? "");
+        // Only the device whose status changed, not the others on the list.
+        Assert.Equal(new() { [deviceName!] = "status: Installed" }, Json.Read<Dictionary<string, string?>>(write.Before!));
+        Assert.Equal(new() { [deviceName!] = "status: Not reported since 2026-11-03" }, Json.Read<Dictionary<string, string?>>(write.After!));
 
         // Written once, not in every run.
         await p.RunAsync();

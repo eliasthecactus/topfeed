@@ -400,7 +400,7 @@ public class TopdeskClientTests
     public async Task A_row_with_the_same_key_is_updated_in_place()
     {
         var (client, handler, _) = TestConfig.Client(GridTenant);
-        await client.SetGridAsync("host-1", GridKey,
+        var change = await client.SetGridAsync("host-1", GridKey,
         [
             new Dictionary<string, string?> { ["source"] = "Intune", ["name"] = "NB-1" },
             new Dictionary<string, string?> { ["source"] = "vCenter", ["name"] = "NB-2" },
@@ -414,6 +414,15 @@ public class TopdeskClientTests
         Assert.Equal("NB-2", (string?)body["name-1"]);
         Assert.Equal("row-old-etag", (string?)body["@etag"]);
         Assert.False(body.ContainsKey("source")); // only what changed
+        Assert.Equal(("""{"vCenter":"name: NB-1"}""", """{"vCenter":"name: NB-2"}"""), change.Text(["source"]));
+    }
+
+    [Fact]
+    public async Task A_list_that_becomes_empty_says_what_was_in_it()
+    {
+        var (client, _, _) = TestConfig.Client(GridTenant);
+        var change = await client.SetGridAsync("host-1", GridKey, [], ["source"], CancellationToken.None);
+        Assert.Equal(("""{"Intune":"name: NB-1","vCenter":"name: NB-1"}""", """{"Intune":null,"vCenter":null}"""), change.Text(["source"]));
     }
 
     [Fact]

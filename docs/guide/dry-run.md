@@ -98,6 +98,8 @@ What each sync run did, kept for 90 days (`Safety__HistoryDays`, see [Configurat
 
 Filter by run, kind, state and text, open a before and after comparison, and export as CSV. Planned e-mails and incidents appear here.
 
+**Lists** (installed software, devices of a software asset, sources, network adapters, drives, local accounts): an executed change shows only the rows that differ, with what TOPdesk had before and has now. "(not in the list)" on one side means that the row was added or removed. The last-seen date does not count. A long change is cut after about 4'000 characters, and its last row says how many more there are. TopFeed reads the list in TOPdesk only when it writes it: a planned or failed change therefore shows the whole new list, and "(not read)" as before. Changes written by versions up to 0.27.0 show "(none)" as before, whatever was in TOPdesk.
+
 ## What dry run changes inside TopFeed
 
 - The "last written value" of a field is only stored after a real write. In dry run the field update therefore stays on the pending list, and the History tab records it again in every run in which the device is merged, until you go live or the difference disappears.

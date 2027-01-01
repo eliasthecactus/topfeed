@@ -393,6 +393,18 @@ public static class Display
 
     // ---------- Dry run and runs ----------
 
+    /// <summary>What a row of a list in TOPdesk stands for.</summary>
+    public static string ListRow(WriteKind k) => k switch
+    {
+        Core.DryRun.WriteKind.TopdeskInstalledSoftwareGrid => "Product",
+        Core.DryRun.WriteKind.TopdeskSoftwareGrid => "Device",
+        Core.DryRun.WriteKind.TopdeskSourcesGrid => "Source",
+        Core.DryRun.WriteKind.TopdeskNetworkGrid => "MAC address",
+        Core.DryRun.WriteKind.TopdeskDrivesGrid => "Drive",
+        Core.DryRun.WriteKind.TopdeskAccountsGrid => "Account",
+        _ => "Row",
+    };
+
     public static string WriteKind(WriteKind k) => k switch
     {
         Core.DryRun.WriteKind.TopdeskFieldUpdate => "Update asset fields in TOPdesk",

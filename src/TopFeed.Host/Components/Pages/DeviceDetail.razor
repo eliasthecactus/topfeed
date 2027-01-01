@@ -623,7 +623,7 @@
         <p>@_action.Summary</p>
         @if (!string.IsNullOrEmpty(_action.Reason)) { <p class="tf-help">@_action.Reason</p> }
         @if (!string.IsNullOrEmpty(_action.Error)) { <FluentMessageBar Intent="MessageBarIntent.Error" Title="Failed">@_action.Error</FluentMessageBar> }
-        <DiffTable Before="@_action.Before" After="@_action.After" KeyText="Display.Field" />
+        <ChangeDiff Kind="@_action.Kind" Before="@_action.Before" After="@_action.After" />
     }
 </SidePanel>
 

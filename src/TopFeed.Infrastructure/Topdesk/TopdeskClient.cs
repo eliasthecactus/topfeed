@@ -721,7 +721,7 @@ public sealed class TopdeskClient : ITopdeskClient
         return cols.OfType<JsonObject>().Where(c => Str(c, "fieldName") is not null).Select(c => (Str(c, "fieldName")!, Str(c, "displayName"))).ToList();
     }
 
-    public async Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows,
+    public async Task<GridChange> SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows,
         IReadOnlyList<string>? rowKey, CancellationToken ct)
     {
         var hostPath = AssetApi + "assets/" + Uri.EscapeDataString(assetId);
@@ -737,6 +737,7 @@ public sealed class TopdeskClient : ITopdeskClient
         if (columns.Count > 0 && rows.Count > 0 && wanted.All(w => w.Count == 0))
             throw new InvalidOperationException($"The grid '{grid.Name}' has none of the columns {string.Join(", ", rows[0].Keys)}. Give its columns these IDs or names.");
         var keyColumns = (rowKey ?? []).Select(k => FindColumn(columns, k).Id).OfType<string>().Distinct().ToList();
+        var change = Change(rows, rowKey ?? [], columns, existing, wanted);
 
         // A row that is there with the same values is kept; each existing row serves one wanted row at most.
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -811,12 +812,26 @@ public sealed class TopdeskClient : ITopdeskClient
 
         // The host lists the rows in the order of the grid.
         var ids = final.Select(x => x!).ToList();
-        if (ids.SequenceEqual(remaining)) return;
+        if (ids.SequenceEqual(remaining)) return change;
         var update = new JsonObject { ["unid"] = assetId, [grid.FieldId] = new JsonArray(ids.Select(x => (JsonNode?)x).ToArray()).ToJsonString() };
         if (etag is not null) update["@etag"] = etag;
         await SendAsync(HttpMethod.Post, hostPath, update, ct).ConfigureAwait(false);
+        return change;
 
         static string Norm(string? v) => (v ?? "").Trim();
+    }
+
+    /// <summary>The rows the grid has and the ones it gets, under TopFeed's keys. Without new rows nothing says what the other columns are: they go by their name.</summary>
+    private static GridChange Change(IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string> rowKey, List<GridColumn> columns,
+        List<JsonObject> existing, List<Dictionary<string, string?>> wanted)
+    {
+        var names = (rows.Count > 0 ? rows.SelectMany(r => r.Keys) : rowKey).Distinct(StringComparer.Ordinal)
+            .Select(k => (Key: k, Column: FindColumn(columns, k).Id)).Where(n => n.Column is not null).ToList();
+        if (rows.Count == 0) names.AddRange(columns.Where(c => names.All(n => n.Column != c.Id)).Select(c => (c.Name ?? c.Id!, c.Id)).ToList());
+        names = names.DistinctBy(n => n.Key, StringComparer.Ordinal).ToList();
+        return new GridChange(
+            existing.Select(e => (IReadOnlyDictionary<string, string?>)names.ToDictionary(n => n.Key, n => Str(e, n.Column!))).ToList(),
+            wanted.Select(w => (IReadOnlyDictionary<string, string?>)names.ToDictionary(n => n.Key, n => w.GetValueOrDefault(n.Column!))).ToList());
     }
 
     private async Task<(List<GridColumn> Columns, List<JsonObject> Rows)> ReadGridAsync(string assetId, string fieldId, CancellationToken ct)

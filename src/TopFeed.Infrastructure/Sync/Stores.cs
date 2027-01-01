@@ -335,7 +335,8 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     /// <summary>Grid and link writes not tried because TOPdesk refused one of the same kind earlier in the run.</summary>
     public int NotTried { get; private set; }
     private readonly HashSet<WriteKind> refusedGrids = [];
-    private static bool IsGrid(WriteKind k) =>
+    /// <summary>A write to the rows of a list (a data grid) in TOPdesk.</summary>
+    public static bool IsGrid(WriteKind k) =>
         k is WriteKind.TopdeskSourcesGrid or WriteKind.TopdeskInstalledSoftwareGrid or WriteKind.TopdeskNetworkGrid or WriteKind.TopdeskDrivesGrid or WriteKind.TopdeskAccountsGrid or WriteKind.TopdeskSoftwareGrid;
 
     private readonly HashSet<string> _covered = [];
@@ -348,7 +349,21 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
     public void Cover(string scope) => _covered.Add(scope);
 
     /// <returns>True if the action was executed successfully; false when only planned or failed.</returns>
-    public async Task<bool> RunAsync(PlannedAction action, Func<Task> execute, PendingSlot? slot = null, CancellationToken ct = default)
+    public Task<bool> RunAsync(PlannedAction action, Func<Task> execute, PendingSlot? slot = null, CancellationToken ct = default) =>
+        RunAsync(action, execute, null, slot, ct);
+
+    /// <summary>
+    /// Writes a list. What TOPdesk had before is only known once it is written: the action then keeps the rows that differ,
+    /// before and after, instead of the whole list.
+    /// </summary>
+    /// <returns>True if the list was written; false when only planned or failed.</returns>
+    public Task<bool> RunListAsync(PlannedAction action, Func<Task<Topdesk.GridChange>> write, IReadOnlyList<string> rowKey, PendingSlot slot, CancellationToken ct)
+    {
+        Topdesk.GridChange? change = null;
+        return RunAsync(action, async () => change = await write(), entity => (entity.Before, entity.After) = change!.Text(rowKey), slot, ct);
+    }
+
+    private async Task<bool> RunAsync(PlannedAction action, Func<Task> execute, Action<PlannedActionEntity>? executed, PendingSlot? slot, CancellationToken ct)
     {
         // The preflight never executes an action or writes a second copy of the pending list.
         if (previewFor != null)
@@ -369,7 +384,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         var entity = new PlannedActionEntity
         {
             RunId = runId, Kind = action.Kind.ToString(), Target = action.Target, Summary = Truncate(action.Summary, 500)!,
-            Before = Truncate(action.Before, 4000), After = Truncate(action.After, 4000), Reason = Truncate(action.Reason, 1000),
+            Before = Truncate(action.Before, Topdesk.GridChange.MaxText), After = Truncate(action.After, Topdesk.GridChange.MaxText), Reason = Truncate(action.Reason, 1000),
             DeviceId = action.DeviceId, CausingIntegrations = action.CausingIntegrations is null ? null : string.Join(",", action.CausingIntegrations),
             CreatedAt = DateTimeOffset.UtcNow,
         };
@@ -384,6 +399,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         try
         {
             await execute();
+            executed?.Invoke(entity);
             entity.Status = "Executed";
             Executed++;
             if (slot is not null) await ResolveAsync(slot);
@@ -412,7 +428,7 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         db.PlannedActions.Add(new PlannedActionEntity
         {
             RunId = runId, Kind = action.Kind.ToString(), Target = action.Target, Summary = Truncate(action.Summary, 500)!,
-            Before = Truncate(action.Before, 4000), After = Truncate(action.After, 4000), Reason = Truncate(action.Reason, 1000),
+            Before = Truncate(action.Before, Topdesk.GridChange.MaxText), After = Truncate(action.After, Topdesk.GridChange.MaxText), Reason = Truncate(action.Reason, 1000),
             DeviceId = action.DeviceId, CausingIntegrations = action.CausingIntegrations is null ? null : string.Join(",", action.CausingIntegrations),
             Status = "Failed", Error = err, CreatedAt = DateTimeOffset.UtcNow,
         });
@@ -439,8 +455,8 @@ public sealed class ActionDispatcher(TopFeedDbContext db, DryRunSettings dryRun,
         p.Kind = action.Kind.ToString();
         p.Target = Truncate(action.Target, 500)!;
         p.Summary = Truncate(action.Summary, 500)!;
-        p.Before = Truncate(action.Before, 4000);
-        p.After = Truncate(action.After, 4000);
+        p.Before = Truncate(action.Before, Topdesk.GridChange.MaxText);
+        p.After = Truncate(action.After, Topdesk.GridChange.MaxText);
         p.Reason = Truncate(action.Reason, 1000);
         p.DeviceId = action.DeviceId;
         p.CausingIntegrations = action.CausingIntegrations is null ? null : string.Join(",", action.CausingIntegrations);

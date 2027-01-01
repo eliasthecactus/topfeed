@@ -66,9 +66,10 @@ public sealed record SoftwareRules
     private static readonly RegexOptions O = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     public static readonly IReadOnlyList<Regex> DefaultExclusions =
     [
-        new(@"^Microsoft Visual C\+\+ \d{4}.*Redistributable", O),
-        new(@"^Microsoft \.NET (Runtime|Host|Framework|Core|AppHost|Targeting|Toolset|SDK|Windows Desktop Runtime)", O),
-        new(@"^Microsoft ASP\.NET Core", O),
+        // With and without the publisher in front, and the short names Falcon gives parts of Windows and its runtimes.
+        new(@"^(Microsoft )?Visual C\+\+( \d{4}.*Redistributable|$)|^(Microsoft )?VBScript$", O),
+        new(@"^(Microsoft )?\.NET (Runtime|Host|Framework|Core|AppHost|Targeting|Toolset|SDK|Windows Desktop Runtime)", O),
+        new(@"^(Microsoft )?ASP\.NET Core", O),
         new(@"Update for (Microsoft|Windows)|^Security Update|^Hotfix|\(KB\d+\)", O),
         new(@"\bdriver\b|^Intel\(R\) (Chipset|Management Engine|Serial IO|Rapid Storage)|^Realtek .*(Audio|Card Reader|Ethernet)", O),
         new(@"^Microsoft\.(Windows|Xbox|Zune|Bing|Getstarted|People|YourPhone|GetHelp|MicrosoftSolitaire|WindowsCalculator|Paint|ScreenSketch|StorePurchaseApp|DesktopAppInstaller|VCLibs|UI\.Xaml|NET\.Native|Services\.Store|WindowsStore|HEIFImageExtension|VP9VideoExtensions|WebMediaExtensions|WebpImageExtension|RawImageExtension|SecHealthUI|MicrosoftEdge\.Stable|Winget)", O),

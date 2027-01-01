@@ -288,7 +288,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
         return Task.FromResult<IReadOnlyList<(string Id, string Name)>?>(field?.Options.ToList());
     }
 
-    public Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct)
+    public Task<GridChange> SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct)
     {
         lock (_lock)
         {
@@ -299,6 +299,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             if (field is null || field.Type != "grid")
                 throw new TopdeskApiException(HttpStatusCode.BadRequest, "POST", "/tas/api/assetmgmt/assets/{id}", $"'{gridFieldId}' is not a grid field.");
             var columns = GridColumns.GetValueOrDefault(gridFieldId);
+            var before = _grids.GetValueOrDefault((assetId, gridFieldId)) ?? [];
             _grids[(assetId, gridFieldId)] = rows.Select(r => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>(
                 r.Where(kv => columns is null || columns.Any(c => TopdeskClient.SameColumn(c, kv.Key)))
                     .Select(kv => KeyValuePair.Create(kv.Key, StoreGridValue is { } store ? store(kv.Key, kv.Value) : kv.Value)))).ToList();
@@ -308,8 +309,9 @@ public sealed class FakeTopdeskClient : ITopdeskClient
                 ["rowCount"] = rows.Count.ToString(CultureInfo.InvariantCulture),
                 ["rows"] = JsonSerializer.Serialize(rows),
             });
+            return Task.FromResult(new GridChange(before.ToList(),
+                rows.Select(r => (IReadOnlyDictionary<string, string?>)r.Where(kv => columns is null || columns.Any(c => TopdeskClient.SameColumn(c, kv.Key))).ToDictionary()).ToList()));
         }
-        return Task.CompletedTask;
     }
 
     /// <summary>How often the rows of a grid were compared, and whether that fails (for tests).</summary>

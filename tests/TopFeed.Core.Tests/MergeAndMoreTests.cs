@@ -233,6 +233,12 @@ public class SoftwareTests
 
     [Theory]
     [InlineData("Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135")]
+    [InlineData("Visual C++ 2015-2022 Redistributable (x64) - 14.38.33135")]
+    // As Falcon names them.
+    [InlineData("Visual c++")]
+    [InlineData("Vbscript")]
+    [InlineData(".Net Framework")]
+    [InlineData("ASP.NET Core Runtime")]
     [InlineData("Realtek Audio Driver")]
     [InlineData("Microsoft.WindowsCalculator")]
     [InlineData("Microsoft.HEVCVideoExtension")]
@@ -264,6 +270,11 @@ public class SoftwareTests
 
     [Theory]
     [InlineData("LibreOffice 24.8.3.2")]
+    [InlineData("Visual Studio Tools For Applications")]
+    [InlineData("Visual Studio Code")]
+    [InlineData("Microsoft Visual C++ Build Tools")]
+    [InlineData("VBScript Editor")]
+    [InlineData(".NET Reflector")]
     [InlineData("LibreCAD")]
     [InlineData("Liberica JDK 21")]
     [InlineData("libreoffice-core")]

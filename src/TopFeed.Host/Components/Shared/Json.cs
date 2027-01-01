@@ -5,6 +5,9 @@ namespace TopFeed.Host.Components.Shared;
 /// <summary>JSON display helpers for before/after views.</summary>
 public static class JsonView
 {
+    // Shown as text, which the page encodes itself: "&" and "+" need no \u0026 and \u002B.
+    private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     public sealed record DiffRow(string Key, string? Before, string? After)
     {
         public bool Changed => !string.Equals(Before, After, StringComparison.Ordinal);
@@ -25,7 +28,7 @@ public static class JsonView
         try
         {
             using var doc = JsonDocument.Parse(s);
-            return JsonSerializer.Serialize(doc.RootElement, new JsonSerializerOptions { WriteIndented = true });
+            return JsonSerializer.Serialize(doc.RootElement, Readable);
         }
         catch (JsonException)
         {

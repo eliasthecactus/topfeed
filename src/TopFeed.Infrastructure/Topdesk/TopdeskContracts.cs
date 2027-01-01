@@ -68,9 +68,9 @@ public interface ITopdeskClient
 
     /// <summary>
     /// Makes the rows of a data grid field on an asset the given rows. A row with the same <paramref name="rowKey"/> values
-    /// as one already there is updated in place; null or empty replaces changed rows.
+    /// as one already there is updated in place; null or empty replaces changed rows. Returns the rows before and after.
     /// </summary>
-    Task SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct);
+    Task<GridChange> SetGridAsync(string assetId, string gridFieldId, IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, IReadOnlyList<string>? rowKey, CancellationToken ct);
 
     /// <summary>
     /// Compares the rows of a data grid field on an asset with the given ones, without writing. Columns the rows do not

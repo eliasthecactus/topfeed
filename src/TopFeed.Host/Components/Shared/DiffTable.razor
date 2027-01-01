@@ -11,8 +11,8 @@
             {
                 <tr>
                     <td class="tf-nowrap">@(KeyText?.Invoke(row.Key) ?? row.Key)</td>
-                    <td>@if (row.Changed) { <span class="tf-before" title="@Id(row.Key, row.Before)">@(_names.Text(row.Key, row.Before) ?? "(empty)")</span> } else { <span title="@Id(row.Key, row.Before)">@_names.Text(row.Key, row.Before)</span> }</td>
-                    <td>@if (row.Changed) { <span class="tf-after" title="@Id(row.Key, row.After)">@(_names.Text(row.Key, row.After) ?? "(empty)")</span> } else { <span title="@Id(row.Key, row.After)">@_names.Text(row.Key, row.After)</span> }</td>
+                    <td>@if (row.Changed) { <span class="tf-before" title="@Id(row.Key, row.Before)">@(_names.Text(row.Key, row.Before) ?? EmptyText)</span> } else { <span title="@Id(row.Key, row.Before)">@_names.Text(row.Key, row.Before)</span> }</td>
+                    <td>@if (row.Changed) { <span class="tf-after" title="@Id(row.Key, row.After)">@(_names.Text(row.Key, row.After) ?? EmptyText)</span> } else { <span title="@Id(row.Key, row.After)">@_names.Text(row.Key, row.After)</span> }</td>
                 </tr>
             }
         </tbody>
@@ -35,6 +35,8 @@ else
     [Parameter] public string? After { get; set; }
     [Parameter] public bool OnlyChanges { get; set; }
     [Parameter] public string KeyHeader { get; set; } = "Field";
+    /// <summary>For the side that has no value.</summary>
+    [Parameter] public string EmptyText { get; set; } = "(empty)";
     [Parameter] public Func<string, string>? KeyText { get; set; }
 
     private OptionNames.Lookup _names = OptionNames.Lookup.Empty;
