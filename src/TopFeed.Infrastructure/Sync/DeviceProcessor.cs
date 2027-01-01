@@ -1,4 +1,5 @@
 using TopFeed.Core.Classification;
+using TopFeed.Core.Dns;
 using TopFeed.Core.DryRun;
 using TopFeed.Core.Matching;
 using TopFeed.Core.Merging;
@@ -436,6 +437,9 @@ public sealed record ProcessContext(
     /// <summary>The warranties looked up at Lenovo, by normalized serial number, and when.</summary>
     public IReadOnlyDictionary<string, (Warranty Warranty, DateTimeOffset At)> Warranties { get; init; } = new Dictionary<string, (Warranty, DateTimeOffset)>();
 
+    /// <summary>The integrations that read DNS names (<see cref="DnsNames.ReadBy"/>).</summary>
+    public IReadOnlyList<string> DnsReadBy { get; init; } = [];
+
     /// <summary>What was different in TOPdesk, for the grids <see cref="DeviceProcessor.CheckGridsAsync"/> found changed in this run.</summary>
     internal Dictionary<(Guid DeviceId, string FieldId), string> GridDifferences { get; } = [];
     /// <summary>Grids TOPdesk still shows with other values right after they were written.</summary>
@@ -685,6 +689,14 @@ public sealed class DeviceProcessor
                 && Core.Normalization.SerialNormalizer.Normalize(serial) is { } key && ctx.Warranties.TryGetValue(key, out var warranty))
                 foreach (var (field, value) in warranty.Warranty.Fields())
                     fields[field] = new(value, SourceKind.Lenovo, key, warranty.At, "looked up at Lenovo by the serial number");
+            // Found by the stage before this one. What was merged last time does not stay: an address can have moved.
+            fields.Remove(FieldKeys.DnsNames);
+            fields.Remove(FieldKeys.DnsAliases);
+            var dns = Json.TryRead<List<DeviceDnsName>>(d.DnsNamesJson) ?? [];
+            if (DeviceDnsName.Text(dns, aliases: false) is { } names)
+                fields[FieldKeys.DnsNames] = new(names, SourceKind.ActiveDirectory, "DNS", ctx.Now, "static entries in DNS with an address of this device");
+            if (DeviceDnsName.Text(dns, aliases: true) is { } aliases)
+                fields[FieldKeys.DnsAliases] = new(aliases, SourceKind.ActiveDirectory, "DNS", ctx.Now, "aliases (CNAME) in DNS that lead to this device");
             merged = merged with { Fields = fields };
 
             // Template routing: only a rule that holds and flags raises "Wrong template", never the fallback template.
@@ -778,22 +790,38 @@ public sealed class DeviceProcessor
         var mappings = template.Fields.Select(m => m.WithOptions(ctx.DropdownOptions.GetValueOrDefault(m.TopdeskFieldId))).ToList();
         merged = WithCardKey(merged, d, mappings, ctx);
         var current = Json.TryRead<Dictionary<string, string?>>(d.TopdeskFieldsJson) ?? new();
+        merged = WithoutOldDnsNames(merged, mappings, current, pushed, ctx);
         var diff = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings, LocalTime.ParseDate);
         d.ManualConflictsJson = diff.Conflicts.Count > 0 ? Json.Write(diff.Conflicts) : null;
         d.WriteNotesJson = diff.Skipped.Count > 0 ? Json.Write(diff.Skipped) : null;
         if (diff.IsEmpty) return true;
 
+        // The DNS names come from an integration that need not know the device itself. When that one is in dry run, only the
+        // names wait for it, and not everything else about the device.
+        var dnsFrom = (Json.TryRead<List<DeviceDnsName>>(d.DnsNamesJson) ?? []).Select(n => n.Integration).Distinct().ToList();
+        if (dnsFrom.Count == 0) dnsFrom = [.. ctx.DnsReadBy];
+        var holdDns = diff.Changes.Any(IsDns) && !ctx.Actions.IsDry(WriteKind.TopdeskFieldUpdate, causing) && ctx.Actions.IsDry(WriteKind.TopdeskFieldUpdate, dnsFrom);
+        List<FieldChange> ToWrite(TopdeskChangeSet set) => set.Changes.Where(c => !holdDns || !IsDns(c)).ToList();
+        if (holdDns)
+        {
+            await ctx.Actions.RunAsync(Plan(diff.Changes.Where(IsDns).ToList()), () => Task.CompletedTask, PendingSlot.Device(d.Id, "dns"), ct);
+            diff = diff with { Changes = ToWrite(diff) };
+            if (diff.IsEmpty) return true;
+        }
+
         if (diff.Changes.Any(c => c.FieldKey == FieldKeys.Serial && !string.IsNullOrWhiteSpace(c.CurrentValue)))
             ctx.Actions.RecordSerial(causing);
         var slot = PendingSlot.Device(d.Id, "fields");
-        var payload = diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => (string?)c.NewValue);
-        var plan = new PlannedAction(
+        // Only null empties a field, also one that is no text field.
+        var payload = diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => c.NewValue.Length == 0 ? null : c.NewValue);
+        PlannedAction Plan(IReadOnlyList<FieldChange> changes) => new(
             WriteKind.TopdeskFieldUpdate, d.TopdeskAssetId,
-            $"Update {d.TopdeskName}: {string.Join(", ", diff.Changes.Select(c => c.FieldKey))}",
-            Json.Write(diff.Changes.ToDictionary(c => c.TopdeskFieldId, c => c.CurrentValue)),
-            Json.Write(payload),
-            string.Join("; ", diff.Changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
-            d.Id, causing);
+            $"Update {d.TopdeskName}: {string.Join(", ", changes.Select(c => c.FieldKey))}",
+            Json.Write(changes.ToDictionary(c => c.TopdeskFieldId, c => c.CurrentValue)),
+            Json.Write(changes.ToDictionary(c => c.TopdeskFieldId, c => (string?)c.NewValue)),
+            string.Join("; ", changes.Select(c => $"{c.FieldKey}: {c.Reason}")),
+            d.Id, changes.Any(IsDns) ? causing.Union(dnsFrom).ToList() : causing);
+        var plan = Plan(diff.Changes);
         if (!ctx.Actions.IsDry(plan.Kind, causing))
         {
             TopdeskAsset? asset;
@@ -823,7 +851,7 @@ public sealed class DeviceProcessor
             foreach (var field in known) current.TryAdd(field, null);
             var fresh = TopdeskDiff.Compute(merged, current, pushed.ToDictionary(kv => kv.Key, kv => kv.Value.Value), mappings, LocalTime.ParseDate);
             d.ManualConflictsJson = fresh.Conflicts.Count > 0 ? Json.Write(fresh.Conflicts) : null;
-            if (!diff.Changes.SequenceEqual(fresh.Changes))
+            if (!diff.Changes.SequenceEqual(ToWrite(fresh)))
             {
                 TopdeskReader.Refresh(d, asset, ctx.Mapping, ctx.Now);
                 await ctx.Actions.RecordFailureAsync(plan, "TOPdesk fields changed after the preview. Retrying with the current values.", slot);
@@ -894,6 +922,24 @@ public sealed class DeviceProcessor
             {
                 [AssetCardKeys.FieldKey] = new MergedField(key, SourceKind.Topdesk, d.TopdeskAssetId, null, "key of the TopFeed card of this asset"),
             },
+        };
+    }
+
+    private static bool IsDns(FieldChange c) => c.FieldKey is FieldKeys.DnsNames or FieldKeys.DnsAliases;
+
+    /// <summary>
+    /// A value nobody reports any more stays in TOPdesk. Not so a DNS name: it leads somewhere else now, or nowhere. What
+    /// TopFeed wrote is emptied, as long as DNS is read. Only here, like the card key: an empty text is no value of the device.
+    /// </summary>
+    private static MergedDevice WithoutOldDnsNames(MergedDevice merged, List<FieldMapping> mappings, Dictionary<string, string?> current,
+        Dictionary<string, TopdeskPushedStateEntity> pushed, ProcessContext ctx)
+    {
+        if (ctx.DnsReadBy.Count == 0) return merged;
+        var gone = mappings.Where(m => m.FieldKey is FieldKeys.DnsNames or FieldKeys.DnsAliases && merged.Get(m.FieldKey) is null
+            && !string.IsNullOrWhiteSpace(current.GetValueOrDefault(m.TopdeskFieldId)) && !string.IsNullOrWhiteSpace(pushed.GetValueOrDefault(m.TopdeskFieldId)?.Value)).Select(m => m.FieldKey).Distinct().ToList();
+        return gone.Count == 0 ? merged : merged with
+        {
+            Fields = merged.Fields.Concat(gone.Select(key => KeyValuePair.Create(key, new MergedField("", SourceKind.ActiveDirectory, "DNS", null, "no name in DNS leads to this device any more")))).ToDictionary(),
         };
     }
 

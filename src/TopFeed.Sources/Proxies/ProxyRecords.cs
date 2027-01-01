@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.IO.Compression;
 using System.Text.Json;
+using TopFeed.Core.Dns;
 using TopFeed.Core.Model;
 using TopFeed.Sources.Storage;
 
@@ -18,17 +19,24 @@ public static class ProxyRecords
     /// <summary>The most a part may have after it was unpacked: one record with a very long software list can be larger than a part.</summary>
     public const int MaxPartSize = 32 * 1024 * 1024;
 
-    public static List<byte[]> Pack(IReadOnlyList<SourceRecord> records, int partSize = PartSize)
+    public static List<byte[]> Pack(IReadOnlyList<SourceRecord> records, int partSize = PartSize) =>
+        Pack(records.Select(r => new ProxyRecord(r, r.UnreadFields.Count == 0 ? null : [.. r.UnreadFields])), partSize);
+
+    /// <summary>A large zone is cut into pieces with the same name.</summary>
+    public static List<byte[]> PackZones(IReadOnlyList<DnsZone> zones, int partSize = PartSize) =>
+        Pack(zones.SelectMany(z => z.Entries.Count == 0 ? [z] : z.Entries.Chunk(1000).Select(c => new DnsZone(z.Name, c))), partSize);
+
+    private static List<byte[]> Pack<T>(IEnumerable<T> items, int partSize)
     {
         var parts = new List<byte[]>();
         var raw = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(raw);
         var open = false;
-        foreach (var r in records)
+        foreach (var item in items)
         {
             if (!open) writer.WriteStartArray();
             open = true;
-            JsonSerializer.Serialize(writer, new ProxyRecord(r, r.UnreadFields.Count == 0 ? null : [.. r.UnreadFields]), Json.Options);
+            JsonSerializer.Serialize(writer, item, Json.Options);
             writer.Flush();
             if (raw.WrittenCount >= partSize) Close();
         }
@@ -53,7 +61,19 @@ public static class ProxyRecords
     /// and values that are missing where the rest of TopFeed relies on them, would otherwise stop whole sync runs.
     /// </summary>
     /// <exception cref="InvalidDataException">The part cannot be used, with a reason for people.</exception>
-    public static List<SourceRecord> Unpack(ReadOnlyMemory<byte> part, SourceKind kind)
+    public static List<SourceRecord> Unpack(ReadOnlyMemory<byte> part, SourceKind kind) => [.. Unpack<ProxyRecord>(part).Select(r => Clean(r, kind))];
+
+    /// <summary>The DNS zones of a part.</summary>
+    /// <exception cref="InvalidDataException"><inheritdoc cref="Unpack(ReadOnlyMemory{byte}, SourceKind)" path="/exception"/></exception>
+    public static List<DnsZone> UnpackZones(ReadOnlyMemory<byte> part)
+    {
+        static bool IsName(string? name) => name is { Length: > 0 and <= 255 };
+        return [.. Unpack<DnsZone>(part).Select(z => z is { Entries: { } entries } && IsName(z.Name)
+            ? z with { Entries = [.. entries.Where(e => e is not null && IsName(e.Name) && IsName(e.Value) && (e.Type == DnsType.CNAME || DnsAddress.Normalize(e.Value) == e.Value))] }
+            : throw new InvalidDataException("a DNS zone has no name or no entries"))];
+    }
+
+    private static List<T?> Unpack<T>(ReadOnlyMemory<byte> part)
     {
         try
         {
@@ -68,8 +88,7 @@ public static class ProxyRecords
                     unpacked.Write(buffer, 0, n);
                 }
             }
-            var records = JsonSerializer.Deserialize<List<ProxyRecord?>>(unpacked.GetBuffer().AsSpan(0, (int)unpacked.Length), ProxyProtocol.JsonOptions) ?? [];
-            return [.. records.Select(r => Clean(r, kind))];
+            return JsonSerializer.Deserialize<List<T?>>(unpacked.GetBuffer().AsSpan(0, (int)unpacked.Length), ProxyProtocol.JsonOptions) ?? [];
         }
         catch (JsonException ex) { throw new InvalidDataException($"a record cannot be read ({ex.Message})", ex); }
     }

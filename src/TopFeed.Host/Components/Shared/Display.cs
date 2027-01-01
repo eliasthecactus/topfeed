@@ -99,6 +99,8 @@ public static class Display
         [FieldKeys.LastLoggedOnUser] = "Last logged-on user",
         [FieldKeys.IpAddress] = "IP address",
         [FieldKeys.PrivateIpAddresses] = "IP addresses (Splashtop)",
+        [FieldKeys.DnsNames] = "DNS names",
+        [FieldKeys.DnsAliases] = "DNS aliases",
         [FieldKeys.BitLocker] = "BitLocker",
         [FieldKeys.SecureBoot] = "Secure Boot",
         [FieldKeys.Tpm] = "TPM",

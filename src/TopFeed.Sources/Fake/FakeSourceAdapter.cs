@@ -17,7 +17,8 @@ public sealed class FakeSourceAdapter(IntegrationType type, FakeFleet fleet) : I
     public Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
     {
         var id = config.IntegrationIdOrKind();
-        return Task.FromResult(SourceFetchResult.Complete(Records(fleet, type, id)));
+        var result = SourceFetchResult.Complete(Records(fleet, type, id));
+        return Task.FromResult(type == IntegrationType.ActiveDirectory && config.Flag(ActiveDirectory.ActiveDirectoryAdapter.ReadDns, false) ? result with { Dns = new(FakeDns.Zones(fleet), IsComplete: true) } : result);
     }
 
     public Task<ConnectionTestResult> TestAsync(IntegrationConfig config, CancellationToken ct) =>

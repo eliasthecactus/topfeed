@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using TopFeed.Core.Dns;
 
 namespace TopFeed.Proxy.Tests;
 
@@ -258,5 +259,27 @@ public sealed class WorkerTests
         await proxy.AddAsync();
         await proxy.ContactAsync();
         Assert.Empty(_topfeed.Requests);
+    }
+
+    [Fact]
+    public async Task DNS_zones_go_only_to_a_TopFeed_that_takes_them()
+    {
+        await using var proxy = await StartAsync();
+        DnsZone[] zones = [new("ot.example.ch", [new("h1.ot.example.ch", DnsType.A, "10.90.0.1")]), new("plant.example.ch", [])];
+        proxy.Sources.Read = (_, _) => Task.FromResult(SourceFetchResult.Complete(TestSources.Machines(1, 2)) with { Dns = new(zones, IsComplete: true) });
+        await proxy.ContactAsync();
+        var s = _topfeed.LastSnapshot;
+        Assert.Equal((1, 0, 2), (s.Parts, s.DnsParts, s.Records));
+        Assert.Single(_topfeed.Requests, r => r.Method == "PUT");
+
+        _topfeed.TakesDns = true;
+        _topfeed.Instead = a => a.Method == "PUT" && a.Path.EndsWith("/0", StringComparison.Ordinal) ? FakeTopFeed.Json(HttpStatusCode.OK, new ProxySnapshotAnswer(ProxySnapshotAnswer.Send, [1])) : null;
+        _topfeed.Order = i => new(i.Key, false, "again", null);
+        await proxy.ContactAsync();
+        s = _topfeed.LastSnapshot;
+        Assert.Equal((2, 1, true, 2), (s.Parts, s.DnsParts, s.DnsComplete, s.Records));
+        var arrived = ProxyRecords.UnpackZones(_topfeed.Requests.Last(r => r.Method == "PUT").Body);
+        Assert.Equal(["ot.example.ch", "plant.example.ch"], arrived.Select(z => z.Name));
+        Assert.Equal(zones[0].Entries, arrived[0].Entries);
     }
 }

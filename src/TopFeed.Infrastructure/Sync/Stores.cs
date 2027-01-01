@@ -263,6 +263,8 @@ public sealed class IntegrationStore(IDbContextFactory<TopFeedDbContext> dbFacto
         if (affectedDevices.Count > 0)
             await db.Devices.Where(d => affectedDevices.Contains(d.Id))
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true).SetProperty(d => d.DirtyReason, "integration deleted"), ct);
+        // The names leave the devices in the next sync run.
+        await db.DnsZones.Where(z => z.IntegrationId == id).ExecuteDeleteAsync(ct);
         if (e.Type == nameof(IntegrationType.Lenovo)) await Warranties.WarrantyLookup.ForgetAsync(db, ct);
         db.Integrations.Remove(e);
         db.ConfigAudit.Add(new ConfigAuditEntity { At = DateTimeOffset.UtcNow, User = user, Area = "integration", Key = id, OldValue = e.Name, NewValue = "(deleted)" });

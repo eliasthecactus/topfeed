@@ -42,6 +42,10 @@ public static class FieldKeys
     public const string IpAddress = "ip_address";
     /// <summary>All addresses of a computer whose source does not say which adapter has which (Splashtop).</summary>
     public const string PrivateIpAddresses = "private_ip_addresses";
+    /// <summary>Names in DNS that someone entered for an address of the device (<see cref="Dns.DnsAssignment"/>), comma-separated. Found by TopFeed in the zones of Active Directory.</summary>
+    public const string DnsNames = "dns_names";
+    /// <summary>Names in DNS that point to another name of the device (CNAME), comma-separated.</summary>
+    public const string DnsAliases = "dns_aliases";
     public const string BitLocker = "bitlocker";
     public const string SecureBoot = "secure_boot";
     public const string Tpm = "tpm";

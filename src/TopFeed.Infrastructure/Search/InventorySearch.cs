@@ -6,7 +6,7 @@ using TopFeed.Infrastructure.Sync;
 namespace TopFeed.Infrastructure.Search;
 
 /// <summary>Which value of something a word was found in. The names are used in the SQL below.</summary>
-public enum FoundIn { Name, AssetId, Hostname, Serial, VmName, PrimaryUser, LastUser, Ip, Mac, Product, Publisher, Version, Title }
+public enum FoundIn { Name, AssetId, Hostname, Serial, VmName, PrimaryUser, LastUser, Ip, Mac, Dns, Product, Publisher, Version, Title }
 
 /// <summary>A value that a word of the search was found in.</summary>
 public sealed record SearchMatch(FoundIn In, string Value);
@@ -41,14 +41,14 @@ public static class InventorySearch
 {
     /// <summary>What a device or machine is found by.</summary>
     public static IReadOnlyList<FoundIn> DeviceValues { get; } =
-        [FoundIn.Name, FoundIn.AssetId, FoundIn.Hostname, FoundIn.Serial, FoundIn.VmName, FoundIn.PrimaryUser, FoundIn.LastUser, FoundIn.Ip, FoundIn.Mac];
+        [FoundIn.Name, FoundIn.AssetId, FoundIn.Hostname, FoundIn.Serial, FoundIn.VmName, FoundIn.PrimaryUser, FoundIn.LastUser, FoundIn.Ip, FoundIn.Mac, FoundIn.Dns];
 
     /// <summary>The merged values behind <see cref="FoundIn"/>, for those a TOPdesk field can be mapped to.</summary>
     public static IReadOnlyDictionary<string, FoundIn> ByFieldKey { get; } = new Dictionary<string, FoundIn>
     {
         [FieldKeys.Hostname] = FoundIn.Hostname, [FieldKeys.Serial] = FoundIn.Serial, [FieldKeys.VmName] = FoundIn.VmName,
         [FieldKeys.PrimaryUser] = FoundIn.PrimaryUser, [FieldKeys.LastLoggedOnUser] = FoundIn.LastUser,
-        [FieldKeys.IpAddress] = FoundIn.Ip, [FieldKeys.PrivateIpAddresses] = FoundIn.Ip,
+        [FieldKeys.IpAddress] = FoundIn.Ip, [FieldKeys.PrivateIpAddresses] = FoundIn.Ip, [FieldKeys.DnsNames] = FoundIn.Dns, [FieldKeys.DnsAliases] = FoundIn.Dns,
     };
 
     // Parameters: {0} words, {1} can be an IP address, {2} digits of a MAC address or "", {3} values to look in, {4} one of the
@@ -109,6 +109,9 @@ public static class InventorySearch
           select d.id, f.kind, e.value from devices d
           cross join lateral jsonb_each_text(d.topdesk_fields_json) as e(field, value)
           join unnest({"{5}"}::text[], {"{6}"}::text[]) as f(field, kind) on f.field = e.field
+          where d.topdesk_read_at is not null
+          union all
+          select d.id, 'Dns', n ->> 'name' from devices d cross join lateral jsonb_array_elements(d.dns_names_json) as n
           where d.topdesk_read_at is not null
           union all
           select r.device_id, v.kind, v.value from source_records r cross join lateral (values ('Hostname', r.hostname), ('Serial', r.serial)) as v(kind, value)

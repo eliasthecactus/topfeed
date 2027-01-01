@@ -76,7 +76,11 @@ public sealed class ScaleBenchmark(ITestOutputHelper output)
                 ("vcenter-1", IntegrationType.VCenter),
             ];
             foreach (var (id, type) in all)
-                await store.SaveAsync(new IntegrationEntity { Id = id, Type = type.ToString(), Name = id, Enabled = true, DryRun = true, UseFake = true, IntervalMinutes = 60 },
+                await store.SaveAsync(new IntegrationEntity
+                    {
+                        Id = id, Type = type.ToString(), Name = id, Enabled = true, DryRun = true, UseFake = true, IntervalMinutes = 60,
+                        SettingsJson = type == IntegrationType.ActiveDirectory && Environment.GetEnvironmentVariable("TOPFEED_SCALE_DNS") != "0" ? """{"readDns":"true"}""" : "{}",
+                    },
                     new Dictionary<string, string>(), "test");
             var orchestrator = sp.GetRequiredService<SyncOrchestrator>();
 

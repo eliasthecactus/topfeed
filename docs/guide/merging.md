@@ -91,7 +91,7 @@ Installations that saved their rules before this field existed use their default
 
 TOPdesk refuses a text that is longer than the field allows. The other fields are still written, and the device page shows the refused one. Map it to a field that is long enough, or shorten it with a [value rule](../admin/fields.md) (Extract, pattern `^.{0,100}`).
 
-Emptying the description in every source does not empty the TOPdesk field: TopFeed writes no empty values.
+Emptying the description in every source does not empty the TOPdesk field: TopFeed writes no empty values, except for [DNS names](../sources/active-directory.md#in-topdesk) that are gone.
 
 ### Descriptions of all sources
 

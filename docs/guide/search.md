@@ -6,7 +6,7 @@ It finds:
 
 | Group | Found by |
 | --- | --- |
-| Devices | Name and ID of the asset, hostname, serial number, name of the virtual machine, primary user, last logged-on user, IP address, MAC address |
+| Devices | Name and ID of the asset, hostname, serial number, name of the virtual machine, primary user, last logged-on user, IP address, MAC address, [name in DNS](../sources/active-directory.md#dns-names) |
 | Not in TOPdesk | The same values of machines that have no asset, and of records that are out of scope |
 | Software | Product, publisher, and with one of them the version (`7-zip 24`) |
 | Alerts | Title of open and acknowledged alerts |
@@ -19,6 +19,7 @@ A line below each hit says which value fits, when it is not the name itself.
 - **Every word has to be found**, each in any value: `anna 10.20` finds the devices of Anna in that network.
 - An **IP address** is found from its start: `10.20.` finds `10.20.0.4`, but `20.0.4` does not.
 - A **MAC address** can be written with colons, hyphens, dots or without any: `AA:BB:CC`, `aa-bb-cc-dd-ee-ff`, `aabbccddeeff`.
+- A **name in DNS** finds the device it leads to: `intranet.example.com` the web server behind it. Only devices with an asset have such names.
 - Upper and lower case are the same. There are no wildcards.
 - The best hits come first: a value that is exactly the word, then one that starts with it, then the rest.
 

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TopFeed.Core.Alerts;
+using TopFeed.Core.Dns;
 using TopFeed.Core.Model;
 using TopFeed.Infrastructure.Integrations;
 using TopFeed.Infrastructure.Persistence;
@@ -508,5 +509,64 @@ public sealed class IntegrationProxyTests
         }
         await proxies.RevokeAsync(id, "admin");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(http, HttpMethod.Post, via + "/api/v1/agent/checkin", secret, new StringContent("{}"), headers: address)).Status);
+    }
+
+    [Fact]
+    public async Task DNS_zones_come_with_a_delivery_and_stay_when_one_has_none()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var proxy = new Proxy(p);
+        proxy.Has.Clear();
+        proxy.Has.Add(new() { Key = "dc", Type = "ActiveDirectory", Name = "AD OT", Enabled = true, IntervalMinutes = 60, Settings = new Dictionary<string, string> { ["readDns"] = "true" } });
+        await proxy.ApprovedAsync();
+        Assert.True((await proxy.CheckInAsync()).TakesDns);
+        const string ad = "ot-hall-3-dc";
+        Assert.Contains("readDns", (await StoredAsync(p, ad)).SettingsJson);
+        var computer = new SourceRecord
+        {
+            Source = SourceKind.ActiveDirectory, RecordId = Guid.NewGuid().ToString(), LastSeen = DateTimeOffset.UtcNow, Ids = new() { Hostname = "ot-1" },
+            Fields = new Dictionary<string, FieldValue> { ["hostname"] = new("ot-1") },
+        };
+        List<DnsZone> zones =
+        [
+            new("ot.example.ch", [.. Enumerable.Range(0, 2500).Select(n => new DnsEntry($"h{n}.ot.example.ch", DnsType.A, $"10.90.{n / 250}.{n % 250 + 1}"))]),
+            new("plant.example.ch", [new("historian.plant.example.ch", DnsType.CNAME, "h1.ot.example.ch")]),
+        ];
+
+        async Task<(ProxySnapshotAnswer Answer, string? WaitedFor)> SendAsync(DnsReading? dns, int dnsParts = -1)
+        {
+            var id = await proxy.IdAsync();
+            var records = ProxyRecords.Pack([computer]);
+            var read = dns is null ? [] : ProxyRecords.PackZones(dns.Zones, partSize: 20_000);
+            byte[][] parts = [.. records, .. read];
+            var s = new ProxySnapshot
+            {
+                Id = Guid.NewGuid(), Integration = "dc", SentAt = DateTimeOffset.UtcNow, ReadAt = DateTimeOffset.UtcNow, Parts = parts.Length,
+                DnsParts = dnsParts < 0 ? read.Count : dnsParts, DnsComplete = dns?.IsComplete == true, Records = 1, IsComplete = true,
+            };
+            var last = await proxy.Service.AnnounceAsync(id, s);
+            foreach (var n in last.Answer.Missing) last = await proxy.Service.TakePartAsync(id, s.Id, n, parts[n]);
+            return last;
+        }
+        Task<Dictionary<string, int>> Stored() => p.QueryAsync(async db => (await db.DnsZones.AsNoTracking().Where(z => z.IntegrationId == ad).ToListAsync()).ToDictionary(z => z.Zone, z => Json.Read<List<DnsEntry>>(z.EntriesJson).Count));
+
+        Assert.Equal(ProxySnapshotAnswer.Done, (await SendAsync(new(zones, IsComplete: true))).Answer.Status);
+        await p.RunAsync();
+        Assert.Equal(new() { ["ot.example.ch"] = 2500, ["plant.example.ch"] = 1 }, await Stored());
+        Assert.Equal(1, await p.QueryAsync(db => db.SourceRecords.CountAsync(r => r.IntegrationId == ad && !r.IsDeleted)));
+
+        // A proxy of before sends none: what is known stays. The same for a zone that could not be read this time.
+        Assert.Equal(ProxySnapshotAnswer.Done, (await SendAsync(null)).Answer.Status);
+        await p.RunAsync();
+        Assert.Equal(2, (await Stored()).Count);
+        await SendAsync(new([zones[1]], IsComplete: false));
+        await p.RunAsync();
+        Assert.Equal(2, (await Stored()).Count);
+        await SendAsync(new([zones[1]], IsComplete: true));
+        await p.RunAsync();
+        Assert.Equal(["plant.example.ch"], (await Stored()).Keys);
+
+        // More parts with zones than parts is no delivery.
+        Assert.Equal(ProxySnapshotAnswer.Refused, (await SendAsync(new(zones, IsComplete: true), dnsParts: 99)).Answer.Status);
     }
 }

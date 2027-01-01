@@ -58,6 +58,12 @@ thead th { color: var(--quiet); font-size: 12px; border-bottom: 1px solid var(--
 .names { margin: 0; padding: 0; list-style: none; columns: 2 120px; column-gap: 16px; }
 .names li { overflow-wrap: anywhere; break-inside: avoid; }
 
+/* A name in DNS stays in one piece, and where it leads goes to the next line when both do not fit. */
+.leads-to { margin: 0; padding: 0; list-style: none; }
+.leads-to li { padding: 1px 0; }
+.leads-to span { display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: top; }
+.leads-to .to { color: var(--quiet); }
+
 .weeks { display: block; max-width: 100%; height: auto; }
 .weeks text { font-size: 11px; fill: var(--quiet); }
 .weeks .value { font-size: 12px; font-weight: 600; fill: var(--text); }

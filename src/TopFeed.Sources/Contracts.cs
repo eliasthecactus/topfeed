@@ -1,3 +1,4 @@
+using TopFeed.Core.Dns;
 using TopFeed.Core.Model;
 
 namespace TopFeed.Sources;
@@ -90,6 +91,9 @@ public sealed record SettingOption(string Value, string Text);
 public sealed record SourceFetchResult(IReadOnlyList<SourceRecord> Records, bool IsComplete, IReadOnlyList<string> Warnings)
 {
     public static SourceFetchResult Complete(IReadOnlyList<SourceRecord> records) => new(records, true, []);
+
+    /// <summary>The names in DNS, from Active Directory; null when they were not asked for.</summary>
+    public DnsReading? Dns { get; init; }
 }
 
 public sealed record ConnectionTestResult(bool Ok, string Message);

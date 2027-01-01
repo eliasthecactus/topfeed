@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using TopFeed.Core.Classification;
+using TopFeed.Core.Dns;
 using TopFeed.Core.Merging;
 using TopFeed.Core.Model;
 using TopFeed.Core.Normalization;
@@ -21,7 +22,7 @@ namespace TopFeed.Host.Card;
 /// </summary>
 public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFactory, IntegrationStore integrations, SettingsStore settings)
 {
-    private const int MaxMachines = 30, MaxAlerts = 8, MaxChanges = 10, MaxChangesPerField = 3, MaxVolumes = 12, MaxAddresses = 8, MaxOthers = 10, MaxWeeks = 26;
+    private const int MaxMachines = 30, MaxAlerts = 8, MaxChanges = 10, MaxChangesPerField = 3, MaxVolumes = 12, MaxAddresses = 8, MaxOthers = 10, MaxWeeks = 26, MaxDnsNames = 12;
 
     /// <summary>The fields whose changes are shown.</summary>
     public static readonly IReadOnlyList<string> ChangeFields =
@@ -73,6 +74,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             .Join(db.Devices.AsNoTracking().Where(x => x.TopdeskReadAt != null), r => r.ChildDeviceId, x => x.Id, (r, x) => x);
         var machineCount = await machines.CountAsync(ct);
 
+        var dns = Json.TryRead<List<DeviceDnsName>>(d.DnsNamesJson) ?? [];
         return new DeviceAssetCard(d.TopdeskName, d.Id)
         {
             Kind = Kind(d),
@@ -89,6 +91,8 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
             VolumesFrom = drives is { } from ? Display.Source(from.Source) : null,
             Alerts = alerts.Select(a => new CardAlert(WithoutName(a.Title, d.TopdeskName), a.FirstRaisedAt, a.Status == "acknowledged")).ToList(),
             Changes = await ChangesAsync(db, d.Id, ct),
+            DnsNames = dns.OrderBy(n => n.Type == DnsType.CNAME).Take(MaxDnsNames).Select(n => (n.Name, n.PointsTo)).ToList(),
+            DnsNameCount = dns.Count,
             RunsOn = parent is null ? null : new CardPlacement(host, parent.Cluster, parent.PlacementSince),
             Machines = machineCount == 0 ? [] : await machines.Select(hostnameOrName)
                 .OrderBy(n => n.ToLower()).ThenBy(n => n).Take(MaxMachines).ToListAsync(ct),

@@ -130,7 +130,7 @@ public sealed partial class IntegrationProxies(IDbContextFactory<TopFeedDbContex
         await db.SaveChangesAsync(ct);
         await ForgetDeliveriesAsync(db, off, ct);
         await tx.CommitAsync(ct);
-        return new(ProxyStatus.Approved) { Name = proxy.Name, Integrations = orders };
+        return new(ProxyStatus.Approved) { Name = proxy.Name, Integrations = orders, TakesDns = true };
     }
 
     private async Task<ProxyOrder> TakeAsync(TopFeedDbContext db, IntegrationProxyEntity proxy, ProxyIntegration i, List<IntegrationEntity> stored, TimeSpan ahead, DateTimeOffset now, CancellationToken ct)
@@ -210,7 +210,7 @@ public sealed partial class IntegrationProxies(IDbContextFactory<TopFeedDbContex
     /// <returns><inheritdoc cref="TakePartAsync" path="/returns"/></returns>
     public async Task<(ProxySnapshotAnswer Answer, string? WaitedFor)> AnnounceAsync(Guid proxyId, ProxySnapshot s, CancellationToken ct = default)
     {
-        if (s.Id == Guid.Empty || s.Parts is < 0 or > ProxyProtocol.MaxParts || s.Records is < 0 or > ProxyProtocol.MaxRecords || s.Parts == 0 != (s.Records == 0))
+        if (s.Id == Guid.Empty || s.Parts is < 0 or > ProxyProtocol.MaxParts || s.Records is < 0 or > ProxyProtocol.MaxRecords || s.DnsParts < 0 || s.DnsParts > s.Parts || s.Parts == s.DnsParts != (s.Records == 0))
             return Refused("The delivery is too large, or its description is wrong.");
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -226,7 +226,7 @@ public sealed partial class IntegrationProxies(IDbContextFactory<TopFeedDbContex
             db.ProxySnapshots.Add(known = new ProxySnapshotEntity
             {
                 Id = s.Id, ProxyId = proxyId, IntegrationId = e.Id, StartedAt = now, ReadAt = Earlier(now - (s.SentAt - s.ReadAt), now),
-                Parts = s.Parts, Records = s.Records, IsComplete = s.IsComplete, Answers = Clip(s.Answers, 40),
+                Parts = s.Parts, DnsParts = s.DnsParts, DnsComplete = s.DnsComplete, Records = s.Records, IsComplete = s.IsComplete, Answers = Clip(s.Answers, 40),
                 WarningsJson = Json.Write(s.Warnings.Take(50).Select(w => Clip(w, 1000)).OfType<string>()),
             });
             await db.SaveChangesAsync(ct);
@@ -244,11 +244,15 @@ public sealed partial class IntegrationProxies(IDbContextFactory<TopFeedDbContex
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var about = await (from s in db.ProxySnapshots where s.Id == snapshotId && s.ProxyId == proxyId
-                           join i in db.Integrations on s.IntegrationId equals i.Id select new { i.Type, i.Enabled, s.Parts }).AsNoTracking().FirstOrDefaultAsync(ct);
+                           join i in db.Integrations on s.IntegrationId equals i.Id select new { i.Type, i.Enabled, s.Parts, s.DnsParts }).AsNoTracking().FirstOrDefaultAsync(ct);
         if (about is null || !about.Enabled || number < 0 || number >= about.Parts)
             return Refused("TopFeed does not wait for this part.");
-        int records;
-        try { records = ProxyRecords.Unpack(data, new IntegrationConfig { Id = "", Name = "", Type = Enum.Parse<IntegrationType>(about.Type) }.SourceKind).Count; }
+        var records = 0;
+        try
+        {
+            if (number >= about.Parts - about.DnsParts) ProxyRecords.UnpackZones(data);
+            else records = ProxyRecords.Unpack(data, new IntegrationConfig { Id = "", Name = "", Type = Enum.Parse<IntegrationType>(about.Type) }.SourceKind).Count;
+        }
         catch (InvalidDataException ex)
         {
             log.LogWarning("A delivery of integration proxy {Proxy} was refused: {Reason}", proxyId, ex.Message);

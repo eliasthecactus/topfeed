@@ -297,7 +297,7 @@
         }
     </FluentTab>
 
-    <FluentTab Header="Network" Tooltip="Network adapters with MAC and IP addresses, and whether each MAC address is used for matching.">
+    <FluentTab Header="Network" Tooltip="Network adapters with MAC and IP addresses, whether each MAC address is used for matching, and the names in DNS that lead to this device.">
         <div class="tf-grid-card">
             @if (_adapters.Count == 0)
             {
@@ -329,6 +329,22 @@
                 </div>
             }
         </div>
+        @if (_dnsNames.Count > 0)
+        {
+            <SectionCard Title="DNS names" Description="Static entries with an address of this device, and aliases that lead to it, from the DNS zones of Active Directory." Class="tf-mt">
+                <div class="tf-grid-scroll">
+                    <table class="tf-table tf-table-compact">
+                        <thead><tr><th>Name</th><th title="A and AAAA: the name has an address. CNAME: the name is an alias of another name.">Type</th><th>Points to</th><th>Zone</th></tr></thead>
+                        <tbody>
+                            @foreach (var n in _dnsNames)
+                            {
+                                <tr><td class="tf-wrap">@n.Name</td><td>@n.Type</td><td class="tf-wrap">@n.PointsTo</td><td class="tf-wrap">@n.Zone</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </SectionCard>
+        }
     </FluentTab>
 
     <FluentTab Header="@(_drives is { } n ? $"Drives ({n.Drives.Count})" : "Drives")" Tooltip="The built-in drives of this device with their size, used space and encryption.">
@@ -692,6 +708,7 @@
     private AgentEnrollmentEntity? _agent;
     private IReadOnlyList<DeviceLink> _links = [];
     private WarrantyEntity? _warranty;
+    private List<TopFeed.Core.Dns.DeviceDnsName> _dnsNames = [];
     private AgentConfig _agentCfg = new();
     private string _currentKeyId = "";
     private IReadOnlyCollection<string> _knownKeyIds = [];
@@ -745,6 +762,7 @@
         _d = await db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == Id);
         if (_d is null) return;
 
+        _dnsNames = Json.TryRead<List<TopFeed.Core.Dns.DeviceDnsName>>(_d.DnsNamesJson) ?? [];
         var mapping = await Settings.MappingAsync();
         var merged = Json.TryRead<Dictionary<string, MergedField>>(_d.MergedJson) ?? [];
         var td = Json.TryRead<Dictionary<string, string?>>(_d.TopdeskFieldsJson) ?? [];

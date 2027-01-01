@@ -1,3 +1,4 @@
+using TopFeed.Core.Dns;
 using TopFeed.Core.Model;
 using TopFeed.Sources.Security;
 using TopFeed.Sources.Common;
@@ -10,11 +11,14 @@ namespace TopFeed.Sources.ActiveDirectory;
 /// <summary>
 /// Active Directory computers via simple bind and paged search (full read each run, no USN delta). The connection is
 /// LDAPS (default), StartTLS or, if an administrator chooses it, unencrypted LDAP. Read only: bind and search, nothing else.
+/// On request it also reads the DNS zones in the directory (<see cref="AdDns"/>).
 /// </summary>
 public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logger, TrustedCaStore? trustedCas = null) : ISourceAdapter
 {
     public const string DefaultFilter = "(objectCategory=computer)";
     public const int PageSize = 1000;
+    /// <summary>The setting that switches the DNS zones on.</summary>
+    public const string ReadDns = "readDns";
     private static readonly TimeSpan TestSearchTimeout = TimeSpan.FromSeconds(30);
 
     public IntegrationType Type => IntegrationType.ActiveDirectory;
@@ -35,6 +39,8 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         new("bindDn", "Bind DN or UPN", Placeholder: "svc-topfeed@corp.example.ch"),
         new("password", "Bind password", IsSecret: true),
         new("searchTimeoutMinutes", "Search time limit (minutes)", Required: false, Placeholder: "30"),
+        new(ReadDns, "Also read DNS names", Required: false, Shared: true, Options: [new("false", "No"), new("true", "Yes")],
+            Help: "Static entries and aliases (CNAME) of all DNS zones on this domain controller, shown with the device that has the address. The domain controller must also be a DNS server."),
     ];
 
     public async Task<SourceFetchResult> FetchAsync(IntegrationConfig config, CancellationToken ct)
@@ -59,13 +65,69 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
                 logger.LogDebug("AD {Integration}: skipped {Count} references to other directory partitions", config.Name, references);
             var records = entries.Select(e => AdMapper.Map(integrationId, ToComputer(e))).OfType<SourceRecord>().ToList();
             logger.LogInformation("AD {Integration}: {Count} computer objects", config.Name, records.Count);
-            return SourceFetchResult.Complete(records);
+            if (!config.Flag(ReadDns, false)) return SourceFetchResult.Complete(records);
+            var warnings = new List<string>();
+            var dns = await ReadDnsAsync(conn, config, target, tls, warnings, ct).ConfigureAwait(false);
+            return new(records, true, warnings) { Dns = dns };
         }
         catch (AdStepException ex)
         {
             throw new SourceApiException("AD: " + AdErrors.Describe(ex, tls, target, config.Setting("baseDn")));
         }
     }
+
+    /// <summary>
+    /// The DNS zones. What goes wrong here is a warning: the computers were read, and the zones known from before stay.
+    /// </summary>
+    private async Task<DnsReading> ReadDnsAsync(LdapConnection conn, IntegrationConfig config, AdTarget target, TlsProbe tls, List<string> warnings, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(Math.Clamp(config.Int("searchTimeoutMinutes", 30), 1, 24 * 60)));
+        var (read, search, complete) = (new List<DnsZone>(), Searcher(conn, limit.Token), true);
+        try
+        {
+            var zones = await AdStep.RunAsync(AdStage.Search, () => AdDns.ZonesAsync(search), ct).ConfigureAwait(false);
+            if (zones.Count == 0)
+            {
+                warnings.Add("No DNS names read: " + NoZones(target));
+                return new([], IsComplete: false);
+            }
+            foreach (var zone in zones)
+            {
+                if (await AdStep.RunAsync(AdStage.Search, () => AdDns.EntriesAsync(search, zone), ct).ConfigureAwait(false) is { } entries) read.Add(new(zone.Name, entries));
+                else
+                {
+                    complete = false;
+                    warnings.Add($"The DNS zone {zone.Name} could not be read: the bind account does not see its entries.");
+                }
+            }
+        }
+        catch (AdStepException ex)
+        {
+            complete = false;
+            warnings.Add($"The DNS zones could not all be read ({read.Count} read): {AdErrors.Describe(ex, tls, target, "CN=MicrosoftDNS")}");
+        }
+        var merged = DnsZone.Merge(read);
+        logger.LogInformation("AD {Integration}: {Zones} DNS zones with {Count} entries", config.Name, merged.Count, merged.Sum(z => z.Entries.Count));
+        return new(merged, complete);
+    }
+
+    private static string NoZones(AdTarget target) =>
+        $"{target.Host} has no DNS zone that the bind account can read. Enter a domain controller that is also a DNS server, and check that its zones are stored in Active Directory.";
+
+    private static DirectorySearch Searcher(LdapConnection conn, CancellationToken ct) => async (baseDn, scope, filter, attributes) =>
+    {
+        try
+        {
+            if (scope != LdapConnection.ScopeBase)
+                return (await SearchPagedAsync(async constraints => await conn.SearchAsync(baseDn, scope, filter, attributes, false, constraints, ct).ConfigureAwait(false), PageSize, ct).ConfigureAwait(false)).Entries;
+            var found = new List<LdapEntry>();
+            var result = await conn.SearchAsync(baseDn, scope, filter, attributes, false, ct).ConfigureAwait(false);
+            while (await result.HasMoreAsync(ct).ConfigureAwait(false)) found.Add(await result.NextAsync(ct).ConfigureAwait(false));
+            return found;
+        }
+        catch (LdapException ex) when (ex.ResultCode == LdapException.NoSuchObject) { return []; }
+    };
 
     /// <summary>
     /// Paged search (RFC 2696) that skips search result references. A search from the domain root makes Active Directory
@@ -128,7 +190,12 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
                 LdapSecurity.None => "without encryption. The password crosses the network in clear text: use LDAPS or StartTLS where possible",
                 _ => "over LDAPS",
             };
-            return new ConnectionTestResult(true, $"Signed in to {target.Host}:{target.Port} {how}. The search base exists.");
+            var message = $"Signed in to {target.Host}:{target.Port} {how}. The search base exists.";
+            if (!config.Flag(ReadDns, false)) return new ConnectionTestResult(true, message);
+            var zones = (await AdStep.RunAsync(AdStage.Search, () => AdDns.ZonesAsync(Searcher(conn, searchCts.Token)), ct).ConfigureAwait(false)).Select(z => z.Name).Distinct().Order(StringComparer.Ordinal).ToList();
+            return zones.Count == 0
+                ? new ConnectionTestResult(false, $"{message} But no DNS names can be read: {NoZones(target)}")
+                : new ConnectionTestResult(true, $"{message} DNS zones: {string.Join(", ", zones.Take(20))}{(zones.Count > 20 ? $" and {zones.Count - 20} more" : "")}.");
         }
         catch (AdStepException ex)
         {

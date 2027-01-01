@@ -34,6 +34,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
     public DbSet<SoftwareTrendEntity> SoftwareTrends => Set<SoftwareTrendEntity>();
     public DbSet<WarrantyEntity> Warranties => Set<WarrantyEntity>();
     public DbSet<IntegrationProxyEntity> IntegrationProxies => Set<IntegrationProxyEntity>();
+    public DbSet<DnsZoneEntity> DnsZones => Set<DnsZoneEntity>();
     public DbSet<ProxySnapshotEntity> ProxySnapshots => Set<ProxySnapshotEntity>();
     public DbSet<ProxySnapshotPartEntity> ProxySnapshotParts => Set<ProxySnapshotPartEntity>();
 
@@ -86,6 +87,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
             e.HasIndex(x => x.TopdeskSerial); // also finds the rows that are still null (not computed yet)
             e.Property(x => x.TopdeskFieldsJson).HasColumnType("jsonb");
             e.Property(x => x.MergedJson).HasColumnType("jsonb");
+            e.Property(x => x.DnsNamesJson).HasColumnType("jsonb");
         });
         b.Entity<SourceRecordEntity>(e =>
         {
@@ -256,6 +258,11 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => x.Serial);
             e.Property(x => x.PeriodsJson).HasColumnType("jsonb");
+        });
+        b.Entity<DnsZoneEntity>(e =>
+        {
+            e.HasKey(x => new { x.IntegrationId, x.Zone });
+            e.Property(x => x.EntriesJson).HasColumnType("jsonb");
         });
         b.Entity<ApiKeyEntity>(e =>
         {

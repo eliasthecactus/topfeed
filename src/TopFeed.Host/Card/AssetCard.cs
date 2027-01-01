@@ -28,6 +28,9 @@ public sealed record DeviceAssetCard(string Name, Guid DeviceId) : AssetCard(Nam
     public string? VolumesFrom { get; init; }
     public IReadOnlyList<CardAlert> Alerts { get; init; } = [];
     public IReadOnlyList<CardChange> Changes { get; init; } = [];
+    /// <summary>The names in DNS that lead to the device, those with an address first; <see cref="DnsNameCount"/> has all.</summary>
+    public IReadOnlyList<(string Name, string PointsTo)> DnsNames { get; init; } = [];
+    public int DnsNameCount { get; init; }
     public CardPlacement? RunsOn { get; init; }
     /// <summary>The first virtual machines on this host by hostname, or by the name in TOPdesk without one; <see cref="MachineCount"/> has all.</summary>
     public IReadOnlyList<string> Machines { get; init; } = [];

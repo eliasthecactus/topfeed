@@ -34,6 +34,7 @@ public static class ResetCatalog
         [typeof(TrendCountEntity)] = ResetGroup.Data,
         [typeof(SoftwareTrendEntity)] = ResetGroup.Data,
         [typeof(WarrantyEntity)] = ResetGroup.Data,
+        [typeof(DnsZoneEntity)] = ResetGroup.Data,
         [typeof(IngestQueueEntity)] = ResetGroup.Data,
         [typeof(ProxySnapshotEntity)] = ResetGroup.Data,
         [typeof(ProxySnapshotPartEntity)] = ResetGroup.Data,

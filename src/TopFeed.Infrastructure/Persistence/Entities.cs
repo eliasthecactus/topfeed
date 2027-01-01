@@ -86,6 +86,9 @@ public sealed class ProxySnapshotEntity
     /// <summary>All parts are there. Until then nothing is applied.</summary>
     public DateTimeOffset? CompletedAt { get; set; }
     public int Parts { get; set; }
+    /// <summary>So many of the parts, the last ones, have DNS zones and no records.</summary>
+    public int DnsParts { get; set; }
+    public bool DnsComplete { get; set; }
     public int Records { get; set; }
     public bool IsComplete { get; set; }
     public string WarningsJson { get; set; } = "[]";
@@ -164,6 +167,9 @@ public sealed class DeviceEntity
     public string ActivityState { get; set; } = "active";
     public DateTimeOffset? LastSeenAt { get; set; }
     public DateTimeOffset? LastStrongSeenAt { get; set; }
+
+    /// <summary>The names in DNS that lead to this device: a list of <see cref="Core.Dns.DeviceDnsName"/>; null without any. Set by <see cref="Sync.DnsNames"/>.</summary>
+    public string? DnsNamesJson { get; set; }
 
     /// <summary>Merged device state: { field: { value, source, recordId, sourceUpdatedAt, reason } }.</summary>
     public string MergedJson { get; set; } = "{}";
@@ -521,6 +527,16 @@ public sealed class WarrantyEntity
         PeriodsJson = Json.Write(w.Periods);
         return !before.SequenceEqual(w.Fields());
     }
+}
+
+/// <summary>A DNS zone as an integration last read it.</summary>
+public sealed class DnsZoneEntity
+{
+    public string IntegrationId { get; set; } = "";
+    public string Zone { get; set; } = "";
+    /// <summary>Addresses and aliases: a list of <see cref="Core.Dns.DnsEntry"/>.</summary>
+    public string EntriesJson { get; set; } = "[]";
+    public DateTimeOffset ReadAt { get; set; }
 }
 
 /// <summary>

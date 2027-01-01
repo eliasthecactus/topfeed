@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using TopFeed.Core.Dns;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Sources.Proxies;
 
@@ -48,12 +49,17 @@ internal sealed class ProxyDelivery : IAsyncDisposable
                 return null;
             }
             var records = new List<Core.Model.SourceRecord>(snapshot.Records);
+            var zones = new List<DnsZone>();
             for (var n = 0; n < snapshot.Parts; n++)
             {
                 var part = await db.ProxySnapshotParts.AsNoTracking().Where(p => p.SnapshotId == snapshot.Id && p.Number == n).Select(p => p.Data).SingleAsync(ct);
-                records.AddRange(ProxyRecords.Unpack(part, cfg.SourceKind));
+                if (n >= snapshot.Parts - snapshot.DnsParts) zones.AddRange(ProxyRecords.UnpackZones(part));
+                else records.AddRange(ProxyRecords.Unpack(part, cfg.SourceKind));
             }
-            return new(db, transaction, snapshot.Id, snapshot.ReadAt, new(records, snapshot.IsComplete, Json.TryRead<List<string>>(snapshot.WarningsJson) ?? []));
+            return new(db, transaction, snapshot.Id, snapshot.ReadAt, new(records, snapshot.IsComplete, Json.TryRead<List<string>>(snapshot.WarningsJson) ?? [])
+            {
+                Dns = snapshot.DnsParts == 0 ? null : new(DnsZone.Merge(zones), snapshot.DnsComplete),
+            });
         }
         catch
         {

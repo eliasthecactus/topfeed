@@ -8,7 +8,7 @@ namespace TopFeed.Proxy.Reading;
 /// <param name="Status">The last answer (<see cref="ProxyStatus"/>); null: none since the start.</param>
 /// <param name="At">When that answer came.</param>
 /// <param name="Error">Why there is no answer now.</param>
-public sealed record Contact(string? Status = null, DateTimeOffset? At = null, string? Error = null, DateTimeOffset? ErrorSince = null, string? Message = null, string? NameInTopFeed = null)
+public sealed record Contact(string? Status = null, DateTimeOffset? At = null, string? Error = null, DateTimeOffset? ErrorSince = null, string? Message = null, string? NameInTopFeed = null, bool TakesDns = false)
 {
     public bool Works => Status == ProxyStatus.Approved && Error is null;
 }
@@ -66,7 +66,8 @@ public sealed class ProxyWorker(ProxyConnection connection, TopFeedClient topfee
         }
     }
 
-    private sealed record Delivery(Guid Id, DateTimeOffset ReadAt, IReadOnlyList<byte[]> Parts, int Records, bool IsComplete, IReadOnlyList<string> Warnings, string? Answers);
+    /// <param name="DnsParts">The DNS zones. Left out for a TopFeed that does not take them yet.</param>
+    private sealed record Delivery(Guid Id, DateTimeOffset ReadAt, IReadOnlyList<byte[]> Parts, IReadOnlyList<byte[]> DnsParts, bool DnsComplete, int Records, bool IsComplete, IReadOnlyList<string> Warnings, string? Answers);
 
     private readonly ConcurrentDictionary<string, Work> works = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim wake = new(0, 1);
@@ -142,7 +143,7 @@ public sealed class ProxyWorker(ProxyConnection connection, TopFeedClient topfee
             return;
         }
         if (contact.Status != answer.Status || contact.Error is not null) log.LogInformation("TopFeed answers: {Status}", answer.Status);
-        Set(new Contact(answer.Status, DateTimeOffset.UtcNow, Message: answer.Message, NameInTopFeed: answer.Name));
+        Set(new Contact(answer.Status, DateTimeOffset.UtcNow, Message: answer.Message, NameInTopFeed: answer.Name, TakesDns: answer.TakesDns));
         if (answer.Status == ProxyStatus.Approved) Start(answer.Integrations, ct);
         // Not wanted: what waits is dropped, and what is being read is not needed.
         else foreach (var (id, w) in works) Replace(id, w);
@@ -243,10 +244,11 @@ public sealed class ProxyWorker(ProxyConnection connection, TopFeedClient topfee
                 if (config.SecretsUnreadable) throw new InvalidOperationException("The stored credentials cannot be read (were the keys of the data folder lost?). Enter them again.");
                 var result = await adapters.Get(config).FetchAsync(config, limit.Token);
                 var parts = ProxyRecords.Pack(result.Records);
-                if (parts.Count > ProxyProtocol.MaxParts || result.Records.Count > ProxyProtocol.MaxRecords) throw new InvalidOperationException($"The system returned more than TopFeed takes ({result.Records.Count} records).");
+                var dns = result.Dns is { } read ? ProxyRecords.PackZones(read.Zones) : [];
+                if (parts.Count + dns.Count > ProxyProtocol.MaxParts || result.Records.Count > ProxyProtocol.MaxRecords) throw new InvalidOperationException($"The system returned more than TopFeed takes ({result.Records.Count} records).");
                 stop.ThrowIfCancellationRequested();
                 // A newer read replaces one that still waits.
-                w.Waiting = new(id, started, parts, result.Records.Count, result.IsComplete, result.Warnings, order);
+                w.Waiting = new(id, started, parts, dns, result.Dns?.IsComplete == true, result.Records.Count, result.IsComplete, result.Warnings, order);
                 w.Update(s => s with
                 {
                     Last = new(id, started), Records = result.Records.Count, ReadAt = started, Took = timer.Elapsed, Warnings = result.Warnings, Waiting = true, DeliveryProblem = null,
@@ -273,6 +275,8 @@ public sealed class ProxyWorker(ProxyConnection connection, TopFeedClient topfee
 
     private async Task DeliverAsync(Work w, Delivery d, CancellationToken stop)
     {
+        var dns = contact.TakesDns ? d.DnsParts : [];
+        IReadOnlyList<byte[]> parts = [.. d.Parts, .. dns];
         try
         {
             // Twice: after parts that got lost, TopFeed names the ones it still misses.
@@ -280,12 +284,12 @@ public sealed class ProxyWorker(ProxyConnection connection, TopFeedClient topfee
             {
                 var answer = await topfeed.AnnounceAsync(new()
                 {
-                    Id = d.Id, Integration = w.Integration.Id, SentAt = DateTimeOffset.UtcNow, ReadAt = d.ReadAt, Parts = d.Parts.Count, Records = d.Records, IsComplete = d.IsComplete, Warnings = d.Warnings, Answers = d.Answers,
+                    Id = d.Id, Integration = w.Integration.Id, SentAt = DateTimeOffset.UtcNow, ReadAt = d.ReadAt, Parts = parts.Count, DnsParts = dns.Count, DnsComplete = d.DnsComplete, Records = d.Records, IsComplete = d.IsComplete, Warnings = d.Warnings, Answers = d.Answers,
                 }, stop);
-                foreach (var n in answer.Missing.Where(n => n >= 0 && n < d.Parts.Count).ToList())
+                foreach (var n in answer.Missing.Where(n => n >= 0 && n < parts.Count).ToList())
                 {
                     if (answer.Status != ProxySnapshotAnswer.Send) break;
-                    answer = await topfeed.SendPartAsync(d.Id, n, d.Parts[n], stop);
+                    answer = await topfeed.SendPartAsync(d.Id, n, parts[n], stop);
                 }
                 if (answer.Status == ProxySnapshotAnswer.Send) continue;
                 var refused = answer.Status != ProxySnapshotAnswer.Done;

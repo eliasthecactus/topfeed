@@ -333,12 +333,7 @@ public sealed class DeviceMatcher(MatchSettings settings)
     private bool IsIgnoredIp(string ip)
     {
         if (!IPAddress.TryParse(ip, out var addr)) return true;
-        if (IPAddress.IsLoopback(addr)) return true;
-        foreach (var range in _s.Hostname.IgnoredIpRanges)
-        {
-            if (IPNetwork.TryParse(range, out var net) && net.Contains(addr)) return true;
-        }
-        return false;
+        return IPAddress.IsLoopback(addr) || Dns.DnsAddress.IsIn(ip, _s.Hostname.IgnoredIpRanges);
     }
 
     /// <summary>

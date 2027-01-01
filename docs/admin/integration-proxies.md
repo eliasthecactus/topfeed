@@ -72,6 +72,8 @@ Every setting has one place.
 
 A proxy can read every type of integration that TopFeed reads by itself. TOPdesk and the Lenovo warranty lookup stay in TopFeed. All settings of the types are described under [Sources](../sources/overview.md).
 
+[DNS names](../sources/active-directory.md#dns-names) of an Active Directory behind a proxy need version 0.28 of both. With an older TopFeed the proxy leaves them out and delivers the rest.
+
 ## Push agents
 
 Devices that do not reach TopFeed can report through the proxy.

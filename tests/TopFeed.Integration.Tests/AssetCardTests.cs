@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using TopFeed.Core.Dns;
 using TopFeed.Core.Model;
 using TopFeed.Core.Reconciliation;
 using TopFeed.Host.Card;
@@ -626,6 +627,39 @@ public sealed class AssetCardPageTests
         Assert.Equal(physical.Count(d => Value(d.Merged, FieldKeys.Manufacturer) == "HP"), Assert.Single(uses, u => u.Manufacturer == "HP").Devices);
         Assert.DoesNotContain(uses, u => u.Manufacturer.StartsWith("VMware", StringComparison.Ordinal));
         Assert.All(uses.Where(u => u.Manufacturer is "Dell Inc." or "LENOVO" or "HPE" or "Apple"), u => Assert.NotNull(SupportPages.Of(new(), u.Manufacturer, u.Model, u.Serial, u.Server)));
+    }
+
+    [Fact]
+    public async Task A_device_card_lists_the_names_in_DNS()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        await using var host = await StartAsync(p);
+        await host.SetAsync(true, Topdesk);
+        using var browser = host.Browser();
+        var asset = await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived).OrderBy(d => d.TopdeskName).Select(d => d.TopdeskAssetId).FirstAsync());
+        var key = await host.KeyAsync(asset);
+        Assert.DoesNotContain("DNS names", (await CardAsync(browser, key)).Html, StringComparison.Ordinal);
+        async Task<string> WithAsync(params DeviceDnsName[] names)
+        {
+            await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskAssetId == asset).ExecuteUpdateAsync(s => s.SetProperty(d => d.DnsNamesJson, Json.Write(names))));
+            return (await CardAsync(browser, key)).Html;
+        }
+
+        var few = await WithAsync(new("files.example.ch", DnsType.CNAME, "srv01.corp.example.ch", "example.ch", "ad"), new("<b>x</b>.example.ch", DnsType.A, "10.10.1.15", "example.ch", "ad"));
+        Assert.Contains("<h2>DNS names</h2>", few, StringComparison.Ordinal);
+        Assert.Contains("<li><span>files.example.ch</span> <span class=\"to\">→ srv01.corp.example.ch</span></li>", few, StringComparison.Ordinal);
+        var raw = await browser.GetStringAsync($"/embed/asset?key={key}");
+        Assert.Contains("&lt;b&gt;x&lt;/b&gt;.example.ch", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("<b>x</b>", raw, StringComparison.Ordinal);
+        // Those with an address first.
+        Assert.True(few.IndexOf("→ 10.10.1.15<", StringComparison.Ordinal) < few.IndexOf("files.example.ch</span>", StringComparison.Ordinal));
+        Assert.DoesNotContain(" more</p>", few, StringComparison.Ordinal);
+
+        var many = await WithAsync([.. Enumerable.Range(10, 15).Select(n => new DeviceDnsName($"www{n}.example.ch", DnsType.CNAME, "srv01.corp.example.ch", "example.ch", "ad"))]);
+        Assert.Contains("www21.example.ch", many, StringComparison.Ordinal);
+        Assert.DoesNotContain("www22.example.ch", many, StringComparison.Ordinal);
+        Assert.Contains("+ 3 more</p>", many, StringComparison.Ordinal);
     }
 
     [Fact]

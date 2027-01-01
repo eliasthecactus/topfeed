@@ -542,6 +542,7 @@ public sealed class FakeTopdeskClient : ITopdeskClient
             T("state", "State", "dropdown", ("state-active", "Active"), ("state-inactive", "Inactive")),
             T("risk_score", "Risk score", "number"), T("risk_level", "Risk level"), T("zero_trust_score", "Zero Trust score", "number"),
             T("warranty_end", "Warranty end", "date"), T("warranty_service", "Warranty service"),
+            T("dns_names", "DNS names"), T("dns_aliases", "DNS aliases"),
         ];
         TopdeskTemplateField[] hardware = [T("cpu", "CPU"), T("ram_mb", "RAM (MB)", "number"), T("system_drive_used", "System drive used (%)", "number"), T("descriptions", "Descriptions")];
         return

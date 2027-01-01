@@ -557,6 +557,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("dirty_reason");
 
+                    b.Property<string>("DnsNamesJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("dns_names_json");
+
                     b.Property<string>("DrivesGridHash")
                         .HasColumnType("text")
                         .HasColumnName("drives_grid_hash");
@@ -837,6 +841,31 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_device_software_version_id");
 
                     b.ToTable("device_software", (string)null);
+                });
+
+            modelBuilder.Entity("TopFeed.Infrastructure.Persistence.DnsZoneEntity", b =>
+                {
+                    b.Property<string>("IntegrationId")
+                        .HasColumnType("text")
+                        .HasColumnName("integration_id");
+
+                    b.Property<string>("Zone")
+                        .HasColumnType("text")
+                        .HasColumnName("zone");
+
+                    b.Property<string>("EntriesJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("entries_json");
+
+                    b.Property<DateTimeOffset>("ReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_at");
+
+                    b.HasKey("IntegrationId", "Zone")
+                        .HasName("pk_dns_zones");
+
+                    b.ToTable("dns_zones", (string)null);
                 });
 
             modelBuilder.Entity("TopFeed.Infrastructure.Persistence.IngestQueueEntity", b =>
@@ -1347,6 +1376,14 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("completed_at");
+
+                    b.Property<bool>("DnsComplete")
+                        .HasColumnType("boolean")
+                        .HasColumnName("dns_complete");
+
+                    b.Property<int>("DnsParts")
+                        .HasColumnType("integer")
+                        .HasColumnName("dns_parts");
 
                     b.Property<bool>("Held")
                         .HasColumnType("boolean")

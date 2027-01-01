@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using TopFeed.Core.Dns;
 using TopFeed.Sources.Storage;
 
 namespace TopFeed.Sources.Proxies;
@@ -130,6 +131,8 @@ public sealed record ProxyAnswer(string Status, string? Message = null)
     /// <summary>The name TopFeed shows for this proxy.</summary>
     public string? Name { get; init; }
     public IReadOnlyList<ProxyOrder> Integrations { get; init; } = [];
+    /// <summary>This TopFeed takes DNS zones with a delivery. One before 0.28 would refuse the delivery.</summary>
+    public bool TakesDns { get; init; }
 }
 
 /// <param name="Paused">Paused in TopFeed: the proxy reads and sends nothing.</param>
@@ -146,6 +149,10 @@ public sealed record ProxySnapshot
     public DateTimeOffset SentAt { get; init; }
     public DateTimeOffset ReadAt { get; init; }
     public int Parts { get; init; }
+    /// <summary>So many of the parts, the last ones, have DNS zones and no records.</summary>
+    public int DnsParts { get; init; }
+    /// <inheritdoc cref="DnsReading.IsComplete"/>
+    public bool DnsComplete { get; init; }
     public int Records { get; init; }
     /// <inheritdoc cref="SourceFetchResult.IsComplete"/>
     public bool IsComplete { get; init; }

@@ -17,6 +17,7 @@ internal sealed class FakeTopFeed : HttpMessageHandler
 
     public IReadOnlyList<Asked> Requests { get { lock (_gate) return [.. _requests]; } }
     public string Status { get; set; } = ProxyStatus.Approved;
+    public bool TakesDns { get; set; }
     public Func<ProxyIntegration, ProxyOrder> Order { get; set; } = i => new(i.Key, false, null, null);
     /// <summary>Takes the place of an answer when it returns one; it can also throw.</summary>
     public Func<Asked, HttpResponseMessage?> Instead { get; set; } = _ => null;
@@ -35,7 +36,7 @@ internal sealed class FakeTopFeed : HttpMessageHandler
         {
             ProxyProtocol.Enroll => Json(HttpStatusCode.Accepted, new ProxyAnswer(ProxyStatus.Pending)),
             ProxyProtocol.CheckIn => Json(Status switch { ProxyStatus.Approved => HttpStatusCode.OK, ProxyStatus.Pending => HttpStatusCode.Accepted, ProxyStatus.Unknown => HttpStatusCode.Unauthorized, _ => HttpStatusCode.Forbidden },
-                new ProxyAnswer(Status) { Name = "OT", Integrations = Status == ProxyStatus.Approved ? [.. asked.Read<ProxyCheckIn>().Integrations.Select(Order)] : [] }),
+                new ProxyAnswer(Status) { Name = "OT", Integrations = Status == ProxyStatus.Approved ? [.. asked.Read<ProxyCheckIn>().Integrations.Select(Order)] : [], TakesDns = TakesDns }),
             ProxyProtocol.Snapshots => Json(HttpStatusCode.OK, new ProxySnapshotAnswer(ProxySnapshotAnswer.Send, [.. Enumerable.Range(0, asked.Read<ProxySnapshot>().Parts)])),
             _ when asked.Method == "PUT" => Json(HttpStatusCode.OK, new ProxySnapshotAnswer(ProxySnapshotAnswer.Done, [])),
             _ => new(HttpStatusCode.NotFound),

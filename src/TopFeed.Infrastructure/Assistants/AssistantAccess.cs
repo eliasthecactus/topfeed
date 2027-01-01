@@ -80,6 +80,8 @@ public sealed class AssistantAccess
                 if (_values.Contains(m.FieldKey)) _fields.Add(m.TopdeskFieldId);
             }
             foreach (var same in Same.Where(s => s.Any(_values.Contains))) _values.UnionWith(same);
+            // Most names in DNS begin with the hostname.
+            if (_values.Contains(FieldKeys.Hostname)) _values.UnionWith([FieldKeys.DnsNames, FieldKeys.DnsAliases]);
         }
     }
 

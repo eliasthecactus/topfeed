@@ -51,6 +51,16 @@
             </dl>
         </section>
     }
+    @if (Card.DnsNameCount > 0)
+    {
+        <section>
+            <h2>DNS names</h2>
+            <ul class="leads-to">
+                @foreach (var (name, to) in Card.DnsNames) { <li><span>@name</span> <span class="to">→ @to</span></li> }
+            </ul>
+            @if (Card.DnsNameCount > Card.DnsNames.Count) { <p class="sub">+ @Fmt.Number(Card.DnsNameCount - Card.DnsNames.Count) more</p> }
+        </section>
+    }
     @if (Card.RunsOn is { } on)
     {
         <section>

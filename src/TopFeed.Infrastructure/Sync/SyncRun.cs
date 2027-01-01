@@ -98,6 +98,7 @@ internal sealed class SyncRun(
             await ReadAgentReportsAsync();
             await LearnModelNamesAsync();
             await MatchAsync();
+            await AssignDnsNamesAsync();
             await LookUpWarrantiesAsync();
             await MarkDevicesAsync();
             await PrepareWritesAsync();
@@ -264,6 +265,11 @@ internal sealed class SyncRun(
             _partial |= !result.IsComplete;
             foreach (var w in result.Warnings) _summary.Add($"{cfg.Name} warning: {w}");
             var stats = await RecordStore.UpsertAsync(_db, cfg.Id, result.Records, isFullSnapshot: true, result.IsComplete, _matchSettings, _now, ct);
+            if (result.Dns is { } dns)
+            {
+                await DnsNames.StoreAsync(_db, cfg.Id, dns, _now, ct);
+                _summary.Add($"{cfg.Name}: {dns.Zones.Count} DNS zone(s) with {dns.Zones.Sum(z => z.Entries.Count)} entries");
+            }
             await MarkIntegrationAsync(_db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, _now, ct, delivery?.ReadAt);
             if (delivery is not null) await delivery.FinishAsync(ct);
             _partial |= stats.DeletionGuardTriggered;
@@ -335,6 +341,15 @@ internal sealed class SyncRun(
         var m = await new MatchingService(_matchSettings, inUse, _mapping).RunAsync(_db, _now, ct);
         _summary.Add($"Matching: {m.Processed} processed, {m.Linked} linked, {m.WeakLinked} weak, {m.Conflicts} conflicts, {m.Candidates} candidates, {m.Clusters} unknown devices");
         await _db.SaveChangesAsync(ct);
+        _db.ReleaseSaved();
+    }
+
+    /// <summary>The names in DNS that lead to each device, from the zones read now or before. After the matching: a new device has its names in the same run.</summary>
+    private async Task AssignDnsNamesAsync()
+    {
+        var readBy = DnsNames.ReadBy(_configs);
+        var r = await DnsNames.AssignAsync(_db, readBy, _rules.HostnameScoring.IgnoredIpRanges, ct);
+        if (readBy.Count > 0 || r.Changed > 0) _summary.Add($"DNS names: {r.Names} on {r.Devices} device(s), changed on {r.Changed}");
         _db.ReleaseSaved();
     }
 
@@ -416,6 +431,7 @@ internal sealed class SyncRun(
             Integrations = _configs.ToDictionary(c => c.Id, c => (c.Name, c.Setting("baseUrl"))),
             DropdownOptions = await TopdeskReader.OptionsAsync(_db, ct),
             SoftwareImportOff = _softwareOff,
+            DnsReadBy = DnsNames.ReadBy(_configs),
             Warranties = (await _db.Warranties.AsNoTracking().Where(w => w.Found).ToListAsync(ct)).ToDictionary(w => w.Serial, w => (w.Read()!, w.CheckedAt), StringComparer.Ordinal),
             Progress = progress,
         };

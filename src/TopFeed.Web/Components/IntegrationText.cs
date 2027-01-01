@@ -25,7 +25,7 @@ public static class IntegrationText
     public static string Help(IntegrationType t) => t switch
     {
         IntegrationType.PushAgent => "Devices report themselves with the push agent script. Each agent registers with its own secret; an admin approves new devices.",
-        IntegrationType.ActiveDirectory => "Reads computer accounts over LDAP.",
+        IntegrationType.ActiveDirectory => "Reads computer accounts over LDAP and, if you want, the names in DNS.",
         IntegrationType.Intune => "Reads managed devices from Microsoft Graph.",
         IntegrationType.CrowdStrike => "Reads hosts from the CrowdStrike Falcon API.",
         IntegrationType.Splashtop => "Reads computers from a Splashtop On-Prem gateway or the Splashtop cloud: whether they are still online, and from the gateway's inventory their serial numbers and hardware.",
