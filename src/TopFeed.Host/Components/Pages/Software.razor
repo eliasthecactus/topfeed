@@ -47,7 +47,7 @@
                             </TemplateColumn>
                             <TemplateColumn Title="Version detail" HeaderTooltip="How exact the version is tracked. With &quot;Major only&quot;, 126.0.1 and 126.0.3 are the same entry. &quot;Default&quot; follows the setting on the Names and settings tab. Saved immediately, applies from the next sync." Width="230px">
                                 <FluentSelect TOption="Opt" TValue="string" Items="GranularityOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
-                                              Value="@Granularity(context.Entity.DisplayName)" ValueChanged="v => SetGranularity(context.Entity.DisplayName, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
+                                              Value="@Granularity(context.Entity)" ValueChanged="v => SetGranularity(context.Entity, v)" Disabled="@(!IsAdmin || Busy)" Width="190px"
                                               AriaLabel="@($"Version detail for {context.Entity.DisplayName}")" />
                             </TemplateColumn>
                             <TemplateColumn Title="Track in TOPdesk" HeaderTooltip="Whether TopFeed maintains software assets in TOPdesk for the product. Saved immediately, applies from the next sync." Width="140px">
@@ -309,17 +309,15 @@
     private IReadOnlyList<Opt> GranularityOptions =>
         [new("", $"Default: {Display.Granularity(_rules.SoftwareDefaultGranularity)}"), .. Enum.GetValues<VersionGranularity>().Select(g => new Opt(g.ToString(), Display.Granularity(g)))];
 
-    private string Granularity(string product) => _rules.GranularityByTitle().TryGetValue(product, out var g) ? g.ToString() : "";
+    private string Granularity(SoftwareProductEntity p) => _rules.GranularityFor(p.DisplayName, p.Publisher)?.ToString() ?? "";
 
-    private Task SetGranularity(string product, string? choice) => AdminAsync(async () =>
+    private Task SetGranularity(SoftwareProductEntity p, string? choice) => AdminAsync(async () =>
     {
         var rules = await Settings.RulesAsync();
-        // Whatever spelling of the name the choice was made for before.
-        var dict = rules.SoftwareGranularity.Where(kv => !SoftwareNormalizer.Titles.Equals(kv.Key, product)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-        if (Enum.TryParse<VersionGranularity>(choice, out var g)) dict[product] = g;
+        var dict = rules.WithGranularity(p.DisplayName, p.Publisher, Enum.TryParse<VersionGranularity>(choice, out var g) ? g : null);
         await Settings.SetAsync(SettingKeys.Rules, rules with { SoftwareGranularity = dict }, UserName);
         _rules = await Settings.RulesAsync();
-    }, $"Version detail for {product}: {GranularityOptions.FirstOrDefault(o => o.Value == (choice ?? ""))?.Text}.");
+    }, $"Version detail for {p.DisplayName}: {GranularityOptions.FirstOrDefault(o => o.Value == (choice ?? ""))?.Text}.");
 
     private Task SetExcluded(SoftwareProductEntity p, bool excluded) => AdminAsync(async () =>
     {

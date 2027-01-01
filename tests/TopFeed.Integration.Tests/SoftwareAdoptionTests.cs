@@ -106,6 +106,36 @@ public sealed class SoftwareAdoptionTests
     }
 
     [Fact]
+    public async Task An_asset_with_the_publisher_in_front_of_the_name_is_used_unless_one_has_the_same_name()
+    {
+        var (product, version, publisher) = await WantedAsync();
+        var other = product.StartsWith(publisher + " ", StringComparison.OrdinalIgnoreCase) ? product[(publisher!.Length + 1)..] : $"{publisher} {product}";
+        await using (var p = await Pipeline.CreateAsync(live: true))
+        {
+            var asset = await AddAsync(p, other, version, publisher);
+            await p.RunAsync();
+            Assert.Equal(asset, (await VersionAsync(p, product, version)).TopdeskAssetId);
+            Assert.Equal(0, Creates(p, product, version));
+        }
+        await using (var p = await Pipeline.CreateAsync(live: true))
+        {
+            await AddAsync(p, other, version, publisher);
+            var same = await AddAsync(p, product, version, publisher);
+            await p.RunAsync();
+            Assert.Equal(same, (await VersionAsync(p, product, version)).TopdeskAssetId);
+        }
+        // Another publisher's, or one without a publisher: only the same name counts then.
+        await using (var p = await Pipeline.CreateAsync(live: true))
+        {
+            await AddAsync(p, other, version, "Somebody Else Ltd");
+            await AddAsync(p, other, version, null);
+            await p.RunAsync();
+            Assert.False((await VersionAsync(p, product, version)).Adopted);
+            Assert.Equal(1, Creates(p, product, version));
+        }
+    }
+
+    [Fact]
     public async Task Several_that_fit_are_shown_and_none_is_chosen_or_created()
     {
         var (product, version, publisher) = await WantedAsync();

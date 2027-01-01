@@ -37,22 +37,25 @@ public static class ProductCatalog
     /// The key a product has by its name and publisher, whatever key identifies it (an MSI upgrade code, a Store package).
     /// Two products with the same name and publisher are one product: 7-Zip from the MSI on one machine and from the EXE
     /// installer on another. The legal form of the publisher does not count ("TE-SYSTEMS GmbH" and "TE-SYSTEMS"), nor do
-    /// trademark signs in the name ("Splashtop® Streamer" and "Splashtop Streamer").
+    /// trademark signs in the name ("Splashtop® Streamer" and "Splashtop Streamer") or the publisher in front of it
+    /// ("VMware Horizon Client" and "Horizon Client", both by VMware).
     /// </summary>
     public static string NameKey(string? publisher, string displayName) => SoftwareNormalizer.NameKey(publisher, displayName);
 
-    /// <summary>The stored products by their key, by <see cref="NameKey"/> and by their name alone.</summary>
+    /// <summary>The stored products by their key, by <see cref="NameKey"/> and by their name alone (<see cref="SoftwareNormalizer.TitleKeys"/>).</summary>
     public sealed class ProductIndex
     {
         internal Dictionary<string, SoftwareProductEntity> ByKey { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, List<SoftwareProductEntity>> ByTitle { get; } = new(StringComparer.Ordinal);
-        public IEnumerable<SoftwareProductEntity> Products => ByTitle.Values.SelectMany(p => p);
+        public IEnumerable<SoftwareProductEntity> Products => ByTitle.Values.SelectMany(p => p).Distinct();
 
         internal void AddTitle(SoftwareProductEntity p)
         {
-            var title = SoftwareNormalizer.TitleKey(p.DisplayName);
-            if (!ByTitle.TryGetValue(title, out var list)) ByTitle[title] = list = [];
-            list.Add(p);
+            foreach (var title in SoftwareNormalizer.TitleKeys(p.Publisher, p.DisplayName))
+            {
+                if (!ByTitle.TryGetValue(title, out var list)) ByTitle[title] = list = [];
+                list.Add(p);
+            }
         }
     }
 
@@ -76,14 +79,21 @@ public static class ProductCatalog
     /// </summary>
     public static bool TryFind(ProductIndex index, ProductKey reported, out SoftwareProductEntity product)
     {
-        if (index.ByKey.TryGetValue(reported.Key, out product!) || index.ByKey.TryGetValue(NameKey(reported.Publisher, reported.DisplayName), out product!)) return true;
-        if (!index.ByTitle.TryGetValue(SoftwareNormalizer.TitleKey(reported.DisplayName), out var named)) return false;
-        // The publisher is read now: a product that had none may have got one from a device before (Refresh).
+        var name = NameKey(reported.Publisher, reported.DisplayName);
+        if (index.ByKey.TryGetValue(reported.Key, out product!) || index.ByKey.TryGetValue(name, out product!)) return true;
         var publisher = SoftwareNormalizer.PublisherKey(reported.Publisher);
-        var publishers = named.Select(p => SoftwareNormalizer.PublisherKey(p.Publisher)).Where(p => p.Length > 0).Distinct().ToList();
-        if (publishers.Count > 1 || publishers.Count == 1 && publisher.Length > 0 && publishers[0] != publisher) return false;
-        product = named[0];
-        return true;
+        foreach (var title in SoftwareNormalizer.TitleKeys(reported.Publisher, reported.DisplayName))
+        {
+            if (!index.ByTitle.TryGetValue(title, out var named)) continue;
+            // The publisher is read now: a product that had none may have got one from a device before (Refresh).
+            var publishers = named.Select(p => SoftwareNormalizer.PublisherKey(p.Publisher)).Where(p => p.Length > 0).Distinct().ToList();
+            if (publishers.Count > 1 || publishers.Count == 1 && publisher.Length > 0 && publishers[0] != publisher) continue;
+            product = named[0];
+            // It gets this publisher now: the other spelling of its name leads to it too, in this run already.
+            if (publisher.Length > 0) index.ByKey.TryAdd(name, product);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Adds a new product to an <see cref="Index"/>.</summary>
@@ -128,12 +138,17 @@ public static class ProductCatalog
     public static async Task<MergeResult> MergeSameNamedAsync(TopFeedDbContext db, CancellationToken ct)
     {
         var products = await db.SoftwareProducts.AsNoTracking().Select(p => new { p.Id, p.Publisher, p.DisplayName, p.CreatedAt }).ToListAsync(ct);
-        var groups = products.Select(p => (Product: p, Publisher: SoftwareNormalizer.PublisherKey(p.Publisher)))
-            .GroupBy(p => SoftwareNormalizer.TitleKey(p.Product.DisplayName))
-            .SelectMany(t => t.Select(p => p.Publisher).Where(p => p.Length > 0).Distinct().Count() <= 1
-                ? [t.Select(p => p.Product).ToList()]
-                : t.GroupBy(p => p.Publisher).Select(g => g.Select(p => p.Product).ToList()))
-            .Where(g => g.Count > 1).ToList();
+        var byName = products.GroupBy(p => NameKey(p.Publisher, p.DisplayName)).ToDictionary(g => g.Key, g => g.ToList());
+        // A name without a publisher belongs to the one publisher that has it, if there is only one.
+        var known = products.Where(p => SoftwareNormalizer.PublisherKey(p.Publisher).Length > 0)
+            .SelectMany(p => SoftwareNormalizer.TitleKeys(p.Publisher, p.DisplayName).Select(title => (Title: title, Name: NameKey(p.Publisher, p.DisplayName))))
+            .Distinct().ToLookup(t => t.Title, t => t.Name);
+        foreach (var name in byName.Where(g => SoftwareNormalizer.PublisherKey(g.Value[0].Publisher).Length == 0).Select(g => g.Key).ToList())
+        {
+            var owners = known[SoftwareNormalizer.TitleKey(byName[name][0].DisplayName)].ToList();
+            if (owners.Count == 1 && byName.Remove(name, out var unsigned)) byName[owners[0]].AddRange(unsigned);
+        }
+        var groups = byName.Values.Where(g => g.Count > 1).ToList();
         if (groups.Count == 0) return new(0, []);
 
         var ids = groups.SelectMany(g => g.Select(p => p.Id)).ToList();
@@ -148,8 +163,8 @@ public static class ProductCatalog
         {
             var keep = g.OrderByDescending(p => versions.Any(v => v.ProductId == p.Id && v.TopdeskAssetId != null))
                 .ThenBy(p => SoftwareNormalizer.HasGarbledSign(p.DisplayName)).ThenBy(p => p.CreatedAt).ThenBy(p => p.Id).First();
-            if (string.IsNullOrWhiteSpace(keep.Publisher) && g.OrderBy(p => p.CreatedAt).ThenBy(p => p.Id).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Publisher)) is { } known)
-                publishers[keep.Id] = known.Publisher!;
+            if (string.IsNullOrWhiteSpace(keep.Publisher) && g.OrderBy(p => p.CreatedAt).ThenBy(p => p.Id).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Publisher)) is { } signed)
+                publishers[keep.Id] = signed.Publisher!;
             foreach (var gone in g.Where(p => p.Id != keep.Id))
             {
                 foreach (var v in versions.Where(v => v.ProductId == gone.Id).ToList())

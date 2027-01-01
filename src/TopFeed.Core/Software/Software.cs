@@ -36,7 +36,16 @@ public sealed record SoftwareRules
     /// <summary>For products without an entry in <see cref="Granularity"/>.</summary>
     public VersionGranularity DefaultGranularity { get; init; } = VersionGranularity.Full;
 
-    public VersionGranularity GranularityOf(string product) => Granularity.TryGetValue(product, out var g) ? g : DefaultGranularity;
+    public VersionGranularity GranularityOf(string product, string? publisher = null) => ChosenGranularity(Granularity, product, publisher) ?? DefaultGranularity;
+
+    /// <summary>The version detail chosen for a product, under whichever spelling of its name (<see cref="SoftwareNormalizer.Spellings"/>); null: none chosen.</summary>
+    public static VersionGranularity? ChosenGranularity(IReadOnlyDictionary<string, VersionGranularity> byTitle, string product, string? publisher)
+    {
+        if (byTitle.Count == 0) return null;
+        foreach (var name in SoftwareNormalizer.Spellings(publisher, product))
+            if (byTitle.TryGetValue(name, out var g)) return g;
+        return null;
+    }
 
     /// <summary>
     /// What belongs to a Linux system itself: libraries, kernel, fonts, development files, and the tools every
@@ -146,8 +155,41 @@ public static partial class SoftwareNormalizer
         return string.Join(' ', words.Take(n));
     }
 
-    /// <summary>The key of a product by its name and publisher, for one that has no key of its own (MSI, Store).</summary>
-    public static string NameKey(string? publisher, string displayName) => $"name:{PublisherKey(publisher)}|{TitleKey(displayName)}";
+    /// <summary>
+    /// The key of a product by its name and publisher, for one that has no key of its own (MSI, Store). The publisher's
+    /// name in front of the product name does not count: Falcon reports "Horizon Client" by "VMware" for what the
+    /// uninstall entry calls "VMware Horizon Client" by "VMware, Inc.".
+    /// </summary>
+    public static string NameKey(string? publisher, string displayName)
+    {
+        var p = PublisherKey(publisher);
+        return $"name:{p}|{WithoutPublisher(p, TitleKey(displayName))}";
+    }
+
+    /// <summary>"vmware horizon client" by "vmware" is "horizon client". A product named like its publisher ("7-Zip", "Zoom") keeps its name.</summary>
+    private static string WithoutPublisher(string publisherKey, string title) =>
+        publisherKey.Length > 0 && title.Length > publisherKey.Length + 1 && title[publisherKey.Length] == ' ' && title.StartsWith(publisherKey, StringComparison.Ordinal)
+            ? title[(publisherKey.Length + 1)..] : title;
+
+    /// <summary>The two spellings of a product's name as they are compared, with and without its publisher in front; only the name itself when there is no publisher.</summary>
+    public static IReadOnlyList<string> Spellings(string? publisher, string displayName)
+    {
+        var (p, title) = (PublisherKey(publisher), TitleKey(displayName));
+        if (p.Length == 0) return [title];
+        var own = WithoutPublisher(p, title);
+        return [$"{p} {own}", own];
+    }
+
+    /// <summary>
+    /// The names under which a product without a publisher is taken for this one: the name as it is reported, and the one
+    /// with the publisher in front. Not the one without it: "Client" from nobody knows whom is not "Contoso Client".
+    /// </summary>
+    public static IReadOnlyList<string> TitleKeys(string? publisher, string displayName)
+    {
+        var title = TitleKey(displayName);
+        var full = Spellings(publisher, displayName)[0];
+        return full == title ? [title] : [title, full];
+    }
 
     /// <summary>
     /// The product name as it is compared: without trademark signs, which one source reports and another does not
@@ -330,7 +372,7 @@ public static class EffectiveSoftwareCalculator
         {
             if (SoftwareNormalizer.IsExcluded(item, rules)) continue;
             var product = SoftwareNormalizer.Product(item, rules);
-            var g = rules.GranularityOf(product.DisplayName);
+            var g = rules.GranularityOf(product.DisplayName, product.Publisher);
             var version = SoftwareNormalizer.NormalizeVersion(item.Version, g)
                           ?? SoftwareNormalizer.NormalizeVersion(SoftwareNormalizer.VersionFromName(item.Name), g) ?? UnknownVersion;
             yield return new EffectiveInstall(product, version, input.Source, input.LastSeen, item.InstalledOn);
@@ -363,9 +405,11 @@ public static class EffectiveSoftwareCalculator
                 Add(i.Product.Key, i.Version);
                 var name = SoftwareNormalizer.NameKey(i.Product.Publisher, i.Product.DisplayName);
                 if (name != i.Product.Key) Add(name, i.Version);
-                var title = SoftwareNormalizer.TitleKey(i.Product.DisplayName);
-                if (!_byTitle.TryGetValue(title, out var list)) _byTitle[title] = list = [];
-                list.Add((SoftwareNormalizer.PublisherKey(i.Product.Publisher), i.Version));
+                foreach (var title in SoftwareNormalizer.TitleKeys(i.Product.Publisher, i.Product.DisplayName))
+                {
+                    if (!_byTitle.TryGetValue(title, out var list)) _byTitle[title] = list = [];
+                    list.Add((SoftwareNormalizer.PublisherKey(i.Product.Publisher), i.Version));
+                }
             }
         }
 
@@ -383,11 +427,15 @@ public static class EffectiveSoftwareCalculator
             if (_byKey.TryGetValue(p.Key, out var keyed)) known = known is null ? keyed : [.. known, .. keyed];
             if (known is not null) return !known.Contains(other.Version);
             // A publisher missing on one side does not make another product while only one publisher has the name.
-            if (!_byTitle.TryGetValue(SoftwareNormalizer.TitleKey(p.DisplayName), out var titled)) return false;
             var publisher = SoftwareNormalizer.PublisherKey(p.Publisher);
-            var publishers = titled.Select(t => t.Publisher).Where(t => t.Length > 0).Distinct().ToList();
-            if (publishers.Count > 1 || publishers.Count == 1 && publisher.Length > 0) return false;
-            return titled.All(t => t.Version != other.Version);
+            foreach (var title in SoftwareNormalizer.TitleKeys(p.Publisher, p.DisplayName))
+            {
+                if (!_byTitle.TryGetValue(title, out var titled)) continue;
+                var publishers = titled.Select(t => t.Publisher).Where(t => t.Length > 0).Distinct().ToList();
+                if (publishers.Count > 1 || publishers.Count == 1 && publisher.Length > 0) continue;
+                return titled.All(t => t.Version != other.Version);
+            }
+            return false;
         }
     }
 

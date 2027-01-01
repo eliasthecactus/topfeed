@@ -279,6 +279,18 @@ public sealed record RulesConfig
         return byTitle;
     }
 
+    /// <summary>The version detail chosen for a product of the catalog; null: the default.</summary>
+    public VersionGranularity? GranularityFor(string product, string? publisher) => SoftwareRules.ChosenGranularity(GranularityByTitle(), product, publisher);
+
+    /// <summary><see cref="SoftwareGranularity"/> with another choice for a product (null: the default), whatever spelling of its name the choice before was made for.</summary>
+    public Dictionary<string, VersionGranularity> WithGranularity(string product, string? publisher, VersionGranularity? choice)
+    {
+        var spellings = SoftwareNormalizer.Spellings(publisher, product);
+        var chosen = SoftwareGranularity.Where(kv => !spellings.Contains(SoftwareNormalizer.TitleKey(kv.Key))).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        if (choice is { } g) chosen[product] = g;
+        return chosen;
+    }
+
     private static readonly TimeSpan UserRegexTimeout = TimeSpan.FromMilliseconds(200);
 
     private static List<Regex> CompileRegexes(IEnumerable<string> patterns)

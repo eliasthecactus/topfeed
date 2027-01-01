@@ -321,6 +321,54 @@ public class SoftwareTests
     public void Other_publishers_stay_other_products(string? a, string? b) =>
         Assert.NotEqual(SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", a), Rules).Key, SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", b), Rules).Key);
 
+    [Theory]
+    [InlineData("Horizon Client", "VMware", "VMware Horizon Client", "VMware, Inc.", true)]
+    [InlineData("Edge", "Microsoft", "Microsoft Edge", "Microsoft Corporation", true)]
+    [InlineData("Streamer", "Splashtop", "Splashtop® Streamer", "Splashtop Inc.", true)]
+    [InlineData("Command | Update", "Dell", "Dell Command | Update", "Dell Inc.", true)]
+    // Another program, another publisher, a word that only begins like the publisher, and a name that is the publisher's.
+    [InlineData("Horizon Client", "VMware", "VMware Horizon Agent", "VMware, Inc.", false)]
+    [InlineData("Horizon Client", "VMware", "Omnissa Horizon Client", "Omnissa, LLC", false)]
+    [InlineData("Horizon Client", "Omnissa", "VMware Horizon Client", "VMware, Inc.", false)]
+    [InlineData("Horizon Client", "VMware", "VMware Horizon Client", "Omnissa, LLC", false)]
+    [InlineData("Works", "Zoom", "ZoomWorks", "Zoom", false)]
+    [InlineData("Zoom", "Zoom", "Zoom Workplace", "Zoom", false)]
+    [InlineData("7-Zip", "7-Zip", "7-Zip", "Igor Pavlov", true)]
+    public void The_publisher_in_front_of_the_product_name_does_not_count(string a, string publisherA, string b, string publisherB, bool same)
+    {
+        var (x, y) = (SoftwareNormalizer.Product(new SoftwareItem(a, "1", publisherA), Rules), SoftwareNormalizer.Product(new SoftwareItem(b, "1", publisherB), Rules));
+        Assert.Equal(same, x.Key == y.Key);
+        // What is shown stays as reported.
+        Assert.Equal((a, b), (x.DisplayName, y.DisplayName));
+    }
+
+    [Fact]
+    public void The_agents_version_counts_for_a_product_Falcon_names_without_its_publisher()
+    {
+        SoftwareItem agent = new("VMware Horizon Client", "8.13.0", "VMware, Inc.", UpgradeCode: "{11111111-2222-3333-4444-555555555555}");
+        // Falcon still has the version from before the update; one source knows no publisher.
+        var installs = EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.PushAgent, Now.AddHours(-1), new([agent], true)),
+            new(SourceKind.CrowdStrike, Now, new([new("Horizon Client", "8.12.0", "VMware")], true)),
+            new(SourceKind.Intune, Now, new([new("VMware Horizon Client", "8.11.0")], true)),
+        ], Rules);
+        Assert.Equal("8.13.0", Assert.Single(installs).Version);
+
+        // The other way round: the agent reports the short name, and the long one without a publisher is the same product.
+        installs = EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.PushAgent, Now.AddHours(-1), new([agent with { Name = "Horizon Client" }], true)),
+            new(SourceKind.Intune, Now, new([new("VMware Horizon Client", "8.11.0")], true)),
+        ], Rules);
+        Assert.Equal("8.13.0", Assert.Single(installs).Version);
+
+        // "Client" without a publisher may be anything.
+        installs = EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.PushAgent, Now.AddHours(-1), new([new("Contoso Client", "2.0", "Contoso")], true)),
+            new(SourceKind.Intune, Now, new([new("Client", "1.0")], true)),
+        ], Rules);
+        Assert.Equal(2, installs.Count);
+    }
+
     [Fact]
     public void Two_sources_that_spell_the_publisher_differently_report_one_installation()
     {

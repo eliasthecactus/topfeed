@@ -187,8 +187,23 @@ public sealed class ProductMergeTests
         await using var p = await Pipeline.CreateAsync(live: true);
         await p.RunAsync();
         // Four agents, each with its own spelling, the garbled one first.
-        (string Name, string? Publisher, string? UpgradeCode)[] spellings =
-            [("SplashtopR Streamer", "Splashtop Inc.", null), ("Splashtop® Streamer", null, null), ("Splashtop Streamer", "Splashtop", null), ("Splashtop Streamer", "Splashtop Inc,", "{B7C5EA94-B96A-41F5-BE95-25D78B486678}")];
+        await ReportAsync(p, [("SplashtopR Streamer", "Splashtop Inc.", null), ("Splashtop® Streamer", null, null), ("Splashtop Streamer", "Splashtop", null), ("Splashtop Streamer", "Splashtop Inc,", "{B7C5EA94-B96A-41F5-BE95-25D78B486678}")]);
+        // Which device comes first, and with it the spelling that is kept, is open; the garbled one never is.
+        await SettlesAsOneAsync(p, "Splashtop", "^[^ ;]+ Splashtop®? Streamer/Splashtop( Inc[.,])? on 4$");
+    }
+
+    [Fact]
+    public async Task Devices_that_report_a_product_with_and_without_the_publisher_in_its_name_share_one_product_and_the_runs_settle()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        await ReportAsync(p, [("Horizon Client", "VMware", null), ("VMware Horizon Client", "VMware, Inc.", "{11111111-2222-3333-4444-555555555555}"), ("VMware Horizon Client", "VMware", null), ("Horizon Client", "VMware, Inc.", null)]);
+        await SettlesAsOneAsync(p, "Horizon Client", "^[^ ;]+ (VMware )?Horizon Client/VMware(, Inc.)? on 4$");
+    }
+
+    /// <summary>One agent per entry, each on a device of its own, that reports only this product.</summary>
+    private static async Task ReportAsync(Pipeline p, (string Name, string? Publisher, string? UpgradeCode)[] spellings)
+    {
         var serials = await p.QueryAsync(db => db.SourceRecords.Where(r => r.Source == "Intune" && r.DeviceId != null && r.MatchOutcome == "Linked" && r.MatchMethod == "Serial" && r.Serial != null).Select(r => r.Serial!).ToListAsync());
         var devices = FakeFleet.Default.Devices.Where(d => d is { InTopdesk: true, Serial: not null, Kind: FakeKind.Notebook } && serials.Contains(d.Serial)).Take(spellings.Length).ToList();
         Assert.Equal(spellings.Length, devices.Count);
@@ -206,15 +221,19 @@ public sealed class ProductMergeTests
             }
             return db.SaveChangesAsync();
         });
-        async Task<string> StateAsync() => string.Join("; ", await p.QueryAsync(db => db.SoftwareProducts.AsNoTracking().Where(x => x.DisplayName.StartsWith("Splashtop")).OrderBy(x => x.Id)
+    }
+
+    /// <summary>The products whose name contains a text are one at once, with one software asset, and further runs change and write nothing.</summary>
+    private static async Task SettlesAsOneAsync(Pipeline p, string name, string expected)
+    {
+        async Task<string> StateAsync() => string.Join("; ", await p.QueryAsync(db => db.SoftwareProducts.AsNoTracking().Where(x => x.DisplayName.Contains(name)).OrderBy(x => x.Id)
             .Select(x => x.Id + " " + x.DisplayName + "/" + x.Publisher + " on " + db.DeviceSoftware.Count(s => db.SoftwareVersions.Any(v => v.Id == s.VersionId && v.ProductId == x.Id))).ToListAsync()));
-        int Assets() => p.Topdesk.Writes.Count(w => w.Kind == "create" && w.Payload.Values.Any(v => v?.StartsWith("Splashtop", StringComparison.Ordinal) == true));
+        int Assets() => p.Topdesk.Writes.Count(w => w.Kind == "create" && w.Payload.Values.Any(v => v?.Contains(name, StringComparison.Ordinal) == true));
 
         await p.RunAsync();
         // One product and one software asset at once, not two that a later run would have to merge.
         var state = await StateAsync();
-        // Which device comes first, and with it the spelling that is kept, is open; the garbled one never is.
-        Assert.Matches("^[^ ;]+ Splashtop®? Streamer/Splashtop( Inc[.,])? on 4$", state);
+        Assert.Matches(expected, state);
         Assert.Equal(1, Assets());
 
         await p.RunAsync();
@@ -228,6 +247,88 @@ public sealed class ProductMergeTests
         }
         Assert.Equal(1, Assets());
         Assert.Equal(writes, p.Topdesk.Writes.Count);
+    }
+
+    [Fact]
+    public async Task Stored_products_that_differ_in_the_publisher_in_front_of_the_name_become_one()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        // Horizon products as Falcon and the agents name them, and one without a publisher.
+        (string Name, string? Publisher)[] rows =
+        [
+            ("Horizon Client", "VMware"), ("VMware Horizon Client", "VMware, Inc."), ("VMware Horizon Client", null), ("VMware Horizon Agent", "VMware"), ("VMware Horizon View", "VMware"),
+            ("Omnissa Horizon", "Omnissa"), ("Omnissa Horizon Client", "Omnissa, LLC"), ("Serial COM Redirection for VMware Horizon", "VMware"),
+            ("Contoso Client", "Contoso"), ("Client", null),
+        ];
+        await p.QueryAsync(db =>
+        {
+            db.SoftwareProducts.AddRange(rows.Select((r, i) => new SoftwareProductEntity
+            {
+                Id = Guid.CreateVersion7(), ProductKey = $"msi:{i}", DisplayName = r.Name, Publisher = r.Publisher, CreatedAt = now.AddDays(i - rows.Length),
+            }));
+            return db.SaveChangesAsync();
+        });
+
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            Assert.Equal(2, (await ProductCatalog.MergeSameNamedAsync(db, CancellationToken.None)).Merged);
+            Assert.Equal(0, (await ProductCatalog.MergeSameNamedAsync(db, CancellationToken.None)).Merged);
+        }
+
+        var stored = await p.QueryAsync(db => db.SoftwareProducts.AsNoTracking().ToListAsync());
+        Assert.Equal(rows.Where(r => r.Name != "VMware Horizon Client").Select(r => $"{r.Name}/{r.Publisher}").Order(StringComparer.Ordinal), stored.Select(x => $"{x.DisplayName}/{x.Publisher}").Order(StringComparer.Ordinal));
+        var index = ProductCatalog.Index(stored);
+        Assert.Equal(stored.Count, index.Products.Count());
+        foreach (var (name, publisher) in rows)
+        {
+            Assert.True(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(new TopFeed.Core.Model.SoftwareItem(name, "1.0", publisher), new SoftwareRules()), out var found), $"{name}/{publisher}");
+            Assert.Equal(name == "VMware Horizon Client" ? "Horizon Client" : name, found.DisplayName);
+        }
+    }
+
+    [Fact]
+    public void A_product_name_of_ones_own_keeps_two_programs_apart()
+    {
+        // Two programs of Microsoft; the catalog holds them as the first one, with its MSI key.
+        var stored = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = "msi:a", DisplayName = "Remote Desktop", Publisher = "Microsoft" };
+        var index = ProductCatalog.Index([stored]);
+        TopFeed.Core.Model.SoftwareItem store = new("Microsoft Remote Desktop", "10.2", "Microsoft Corporation", PackageFamilyName: "Microsoft.RemoteDesktop_8wekyb3d8bbwe"), msi = new("Remote Desktop", "1.2", "Microsoft Corporation", UpgradeCode: "{A}");
+        Assert.True(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(store, new SoftwareRules()), out _));
+
+        var rules = new RulesConfig { SoftwareAliases = new(StringComparer.OrdinalIgnoreCase) { ["Microsoft Remote Desktop"] = "Remote Desktop (Store)" } }.ToSoftwareRules();
+        Assert.False(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(store, rules), out _));
+        Assert.True(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(msi, rules), out _));
+    }
+
+    [Theory]
+    [InlineData("Horizon Client", "VMware Horizon Client")]
+    [InlineData("VMware Horizon Client", "Horizon Client")]
+    public void A_product_that_gets_its_publisher_in_a_run_is_found_under_the_other_spelling_in_the_same_run(string first, string second)
+    {
+        static ProductKey Reported(string name) => SoftwareNormalizer.Product(new TopFeed.Core.Model.SoftwareItem(name, "1.0", "VMware"), new SoftwareRules());
+        var stored = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = "name:|x", DisplayName = first };
+        var index = ProductCatalog.Index([stored]);
+        Assert.True(ProductCatalog.TryFind(index, Reported(first), out _));
+        stored.Publisher = "VMware";   // Refresh
+        Assert.True(ProductCatalog.TryFind(index, Reported(second), out var found));
+        Assert.Same(stored, found);
+    }
+
+    [Fact]
+    public void The_version_detail_counts_with_and_without_the_publisher_in_the_name_and_can_be_taken_back()
+    {
+        // Chosen when these were two products: one choice counts for both spellings.
+        var config = new RulesConfig { SoftwareGranularity = new() { ["Horizon Client"] = VersionGranularity.Major, ["VMware Horizon Client"] = VersionGranularity.MajorMinor, ["7-Zip"] = VersionGranularity.Major } };
+        var rules = config.ToSoftwareRules();
+        Assert.Equal((VersionGranularity.MajorMinor, VersionGranularity.MajorMinor), (rules.GranularityOf("Horizon Client", "VMware"), rules.GranularityOf("VMware Horizon Client", "VMware, Inc.")));
+        Assert.Equal(VersionGranularity.Major, new RulesConfig { SoftwareGranularity = new() { ["Horizon Client"] = VersionGranularity.Major } }.ToSoftwareRules().GranularityOf("VMware Horizon Client", "VMware"));
+
+        var changed = config with { SoftwareGranularity = config.WithGranularity("Horizon Client", "VMware", VersionGranularity.Full) };
+        Assert.Equal((VersionGranularity.Full, VersionGranularity.Full), (changed.GranularityFor("Horizon Client", "VMware"), changed.GranularityFor("VMware Horizon Client", "VMware")));
+        var back = changed with { SoftwareGranularity = changed.WithGranularity("VMware Horizon Client", "VMware", null) };
+        Assert.Null(back.GranularityFor("Horizon Client", "VMware"));
+        Assert.Equal(VersionGranularity.Major, back.GranularityFor("7-Zip", "7-Zip"));
     }
 
     [Fact]
