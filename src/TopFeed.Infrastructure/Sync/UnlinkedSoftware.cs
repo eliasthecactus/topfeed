@@ -59,10 +59,19 @@ public static class UnlinkedSoftware
                     db.SoftwareVersions.Add(version);
                     versions[(product.Id, i.Version)] = version;
                 }
-                var src = i.Source.ToString();
-                if (!version.SourcesCsv.Split(',').Contains(src))
-                    db.Tracked(version).SourcesCsv = string.Join(',', version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(src));
-                rows[(cluster.Key, version.Id)] = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, Source = src, LastSeenAt = i.LastSeen, InstalledOn = i.InstalledOn };
+                var known = version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                if (i.Sources.Select(s => s.ToString()).Except(known).ToList() is { Count: > 0 } more)
+                    db.Tracked(version).SourcesCsv = string.Join(',', known.Concat(more));
+                var row = new ClusterSoftwareEntity { ClusterId = cluster.Key, VersionId = version.Id, LastSeenAt = i.LastSeen, InstalledOn = i.InstalledOn };
+                (row.Source, row.OtherSources) = InstallSources.Store(i.Sources);
+                // Two keys of one product (the agent's MSI code, a name) lead to the same version.
+                if (rows.TryGetValue((cluster.Key, version.Id), out var same))
+                {
+                    (row.Source, row.OtherSources) = InstallSources.Store(InstallSources.Kinds(same.Source, same.OtherSources).Concat(i.Sources));
+                    if (row.LastSeenAt is null || same.LastSeenAt > row.LastSeenAt) row.LastSeenAt = same.LastSeenAt;
+                    row.InstalledOn = row.Source == i.Source.ToString() ? i.InstalledOn ?? same.InstalledOn : same.InstalledOn ?? i.InstalledOn;
+                }
+                rows[(cluster.Key, version.Id)] = row;
             }
         }
         // A record that cannot be read is left out, as before.
@@ -81,9 +90,10 @@ public static class UnlinkedSoftware
                 db.ClusterSoftware.Remove(old);
                 continue;
             }
-            if (old.Source == current.Source && old.LastSeenAt == current.LastSeenAt && old.InstalledOn == current.InstalledOn) continue;
+            if (old.Source == current.Source && old.OtherSources == current.OtherSources && old.LastSeenAt == current.LastSeenAt && old.InstalledOn == current.InstalledOn) continue;
             db.Tracked(old);
             old.Source = current.Source;
+            old.OtherSources = current.OtherSources;
             old.LastSeenAt = current.LastSeenAt;
             old.InstalledOn = current.InstalledOn;
         }

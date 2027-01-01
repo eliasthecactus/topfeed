@@ -4,15 +4,15 @@
 @{ var diff = JsonView.Diff(Before, After); }
 @if (diff is not null)
 {
-    <table class="tf-table tf-table-compact">
+    <table class="tf-table tf-table-compact tf-diff">
         <thead><tr><th>@KeyHeader</th><th>Before</th><th>After</th></tr></thead>
         <tbody>
             @foreach (var row in diff.Where(r => !OnlyChanges || r.Changed))
             {
                 <tr>
-                    <td class="tf-nowrap">@(KeyText?.Invoke(row.Key) ?? row.Key)</td>
-                    <td>@if (row.Changed) { <span class="tf-before" title="@Id(row.Key, row.Before)">@(_names.Text(row.Key, row.Before) ?? EmptyText)</span> } else { <span title="@Id(row.Key, row.Before)">@_names.Text(row.Key, row.Before)</span> }</td>
-                    <td>@if (row.Changed) { <span class="tf-after" title="@Id(row.Key, row.After)">@(_names.Text(row.Key, row.After) ?? EmptyText)</span> } else { <span title="@Id(row.Key, row.After)">@_names.Text(row.Key, row.After)</span> }</td>
+                    <td>@(KeyText?.Invoke(row.Key) ?? row.Key)</td>
+                    <td>@if (row.Changed && row.Before is null) { <span class="tf-muted">@EmptyText</span> } else if (row.Changed) { <span class="tf-before" title="@Id(row.Key, row.Before)">@(_names.Text(row.Key, row.Before) ?? EmptyText)</span> } else { <span title="@Id(row.Key, row.Before)">@_names.Text(row.Key, row.Before)</span> }</td>
+                    <td>@if (row.Changed && row.After is null) { <span class="tf-muted">@EmptyText</span> } else if (row.Changed) { <span class="tf-after" title="@Id(row.Key, row.After)">@(_names.Text(row.Key, row.After) ?? EmptyText)</span> } else { <span title="@Id(row.Key, row.After)">@_names.Text(row.Key, row.After)</span> }</td>
                 </tr>
             }
         </tbody>

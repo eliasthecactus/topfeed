@@ -3,8 +3,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using TopFeed.Core.Model;
+using Microsoft.Extensions.DependencyInjection;
 using TopFeed.Infrastructure.Persistence;
 using TopFeed.Infrastructure.Sync;
+using TopFeed.Infrastructure.Topdesk;
 
 namespace TopFeed.Integration.Tests;
 
@@ -55,6 +57,17 @@ public sealed class SoftwareDatesTests
 
         public async Task<(string Name, string Version, DeviceSoftwareEntity Row)> OnlyAsync(string name) => Assert.Single(await SoftwareAsync(), s => s.Name == name);
 
+        /// <summary>When each of the two saw the device last, as if they had just reported.</summary>
+        public Task SeenAsync(DateTimeOffset byAgent, DateTimeOffset byIntune) => p.QueryAsync(async db =>
+        {
+            foreach (var r in await db.SourceRecords.Where(r => r.Id == agent || r.Id == intune).ToListAsync())
+            {
+                r.LastSeenAt = r.Id == agent ? byAgent : byIntune;
+                r.NormalizedJson = Json.Write(Json.Read<SourceRecord>(r.NormalizedJson) with { LastSeen = r.LastSeenAt });
+            }
+            return await db.SaveChangesAsync();
+        });
+
         /// <summary>As if the first report had been then.</summary>
         public Task<int> FirstReportedAsync(DateTimeOffset at) =>
             p.QueryAsync(db => db.DeviceSoftware.Where(s => s.DeviceId == device).ExecuteUpdateAsync(s => s.SetProperty(x => x.FirstReportedAt, at)));
@@ -104,6 +117,74 @@ public sealed class SoftwareDatesTests
         // What Intune adds later is new.
         await pc.ReportAsync([Tool("1.0")], [Tool("1.0", name: "Intune Tool"), Tool("1.0", name: "Later Tool")]);
         Assert.False((await pc.OnlyAsync("Later Tool")).Row.AlreadyThere);
+    }
+
+    [Fact]
+    public async Task Two_sources_that_take_turns_in_reporting_last_rewrite_no_list()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, await settings.MappingAsync() with { InstalledSoftwareGridFieldId = FakeTopdeskClient.SoftwareGridField }, "test");
+        var pc = await Computer.CreateAsync(p);
+        // The demo data of the two is not read again: it would bring its own last-seen dates.
+        await p.QueryAsync(db => db.Integrations.Where(i => db.SourceRecords.Any(r => r.IntegrationId == i.Id && (r.Source == "PushAgent" || r.Source == "Intune"))).ExecuteUpdateAsync(s => s.SetProperty(i => i.Enabled, false)));
+        // The agent knows the second one by its MSI code, Intune only by its name.
+        var code = new SoftwareItem("Code Tool", "3.0", "Dates Vendor", UpgradeCode: "{23170F69-40C1-2702-0000-000004000000}");
+        SoftwareItem[] fromAgent = [Tool("1.0", Day), code with { InstalledOn = Day }, Tool("1.0", name: "Agent Tool")];
+        SoftwareItem[] fromIntune = [Tool("1.0", Day.AddDays(9)), code with { UpgradeCode = null, InstalledOn = Day.AddDays(9) }];
+        Task<int> WritesAsync() => p.QueryAsync(db => db.PlannedActions.CountAsync(a => a.Kind == "TopdeskInstalledSoftwareGrid" || a.Kind == "TopdeskSoftwareGrid"));
+
+        var now = DateTimeOffset.UtcNow.AddMinutes(-90);
+        await pc.SeenAsync(now, now.AddMinutes(-20));
+        await pc.ReportAsync(fromAgent, fromIntune);
+        var written = await WritesAsync();
+        Assert.True(written > 0);
+        for (var turn = 1; turn <= 4; turn++)
+        {
+            var (agentAt, intuneAt) = (now.AddMinutes(turn * 15), now.AddMinutes(turn * 15 + (turn % 2 == 0 ? -5 : 5)));
+            await pc.SeenAsync(agentAt, intuneAt);
+            await pc.ReportAsync(fromAgent, fromIntune);
+            Assert.Equal(written, await WritesAsync());
+            // The demo's own titles are still on the device: they wait to be removed.
+            var rows = (await pc.SoftwareAsync()).Where(r => r.Name is "Agent Tool" or "Code Tool" or "Dates Tool").ToList();
+            Assert.Equal([("Agent Tool", "PushAgent", ""), ("Code Tool", "PushAgent", "Intune"), ("Dates Tool", "PushAgent", "Intune")], rows.Select(r => (r.Name, r.Row.Source, r.Row.OtherSources)));
+            Assert.All(rows.Skip(1), r => Assert.Equal(Day, r.Row.InstalledOn));   // the agent's day, too
+            // The last-seen date is the one of the newest report, so the turns were really taken.
+            var newest = agentAt > intuneAt ? agentAt : intuneAt;
+            Assert.All(rows.Skip(1), r => Assert.InRange(r.Row.LastSeenAt!.Value - newest, TimeSpan.FromMilliseconds(-1), TimeSpan.FromMilliseconds(1)));
+        }
+
+        // Nor when Intune no longer lists one of them.
+        await pc.ReportAsync(fromAgent, [fromIntune[1]]);
+        Assert.Equal(("PushAgent", ""), ((await pc.OnlyAsync("Dates Tool")).Row.Source, (await pc.OnlyAsync("Dates Tool")).Row.OtherSources));
+        Assert.Equal(written, await WritesAsync());
+        // A change is still written: now only Intune lists the other one.
+        await pc.ReportAsync([fromAgent[0], fromAgent[2]], [fromIntune[1]]);
+        Assert.Equal(("Intune", ""), ((await pc.OnlyAsync("Code Tool")).Row.Source, (await pc.OnlyAsync("Code Tool")).Row.OtherSources));
+        Assert.True(await WritesAsync() > written);
+    }
+
+    [Fact]
+    public async Task Software_another_source_lists_too_is_not_agent_only()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        var pc = await Computer.CreateAsync(p);
+        await settings.SetAsync(SettingKeys.Rules, await settings.RulesAsync() with { PushOnlySoftwareMinDevices = 50 }, "test");
+        Task<SoftwareVersionEntity> VersionAsync(string name) => p.QueryAsync(db => (from v in db.SoftwareVersions.AsNoTracking()
+            join pr in db.SoftwareProducts on v.ProductId equals pr.Id where pr.DisplayName == name select v).SingleAsync());
+
+        await pc.ReportAsync([Tool("1.0"), Tool("1.0", name: "Agent Tool")], [Tool("1.0")]);
+        Assert.Equal("PushAgent", (await pc.OnlyAsync("Dates Tool")).Row.Source);
+        var (both, alone) = (await VersionAsync("Dates Tool"), await VersionAsync("Agent Tool"));
+        Assert.Equal(["Intune", "PushAgent"], both.SourcesCsv.Split(',').Order());
+        Assert.Equal("PushAgent", alone.SourcesCsv);
+        Assert.NotNull(both.TopdeskAssetId);
+        Assert.Null(alone.TopdeskAssetId);   // fewer than 50 devices
+
+        // Intune lists it as well from now on: that is enough.
+        await pc.ReportAsync([Tool("1.0"), Tool("1.0", name: "Agent Tool")], [Tool("1.0"), Tool("1.0", name: "Agent Tool")]);
+        Assert.NotNull((await VersionAsync("Agent Tool")).TopdeskAssetId);
     }
 
     [Fact]

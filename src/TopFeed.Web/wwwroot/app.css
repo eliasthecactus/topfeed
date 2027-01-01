@@ -582,6 +582,9 @@ code, .tf-mono, .tf-mono input { font-family: var(--fontFamilyMonospace, Consola
 
 /* ---------- Diff ---------- */
 
+/* Equal columns: a long name must not leave the values a strip a few letters wide. */
+.tf-diff { table-layout: fixed; }
+.tf-diff td { overflow-wrap: anywhere; }
 .tf-before { color: var(--colorStatusDangerForeground1, #b10e1c); text-decoration: line-through; text-decoration-color: rgba(177, 14, 28, .35); overflow-wrap: anywhere; }
 .tf-after { color: var(--colorStatusSuccessForeground1, #0e700e); overflow-wrap: anywhere; }
 .tf-pre {

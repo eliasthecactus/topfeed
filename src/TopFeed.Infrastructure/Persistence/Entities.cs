@@ -314,7 +314,10 @@ public sealed class DeviceSoftwareEntity
 {
     public Guid DeviceId { get; set; }
     public Guid VersionId { get; set; }
+    /// <summary>The source that is named, here and in TOPdesk.</summary>
     public string Source { get; set; } = "";
+    /// <summary>The other sources that list this version on the device, separated by commas. Empty for a row not merged since the column exists.</summary>
+    public string OtherSources { get; set; } = "";
     public DateTimeOffset? LastSeenAt { get; set; }
     /// <summary>Hysteresis (spec 11.4): first time the install was missing from a report, and how many reports in a row.</summary>
     public DateTimeOffset? MissingSince { get; set; }
@@ -340,6 +343,8 @@ public sealed class ClusterSoftwareEntity
     public Guid ClusterId { get; set; }
     public Guid VersionId { get; set; }
     public string Source { get; set; } = "";
+    /// <summary>As <see cref="DeviceSoftwareEntity.OtherSources"/>.</summary>
+    public string OtherSources { get; set; } = "";
     public DateTimeOffset? LastSeenAt { get; set; }
     /// <summary>As <see cref="DeviceSoftwareEntity.InstalledOn"/>.</summary>
     public DateOnly? InstalledOn { get; set; }

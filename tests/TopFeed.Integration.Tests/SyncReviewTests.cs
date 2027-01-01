@@ -508,7 +508,7 @@ public sealed class SyncReviewTests
     {
         await using var db = await p.DbFactory.CreateDbContextAsync();
         var now = DateTimeOffset.UtcNow;
-        var product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = "name:test|ghost tool " + Guid.NewGuid().ToString("N"), DisplayName = "Ghost Tool", CreatedAt = now };
+        var product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = "name:test|ghost tool " + Guid.NewGuid().ToString("N"), DisplayName = $"Ghost Tool of {source}", CreatedAt = now };
         var version = new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = product.Id, Version = "1.0", SourcesCsv = source, CreatedAt = now };
         db.SoftwareProducts.Add(product);
         db.SoftwareVersions.Add(version);

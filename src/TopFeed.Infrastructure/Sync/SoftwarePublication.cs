@@ -89,11 +89,11 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
             var byVersion = installs.ToLookup(i => i.VersionId);
             // Installations on devices that are not in TOPdesk yet count as a source of the version too.
             var unlinked = (await db.ClusterSoftware.AsNoTracking().Where(i => ids.Contains(i.VersionId))
-                .Select(i => new { i.VersionId, i.Source }).Distinct().ToListAsync(ct)).ToLookup(i => i.VersionId, i => i.Source);
+                .Select(i => new { i.VersionId, i.Source, i.OtherSources }).Distinct().ToListAsync(ct)).ToLookup(i => i.VersionId, i => InstallSources.All(i.Source, i.OtherSources));
             foreach (var version in batch)
             {
                 progress?.Advance();
-                await PublishVersionAsync(version, byVersion[version.Id].ToList(), unlinked[version.Id]);
+                await PublishVersionAsync(version, byVersion[version.Id].ToList(), unlinked[version.Id].SelectMany(s => s));
             }
             await db.SaveChangesAsync(ct);
             db.ReleaseSaved();
@@ -173,7 +173,7 @@ internal sealed class SoftwarePublication(TopFeedDbContext db, ITopdeskClient cl
     /// </summary>
     private static void KeepReportingSources(SoftwareVersionEntity v, IReadOnlyList<DeviceSoftwareEntity> installed, IEnumerable<string> unlinkedSources)
     {
-        var reporting = installed.Select(i => i.Source).Concat(unlinkedSources).Where(s => s.Length > 0)
+        var reporting = installed.SelectMany(i => InstallSources.All(i.Source, i.OtherSources)).Concat(unlinkedSources)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         if (reporting.Count > 0 && !reporting.SequenceEqual(SourcesOf(v).Order(StringComparer.Ordinal)))
             v.SourcesCsv = string.Join(',', reporting);

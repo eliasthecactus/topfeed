@@ -361,6 +361,11 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_seen_at");
 
+                    b.Property<string>("OtherSources")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("other_sources");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasColumnType("text")
@@ -814,6 +819,11 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("MissingSince")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("missing_since");
+
+                    b.Property<string>("OtherSources")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("other_sources");
 
                     b.Property<string>("Source")
                         .IsRequired()

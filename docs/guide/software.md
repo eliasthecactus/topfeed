@@ -76,7 +76,7 @@ This decides only the **version** of a product. Which products a device has is t
 
 The agent goes first because it reads the installed software at the moment it reports. CrowdStrike, Intune and SentinelOne say when they last saw the device, not how old their list of its software is: seen a minute ago, the list can still hold the version from before an update. When the agent stops reporting, the newest report decides again after 2 days.
 
-When several sources report the version that counts, the device page and TOPdesk name the one with the newest report.
+When several sources report the version that counts, the device page and TOPdesk name one of them, always in this order: push agent, CrowdStrike, SentinelOne, Intune. The name therefore stays the same whichever source reported last, and the lists in TOPdesk are not rewritten for that. The other sources count all the same: a version is agent-only only when no other source lists it, and a source in dry run holds back the versions it lists.
 
 A record that is superseded, linked by name only or unstable is not considered. Neither is a **stale** one. For software, stale means: the freshest software-carrying record of the device is newer than this record by more than the source's timeout (the same [timeouts as for fields](./merging.md#stale-sources), 14 days for the push agent, Intune and CrowdStrike). If only one source reports software for a device, that source is never stale for software. A source that is not being read (an outage) is never stale either, as for fields: its report cannot get newer while it is down.
 
@@ -115,7 +115,7 @@ Who knows the day:
 | SentinelOne | The installation date |
 | Intune | None |
 
-When the source that decides the version has no day, the day comes from another source that lists the same version.
+The day is the one of the source that is named (see [Which source wins](#which-source-wins)). When it has none, the day comes from another source that lists the same version.
 
 **"Before 2026-12-29"** under First reported means that the product was already in the first list TopFeed got of the device, or of this source on the device. It was installed on that day or at any time before. The same goes for all software TopFeed knew before it kept these dates.
 

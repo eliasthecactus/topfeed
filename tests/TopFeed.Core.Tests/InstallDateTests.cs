@@ -41,12 +41,12 @@ public class InstallDateTests
     [Fact]
     public void The_date_is_the_one_of_the_source_that_counts_or_else_of_another_with_the_same_version()
     {
-        // Both know the product by its name: Falcon's report is newer.
+        // Both know the product by its name: the agent is named, although Falcon's report is newer.
         SoftwareItem name = new("Contoso Reader", "2.0", "Contoso");
-        Assert.Equal(["2.0 CrowdStrike 2026-05-01"], Dates(name with { InstalledOn = Day }, name with { InstalledOn = Earlier }));
-        Assert.Equal(["2.0 CrowdStrike 2026-11-03"], Dates(name with { InstalledOn = Day }, name));
-        Assert.Equal(["2.0 CrowdStrike 2026-05-01"], Dates(name, name with { InstalledOn = Earlier }));
-        Assert.Equal(["2.0 CrowdStrike"], Dates(name, name));
+        Assert.Equal(["2.0 PushAgent 2026-11-03"], Dates(name with { InstalledOn = Day }, name with { InstalledOn = Earlier }));
+        Assert.Equal(["2.0 PushAgent 2026-11-03"], Dates(name with { InstalledOn = Day }, name));
+        Assert.Equal(["2.0 PushAgent 2026-05-01"], Dates(name, name with { InstalledOn = Earlier }));
+        Assert.Equal(["2.0 PushAgent"], Dates(name, name));
         // The agent knows it by its MSI code, Falcon by its name: two entries here, one row in the catalog, one date.
         Assert.Equal(["2.0 PushAgent 2026-05-01", "2.0 CrowdStrike 2026-05-01"], Dates(Msi, new("Contoso Reader", "2.0", "Contoso Ltd.", InstalledOn: Earlier)));
     }

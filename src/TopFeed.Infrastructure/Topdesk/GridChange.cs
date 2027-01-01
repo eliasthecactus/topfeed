@@ -21,8 +21,9 @@ public sealed record GridChange(IReadOnlyList<IReadOnlyDictionary<string, string
 
     /// <summary>
     /// The rows that differ, as two JSON objects with the same keys: the name of the row (the product, say) and its values,
-    /// null on the side that does not have the row. A changed row has only the values that changed. The last-seen date
-    /// does not count: it moves every day. What does not fit is counted in a last entry.
+    /// null on the side that does not have the row. A changed row has only the values that changed, also when one of them
+    /// tells the rows apart in TOPdesk (a product that another source reports now). The last-seen date does not count: it
+    /// moves every day. What does not fit is counted in a last entry.
     /// </summary>
     public (string Before, string After) Text(IReadOnlyList<string> rowKey)
     {
@@ -42,10 +43,14 @@ public sealed record GridChange(IReadOnlyList<IReadOnlyDictionary<string, string
             return at >= 0;
         }
 
+        // First the rows with the same key, then the ones that only have the same name: no row takes the partner of another.
+        var differ = After.Where(r => !Same(r)).ToList();
+        var partners = differ.Select(now => Take(now, rowKey.Where(k => Value(now, k).Length > 0).ToList())).ToList();
+        for (var i = 0; i < differ.Count; i++) partners[i] ??= Take(differ[i], rowKey.Take(1).Where(k => Value(differ[i], k).Length > 0).ToList());
         var rows = new List<(IReadOnlyDictionary<string, string?> Row, string? Before, string? After)>();
-        foreach (var now in After.Where(r => !Same(r)).ToList())
+        foreach (var (now, partner) in differ.Zip(partners))
         {
-            if (Take(now, rowKey.Where(k => Value(now, k).Length > 0).ToList()) is not { } was) { rows.Add((now, null, All(now, rowKey))); continue; }
+            if (partner is not { } was) { rows.Add((now, null, All(now, rowKey))); continue; }
             var changed = Columns(now).Where(k => Value(was, k) != Value(now, k)).ToList();
             rows.Add((now, Values(was, changed), Values(now, changed)));
         }

@@ -28,13 +28,22 @@ public sealed class GridChangeTests
     }
 
     [Fact]
-    public void A_product_that_moves_to_another_source_is_named_with_its_source()
+    public void A_product_that_moves_to_another_source_is_one_row()
     {
-        var (before, after) = Read(new GridChange([Row("7-Zip", "24.08")], [Row("7-Zip", "24.08", "Push agent"), Row("7-Zip", "23.01", "Push agent")]).Text(ByProduct));
-        Assert.Equal(["7-Zip, Push agent", "7-Zip, Push agent (2)", "7-Zip, CrowdStrike Falcon"], before.Keys);
+        var (before, after) = Read(new GridChange([Row("7-Zip", "24.08"), Row("Firefox", "1")], [Row("7-Zip", "24.08", "Push agent"), Row("Firefox", "2", "Push agent")]).Text(ByProduct));
+        Assert.Equal(new() { ["7-Zip"] = "source: CrowdStrike Falcon", ["Firefox"] = "version: 1, source: CrowdStrike Falcon" }, before);
+        Assert.Equal(new() { ["7-Zip"] = "source: Push agent", ["Firefox"] = "version: 2, source: Push agent" }, after);
+    }
+
+    [Fact]
+    public void A_product_that_is_there_twice_is_named_with_its_source()
+    {
+        // The agent's row finds its own one from before, although the other one comes first and has the same name.
+        var (before, after) = Read(new GridChange([Row("SDK", "8", "Push agent")], [Row("SDK", "9"), Row("SDK", "8.1", "Push agent"), Row("SDK", "7", "Push agent")]).Text(ByProduct));
+        Assert.Equal(["SDK, CrowdStrike Falcon", "SDK, Push agent", "SDK, Push agent (2)"], before.Keys);
         Assert.Equal(before.Keys, after.Keys);
-        Assert.Null(before["7-Zip, Push agent"]);
-        Assert.Null(after["7-Zip, CrowdStrike Falcon"]);
+        Assert.Equal([null, "version: 8", null], before.Values);
+        Assert.Equal("version: 8.1", after["SDK, Push agent"]);
     }
 
     [Fact]

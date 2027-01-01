@@ -98,7 +98,7 @@ What each sync run did, kept for 90 days (`Safety__HistoryDays`, see [Configurat
 
 Filter by run, kind, state and text, open a before and after comparison, and export as CSV. Planned e-mails and incidents appear here.
 
-**Lists** (installed software, devices of a software asset, sources, network adapters, drives, local accounts): an executed change shows only the rows that differ, with what TOPdesk had before and has now. "(not in the list)" on one side means that the row was added or removed. The last-seen date does not count. A long change is cut after about 4'000 characters, and its last row says how many more there are. TopFeed reads the list in TOPdesk only when it writes it: a planned or failed change therefore shows the whole new list, and "(not read)" as before. Changes written by versions up to 0.27.0 show "(none)" as before, whatever was in TOPdesk.
+**Lists** (installed software, devices of a software asset, sources, network adapters, drives, local accounts): an executed change shows only the rows that differ, with what TOPdesk had before and has now. "(not in the list)" on one side means that the row was added or removed. A product that another source reports now is one row, with the source before and after. The last-seen date does not count. A long change is cut after about 4'000 characters, and its last row says how many more there are. TopFeed reads the list in TOPdesk only when it writes it: a planned or failed change therefore shows the whole new list, and "(not read)" as before. Changes written by versions up to 0.27.0 show "(none)" as before, whatever was in TOPdesk.
 
 ## What dry run changes inside TopFeed
 

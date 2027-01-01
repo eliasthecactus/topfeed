@@ -454,8 +454,9 @@ public class SoftwareTests
     public void The_agent_decides_only_the_version_and_only_while_it_reports()
     {
         SoftwareItem[] agent = [new("Contoso Reader", "2.0", "Contoso")];
-        // Both have the same version: the newest report is shown as its source, as without the agent.
-        Assert.Equal(["Contoso Reader 2.0 CrowdStrike"], WithLaterFalcon(agent, [new("Contoso Reader", "2.0", "Contoso")]));
+        // Both have the same version: the agent is named, whoever reported last.
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon(agent, [new("Contoso Reader", "2.0", "Contoso")]));
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon(agent, [new("Contoso Reader", "2.0", "Contoso")], TimeSpan.FromHours(-3)));
         // An agent that is more than two days behind has stopped reporting.
         Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon(agent, [new("Contoso Reader", "3.0", "Contoso")], TimeSpan.FromDays(2)));
         Assert.Equal(["Contoso Reader 3.0 CrowdStrike"], WithLaterFalcon(agent, [new("Contoso Reader", "3.0", "Contoso")], TimeSpan.FromDays(2.1)));
@@ -464,6 +465,22 @@ public class SoftwareTests
         Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([msi], [], TimeSpan.FromDays(3)));
         // Nor can it decide a version it does not know.
         Assert.Equal(["Contoso Reader 1.0 CrowdStrike"], WithLaterFalcon([new("Contoso Reader", null, "Contoso")], [new("Contoso Reader", "1.0", "Contoso")]));
+    }
+
+    [Fact]
+    public void The_source_that_is_named_does_not_depend_on_the_order_and_the_others_are_kept()
+    {
+        SourceKind[] order = [SourceKind.PushAgent, SourceKind.CrowdStrike, SourceKind.SentinelOne, SourceKind.Intune];
+        Assert.Equal(order, EffectiveSoftwareCalculator.InOrder([.. order.Reverse(), SourceKind.Intune]));
+        SoftwareReport list = new([new("Contoso Reader", "2.0", "Contoso")], true), older = new([new("Contoso Reader", "1.0", "Contoso")], true);
+        for (var last = 0; last < order.Length; last++)
+        {
+            var install = Assert.Single(EffectiveSoftwareCalculator.Calculate(order.Reverse().Select((s, i) => new SoftwareInput(s, Now.AddMinutes(i == last ? 30 : i), list)), Rules));
+            Assert.Equal((SourceKind.PushAgent, Now.AddMinutes(30)), (install.Source, install.LastSeen));
+            Assert.Equal(order, install.Sources);
+        }
+        // One that lists another version does not list this one.
+        Assert.Equal([SourceKind.PushAgent, SourceKind.Intune], Assert.Single(EffectiveSoftwareCalculator.Calculate([new(SourceKind.Intune, Now, list), new(SourceKind.CrowdStrike, Now, older), new(SourceKind.PushAgent, Now, list)], Rules)).Sources);
     }
 
     [Fact]

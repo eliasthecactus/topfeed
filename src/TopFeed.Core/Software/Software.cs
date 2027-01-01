@@ -303,8 +303,14 @@ public static partial class SoftwareNormalizer
 }
 
 /// <summary>Installed version of one product on one device, mastered across sources.</summary>
+/// <param name="Source">The one that is named of the sources that list this version: the first of <see cref="Sources"/>.</param>
+/// <param name="LastSeen">The newest report that lists it, of whichever source.</param>
 /// <param name="InstalledOn">When it was installed or last updated, for a source that says so (<see cref="InstallDate"/>).</param>
-public sealed record EffectiveInstall(ProductKey Product, string Version, SourceKind Source, DateTimeOffset? LastSeen, DateOnly? InstalledOn = null);
+public sealed record EffectiveInstall(ProductKey Product, string Version, SourceKind Source, DateTimeOffset? LastSeen, DateOnly? InstalledOn = null)
+{
+    /// <summary>All sources that list this version (<see cref="EffectiveSoftwareCalculator.InOrder"/>).</summary>
+    public IReadOnlyList<SourceKind> Sources { get; init; } = [Source];
+}
 
 /// <summary>Input per source record for the effective software calculation.</summary>
 public sealed record SoftwareInput(SourceKind Source, DateTimeOffset? LastSeen, SoftwareReport Report, bool IsStale = false);
@@ -345,12 +351,28 @@ public static class EffectiveSoftwareCalculator
         }
         var dropped = decisive is null ? [] : overruled.SelectMany(r => r.Installs).Where(decisive.Contradicts).ToHashSet(ReferenceEqualityComparer.Instance);
         var counted = reports.SelectMany(r => r.Installs).Where(i => !dropped.Contains(i)).ToList();
-        return WithDates(Best(counted).Values, counted).OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+        var listed = counted.ToLookup(i => (i.Product.Key, i.Version));
+        var installs = Best(counted).Values.Select(i =>
+        {
+            var same = listed[(i.Product.Key, i.Version)].ToList();
+            var sources = InOrder(same.Select(s => s.Source));
+            // The day of the source that is named, or of the next one that knows it.
+            var day = sources.Select(s => same.Where(x => x.Source == s).Max(x => x.InstalledOn)).FirstOrDefault(d => d is not null);
+            return i with { Source = sources[0], Sources = sources, InstalledOn = day };
+        }).ToList();
+        return WithDates(installs, counted).OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>
-    /// Not every source knows the day, and the one that decides the version may not: it then comes from another source with
-    /// the same version of the product, also when that one knows the product only by its name.
+    /// The sources that list a version, each once; the first is the one that is named. The order is always the same (push
+    /// agent first) and not the one of their reports: the sources take turns in reporting last, and each turn would rewrite
+    /// the lists in TOPdesk.
+    /// </summary>
+    public static IReadOnlyList<SourceKind> InOrder(IEnumerable<SourceKind> sources) => sources.Distinct().OrderBy(Rank).ThenBy(s => s).ToList();
+
+    /// <summary>
+    /// Not every source knows the day: it then comes from another source with the same version of the product, also when
+    /// that one knows the product only by its name.
     /// </summary>
     private static IEnumerable<EffectiveInstall> WithDates(IReadOnlyCollection<EffectiveInstall> installs, List<EffectiveInstall> counted)
     {
