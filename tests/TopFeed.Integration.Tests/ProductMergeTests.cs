@@ -63,8 +63,10 @@ public sealed class ProductMergeTests
         Assert.Equal(0, (await ProductCatalog.MergeSameNamedAsync(db, CancellationToken.None)).Merged);
     }
 
-    [Fact]
-    public async Task Products_whose_publisher_differs_in_the_legal_form_become_one_and_the_run_names_the_asset_left_over()
+    [Theory]
+    [InlineData("TE-SYSTEMS GmbH", "TE-SYSTEMS")]
+    [InlineData("The Wireshark developer community, https://www.wireshark.org", "Wireshark")]
+    public async Task Products_whose_publisher_is_spelled_differently_become_one_and_the_run_names_the_asset_left_over(string longName, string shortName)
     {
         await using var p = await Pipeline.CreateAsync(live: true);
         await p.RunAsync();
@@ -77,8 +79,8 @@ public sealed class ProductMergeTests
         await p.QueryAsync(db =>
         {
             db.SoftwareProducts.AddRange(
-                new SoftwareProductEntity { Id = older, ProductKey = "name:te-systems gmbh|xcapi", DisplayName = "XCAPI", Publisher = "TE-SYSTEMS GmbH", CreatedAt = now.AddDays(-2) },
-                new SoftwareProductEntity { Id = newer, ProductKey = "name:te-systems|xcapi", DisplayName = "XCAPI", Publisher = "TE-SYSTEMS", CreatedAt = now.AddDays(-1) });
+                new SoftwareProductEntity { Id = older, ProductKey = $"name:{longName.ToLowerInvariant()}|xcapi", DisplayName = "XCAPI", Publisher = longName, CreatedAt = now.AddDays(-2) },
+                new SoftwareProductEntity { Id = newer, ProductKey = $"name:{shortName.ToLowerInvariant()}|xcapi", DisplayName = "XCAPI", Publisher = shortName, CreatedAt = now.AddDays(-1) });
             db.SoftwareVersions.AddRange(
                 new SoftwareVersionEntity { Id = olderVersion, ProductId = older, Version = "3.6.1", SourcesCsv = "PushAgent", TopdeskAssetId = kept, CreatedAt = now },
                 new SoftwareVersionEntity { Id = newerVersion, ProductId = newer, Version = "3.6.1", SourcesCsv = "CrowdStrike", TopdeskAssetId = left, CreatedAt = now });
@@ -96,10 +98,139 @@ public sealed class ProductMergeTests
         Assert.Contains($"XCAPI 3.6.1 ({left})", run.Summary);
         Assert.NotNull(await p.Topdesk.GetAssetAsync(left, CancellationToken.None));   // left alone in TOPdesk
 
-        // The key of a report without the legal form finds the product that was stored with it.
+        // The key of a report with the short name finds the product that was stored with the long one.
         var index = ProductCatalog.Index(await p.QueryAsync(db => db.SoftwareProducts.AsNoTracking().ToListAsync()));
-        Assert.True(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(new TopFeed.Core.Model.SoftwareItem("XCAPI", "3.7", "TE-SYSTEMS"), new SoftwareRules()), out var found));
+        Assert.True(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(new TopFeed.Core.Model.SoftwareItem("XCAPI", "3.7", shortName), new SoftwareRules()), out var found));
         Assert.Equal(older, found.Id);
+    }
+
+    [Fact]
+    public async Task Versions_that_differ_only_in_zeros_at_the_end_become_one_and_the_run_names_the_asset_left_over()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        // One product as earlier versions stored it: three spellings of 5.0.1, two with an asset of their own, and 5.0.10.
+        var now = DateTimeOffset.UtcNow;
+        var devices = await p.QueryAsync(db => db.Devices.Where(d => d.TopdeskReadAt != null && !d.TopdeskArchived).OrderBy(d => d.Id).Select(d => d.Id).Take(3).ToListAsync());
+        Guid product = Guid.CreateVersion7(), few = Guid.CreateVersion7(), many = Guid.CreateVersion7(), plain = Guid.CreateVersion7(), other = Guid.CreateVersion7();
+        var left = await p.Topdesk.CreateAssetAsync(FakeTopdeskClient.SoftwareTemplateId, "Contoso Capture 5.0.1.0", new Dictionary<string, string?>(), CancellationToken.None);
+        var kept = await p.Topdesk.CreateAssetAsync(FakeTopdeskClient.SoftwareTemplateId, "Contoso Capture 5.0.1", new Dictionary<string, string?>(), CancellationToken.None);
+        await p.QueryAsync(db =>
+        {
+            db.SoftwareProducts.Add(new SoftwareProductEntity { Id = product, ProductKey = "name:contoso|contoso capture", DisplayName = "Contoso Capture", Publisher = "Contoso", CreatedAt = now.AddDays(-9) });
+            db.SoftwareVersions.AddRange(
+                new SoftwareVersionEntity { Id = few, ProductId = product, Version = "5.0.1.0", SourcesCsv = "Intune", TopdeskAssetId = left, InstallCount = 1, CreatedAt = now.AddDays(-9) },
+                new SoftwareVersionEntity { Id = many, ProductId = product, Version = "5.0.1", SourcesCsv = "PushAgent", TopdeskAssetId = kept, InstallCount = 2, CreatedAt = now.AddDays(-8) },
+                new SoftwareVersionEntity { Id = plain, ProductId = product, Version = "5.0.1.0.0", SourcesCsv = "CrowdStrike", InstallCount = 9, CreatedAt = now.AddDays(-9) },
+                new SoftwareVersionEntity { Id = other, ProductId = product, Version = "5.0.10", SourcesCsv = "Intune", InstallCount = 1, CreatedAt = now });
+            db.DeviceSoftware.AddRange(
+                // The first device has it in two spellings, and the one that stays is the one not reported any more.
+                new DeviceSoftwareEntity { DeviceId = devices[0], VersionId = many, Source = "PushAgent", LastSeenAt = now, FirstReportedAt = now.AddDays(-2), MissingSince = now.AddDays(-1), MissingCount = 1 },
+                new DeviceSoftwareEntity { DeviceId = devices[0], VersionId = few, Source = "Intune", LastSeenAt = now, FirstReportedAt = now.AddDays(-5) },
+                new DeviceSoftwareEntity { DeviceId = devices[1], VersionId = plain, Source = "CrowdStrike", LastSeenAt = now, FirstReportedAt = now.AddDays(-4) },
+                new DeviceSoftwareEntity { DeviceId = devices[2], VersionId = other, Source = "Intune", LastSeenAt = now, FirstReportedAt = now });
+            return db.SaveChangesAsync();
+        });
+
+        // Until the merge, a report finds the one that stays.
+        Assert.Equal(many, ProductCatalog.ByVersion(await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().ToListAsync()))[(product, "5.0.1")].Id);
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            var result = await ProductCatalog.MergeSameVersionsAsync(db, CancellationToken.None);
+            Assert.Equal(2, result.Merged);
+            Assert.Equal([$"Contoso Capture 5.0.1.0 ({left})"], result.LeftInTopdesk);
+        }
+
+        var versions = await p.QueryAsync(db => db.SoftwareVersions.Where(v => v.ProductId == product).OrderBy(v => v.Version).ToListAsync());
+        Assert.Equal([(many, "5.0.1", kept), (other, "5.0.10", null)], versions.Select(v => (v.Id, v.Version, v.TopdeskAssetId)));
+        Assert.Equal(["CrowdStrike", "Intune", "PushAgent"], versions[0].SourcesCsv.Split(',').Order());
+        var rows = await p.QueryAsync(db => db.DeviceSoftware.Where(s => s.VersionId == many).OrderBy(s => s.DeviceId).ToListAsync());
+        Assert.Equal([devices[0], devices[1]], rows.Select(r => r.DeviceId));
+        Assert.Equal(("PushAgent", "Intune", null, 0), (rows[0].Source, rows[0].OtherSources, rows[0].MissingSince, rows[0].MissingCount));
+        Assert.Equal(now.AddDays(-5), rows[0].FirstReportedAt, TimeSpan.FromSeconds(1));
+        Assert.NotNull(await p.Topdesk.GetAssetAsync(left, CancellationToken.None));   // left alone in TOPdesk
+        await using (var db = await p.DbFactory.CreateDbContextAsync()) Assert.Equal(0, (await ProductCatalog.MergeSameVersionsAsync(db, CancellationToken.None)).Merged);
+    }
+
+    [Fact]
+    public async Task A_run_merges_spellings_of_a_version_and_reports_do_not_bring_the_other_one_back()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        await p.RunAsync();
+        // A version the demo sources report, stored once more with a zero at the end, with an asset of its own.
+        var stored = await p.QueryAsync(db => db.SoftwareVersions.AsNoTracking().Where(v => v.TopdeskAssetId != null && v.InstallCount > 1 && v.Version.Contains(".")).OrderBy(v => v.Id).FirstAsync());
+        var extra = await p.Topdesk.CreateAssetAsync(FakeTopdeskClient.SoftwareTemplateId, "With a zero more", new Dictionary<string, string?>(), CancellationToken.None);
+        await p.QueryAsync(db =>
+        {
+            db.SoftwareVersions.Add(new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = stored.ProductId, Version = stored.Version + ".0", TopdeskAssetId = extra, SourcesCsv = "Intune", CreatedAt = DateTimeOffset.UtcNow });
+            return db.SaveChangesAsync();
+        });
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true)));
+
+        var run = await p.RunAsync();
+
+        Assert.Contains("1 version(s) merged that differed only in zeros at the end", run.Summary);
+        Assert.Contains($"{stored.Version}.0 ({extra})", run.Summary);
+        var after = await p.QueryAsync(db => db.SoftwareVersions.Where(v => v.ProductId == stored.ProductId).ToListAsync());
+        Assert.Equal(stored.InstallCount, Assert.Single(after, v => SoftwareNormalizer.VersionKey(v.Version) == SoftwareNormalizer.VersionKey(stored.Version)).InstallCount);
+
+        // Stored with the zero, reported without it: it stays as it is and gets the reports.
+        await p.QueryAsync(db => db.SoftwareVersions.Where(v => v.Id == stored.Id).ExecuteUpdateAsync(s => s.SetProperty(v => v.Version, stored.Version + ".0")));
+        await p.QueryAsync(db => db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.Dirty, true)));
+        run = await p.RunAsync();
+        Assert.DoesNotContain("zeros at the end", run.Summary);
+        var same = await p.QueryAsync(db => db.SoftwareVersions.SingleAsync(v => v.Id == stored.Id));
+        Assert.Equal((stored.Version + ".0", stored.InstallCount, stored.TopdeskAssetId), (same.Version, same.InstallCount, same.TopdeskAssetId));
+        Assert.False(await p.QueryAsync(db => db.SoftwareVersions.AnyAsync(v => v.ProductId == stored.ProductId && v.Version == stored.Version)));
+    }
+
+    [Fact]
+    public async Task The_years_of_a_program_become_versions_of_it_and_one_that_is_not_tracked_stays_apart()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        Guid plain = Guid.CreateVersion7(), y2024 = Guid.CreateVersion7(), y2025 = Guid.CreateVersion7(), untracked = Guid.CreateVersion7(), cad = Guid.CreateVersion7();
+        var rules = new SoftwareRules();
+        await p.QueryAsync(db =>
+        {
+            SoftwareProductEntity Product(Guid id, string name, string publisher, bool excluded = false) => new()
+                { Id = id, ProductKey = $"name:{publisher.ToLowerInvariant()}|{name.ToLowerInvariant()}", DisplayName = name, Publisher = publisher, Excluded = excluded, CreatedAt = now };
+            db.SoftwareProducts.AddRange(Product(plain, "Contoplan", "Contoplan GmbH"), Product(y2024, "Contoplan 2024", "CONTOPLAN GmbH"), Product(y2025, "Contoplan 2025", "CONTOPLAN GmbH"),
+                Product(untracked, "Contoplan 2023", "CONTOPLAN GmbH", excluded: true), Product(cad, "Contoso CAD 2025", "Contoso"));
+            SoftwareVersionEntity Version(Guid product, string version) => new() { Id = Guid.CreateVersion7(), ProductId = product, Version = version, SourcesCsv = "Intune", CreatedAt = now };
+            db.SoftwareVersions.AddRange(Version(plain, "2025.1.0"), Version(y2024, "2024.0.3"), Version(y2025, "2025.1.0.0"), Version(untracked, "2023.1"), Version(cad, "25.0"));
+            return db.SaveChangesAsync();
+        });
+        await using (var db = await p.DbFactory.CreateDbContextAsync())
+        {
+            Assert.Equal(2, await ProductCatalog.ApplyYearRuleAsync(db, rules, CancellationToken.None));
+            Assert.Equal(2, (await ProductCatalog.MergeSameNamedAsync(db, CancellationToken.None)).Merged);
+            db.ReleaseSaved();
+            Assert.Equal(1, (await ProductCatalog.MergeSameVersionsAsync(db, CancellationToken.None)).Merged);
+            Assert.Equal(0, await ProductCatalog.ApplyYearRuleAsync(db, rules, CancellationToken.None));
+        }
+
+        var products = await p.QueryAsync(db => db.SoftwareProducts.AsNoTracking().Where(x => x.DisplayName.StartsWith("Contoplan") || x.Id == cad).ToListAsync());
+        Assert.Equal(["Contoplan", "Contoplan 2023", "Contoso CAD 2025"], products.Select(x => x.DisplayName).Order());
+        var contoplan = products.Single(x => x.DisplayName == "Contoplan").Id;
+        Assert.Equal(2, await p.QueryAsync(db => db.SoftwareVersions.CountAsync(v => v.ProductId == contoplan)));
+
+        // Each report finds its product again, and the one that is not tracked keeps its name.
+        var index = ProductCatalog.Index(products);
+        Guid Find(string name, string version, string publisher = "CONTOPLAN GmbH")
+        {
+            var reported = SoftwareNormalizer.Product(new TopFeed.Core.Model.SoftwareItem(name, version, publisher), rules);
+            Assert.True(ProductCatalog.TryFind(index, reported, out var found));
+            using var db = p.DbFactory.CreateDbContext();
+            ProductCatalog.Refresh(db, found, reported);
+            return found.Id;
+        }
+        Assert.Equal(contoplan, Find("Contoplan", "2025.1.0"));
+        Assert.Equal(contoplan, Find("Contoplan 2024", "2024.0.3"));
+        Assert.Equal(contoplan, Find("Contoplan 2025", "2025.1.0"));
+        Assert.Equal(untracked, Find("Contoplan 2023", "2023.1"));
+        Assert.Equal(cad, Find("Contoso CAD 2025", "25.0", "Contoso"));
+        Assert.Equal("Contoplan 2023", products.Single(x => x.Id == untracked).DisplayName);
     }
 
     [Fact]

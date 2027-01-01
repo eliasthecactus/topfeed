@@ -187,19 +187,22 @@ internal sealed class SyncRun(
         // a rule added since the product was stored may be what makes them the same.
         var publishers = await ProductCatalog.ApplyPublisherRulesAsync(_db, _rules.ToSoftwareRules(), ct);
         if (publishers > 0) _summary.Add($"Software catalog: publisher name of {publishers} product(s) updated");
+        var years = await ProductCatalog.ApplyYearRuleAsync(_db, _rules.ToSoftwareRules(), ct);
+        if (years > 0) _summary.Add($"Software catalog: year taken off the name of {years} product(s) whose versions start with it");
         var mergedProducts = await ProductCatalog.MergeSameNamedAsync(_db, ct);
-        if (mergedProducts.Merged > 0)
+        if (mergedProducts.Merged > 0) _summary.Add($"Software catalog: {mergedProducts.Merged} product(s) merged into one of the same name");
+        _db.ReleaseSaved();
+        // Then the versions of a product that are one, also those the merge brought together.
+        var mergedVersions = await ProductCatalog.MergeSameVersionsAsync(_db, ct);
+        if (mergedVersions.Merged > 0) _summary.Add($"Software catalog: {mergedVersions.Merged} version(s) merged that differed only in zeros at the end, such as 5.0.1 and 5.0.1.0");
+        List<string> leftInTopdesk = [.. mergedProducts.LeftInTopdesk, .. mergedVersions.LeftInTopdesk];
+        if (leftInTopdesk.Count > 0)
         {
-            _summary.Add($"Software catalog: {mergedProducts.Merged} product(s) merged into one of the same name");
-            if (mergedProducts.LeftInTopdesk.Count > 0)
-            {
-                const int shown = 20;
-                var more = mergedProducts.LeftInTopdesk.Count - shown;
-                _summary.Add($"Software catalog: {mergedProducts.LeftInTopdesk.Count} software asset(s) in TOPdesk are left over from the merge and can be archived there: "
-                    + string.Join(", ", mergedProducts.LeftInTopdesk.Take(shown)) + (more > 0 ? $" and {more} more (all are in the log)" : ""));
-                log.LogWarning("Merging products left {Count} TOPdesk software asset(s) without a version in TopFeed: {Assets}",
-                    mergedProducts.LeftInTopdesk.Count, string.Join(", ", mergedProducts.LeftInTopdesk));
-            }
+            const int shown = 20;
+            var more = leftInTopdesk.Count - shown;
+            _summary.Add($"Software catalog: {leftInTopdesk.Count} software asset(s) in TOPdesk are left over from the merge and can be archived there: "
+                + string.Join(", ", leftInTopdesk.Take(shown)) + (more > 0 ? $" and {more} more (all are in the log)" : ""));
+            log.LogWarning("Merging software left {Count} TOPdesk software asset(s) without a version in TopFeed: {Assets}", leftInTopdesk.Count, string.Join(", ", leftInTopdesk));
         }
         _db.ReleaseSaved();
         if (_read.Delta is { } delta) _summary.Add($"TOPdesk incremental read: {delta} returned");

@@ -287,6 +287,7 @@ public class SoftwareTests
     [InlineData("python3")]
     [InlineData("nginx-common")]
     [InlineData("Zoom Client")]
+    [InlineData("Language: Deutsch (German)")]     // a language pack of Firefox
     public void Programs_that_only_look_like_noise_are_kept(string name) => Assert.False(SoftwareNormalizer.IsExcluded(new SoftwareItem(name, "1"), Rules));
 
     [Theory]
@@ -321,13 +322,32 @@ public class SoftwareTests
     [InlineData("Contoso", "Contoso Pty. Ltd.")]
     [InlineData("Contoso", "Contoso (Pty) Ltd")]
     [InlineData("Contoso", "Contoso S.r.l.")]
-    public void The_legal_form_of_the_publisher_makes_no_other_product(string a, string b) =>
+    // The short name as Falcon reports it, and the one of the uninstall entry.
+    [InlineData("Wireshark", "The Wireshark developer community, https://www.wireshark.org")]
+    [InlineData("Git", "The Git Development Community")]
+    [InlineData("Notepad++", "Notepad++ Team")]
+    [InlineData("Serif", "Serif (Europe) Ltd")]
+    [InlineData("Contoso", "Contoso (United Kingdom) Ltd.")]
+    [InlineData("AMD", "Advanced Micro Devices, Inc")]
+    [InlineData("Python", "Python Software Foundation")]
+    [InlineData("PostgreSQL", "PostgreSQL Global Development Group")]
+    [InlineData("Cisco", "Cisco Systems, Inc.")]
+    [InlineData("HP", "HP Development Company, L.P.")]
+    [InlineData("Contoso", "Contoso Software")]
+    [InlineData("Contoso", "Contoso and/or its affiliates")]
+    [InlineData("Contoso", "Contoso (www.contoso.com)")]
+    public void The_legal_form_and_the_kind_of_publisher_make_no_other_product(string a, string b) =>
         Assert.Equal(SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", a), Rules).Key, SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", b), Rules).Key);
 
     [Theory]
     [InlineData("0install-win", "Bastian Eicher")]
-    [InlineData("Contoso", "Contoso Software")]
+    [InlineData("Contoso", "Contoso Energy")]
+    [InlineData("Contoso", "Software for Contoso")]
     [InlineData("AG", "GmbH")]
+    // At least one word stays, and an address counts when there is nothing else.
+    [InlineData("The Team", "The Foundation")]
+    [InlineData("Software Team", "Systems Team")]
+    [InlineData("https://www.contoso.com", "https://www.fabrikam.com")]
     [InlineData("Contoso", null)]
     public void Other_publishers_stay_other_products(string? a, string? b) =>
         Assert.NotEqual(SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", a), Rules).Key, SoftwareNormalizer.Product(new SoftwareItem("Tool", "1", b), Rules).Key);
@@ -380,16 +400,18 @@ public class SoftwareTests
         Assert.Equal(2, installs.Count);
     }
 
-    [Fact]
-    public void Two_sources_that_spell_the_publisher_differently_report_one_installation()
+    [Theory]
+    [InlineData("TE-SYSTEMS", "TE-SYSTEMS GmbH")]
+    [InlineData("Wireshark", "The Wireshark developer community, https://www.wireshark.org")]
+    public void Two_sources_that_spell_the_publisher_differently_report_one_installation(string falcon, string agent)
     {
         var install = Assert.Single(EffectiveSoftwareCalculator.Calculate([
-            new(SourceKind.CrowdStrike, Now.AddHours(-2), new([new("XCAPI", "3.6.0", "TE-SYSTEMS")], true)),
-            new(SourceKind.PushAgent, Now, new([new("XCAPI", "3.6.1", "TE-SYSTEMS GmbH")], true)),
+            new(SourceKind.CrowdStrike, Now.AddHours(-2), new([new("XCAPI", "3.6.0", falcon)], true)),
+            new(SourceKind.PushAgent, Now, new([new("XCAPI", "3.6.1", agent)], true)),
         ], Rules));
         Assert.Equal("3.6.1", install.Version);
         // Shown and written to TOPdesk as reported.
-        Assert.Equal("TE-SYSTEMS GmbH", install.Product.Publisher);
+        Assert.Equal(agent, install.Product.Publisher);
     }
 
     [Theory]
@@ -465,6 +487,66 @@ public class SoftwareTests
         Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([msi], [], TimeSpan.FromDays(3)));
         // Nor can it decide a version it does not know.
         Assert.Equal(["Contoso Reader 1.0 CrowdStrike"], WithLaterFalcon([new("Contoso Reader", null, "Contoso")], [new("Contoso Reader", "1.0", "Contoso")]));
+    }
+
+    [Theory]
+    [InlineData("Contoplan 2025", "2025.1.0", "Contoplan")]
+    [InlineData("Anaconda3 2022.05 (Python 3.9.12 64-bit)", "2022.05", "Anaconda3")]
+    [InlineData("Anaconda3 2024.10-1 (Python 3.12.7 64-bit)", "2024.10-1", "Anaconda3")]
+    [InlineData("AutoCAD 2025", "25.0.58", "AutoCAD 2025")]     // the version does not say the year
+    [InlineData("Allplan 2025", "25.0", "Allplan 2025")]               // the year in two digits does not count
+    [InlineData("Contoplan 2025", "2024.2", "Contoplan 2025")]
+    [InlineData("Contoplan 2025", null, "Contoplan 2025")]
+    [InlineData("Affinity Photo 2", "2.6.5", "Affinity Photo 2")]     // another program than Affinity Photo
+    [InlineData("2025", "2025.1", "2025")]
+    public void A_year_the_version_starts_with_is_no_part_of_the_name(string name, string? version, string expected) =>
+        Assert.Equal(expected, SoftwareNormalizer.Product(new SoftwareItem(name, version, "Contoso"), Rules).DisplayName);
+
+    [Fact]
+    public void Two_years_of_a_program_on_one_machine_are_two_versions_of_it()
+    {
+        SoftwareItem[] both = [new("Contoplan 2024", "2024.0.3", "CONTOPLAN GmbH"), new("Contoplan 2025", "2025.1.0", "CONTOPLAN GmbH")];
+        Assert.Equal(["Contoplan 2024.0.3 PushAgent", "Contoplan 2025.1.0 PushAgent"], WithLaterFalcon(both, []).Order());
+        // Falcon leaves the year out and lists one of them: the same installation.
+        var installs = WithLaterFalcon(both, [new("Contoplan", "2025.1.0", "Contoplan GmbH")]);
+        Assert.Equal(["Contoplan 2024.0.3", "Contoplan 2025.1.0"], installs.Select(i => string.Join(' ', i.Split(' ')[..2])).Distinct().Order());
+        // A name given on the Software catalog page is taken as it is.
+        var rules = Rules with { Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Contoplan 2024"] = "Contoplan Classic 2024" } };
+        Assert.Equal("Contoplan Classic 2024", SoftwareNormalizer.Product(both[0], rules).DisplayName);
+    }
+
+    [Theory]
+    [InlineData("5.0.1.0", "5.0.1")]
+    [InlineData("23.01.00.0", "23.01")]
+    [InlineData("8.0.0.0", "8")]
+    [InlineData("0.0", "0")]
+    [InlineData("3.10", "3.10")]     // not 3.1
+    [InlineData("10", "10")]
+    [InlineData("1.0.10.0", "1.0.10")]
+    [InlineData("unknown", "unknown")]
+    public void Zeros_at_the_end_do_not_make_another_version(string version, string key) => Assert.Equal(key, SoftwareNormalizer.VersionKey(version));
+
+    [Fact]
+    public void A_version_with_more_zeros_at_the_end_is_the_same_for_all_sources()
+    {
+        // The installer says 5.0.1, the MSI that CrowdStrike and Intune list 5.0.1.0.
+        EffectiveInstall Calculate(string agent, string other, TimeSpan later) => Assert.Single(EffectiveSoftwareCalculator.Calculate([
+            new(SourceKind.PushAgent, Now, new([new("Contoso Capture", agent, "Contoso")], true)),
+            new(SourceKind.Intune, Now + later, new([new("Contoso Capture", other, "Contoso") { InstalledOn = new DateOnly(2026, 11, 5) }], true)),
+        ], Rules));
+        foreach (var later in new[] { TimeSpan.FromMinutes(20), TimeSpan.FromHours(-3) })
+        {
+            // Spelled as the source that is named spells it, whoever reported last.
+            var install = Calculate("5.0.1", "5.0.1.0", later);
+            Assert.Equal(("5.0.1", SourceKind.PushAgent), (install.Version, install.Source));
+            Assert.Equal([SourceKind.PushAgent, SourceKind.Intune], install.Sources);
+            Assert.Equal(new DateOnly(2026, 11, 5), install.InstalledOn);
+            Assert.Equal("5.0.1.0", Calculate("5.0.1.0", "5.0.1", later).Version);
+        }
+        // Another version stays another one.
+        Assert.Equal([SourceKind.PushAgent], Calculate("5.0.1", "5.0.10", TimeSpan.FromMinutes(20)).Sources);
+        // One source lists both: the shorter spelling.
+        Assert.Equal(["Contoso Reader 2.0 PushAgent"], WithLaterFalcon([new("Contoso Reader", "2.0.0.0", "Contoso"), new("Contoso Reader", "2.0", "Contoso")], []));
     }
 
     [Fact]

@@ -29,7 +29,7 @@ public static class UnlinkedSoftware
 
         // The catalog and the stored rows are read without tracking: only what changes is tracked and saved.
         var products = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));
-        var versions = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
+        var versions = ProductCatalog.ByVersion(await db.SoftwareVersions.AsNoTracking().ToListAsync(ct));
         var rows = new Dictionary<(Guid, Guid), ClusterSoftwareEntity>();
         var now = DateTimeOffset.UtcNow;
         foreach (var cluster in records.GroupBy(r => r.ClusterId))
@@ -53,11 +53,12 @@ public static class UnlinkedSoftware
                 }
                 else ProductCatalog.Refresh(db, product, i.Product);
                 if (product.Excluded) continue;
-                if (!versions.TryGetValue((product.Id, i.Version), out var version))
+                var versionKey = (product.Id, SoftwareNormalizer.VersionKey(i.Version));
+                if (!versions.TryGetValue(versionKey, out var version))
                 {
                     version = new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = product.Id, Version = i.Version, CreatedAt = now };
                     db.SoftwareVersions.Add(version);
-                    versions[(product.Id, i.Version)] = version;
+                    versions[versionKey] = version;
                 }
                 var known = version.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries);
                 if (i.Sources.Select(s => s.ToString()).Except(known).ToList() is { Count: > 0 } more)

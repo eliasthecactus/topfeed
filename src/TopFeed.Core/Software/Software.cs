@@ -17,7 +17,7 @@ public sealed record SoftwareRules
     {
         ["Microsoft Corporation"] = "Microsoft", ["Microsoft Corp."] = "Microsoft", ["Mozilla"] = "Mozilla",
         ["Google LLC"] = "Google", ["Google Inc."] = "Google", ["Adobe Systems Incorporated"] = "Adobe", ["Adobe Inc."] = "Adobe",
-        ["Oracle Corporation"] = "Oracle", ["Igor Pavlov"] = "7-Zip",
+        ["Oracle Corporation"] = "Oracle", ["Igor Pavlov"] = "7-Zip", ["Advanced Micro Devices"] = "AMD",
         // Renamed: the sources report the old name, the new one and the short one side by side.
         ["Zoom Video Communications"] = "Zoom", ["Zoom Communications"] = "Zoom",
     };
@@ -145,15 +145,43 @@ public static partial class SoftwareNormalizer
     };
 
     /// <summary>
-    /// The publisher as it is compared: "TE-SYSTEMS GmbH" and "TE-SYSTEMS", "Zed Industries, Inc." and "Zed Industries"
-    /// are the same one. Only for comparing; what is shown and written to TOPdesk keeps the legal form.
+    /// Words at the end of a publisher that say what it is, not who: Falcon reports the short name ("Wireshark", "Cisco")
+    /// where the uninstall entry has "The Wireshark developer community" or "Cisco Systems, Inc.".
+    /// </summary>
+    private static readonly HashSet<string> Descriptions = new(StringComparer.Ordinal)
+    {
+        "team", "project", "community", "developer", "developers", "development", "contributors", "authors", "foundation", "organization", "organisation",
+        "group", "global", "software", "systems", "technology", "technologies", "affiliates", "subsidiaries", "its", "and", "and/or",
+    };
+
+    /// <summary>
+    /// The publisher as it is compared: "TE-SYSTEMS GmbH" and "TE-SYSTEMS", "Cisco Systems, Inc." and "Cisco", or
+    /// "The Wireshark developer community, https://www.wireshark.org" and "Wireshark" are the same one, and so are
+    /// "Serif (Europe) Ltd" and "Serif": what stands in brackets at the end is a region or a remark. At least one word
+    /// stays. Only for comparing; what is shown and written to TOPdesk is the publisher as reported.
     /// </summary>
     public static string PublisherKey(string? publisher)
     {
-        var words = (publisher ?? "").ToLowerInvariant().Replace(',', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var n = words.Length;
-        while (n > 1 && LegalForms.Contains(words[n - 1].Trim('(', ')').Replace(".", ""))) n--;
-        return string.Join(' ', words.Take(n));
+        var all = (publisher ?? "").ToLowerInvariant().Replace(',', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var words = all.Where(w => !IsWebAddress(w)).ToArray();
+        if (words.Length == 0) words = all;
+        var first = words.Length > 1 && words[0] == "the" ? 1 : 0;
+        var end = words.Length;
+        while (end > first + 1)
+        {
+            var last = words[end - 1];
+            var open = last.EndsWith(')') ? Array.FindLastIndex(words, end - 1, end - first - 1, w => w.StartsWith('(')) : -1;
+            if (open > first) end = open;
+            else if (last.Trim('(', ')').Replace(".", "") is var word && (LegalForms.Contains(word) || Descriptions.Contains(word))) end--;
+            else break;
+        }
+        return string.Join(' ', words[first..end]);
+    }
+
+    private static bool IsWebAddress(string word)
+    {
+        var w = word.TrimStart('(', '<', '[');
+        return w.StartsWith("http://", StringComparison.Ordinal) || w.StartsWith("https://", StringComparison.Ordinal) || w.StartsWith("www.", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -248,13 +276,30 @@ public static partial class SoftwareNormalizer
     public static ProductKey Product(SoftwareItem item, SoftwareRules rules)
     {
         var publisher = CanonicalPublisher(item.Publisher, rules);
-        var display = rules.Aliases.TryGetValue(item.Name.Trim(), out var alias) ? alias : CleanName(item.Name);
-        // Stable product keys win over names.
+        var named = rules.Aliases.TryGetValue(item.Name.Trim(), out var alias);
+        var full = named ? alias! : CleanName(item.Name);
+        var display = named ? full : WithoutYear(full, item.Version) ?? full;
+        // Stable product keys win over names. The key keeps the year: a machine with Contoplan 2024 and 2025 has two versions of Contoplan.
         var key = item.UpgradeCode is { Length: > 0 } uc ? $"msi:{uc.Trim('{', '}').ToLowerInvariant()}"
             : item.PackageFamilyName is { Length: > 0 } pfn ? $"appx:{pfn.ToLowerInvariant()}"
-            : NameKey(publisher, display);
+            : NameKey(publisher, full);
         return new ProductKey(key, display, publisher);
     }
+
+    /// <summary>
+    /// The name of a program without the year at its end when its version starts with that year, as the year is no part of
+    /// the name then: "Contoplan 2025" in version 2025.1.0 is Contoplan, and "Anaconda3 2022.05 (Python 3.9.12)" in version
+    /// 2022.05 is Anaconda3. Null for all others: "AutoCAD 2025" has version 25.0 and keeps its name.
+    /// </summary>
+    public static string? WithoutYear(string name, string? version) =>
+        YearAtEndRegex().Match(name) is { Success: true } m && NormalizeVersion(version, VersionGranularity.Major) == m.Groups["year"].Value
+            ? m.Groups["title"].Value.TrimEnd(' ', '-', ',') : null;
+
+    /// <summary>The name ends with a year (<see cref="WithoutYear"/> decides with the version whether it belongs to the name).</summary>
+    public static bool EndsWithYear(string name) => YearAtEndRegex().IsMatch(name);
+
+    [GeneratedRegex(@"^(?<title>.*\p{L}.*?)\s+(?<year>(19|20)\d{2})([.-]\d+)*(\s*\(Python [\d.]+\s*\))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex YearAtEndRegex();
 
     public static string? NormalizeVersion(string? version, VersionGranularity g)
     {
@@ -272,6 +317,14 @@ public static partial class SoftwareNormalizer
         };
     }
 
+    /// <summary>
+    /// What a version is compared by: zeros at the end do not make another one. The installer of Wireshark reports "5.0.1"
+    /// and its MSI "5.0.1.0", 7-Zip "23.01" and "23.01.00.0". Only for comparing: a version keeps the spelling it has.
+    /// </summary>
+    public static string VersionKey(string version) => TrailingZerosRegex().Replace(version, "");
+
+    [GeneratedRegex(@"(?<=\d)(\.0+)+$")]
+    private static partial Regex TrailingZerosRegex();
     [GeneratedRegex(@"\((x64|x86|x86_64|(64|32)[- ]?bit|amd64|arm64)(\s+(edition|version|[a-z]{2}(-[a-z]{2})?))?\)|\b(x64|x86|x86_64|(64|32)[- ]?bit)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ArchRegex();
     /// <summary>Install scope and uninstaller notes at the end: "(current user)", "(all users)", "- (remove only)".</summary>
@@ -351,14 +404,16 @@ public static class EffectiveSoftwareCalculator
         }
         var dropped = decisive is null ? [] : overruled.SelectMany(r => r.Installs).Where(decisive.Contradicts).ToHashSet(ReferenceEqualityComparer.Instance);
         var counted = reports.SelectMany(r => r.Installs).Where(i => !dropped.Contains(i)).ToList();
-        var listed = counted.ToLookup(i => (i.Product.Key, i.Version));
+        var listed = counted.ToLookup(i => (i.Product.Key, SoftwareNormalizer.VersionKey(i.Version)));
         var installs = Best(counted).Values.Select(i =>
         {
-            var same = listed[(i.Product.Key, i.Version)].ToList();
+            var same = listed[(i.Product.Key, SoftwareNormalizer.VersionKey(i.Version))].ToList();
             var sources = InOrder(same.Select(s => s.Source));
             // The day of the source that is named, or of the next one that knows it.
             var day = sources.Select(s => same.Where(x => x.Source == s).Max(x => x.InstalledOn)).FirstOrDefault(d => d is not null);
-            return i with { Source = sources[0], Sources = sources, InstalledOn = day };
+            // Spelled as the source that is named spells it: the others may have more zeros at the end.
+            var version = same.Where(x => x.Source == sources[0]).MinBy(x => x.Version.Length)!.Version;
+            return i with { Version = version, Source = sources[0], Sources = sources, InstalledOn = day };
         }).ToList();
         return WithDates(installs, counted).OrderBy(i => i.Product.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
     }
@@ -381,9 +436,10 @@ public static class EffectiveSoftwareCalculator
         foreach (var i in counted)
         {
             if (i.InstalledOn is not { } day) continue;
-            foreach (var key in Keys(i)) if (!days.TryGetValue((key, i.Version), out var known) || day > known) days[(key, i.Version)] = day;
+            var version = SoftwareNormalizer.VersionKey(i.Version);
+            foreach (var key in Keys(i)) if (!days.TryGetValue((key, version), out var known) || day > known) days[(key, version)] = day;
         }
-        return installs.Select(i => i.InstalledOn is null && Keys(i).Select(k => days.TryGetValue((k, i.Version), out var day) ? day : (DateOnly?)null).FirstOrDefault(d => d is not null) is { } found
+        return installs.Select(i => i.InstalledOn is null && Keys(i).Select(k => days.TryGetValue((k, SoftwareNormalizer.VersionKey(i.Version)), out var day) ? day : (DateOnly?)null).FirstOrDefault(d => d is not null) is { } found
             ? i with { InstalledOn = found } : i);
 
         static string[] Keys(EffectiveInstall i) => [i.Product.Key, SoftwareNormalizer.NameKey(i.Product.Publisher, i.Product.DisplayName)];
@@ -414,7 +470,7 @@ public static class EffectiveSoftwareCalculator
     /// The versions that count, by product. Two sources often know a product under different keys (the agent sends the MSI
     /// upgrade code, Falcon only the name), so it is also found by its name and publisher, as in the catalog. One name can
     /// have several versions (two .NET SDKs, each with its own upgrade code): each of them counts. A version nobody knows
-    /// decides nothing.
+    /// decides nothing. Versions are compared by <see cref="SoftwareNormalizer.VersionKey"/>.
     /// </summary>
     private sealed class VersionList
     {
@@ -425,13 +481,14 @@ public static class EffectiveSoftwareCalculator
         {
             foreach (var i in installs.Where(i => i.Version != UnknownVersion))
             {
-                Add(i.Product.Key, i.Version);
+                var version = SoftwareNormalizer.VersionKey(i.Version);
+                Add(i.Product.Key, version);
                 var name = SoftwareNormalizer.NameKey(i.Product.Publisher, i.Product.DisplayName);
-                if (name != i.Product.Key) Add(name, i.Version);
+                if (name != i.Product.Key) Add(name, version);
                 foreach (var title in SoftwareNormalizer.TitleKeys(i.Product.Publisher, i.Product.DisplayName))
                 {
                     if (!_byTitle.TryGetValue(title, out var list)) _byTitle[title] = list = [];
-                    list.Add((SoftwareNormalizer.PublisherKey(i.Product.Publisher), i.Version));
+                    list.Add((SoftwareNormalizer.PublisherKey(i.Product.Publisher), version));
                 }
             }
         }
@@ -446,9 +503,10 @@ public static class EffectiveSoftwareCalculator
         public bool Contradicts(EffectiveInstall other)
         {
             var p = other.Product;
+            var version = SoftwareNormalizer.VersionKey(other.Version);
             var known = _byKey.TryGetValue(SoftwareNormalizer.NameKey(p.Publisher, p.DisplayName), out var named) ? named : null;
             if (_byKey.TryGetValue(p.Key, out var keyed)) known = known is null ? keyed : [.. known, .. keyed];
-            if (known is not null) return !known.Contains(other.Version);
+            if (known is not null) return !known.Contains(version);
             // A publisher missing on one side does not make another product while only one publisher has the name.
             var publisher = SoftwareNormalizer.PublisherKey(p.Publisher);
             foreach (var title in SoftwareNormalizer.TitleKeys(p.Publisher, p.DisplayName))
@@ -456,7 +514,7 @@ public static class EffectiveSoftwareCalculator
                 if (!_byTitle.TryGetValue(title, out var titled)) continue;
                 var publishers = titled.Select(t => t.Publisher).Where(t => t.Length > 0).Distinct().ToList();
                 if (publishers.Count > 1 || publishers.Count == 1 && publisher.Length > 0) continue;
-                return titled.All(t => t.Version != other.Version);
+                return titled.All(t => t.Version != version);
             }
             return false;
         }

@@ -466,9 +466,9 @@ public sealed class DeviceProcessor
         // The software catalog stays in memory for the whole stage and is not tracked: new products and versions are
         // added to the context, a changed version is tracked from then on (TrackerExtensions.Tracked).
         var products = ProductCatalog.Index(await db.SoftwareProducts.AsNoTracking().ToListAsync(ct));
-        var versionsByKey = await db.SoftwareVersions.AsNoTracking().ToDictionaryAsync(v => (v.ProductId, v.Version), ct);
-        var catalog = new SoftwareCatalog(products, versionsByKey, versionsByKey.Values.ToDictionary(v => v.Id, v => v.ProductId),
-            versionsByKey.Values.ToDictionary(v => v.Id), products.Products.ToDictionary(p => p.Id));
+        var versions = await db.SoftwareVersions.AsNoTracking().ToListAsync(ct);
+        var catalog = new SoftwareCatalog(products, ProductCatalog.ByVersion(versions), versions.ToDictionary(v => v.Id, v => v.ProductId),
+            versions.ToDictionary(v => v.Id), products.Products.ToDictionary(p => p.Id));
         var processed = 0;
         ctx.Progress?.Expect(dirtyIds.Count);
         foreach (var ids in dirtyIds.Chunk(Math.Max(1, ChunkSize)))
@@ -612,7 +612,7 @@ public sealed class DeviceProcessor
 
     private sealed record SoftwareCatalog(
         ProductCatalog.ProductIndex Products,
-        Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> VersionsByKey,
+        Dictionary<(Guid ProductId, string VersionKey), SoftwareVersionEntity> VersionsByKey,
         Dictionary<Guid, Guid> ProductByVersionId,
         Dictionary<Guid, SoftwareVersionEntity> VersionById,
         Dictionary<Guid, SoftwareProductEntity> ProductById);
@@ -1151,7 +1151,7 @@ public sealed class DeviceProcessor
     private static void UpdateSoftware(TopFeedDbContext db, DeviceEntity d, List<(SourceRecordEntity Entity, SourceRecord Record)> parsed,
         List<DeviceSoftwareEntity> current,
         ProductCatalog.ProductIndex products,
-        Dictionary<(Guid ProductId, string Version), SoftwareVersionEntity> versionsByKey,
+        Dictionary<(Guid ProductId, string VersionKey), SoftwareVersionEntity> versionsByKey,
         Dictionary<Guid, Guid> productByVersionId,
         Dictionary<Guid, SoftwareVersionEntity> versionById,
         Dictionary<Guid, SoftwareProductEntity> productById,
@@ -1215,11 +1215,12 @@ public sealed class DeviceProcessor
             }
             else ProductCatalog.Refresh(db, product, i.Product);
             if (product.Excluded) continue;
-            if (!versionsByKey.TryGetValue((product.Id, i.Version), out var version))
+            var versionKey = (product.Id, SoftwareNormalizer.VersionKey(i.Version));
+            if (!versionsByKey.TryGetValue(versionKey, out var version))
             {
                 version = new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = product.Id, Version = i.Version, CreatedAt = now };
                 db.SoftwareVersions.Add(version);
-                versionsByKey[(product.Id, i.Version)] = version;
+                versionsByKey[versionKey] = version;
                 productByVersionId[version.Id] = product.Id;
                 versionById[version.Id] = version;
             }

@@ -23,7 +23,9 @@ public static class ProductCatalog
                        || stored.StartsWith(reported.DisplayName + " ", StringComparison.OrdinalIgnoreCase)
                        || IsPackageIdentity(stored) && !IsPackageIdentity(reported.DisplayName)
                        || SoftwareNormalizer.HasGarbledSign(stored) && !SoftwareNormalizer.HasGarbledSign(reported.DisplayName)
-                          && SoftwareNormalizer.TitleKey(stored) == SoftwareNormalizer.TitleKey(reported.DisplayName));
+                          && SoftwareNormalizer.TitleKey(stored) == SoftwareNormalizer.TitleKey(reported.DisplayName))
+                   // One year of a program that is not tracked stays apart from the program.
+                   && !(product.Excluded && SoftwareNormalizer.EndsWithYear(stored));
         var publisher = product.Publisher is null && reported.Publisher is not null;
         if (!name && !publisher) return;
         db.Tracked(product);
@@ -36,7 +38,7 @@ public static class ProductCatalog
     /// <summary>
     /// The key a product has by its name and publisher, whatever key identifies it (an MSI upgrade code, a Store package).
     /// Two products with the same name and publisher are one product: 7-Zip from the MSI on one machine and from the EXE
-    /// installer on another. The legal form of the publisher does not count ("TE-SYSTEMS GmbH" and "TE-SYSTEMS"), nor do
+    /// installer on another. The legal form of the publisher and words like "Systems" or "Team" do not count ("TE-SYSTEMS GmbH" and "TE-SYSTEMS"), nor do
     /// trademark signs in the name ("Splashtop® Streamer" and "Splashtop Streamer") or the publisher in front of it
     /// ("VMware Horizon Client" and "Horizon Client", both by VMware).
     /// </summary>
@@ -80,7 +82,10 @@ public static class ProductCatalog
     public static bool TryFind(ProductIndex index, ProductKey reported, out SoftwareProductEntity product)
     {
         var name = NameKey(reported.Publisher, reported.DisplayName);
-        if (index.ByKey.TryGetValue(reported.Key, out product!) || index.ByKey.TryGetValue(name, out product!)) return true;
+        // A key made of the name can have a year that the name shown has not (SoftwareNormalizer.WithoutYear): the product
+        // without the year comes first, unless the one with it is not tracked.
+        if (index.ByKey.TryGetValue(reported.Key, out product!) && (product.Excluded || !reported.Key.StartsWith("name:", StringComparison.Ordinal))) return true;
+        if (index.ByKey.TryGetValue(name, out product!) || index.ByKey.TryGetValue(reported.Key, out product!)) return true;
         var publisher = SoftwareNormalizer.PublisherKey(reported.Publisher);
         foreach (var title in SoftwareNormalizer.TitleKeys(reported.Publisher, reported.DisplayName))
         {
@@ -129,6 +134,32 @@ public static class ProductCatalog
     }
 
     /// <summary>
+    /// Takes the year off the names of stored products whose versions all start with it
+    /// (<see cref="SoftwareNormalizer.WithoutYear"/>), so that "Contoplan 2024" and "Contoplan 2025" are merged in the same run.
+    /// Not for a name given on the Software catalog page or a product that is not tracked. Returns the products changed.
+    /// </summary>
+    public static async Task<int> ApplyYearRuleAsync(TopFeedDbContext db, SoftwareRules rules, CancellationToken ct)
+    {
+        var given = rules.Aliases.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var products = (await db.SoftwareProducts.AsNoTracking().Where(p => !p.Excluded).ToListAsync(ct))
+            .Where(p => SoftwareNormalizer.EndsWithYear(p.DisplayName) && !given.Contains(p.DisplayName)).ToList();
+        if (products.Count == 0) return 0;
+        var ids = products.Select(p => p.Id).ToList();
+        var versions = (await db.SoftwareVersions.Where(v => ids.Contains(v.ProductId)).Select(v => new { v.ProductId, v.Version }).ToListAsync(ct)).ToLookup(v => v.ProductId, v => v.Version);
+        var changed = 0;
+        foreach (var p in products)
+        {
+            if (versions[p.Id].Select(v => SoftwareNormalizer.WithoutYear(p.DisplayName, v)).Distinct().ToList() is not [{ } name]) continue;
+            db.Tracked(p).DisplayName = name;
+            changed++;
+        }
+        if (changed == 0) return 0;
+        await db.SaveChangesAsync(ct);
+        db.ReleaseSaved();
+        return changed;
+    }
+
+    /// <summary>
     /// Merges products with the same name and publisher (<see cref="NameKey"/>) into one, and one without a publisher into
     /// the product of its name when only one publisher has one. The one that keeps its ID, name and settings is the one with
     /// TOPdesk software assets, else the oldest. Versions move over; a version both have becomes
@@ -154,8 +185,7 @@ public static class ProductCatalog
         var ids = groups.SelectMany(g => g.Select(p => p.Id)).ToList();
         var versions = await db.SoftwareVersions.Where(v => ids.Contains(v.ProductId)).ToListAsync(ct);
         var versionIds = versions.Select(v => v.Id).ToList();
-        var deviceRows = await db.DeviceSoftware.Where(s => versionIds.Contains(s.VersionId)).ToListAsync(ct);
-        var clusterRows = await db.ClusterSoftware.Where(s => versionIds.Contains(s.VersionId)).ToListAsync(ct);
+        var rows = await Rows.LoadAsync(db, versionIds, ct);
         var left = new List<string>();
         var publishers = new Dictionary<Guid, string>();
         var merged = 0;
@@ -171,52 +201,118 @@ public static class ProductCatalog
                 {
                     var same = versions.FirstOrDefault(x => x.ProductId == keep.Id && string.Equals(x.Version, v.Version, StringComparison.Ordinal));
                     if (same is null) { v.ProductId = keep.Id; continue; }
-                    // One version: the installations of both, the sources of both, one TOPdesk asset.
-                    foreach (var row in deviceRows.Where(r => r.VersionId == v.Id).ToList())
-                    {
-                        db.DeviceSoftware.Remove(row);
-                        if (deviceRows.FirstOrDefault(r => r.VersionId == same.Id && r.DeviceId == row.DeviceId) is { } both)
-                        {
-                            both.InstalledOn ??= row.InstalledOn;
-                            (both.Source, both.OtherSources) = InstallSources.Store(InstallSources.Kinds(both.Source, both.OtherSources).Concat(InstallSources.Kinds(row.Source, row.OtherSources)));
-                            if (row.FirstReportedAt < both.FirstReportedAt) (both.FirstReportedAt, both.AlreadyThere) = (row.FirstReportedAt, row.AlreadyThere);
-                        }
-                        else
-                        {
-                            var moved = new DeviceSoftwareEntity
-                            {
-                                DeviceId = row.DeviceId, VersionId = same.Id, Source = row.Source, OtherSources = row.OtherSources, LastSeenAt = row.LastSeenAt, MissingSince = row.MissingSince, MissingCount = row.MissingCount,
-                                InstalledOn = row.InstalledOn, FirstReportedAt = row.FirstReportedAt, AlreadyThere = row.AlreadyThere,
-                            };
-                            db.DeviceSoftware.Add(moved);
-                            deviceRows.Add(moved);
-                        }
-                    }
-                    foreach (var row in clusterRows.Where(r => r.VersionId == v.Id).ToList())
-                    {
-                        db.ClusterSoftware.Remove(row);
-                        if (!clusterRows.Any(r => r.VersionId == same.Id && r.ClusterId == row.ClusterId))
-                        {
-                            var moved = new ClusterSoftwareEntity { ClusterId = row.ClusterId, VersionId = same.Id, Source = row.Source, OtherSources = row.OtherSources, LastSeenAt = row.LastSeenAt, InstalledOn = row.InstalledOn };
-                            db.ClusterSoftware.Add(moved);
-                            clusterRows.Add(moved);
-                        }
-                    }
-                    same.SourcesCsv = string.Join(',', same.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                        .Concat(v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)).Distinct());
-                    if (same.TopdeskAssetId is null && v.TopdeskAssetId is not null) { same.TopdeskAssetId = v.TopdeskAssetId; same.Status = v.Status; same.Adopted = v.Adopted; }
-                    else if (v.TopdeskAssetId is not null) left.Add($"{gone.DisplayName} {v.Version} ({v.TopdeskAssetId})");
-                    same.GridHash = null;   // the list of devices is written again
-                    // The links too, and those of the link type before if another one is chosen.
-                    if ((same.LinksHash ?? v.LinksHash) is { } links) same.LinksHash = links.Split(':')[0] + ":";
-                    db.SoftwareVersions.Remove(v);
+                    Join(db, gone.DisplayName, same, v, rows, left);
                     versions.Remove(v);
                 }
                 db.SoftwareProducts.Remove(new SoftwareProductEntity { Id = gone.Id });
                 merged++;
             }
         }
-        // Rows removed and added with the same key in one save: the removals first.
+        await SaveAsync(db, async () =>
+        {
+            foreach (var (id, publisher) in publishers)
+                await db.SoftwareProducts.Where(p => p.Id == id).ExecuteUpdateAsync(s => s.SetProperty(p => p.Publisher, publisher), ct);
+        }, ct);
+        return new(merged, left);
+    }
+
+    /// <summary>
+    /// Merges the versions of a product that differ only in zeros at the end (<see cref="SoftwareNormalizer.VersionKey"/>),
+    /// stored before these counted as one. <see cref="ByVersion"/> says which one stays; it keeps its spelling. As in
+    /// <see cref="MergeSameNamedAsync"/>, a second TOPdesk asset stays in TOPdesk untouched and is listed.
+    /// </summary>
+    public static async Task<MergeResult> MergeSameVersionsAsync(TopFeedDbContext db, CancellationToken ct)
+    {
+        var stored = await db.SoftwareVersions.AsNoTracking().Select(v => new { v.Id, v.ProductId, v.Version }).ToListAsync(ct);
+        var ids = stored.GroupBy(v => (v.ProductId, SoftwareNormalizer.VersionKey(v.Version))).Where(g => g.Count() > 1).SelectMany(g => g.Select(v => v.Id)).ToList();
+        if (ids.Count == 0) return new(0, []);
+
+        var versions = await db.SoftwareVersions.Where(v => ids.Contains(v.Id)).ToListAsync(ct);
+        var rows = await Rows.LoadAsync(db, ids, ct);
+        var productIds = versions.Select(v => v.ProductId).Distinct().ToList();
+        var names = await db.SoftwareProducts.Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.DisplayName, ct);
+        var kept = ByVersion(versions);
+        var left = new List<string>();
+        var merged = 0;
+        foreach (var gone in versions)
+        {
+            var keep = kept[(gone.ProductId, SoftwareNormalizer.VersionKey(gone.Version))];
+            if (keep.Id == gone.Id) continue;
+            Join(db, names[gone.ProductId], keep, gone, rows, left);
+            merged++;
+        }
+        await SaveAsync(db, () => Task.CompletedTask, ct);
+        return new(merged, left);
+    }
+
+    /// <summary>
+    /// The stored versions by product and <see cref="SoftwareNormalizer.VersionKey"/>. Of several that are one version the
+    /// one that stays in <see cref="MergeSameVersionsAsync"/>: with a TOPdesk asset, then on more devices, then the oldest.
+    /// </summary>
+    public static Dictionary<(Guid ProductId, string VersionKey), SoftwareVersionEntity> ByVersion(IEnumerable<SoftwareVersionEntity> versions) =>
+        versions.GroupBy(v => (v.ProductId, SoftwareNormalizer.VersionKey(v.Version)))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(v => v.TopdeskAssetId is not null).ThenByDescending(v => v.InstallCount).ThenBy(v => v.CreatedAt).ThenBy(v => v.Id).First());
+
+    /// <summary>The installations of some versions, by version and then by device or cluster.</summary>
+    private sealed record Rows(Dictionary<Guid, Dictionary<Guid, DeviceSoftwareEntity>> Devices, Dictionary<Guid, Dictionary<Guid, ClusterSoftwareEntity>> Clusters)
+    {
+        public static async Task<Rows> LoadAsync(TopFeedDbContext db, List<Guid> versions, CancellationToken ct) => new(
+            (await db.DeviceSoftware.Where(s => versions.Contains(s.VersionId)).ToListAsync(ct)).GroupBy(s => s.VersionId).ToDictionary(g => g.Key, g => g.ToDictionary(s => s.DeviceId)),
+            (await db.ClusterSoftware.Where(s => versions.Contains(s.VersionId)).ToListAsync(ct)).GroupBy(s => s.VersionId).ToDictionary(g => g.Key, g => g.ToDictionary(s => s.ClusterId)));
+    }
+
+    /// <summary>One version instead of two: the installations of both, the sources of both, one TOPdesk asset.</summary>
+    private static void Join(TopFeedDbContext db, string product, SoftwareVersionEntity same, SoftwareVersionEntity v, Rows rows, List<string> left)
+    {
+        if (rows.Devices.Remove(v.Id, out var devices))
+        {
+            if (!rows.Devices.TryGetValue(same.Id, out var kept)) rows.Devices[same.Id] = kept = [];
+            foreach (var row in devices.Values)
+            {
+                db.DeviceSoftware.Remove(row);
+                if (kept.TryGetValue(row.DeviceId, out var both))
+                {
+                    both.InstalledOn ??= row.InstalledOn;
+                    (both.Source, both.OtherSources) = InstallSources.Store(InstallSources.Kinds(both.Source, both.OtherSources).Concat(InstallSources.Kinds(row.Source, row.OtherSources)));
+                    if (row.FirstReportedAt < both.FirstReportedAt) (both.FirstReportedAt, both.AlreadyThere) = (row.FirstReportedAt, row.AlreadyThere);
+                    // Installed while one of the two is still reported.
+                    if (row.MissingSince is null) (both.MissingSince, both.MissingCount) = (null, 0);
+                    continue;
+                }
+                var moved = new DeviceSoftwareEntity
+                {
+                    DeviceId = row.DeviceId, VersionId = same.Id, Source = row.Source, OtherSources = row.OtherSources, LastSeenAt = row.LastSeenAt, MissingSince = row.MissingSince, MissingCount = row.MissingCount,
+                    InstalledOn = row.InstalledOn, FirstReportedAt = row.FirstReportedAt, AlreadyThere = row.AlreadyThere,
+                };
+                db.DeviceSoftware.Add(moved);
+                kept[row.DeviceId] = moved;
+            }
+        }
+        if (rows.Clusters.Remove(v.Id, out var clusters))
+        {
+            if (!rows.Clusters.TryGetValue(same.Id, out var kept)) rows.Clusters[same.Id] = kept = [];
+            foreach (var row in clusters.Values)
+            {
+                db.ClusterSoftware.Remove(row);
+                if (kept.ContainsKey(row.ClusterId)) continue;
+                var moved = new ClusterSoftwareEntity { ClusterId = row.ClusterId, VersionId = same.Id, Source = row.Source, OtherSources = row.OtherSources, LastSeenAt = row.LastSeenAt, InstalledOn = row.InstalledOn };
+                db.ClusterSoftware.Add(moved);
+                kept[row.ClusterId] = moved;
+            }
+        }
+        same.SourcesCsv = string.Join(',', same.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Concat(v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)).Distinct());
+        if (same.TopdeskAssetId is null && v.TopdeskAssetId is not null) { same.TopdeskAssetId = v.TopdeskAssetId; same.Status = v.Status; same.Adopted = v.Adopted; }
+        else if (v.TopdeskAssetId is not null) left.Add($"{product} {v.Version} ({v.TopdeskAssetId})");
+        same.GridHash = null;   // the list of devices is written again
+        // The links too, and those of the link type before if another one is chosen.
+        if ((same.LinksHash ?? v.LinksHash) is { } links) same.LinksHash = links.Split(':')[0] + ":";
+        db.SoftwareVersions.Remove(v);
+    }
+
+    /// <summary>Rows removed and added with the same key in one save: the removals first.</summary>
+    private static async Task SaveAsync(TopFeedDbContext db, Func<Task> then, CancellationToken ct)
+    {
         var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         try
         {
@@ -225,12 +321,10 @@ public static class ProductCatalog
             await db.SaveChangesAsync(ct);
             foreach (var e in added) db.Add(e.Entity);
             await db.SaveChangesAsync(ct);
-            foreach (var (id, publisher) in publishers)
-                await db.SoftwareProducts.Where(p => p.Id == id).ExecuteUpdateAsync(s => s.SetProperty(p => p.Publisher, publisher), ct);
+            await then();
             if (tx is not null) await tx.CommitAsync(ct);
         }
         finally { if (tx is not null) await tx.DisposeAsync(); }
-        return new(merged, left);
     }
 
     /// <param name="LeftInTopdesk">Name, version and asset ID of the TOPdesk software assets no version belongs to any more.</param>

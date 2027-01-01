@@ -30,9 +30,12 @@ public sealed class SoftwareDatesTests
             await p.QueryAsync(db => db.Integrations.Where(i => i.Id == "intune").ExecuteUpdateAsync(s => s.SetProperty(i => i.SettingsJson, importOn)));
             var pair = await p.QueryAsync(db => (from i in db.SourceRecords.AsNoTracking()
                 join a in db.SourceRecords.AsNoTracking() on i.DeviceId equals a.DeviceId
+                join d in db.Devices on i.DeviceId equals d.Id
+                // Many were seen at the same time, and one of them is left alone by TopFeed: it counts for no software asset.
+                where !d.IgnoreDynamicSync
                 where i.Source == "Intune" && a.Source == "PushAgent" && i.DeviceId != null && !i.IsDeleted && !a.IsDeleted
                       && !i.IsWeakLink && !a.IsWeakLink && i.SupersededBy == null && a.SupersededBy == null && a.LastSeenAt != null && !i.IdentityUnstable && !a.IdentityUnstable
-                orderby a.LastSeenAt descending
+                orderby a.LastSeenAt descending, d.TopdeskName
                 select new { Intune = i.Id, Agent = a.Id, DeviceId = i.DeviceId!.Value }).FirstAsync());
             return new Computer(p, pair.DeviceId, pair.Agent, pair.Intune);
         }

@@ -53,6 +53,25 @@ public sealed class SoftwareAdoptionTests
     }
 
     [Fact]
+    public async Task An_asset_with_more_zeros_at_the_end_of_the_version_is_used_when_none_has_it_as_reported()
+    {
+        var (product, version, publisher) = await WantedAsync();
+        foreach (var exactToo in new[] { false, true })
+        {
+            await using var p = await Pipeline.CreateAsync(live: true);
+            var longer = await AddAsync(p, product, version + ".0", publisher);
+            var exact = exactToo ? await AddAsync(p, product, version, publisher) : null;
+            var made = Creates(p, product, version);   // by this test
+
+            await p.RunAsync();
+
+            var v = await VersionAsync(p, product, version);
+            Assert.Equal((exact ?? longer, true), (v.TopdeskAssetId, v.Adopted));
+            Assert.Equal(made, Creates(p, product, version));
+        }
+    }
+
+    [Fact]
     public async Task It_is_found_in_dry_run_too_and_nothing_is_planned_for_it()
     {
         var (product, version, publisher) = await WantedAsync();

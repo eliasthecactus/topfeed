@@ -13,8 +13,9 @@ namespace TopFeed.Infrastructure.Sync;
 /// </summary>
 internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping, SoftwareRules rules)
 {
+    /// <param name="Version">The version as it is spelled there.</param>
     /// <param name="PublisherKey">The publisher as the rules compare it.</param>
-    internal sealed record Asset(string Id, string Name, string? Publisher, string PublisherKey, bool Archived);
+    internal sealed record Asset(string Id, string Name, string Version, string? Publisher, string PublisherKey, bool Archived);
 
     private readonly Dictionary<(string Product, string Version), List<Asset>> _assets = [];
     /// <summary>The assets with a publisher, by <see cref="SoftwareNormalizer.NameKey"/>.</summary>
@@ -30,10 +31,11 @@ internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping, Software
         if (_product.Length == 0 || _version.Length == 0) return;
         var product = Key(Value(a, _product), 200);
         if (product.Length == 0) return;
-        var key = (product, Key(Value(a, _version), 100));
+        var version = Key(Value(a, _version), 100);
+        var key = (product, SoftwareNormalizer.VersionKey(version));
         if (!_assets.TryGetValue(key, out var list)) _assets[key] = list = [];
         var publisher = _publisher.Length == 0 ? null : Value(a, _publisher);
-        var asset = new Asset(a.Id, a.Name, publisher is null ? null : Key(publisher, 200), RuleKey(publisher), a.Archived);
+        var asset = new Asset(a.Id, a.Name, version, publisher is null ? null : Key(publisher, 200), RuleKey(publisher), a.Archived);
         list.Add(asset);
         if (asset.PublisherKey.Length == 0) return;
         var name = (NameKey(publisher, Value(a, _product)!), key.Item2);
@@ -47,18 +49,25 @@ internal sealed class SoftwareAssetFinder(TopdeskMappingConfig mapping, Software
     /// <summary>The asset belongs to a version: it is not offered to another one.</summary>
     public void Take(string assetId) => _taken.Add(assetId);
 
-    /// <summary>The assets that fit; more than one when TOPdesk has the same software several times. Archived ones only count when there is no other.</summary>
+    /// <summary>
+    /// The assets that fit; more than one when TOPdesk has the same software several times. Archived ones only count when
+    /// there is no other, and one that differs in zeros at the end of the version only when none has it as it is spelled here.
+    /// </summary>
     public IReadOnlyList<Asset> Find(string product, string version, string? publisher)
     {
-        var free = Free(_assets.GetValueOrDefault((Key(product, 200), Key(version, 100))));
+        var spelled = Key(version, 100);
+        var key = SoftwareNormalizer.VersionKey(spelled);
+        var free = Free(_assets.GetValueOrDefault((Key(product, 200), key)));
         var wanted = Key(publisher, 200);
         var same = RuleKey(publisher);
         var fits = free.Where(a => (a.Publisher ?? "") == wanted).ToList();
         if (fits.Count == 0 && same.Length > 0) fits = free.Where(a => a.PublisherKey == same).ToList();
         if (fits.Count == 0) fits = free.Where(a => wanted.Length == 0 || string.IsNullOrEmpty(a.Publisher)).ToList();
-        if (fits.Count == 0 && same.Length > 0) fits = Free(_byName.GetValueOrDefault((NameKey(publisher, product), Key(version, 100))));
+        if (fits.Count == 0 && same.Length > 0) fits = Free(_byName.GetValueOrDefault((NameKey(publisher, product), key)));
         var active = fits.Where(a => !a.Archived).ToList();
-        return active.Count > 0 ? active : fits;
+        if (active.Count > 0) fits = active;
+        var exact = fits.Where(a => a.Version == spelled).ToList();
+        return exact.Count > 0 ? exact : fits;
     }
 
     private List<Asset> Free(List<Asset>? assets) => assets?.Where(a => !_taken.Contains(a.Id)).ToList() ?? [];
