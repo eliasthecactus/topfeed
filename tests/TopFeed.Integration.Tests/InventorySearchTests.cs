@@ -132,6 +132,34 @@ public sealed class InventorySearchTests
     }
 
     [Fact]
+    public async Task An_asset_to_link_to_is_found_by_every_field_but_not_by_a_card_key()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        var mapping = (await p.Services.GetRequiredService<SettingsStore>().MappingAsync()) with { CardKeyFieldId = "Card_Key" };
+        await using var db = await p.DbFactory.CreateDbContextAsync();
+        var ids = await db.Devices.Where(d => d.TopdeskReadAt != null).OrderBy(d => d.Id).Select(d => d.Id).Take(3).ToListAsync();
+        db.TopdeskOptions.Add(new TopdeskOptionEntity { FieldId = "room", OptionId = "opt-77", Name = "Qz Control Room" });
+        await db.SaveChangesAsync();
+        var fields = Json.Write(new Dictionary<string, string?> { ["room"] = "opt-77", ["inventory_no"] = "QZ-4711", ["card_key"] = "qzsecretkey", ["empty"] = null });
+        await db.Devices.Where(d => d.Id == ids[0]).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskFieldsJson, fields));
+        await db.Devices.Where(d => d.Id == ids[1]).ExecuteUpdateAsync(s => s.SetProperty(d => d.MergedJson, """{"model":{"value":"Qzbook 840"},"activity":null}"""));
+        await db.Devices.Where(d => d.Id == ids[2]).ExecuteUpdateAsync(s => s.SetProperty(d => d.TopdeskName, "PC-QZ-47"));
+        Task<SearchHits<DeviceHit>> Find(string q, IReadOnlyCollection<FoundIn>? allowed) => InventorySearch.DevicesAsync(db, SearchWord.Parse(q), mapping, 20, allowed);
+
+        foreach (var (query, id, value) in new[] { ("qz-4711", ids[0], "QZ-4711"), ("control", ids[0], "Qz Control Room"), ("qzbook", ids[1], "Qzbook 840") })
+        {
+            var hit = Assert.Single((await Find(query, InventorySearch.EveryField)).Items);
+            Assert.Equal((id, new SearchMatch(FoundIn.Field, value)), (hit.Id, Assert.Single(hit.Matches)));
+            Assert.Empty((await Find(query, null)).Items);
+        }
+        // Words in two fields; the name comes before a field that only contains the word.
+        Assert.Equal(ids[0], Assert.Single((await Find("4711 control", InventorySearch.EveryField)).Items).Id);
+        Assert.Equal([ids[2], ids[0]], (await Find("qz-47", InventorySearch.EveryField)).Items.Select(h => h.Id));
+        Assert.Empty((await Find("qzsecret", InventorySearch.EveryField)).Items);
+    }
+
+    [Fact]
     public async Task A_device_no_source_reports_is_found_by_what_TOPdesk_knows()
     {
         await using var p = await Pipeline.CreateAsync();

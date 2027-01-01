@@ -5,6 +5,7 @@
 @page "/mappings"
 @inherits AppPage
 @using TopFeed.Core.Matching
+@using TopFeed.Infrastructure.Search
 @inject IDbContextFactory<TopFeedDbContext> DbFactory
 @inject SettingsStore Settings
 <PageTitle>Devices · TopFeed</PageTitle>
@@ -209,8 +210,8 @@
                 <h3>@(s.Candidates.Count > 0 ? "It is another asset in TOPdesk" : "It already exists in TOPdesk")</h3>
                 <p class="tf-help">Pick the existing asset. All records of this machine are linked to it.</p>
                 <div class="tf-row">
-                    <FluentAutocomplete TOption="DeviceOption" TValue="string" Label="TOPdesk asset" Multiple="false" Width="380px" Placeholder="Search name or asset ID"
-                                        OnOptionsSearch="SearchDevices" OptionText="@(d => d?.Label)" @bind-SelectedItem="_bindDevice" />
+                    <FluentAutocomplete TOption="DeviceOption" TValue="string" Label="TOPdesk asset" Multiple="false" Width="460px" Placeholder="Search name, serial number, user or any other field"
+                                        OnOptionsSearch="SearchDevices" OptionText="@(d => d is null ? null : d.Label + d.Found)" @bind-SelectedItem="_bindDevice" />
                     <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Link())" Disabled="@(_bindDevice is null || Busy)"
                                   OnClick="() => Bind(_records.Select(x => x.Id).ToList(), _bindDevice!)" Title="Links every record of this machine to the asset chosen in the search field, after a confirmation. Values are merged in the next sync run. Recorded in the audit log.">Link all records</FluentButton>
                 </div>
@@ -326,7 +327,8 @@
         public string? Name => Hostname ?? Details?.VmName;
     }
 
-    public sealed record DeviceOption(Guid Id, string Label);
+    /// <param name="Found">The values the search found it by, when that is not the name.</param>
+    public sealed record DeviceOption(Guid Id, string Label, string? Found = null);
     private sealed class FieldValueRow
     {
         public string FieldId { get; init; } = "";
@@ -882,14 +884,13 @@
 
     private async Task SearchDevices(OptionsSearchEventArgs<DeviceOption> e)
     {
-        var s = e.Text?.Trim();
-        if (string.IsNullOrEmpty(s) || s.Length < 2) { e.Items = []; return; }
         await using var db = await DbFactory.CreateDbContextAsync();
-        var like = $"%{s}%";
-        var list = await db.Devices.AsNoTracking().Where(d => d.TopdeskReadAt != null).Where(d => EF.Functions.ILike(d.TopdeskName, like) || d.TopdeskAssetId == s)
-            .OrderBy(d => d.TopdeskName).Take(20).Select(d => new { d.Id, d.TopdeskName, d.TemplateKey, d.DeviceType, d.TopdeskStatus, d.TopdeskArchived }).ToListAsync();
-        e.Items = list.Select(d => new DeviceOption(d.Id,
-            $"{d.TopdeskName} ({_mapping.Template(d.TemplateKey)?.Name ?? "template not mapped"}, {(d.TopdeskArchived ? "archived" : d.TopdeskStatus)})"));
+        var found = (await InventorySearch.DevicesAsync(db, SearchWord.Parse(e.Text), _mapping, 20, InventorySearch.EveryField)).Items;
+        var ids = found.Select(d => d.Id).ToList();
+        var status = await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.TopdeskStatus);
+        e.Items = found.Select(d => new DeviceOption(d.Id,
+            $"{d.Name} ({_mapping.Template(d.TemplateKey)?.Name ?? "template not mapped"}, {(d.Archived ? "archived" : status.GetValueOrDefault(d.Id))})",
+            string.Concat(d.Matches.Where(m => m.In != FoundIn.Name).Select(m => " · " + Fmt.Short(m.Value, 60)).Distinct())));
     }
 
     private Task LinkTo(ReviewRow row, Guid deviceId)

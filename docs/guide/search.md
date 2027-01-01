@@ -25,4 +25,6 @@ A line below each hit says which value fits, when it is not the name itself.
 
 Each group shows a few hits. **Show all** below the devices opens the [Devices](./devices.md) page with the same search, where you can also filter. The search field of that page finds the same values.
 
+When you link a machine to an existing asset (Devices, tab [Not in TOPdesk](./devices.md#machines-not-linked-to-an-asset)), the field **TOPdesk asset** searches in the same way, and also in **every other field**: all the asset has in TOPdesk, such as an inventory number or a room, and all its sources report, such as the model. Each hit shows the value it was found by.
+
 The search reads what TopFeed knows since the last sync run. It does not ask the sources.

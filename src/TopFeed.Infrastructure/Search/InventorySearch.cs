@@ -6,7 +6,7 @@ using TopFeed.Infrastructure.Sync;
 namespace TopFeed.Infrastructure.Search;
 
 /// <summary>Which value of something a word was found in. The names are used in the SQL below.</summary>
-public enum FoundIn { Name, AssetId, Hostname, Serial, VmName, PrimaryUser, LastUser, Ip, Mac, Dns, Product, Publisher, Version, Title }
+public enum FoundIn { Name, AssetId, Hostname, Serial, VmName, PrimaryUser, LastUser, Ip, Mac, Dns, Field, Product, Publisher, Version, Title }
 
 /// <summary>A value that a word of the search was found in.</summary>
 public sealed record SearchMatch(FoundIn In, string Value);
@@ -43,6 +43,12 @@ public static class InventorySearch
     public static IReadOnlyList<FoundIn> DeviceValues { get; } =
         [FoundIn.Name, FoundIn.AssetId, FoundIn.Hostname, FoundIn.Serial, FoundIn.VmName, FoundIn.PrimaryUser, FoundIn.LastUser, FoundIn.Ip, FoundIn.Mac, FoundIn.Dns];
 
+    /// <summary>
+    /// Also every other field: all the asset has in TOPdesk, and all its sources report. To pick one asset by whatever is known
+    /// about it. The other searches leave these out, because a word like "Windows" or "HP" would find half the inventory.
+    /// </summary>
+    public static IReadOnlyList<FoundIn> EveryField { get; } = [.. DeviceValues, FoundIn.Field];
+
     /// <summary>The merged values behind <see cref="FoundIn"/>, for those a TOPdesk field can be mapped to.</summary>
     public static IReadOnlyDictionary<string, FoundIn> ByFieldKey { get; } = new Dictionary<string, FoundIn>
     {
@@ -52,7 +58,7 @@ public static class InventorySearch
     };
 
     // Parameters: {0} words, {1} can be an IP address, {2} digits of a MAC address or "", {3} values to look in, {4} one of the
-    // words is an address, {5} and {6} TOPdesk fields and what they hold, {7} limit.
+    // words is an address, {5} and {6} TOPdesk fields and what they hold, {7} limit, {8} TOPdesk fields nobody may find.
     private const string Words = """
         word as (
           select n, lower(text) as text, is_ip, nullif(mac, '') as mac
@@ -77,7 +83,8 @@ public static class InventorySearch
                  when starts_with(lower(t.value), w.text) then 60
                  when substr(lower(t.value), strpos(lower(t.value), w.text) - 1, 1) !~ '[[:alnum:]]' then 40
                  else 20 end
-            + case t.kind when 'Name' then 9 when 'Product' then 9 when 'AssetId' then 8 when 'Hostname' then 7 when 'Serial' then 6 when 'VmName' then 5 when 'LastUser' then 3 else 4 end as score
+            + case t.kind when 'Name' then 9 when 'Product' then 9 when 'AssetId' then 8 when 'Hostname' then 7 when 'Serial' then 6 when 'VmName' then 5 when 'LastUser' then 3
+                when 'Field' then -55 else 4 end as score   -- any field: after what names the device, unless the value is the word
           from found_in t
           cross join lateral (select case when t.kind = 'Mac' then regexp_replace(lower(t.value), '[^0-9a-f]', '', 'g') end as digits) m
           join word w on case t.kind
@@ -113,6 +120,13 @@ public static class InventorySearch
           union all
           select d.id, 'Dns', n ->> 'name' from devices d cross join lateral jsonb_array_elements(d.dns_names_json) as n
           where d.topdesk_read_at is not null
+          union all
+          select d.id, 'Field', coalesce(o.name, e.value) from devices d cross join lateral jsonb_each_text(d.topdesk_fields_json) as e(field, value)
+          left join topdesk_options o on o.field_id = e.field and o.option_id = e.value
+          where 'Field' = any({"{3}"}::text[]) and d.topdesk_read_at is not null and lower(e.field) <> all({"{8}"}::text[])
+          union all
+          select d.id, 'Field', e.field ->> 'value' from devices d cross join lateral jsonb_each(d.merged_json) as e(key, field)
+          where 'Field' = any({"{3}"}::text[]) and d.topdesk_read_at is not null
           union all
           select r.device_id, v.kind, v.value from source_records r cross join lateral (values ('Hostname', r.hostname), ('Serial', r.serial)) as v(kind, value)
           where r.device_id is not null and not r.is_deleted and r.superseded_by is null
@@ -245,6 +259,8 @@ public static class InventorySearch
             words.Select(w => w.Text).ToArray(), words.Select(w => w.IsIp).ToArray(), words.Select(w => w.Mac ?? "").ToArray(),
             (allowed ?? DeviceValues).Select(k => k.ToString()).ToArray(), words.Any(w => w.IsIp || w.Mac is not null),
             own ?? (mapping is null ? null! : fields.Select(f => f.Id).ToArray()), fields.Select(f => f.In).ToArray(), limit,
+            // Whoever has the key of a card sees it without signing in.
+            (mapping?.CardKeyFields ?? new HashSet<string>()).Select(f => f.ToLowerInvariant()).ToArray(),
         ];
     }
 
