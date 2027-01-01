@@ -155,6 +155,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => new { x.DeviceId, x.VersionId });
             e.HasIndex(x => x.VersionId);
+            e.HasIndex(x => x.FirstReportedAt).HasFilter("not already_there"); // what was installed lately
             e.HasOne<DeviceEntity>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<SoftwareVersionEntity>().WithMany().HasForeignKey(x => x.VersionId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -263,6 +264,7 @@ public sealed class TopFeedDbContext(DbContextOptions<TopFeedDbContext> options)
         {
             e.HasKey(x => new { x.IntegrationId, x.Zone });
             e.Property(x => x.EntriesJson).HasColumnType("jsonb");
+            e.Property(x => x.NewsJson).HasColumnType("jsonb");
         });
         b.Entity<ApiKeyEntity>(e =>
         {

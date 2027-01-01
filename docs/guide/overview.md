@@ -10,7 +10,7 @@ Navigation:
 
 | Section | Pages |
 | --- | --- |
-| Overview | Home, Dashboards |
+| Overview | Home, Dashboards, New in the inventory |
 | Inventory | Devices, Software catalog, Explore, Excel and Power BI, AI assistants |
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
@@ -33,7 +33,7 @@ Path `/`. The starting point.
 - **Run sync now** (admin): starts a manual run that reads all enabled sources.
 - **Sync is running**: while a sync runs, also a scheduled one, the page shows what it does now ("Reading Intune (source 3 of 7)", "Updating software: 340 of 2'000"), for how long it has been running and a bar. The percentage is an estimate from how long each step took in earlier runs: it can jump, and the first run after an update guesses. The figures of the page reload when the sync ends.
 
-Charts and lists you put together yourself, also for a screen in the office, are on the [Dashboards](./dashboards.md) page.
+Charts and lists you put together yourself, also for a screen in the office, are on the [Dashboards](./dashboards.md) page. What came in lately is on [New in the inventory](./new-in-the-inventory.md).
 
 ## Roles
 

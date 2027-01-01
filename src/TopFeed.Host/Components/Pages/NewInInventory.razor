@@ -1,0 +1,219 @@
+@page "/new"
+@using System.Linq.Expressions
+@using TopFeed.Infrastructure.Reporting
+@inherits AppPage
+@inject IDbContextFactory<TopFeedDbContext> DbFactory
+@inject SettingsStore Settings
+@inject NavigationManager Nav
+<PageTitle>New in the inventory · TopFeed</PageTitle>
+
+<PageHeader Title="New in the inventory" Docs="guide/new-in-the-inventory" Description="What came in lately: assets, names in DNS, software, and programs installed on a device. What was there when TopFeed first read it is not new, and neither is what was only merged or renamed.">
+    <Actions>
+        <FluentButton IconStart="@(new Icons.Regular.Size20.ArrowClockwise())" OnClick="Refresh" Title="Reloads the lists from TopFeed's database. It does not read the sources or TOPdesk.">Refresh</FluentButton>
+    </Actions>
+</PageHeader>
+
+@* Plain links, as in DeviceTabs. *@
+<nav class="tf-tabs tf-tabs-nav" role="tablist" aria-label="New in the inventory">
+    @foreach (var t in Tabs)
+    {
+        <a href="@Href(t.Id, Days)" role="tab" aria-selected="@(t == Tab ? "true" : "false")" aria-current="@(t == Tab ? "page" : null)"
+           class="tf-tab-link @(t == Tab ? "tf-tab-active" : null)" title="@t.Tip">@t.Text@(_counts is null ? null : $" ({Fmt.Number(t.Count(_counts))})")</a>
+    }
+</nav>
+
+<CommandBar>
+    <FluentSelect TOption="Opt" TValue="string" Label="Period" Items="Periods" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value"
+                  Value="@Days.ToString()" ValueChanged="@(v => { if (int.TryParse(v, out var days) && days != Days) Nav.NavigateTo(Href(Tab.Id, days), replace: true); })" Width="170px" />
+    <FluentTextInput Label="Search" Value="@_search" ValueChanged="Search" Immediate="true" ImmediateDelay="400" Width="280px" Placeholder="@Tab.Placeholder">
+        <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" /></StartTemplate>
+    </FluentTextInput>
+</CommandBar>
+
+<div class="tf-grid-card">
+    <div class="tf-grid-scroll">
+        @* A key of everything that decides about the rows: another choice is another grid, which asks anew. *@
+        @switch (Tab.Id)
+        {
+            case DnsTab:
+                <FluentDataGrid @key="Choice" TGridItem="NewDnsName" ItemsProvider="DnsPage" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+                    <ChildContent>
+                        <TemplateColumn Title="Name"><strong class="tf-wrap">@context.Name</strong></TemplateColumn>
+                        <TemplateColumn Title="Type" Width="90px" HeaderTooltip="A and AAAA: the name has an address. CNAME: the name is an alias of another name.">@context.Type</TemplateColumn>
+                        <TemplateColumn Title="Points to"><span class="tf-wrap">@context.PointsTo</span></TemplateColumn>
+                        <TemplateColumn Title="Device" HeaderTooltip="The TOPdesk asset the name leads to.">
+                            @if (context.Devices.Count == 0) { <span class="tf-muted">None</span> }
+                            @foreach (var (id, name) in context.Devices) { <div><a href="@($"inventory/{id}")">@name</a></div> }
+                        </TemplateColumn>
+                        <TemplateColumn Title="Zone"><span class="tf-wrap">@context.Zone</span></TemplateColumn>
+                        <TemplateColumn Title="@Since" Width="150px"><SeenAt At="context.At" /></TemplateColumn>
+                    </ChildContent>
+                    <EmptyContent>@Empty</EmptyContent>
+                    <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+                </FluentDataGrid>
+                break;
+            case ProductTab:
+                <FluentDataGrid @key="Choice" TGridItem="NewProduct" ItemsProvider="ProductPage" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+                    <ChildContent>
+                        <TemplateColumn Title="Product" SortBy="@(GridSorting.Server<NewProduct>())"><a href="@SoftwareDetail.Href(context.Id)"><strong class="tf-wrap">@context.Name</strong></a></TemplateColumn>
+                        <TemplateColumn Title="Publisher" SortBy="@(GridSorting.Server<NewProduct>())"><span class="tf-wrap">@(context.Publisher ?? "-")</span></TemplateColumn>
+                        <TemplateColumn Title="Devices" SortBy="@(GridSorting.Server<NewProduct>())" Width="110px" HeaderTooltip="On how many TOPdesk assets it is now.">@Fmt.Number(context.Devices)</TemplateColumn>
+                        <TemplateColumn Title="@Since" SortBy="@(GridSorting.Server<NewProduct>())" Width="150px"><SeenAt At="context.At" /></TemplateColumn>
+                    </ChildContent>
+                    <EmptyContent>@Empty</EmptyContent>
+                    <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+                </FluentDataGrid>
+                break;
+            case VersionTab:
+                <FluentDataGrid @key="Choice" TGridItem="NewVersion" ItemsProvider="VersionPage" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+                    <ChildContent>
+                        <TemplateColumn Title="Product" SortBy="@(GridSorting.Server<NewVersion>())"><a href="@SoftwareDetail.Href(context.ProductId)"><strong class="tf-wrap">@context.Product</strong></a></TemplateColumn>
+                        <TemplateColumn Title="Version" SortBy="@(GridSorting.Server<NewVersion>())"><a class="tf-wrap" href="@SoftwareDetail.Href(context.ProductId, context.Version)">@context.Version</a></TemplateColumn>
+                        <TemplateColumn Title="Publisher" SortBy="@(GridSorting.Server<NewVersion>())"><span class="tf-wrap">@(context.Publisher ?? "-")</span></TemplateColumn>
+                        <TemplateColumn Title="Devices" SortBy="@(GridSorting.Server<NewVersion>())" Width="110px" HeaderTooltip="On how many TOPdesk assets this version is now.">@Fmt.Number(context.Devices)</TemplateColumn>
+                        <TemplateColumn Title="@Since" SortBy="@(GridSorting.Server<NewVersion>())" Width="150px"><SeenAt At="context.At" /></TemplateColumn>
+                    </ChildContent>
+                    <EmptyContent>@Empty</EmptyContent>
+                    <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+                </FluentDataGrid>
+                break;
+            case InstallationTab:
+                <FluentDataGrid @key="Choice" TGridItem="NewInstallation" ItemsProvider="InstallationPage" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+                    <ChildContent>
+                        <TemplateColumn Title="Device" SortBy="@(GridSorting.Server<NewInstallation>())"><a href="@($"inventory/{context.DeviceId}")"><strong>@context.Device</strong></a></TemplateColumn>
+                        <TemplateColumn Title="Product" SortBy="@(GridSorting.Server<NewInstallation>())"><a class="tf-wrap" href="@SoftwareDetail.Href(context.ProductId)">@context.Product</a></TemplateColumn>
+                        <TemplateColumn Title="Version" SortBy="@(GridSorting.Server<NewInstallation>())"><span class="tf-wrap">@context.Version</span></TemplateColumn>
+                        <TemplateColumn Title="@InstalledOn.Title" SortBy="@(GridSorting.Server<NewInstallation>())" Width="175px" HeaderTooltip="@InstalledOn.Tip"><InstalledOn Day="context.InstalledOn" /></TemplateColumn>
+                        <TemplateColumn Title="Reported by" SortBy="@(GridSorting.Server<NewInstallation>())" Width="150px">@Display.Source(context.Source)</TemplateColumn>
+                        <TemplateColumn Title="@Since" SortBy="@(GridSorting.Server<NewInstallation>())" Width="150px"><SeenAt At="context.At" /></TemplateColumn>
+                    </ChildContent>
+                    <EmptyContent>@Empty</EmptyContent>
+                    <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+                </FluentDataGrid>
+                break;
+            default:
+                <FluentDataGrid @key="Choice" TGridItem="NewAsset" ItemsProvider="AssetPage" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
+                    <ChildContent>
+                        <TemplateColumn Title="Asset" SortBy="@(GridSorting.Server<NewAsset>())"><a href="@($"inventory/{context.Id}")"><strong>@context.Name</strong></a></TemplateColumn>
+                        <TemplateColumn Title="Template" SortBy="@(GridSorting.Server<NewAsset>())">@(_mapping.Template(context.TemplateKey)?.Name ?? context.TemplateKey ?? "-")</TemplateColumn>
+                        <TemplateColumn Title="Status" SortBy="@(GridSorting.Server<NewAsset>())" HeaderTooltip="The status of the asset in TOPdesk.">@(string.IsNullOrWhiteSpace(context.Status) ? "-" : context.Status)</TemplateColumn>
+                        <TemplateColumn Title="Last seen" SortBy="@(GridSorting.Server<NewAsset>())" Width="150px" HeaderTooltip="When a source last saw the device."><SeenAt At="context.LastSeenAt" /></TemplateColumn>
+                        <TemplateColumn Title="@Since" SortBy="@(GridSorting.Server<NewAsset>())" Width="150px"><SeenAt At="context.At" /></TemplateColumn>
+                    </ChildContent>
+                    <EmptyContent>@Empty</EmptyContent>
+                    <LoadingContent><LoadingSkeleton Rows="8" /></LoadingContent>
+                </FluentDataGrid>
+                break;
+        }
+    </div>
+    <div class="tf-grid-footer"><span>@Tab.Note</span><FluentPaginator State="_page" /></div>
+</div>
+
+@code {
+    private const string AssetTab = "assets", DnsTab = "dns", ProductTab = "products", VersionTab = "versions", InstallationTab = "installations", Since = "New since";
+
+    /// <param name="Note">What counts as new in this list.</param>
+    private sealed record TabInfo(string Id, string Text, string Tip, string Placeholder, string Note, Func<NewsCounts, int> Count);
+
+    private static readonly TabInfo[] Tabs =
+    [
+        new(AssetTab, "Assets", "TOPdesk assets TopFeed had not read before.", "Name or status", "Assets that came after the first read of their TOPdesk template. Archived ones are left out.", c => c.Assets),
+        new(DnsTab, "DNS names", "Static names and aliases added to a DNS zone.", "Name, address or device", "Static names that came after the first reading of their zone. A name that only got another address is not new.", c => c.DnsNames),
+        new(ProductTab, "Software products", "Products no device had before.", "Product or publisher", "Products that no device had before, by an installation or on a new asset.", c => c.Products),
+        new(VersionTab, "Software versions", "New versions of products that were there before.", "Product, version or publisher", "Versions that came by an update or an installation. Those that came together with a new product are not listed here.", c => c.Versions),
+        new(InstallationTab, "Installed on devices", "Programs on a device that did not have them before.", "Device, product or publisher", "An update is no new installation. Programs on the first list of a device or of a source were there before.", c => c.Installations),
+    ];
+
+    private static readonly List<Opt> Periods = [new("1", "Today"), new("7", "Last 7 days"), new("30", "Last 30 days")];
+
+    public static string Href(string tab, int days) => $"new?show={tab}&days={days}";
+
+    [SupplyParameterFromQuery(Name = "show")] public string? ShowParam { get; set; }
+    [SupplyParameterFromQuery(Name = "days")] public int? DaysParam { get; set; }
+
+    private readonly PaginationState _page = new() { ItemsPerPage = 50 };
+    private TopdeskMappingConfig _mapping = new();
+    private NewsCounts? _counts;
+    private string? _search;
+    private int _loadedDays, _loads;
+    private string? _loadedTab;
+
+    private TabInfo Tab => Tabs.FirstOrDefault(t => t.Id == ShowParam) ?? Tabs[0];
+    private int Days => Periods.Any(p => p.Value == DaysParam?.ToString()) ? DaysParam!.Value : 7;
+    private string Choice => $"{Tab.Id}|{Days}|{_loads}|{_search}";
+    private DateTimeOffset From => InventoryNews.Since(Days, DateTimeOffset.UtcNow);
+
+    private RenderFragment Empty => @<EmptyState Title="Nothing new" Text="@(string.IsNullOrWhiteSpace(_search) ? "Nothing of this kind came in during this period." : "Nothing new matches the search.")" />;
+
+    protected override async Task LoadAsync() => _mapping = await Settings.MappingAsync();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedTab != Tab.Id)
+        {
+            if (_loadedTab is not null) _search = null;
+            _loadedTab = Tab.Id;
+            await _page.SetCurrentPageIndexAsync(0);
+        }
+        if (_loadedDays == Days) return;
+        (_loadedDays, _counts) = (Days, null);
+        await _page.SetCurrentPageIndexAsync(0);
+        await CountAsync();
+    }
+
+    private async Task CountAsync()
+    {
+        var days = Days;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var counts = await InventoryNews.CountAsync(db, From);
+        if (days == Days) _counts = counts;
+    }
+
+    private async Task Refresh()
+    {
+        _loads++;
+        await CountAsync();
+    }
+
+    private async Task Search(string? text)
+    {
+        _search = text;
+        await _page.SetCurrentPageIndexAsync(0);
+    }
+
+    private async ValueTask<GridItemsProviderResult<T>> PageAsync<T>(GridItemsProviderRequest<T> req, Func<TopFeedDbContext, IQueryable<T>> all, Func<IQueryable<T>, string, IQueryable<T>> search,
+        Func<IQueryable<T>, IOrderedQueryable<T>> newest, params (string Title, Expression<Func<T, object?>> Key)[] columns)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync(req.CancellationToken);
+        var q = all(db);
+        if (!string.IsNullOrWhiteSpace(_search)) q = search(q, $"%{_search.Trim()}%");
+        var total = await q.CountAsync(req.CancellationToken);
+        var items = await (q.ApplySort(req, columns) ?? newest(q)).Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(req.CancellationToken);
+        return GridItemsProviderResult.From(items, total);
+    }
+
+    private ValueTask<GridItemsProviderResult<NewAsset>> AssetPage(GridItemsProviderRequest<NewAsset> req) => PageAsync(req, db => InventoryNews.Assets(db, From),
+        (q, like) => q.Where(a => EF.Functions.ILike(a.Name, like) || EF.Functions.ILike(a.Status!, like)), q => q.OrderByDescending(a => a.At).ThenBy(a => a.Name),
+        ("Asset", a => a.Name), ("Template", a => a.TemplateKey), ("Status", a => a.Status), ("Last seen", a => a.LastSeenAt), (Since, a => a.At));
+
+    private ValueTask<GridItemsProviderResult<NewProduct>> ProductPage(GridItemsProviderRequest<NewProduct> req) => PageAsync(req, db => InventoryNews.Products(db, From),
+        (q, like) => q.Where(p => EF.Functions.ILike(p.Name, like) || EF.Functions.ILike(p.Publisher!, like)), q => q.OrderByDescending(p => p.At).ThenBy(p => p.Name),
+        ("Product", p => p.Name), ("Publisher", p => p.Publisher), ("Devices", p => p.Devices), (Since, p => p.At));
+
+    private ValueTask<GridItemsProviderResult<NewVersion>> VersionPage(GridItemsProviderRequest<NewVersion> req) => PageAsync(req, db => InventoryNews.Versions(db, From),
+        (q, like) => q.Where(v => EF.Functions.ILike(v.Product, like) || EF.Functions.ILike(v.Version, like) || EF.Functions.ILike(v.Publisher!, like)), q => q.OrderByDescending(v => v.At).ThenBy(v => v.Product).ThenBy(v => v.Version),
+        ("Product", v => v.Product), ("Version", v => v.Version), ("Publisher", v => v.Publisher), ("Devices", v => v.Devices), (Since, v => v.At));
+
+    private ValueTask<GridItemsProviderResult<NewInstallation>> InstallationPage(GridItemsProviderRequest<NewInstallation> req) => PageAsync(req, db => InventoryNews.Installations(db, From),
+        (q, like) => q.Where(i => EF.Functions.ILike(i.Device, like) || EF.Functions.ILike(i.Product, like) || EF.Functions.ILike(i.Publisher!, like)), q => q.OrderByDescending(i => i.At).ThenBy(i => i.Device).ThenBy(i => i.Product),
+        ("Device", i => i.Device), ("Product", i => i.Product), ("Version", i => i.Version), (InstalledOn.Title, i => i.InstalledOn), ("Reported by", i => i.Source), (Since, i => i.At));
+
+    private async ValueTask<GridItemsProviderResult<NewDnsName>> DnsPage(GridItemsProviderRequest<NewDnsName> req)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync(req.CancellationToken);
+        var names = await InventoryNews.DnsNamesAsync(db, From, req.CancellationToken);
+        if (_search?.Trim() is { Length: > 0 } text)
+            names = names.Where(n => n.Devices.Select(d => d.Name).Append(n.Name).Append(n.PointsTo).Any(t => t.Contains(text, StringComparison.OrdinalIgnoreCase))).ToList();
+        return GridItemsProviderResult.From(names.Skip(req.StartIndex).Take(req.Count ?? 50).ToList(), names.Count);
+    }
+}

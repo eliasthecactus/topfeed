@@ -131,7 +131,9 @@ The day is the one of the source that is named (see [Which source wins](#which-s
 
 **"Before 2026-12-29"** under First reported means that the product was already in the first list TopFeed got of the device, or of this source on the device. It was installed on that day or at any time before. The same goes for all software TopFeed knew before it kept these dates.
 
-First reported starts anew when a product was gone and [removed from the device](#when-a-product-disappears) in between, and when it gets another name, for example by a product name rule of yours. A machine that is not in TOPdesk yet has no first report; it starts when its asset exists.
+First reported starts anew when a product was gone and [removed from the device](#when-a-product-disappears) in between. It stays when the product only gets another name, for example by a product name rule of yours. A machine that is not in TOPdesk yet has no first report; it starts when its asset exists.
+
+What was first reported lately is listed for all devices on [New in the inventory](./new-in-the-inventory.md).
 
 Both dates are shown in TopFeed and are part of the CSV export of the product page. They are not written to TOPdesk.
 

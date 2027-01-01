@@ -19,6 +19,7 @@ public static class NavPages
         [
             new("Home", "/", "Overview of devices, open work and the health of all connected systems.", () => new Icons.Regular.Size20.Home(), () => new Icons.Filled.Size20.Home()),
             new("Dashboards", "dashboards", "Charts, numbers and lists about your devices, here or behind a link for a browser or a screen in the office.", () => new Icons.Regular.Size20.Board(), () => new Icons.Filled.Size20.Board()),
+            new("New in the inventory", "new", "What came in today, in the last 7 or the last 30 days: assets, DNS names, software and installations.", () => new Icons.Regular.Size20.CalendarAdd(), () => new Icons.Filled.Size20.CalendarAdd()),
         ]),
         new("Inventory",
         [

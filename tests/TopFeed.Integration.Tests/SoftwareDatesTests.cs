@@ -19,7 +19,7 @@ public sealed class SoftwareDatesTests
     private static SoftwareItem Tool(string version, DateOnly? day = null, string name = "Dates Tool") => new(name, version, "Dates Vendor", InstalledOn: day);
 
     /// <summary>One device with a push agent and an Intune record, whose software lists the test writes itself.</summary>
-    private sealed class Computer(Pipeline p, Guid device, Guid agent, Guid intune)
+    internal sealed class Computer(Pipeline p, Guid device, Guid agent, Guid intune)
     {
         public Guid Id => device;
 

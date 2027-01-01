@@ -168,6 +168,8 @@ public static class TopdeskReader
             foreach (var (oid, oname) in list ?? []) options[(fieldId, oid)] = oname;
         }
         int count = 0, created = 0, changed = 0;
+        // The first read of a template brings assets that were there long before.
+        var readBefore = (await db.Devices.Where(d => d.TopdeskTemplateId != null).Select(d => d.TopdeskTemplateId!).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var absent = since == null ? existing.Values.Where(d => d.TopdeskReadAt != null).Select(d => d.TopdeskAssetId).ToHashSet() : [];
         // Assets whose template is still mapped are expected in a full read; the others left the scope with their template.
         bool Mapped(DeviceEntity d) => d.TopdeskTemplateId is { } t && hardware.ContainsKey(t);
@@ -200,7 +202,7 @@ public static class TopdeskReader
             var assetChanged = false;
             if (isNew)
             {
-                d = new DeviceEntity { Id = Guid.CreateVersion7(), TopdeskAssetId = a.Id, CreatedAt = now, Dirty = true, DirtyReason = "new TOPdesk asset" };
+                d = new DeviceEntity { Id = Guid.CreateVersion7(), TopdeskAssetId = a.Id, CreatedAt = now, AlreadyThere = !readBefore.Contains(a.TemplateId), Dirty = true, DirtyReason = "new TOPdesk asset" };
                 db.Devices.Add(d);
                 existing[a.Id] = d;
                 created++;
@@ -1207,6 +1209,7 @@ public sealed class DeviceProcessor
         var since = current.Where(c => productByVersionId.ContainsKey(c.VersionId)).GroupBy(c => productByVersionId[c.VersionId])
             .ToDictionary(g => g.Key, g => { var first = g.OrderBy(c => c.FirstReportedAt).ThenByDescending(c => c.AlreadyThere).First(); return (first.FirstReportedAt, first.AlreadyThere); });
         var listedBefore = current.SelectMany(c => InstallSources.Kinds(c.Source, c.OtherSources)).ToHashSet();
+        var before = current.ToList();
         // Installations of a source that has no record on the device any more (unlinked, moved to another device, or
         // removed because the source no longer lists the machine) go at once: nobody reports them now. The hysteresis
         // below is for a source that still reports the device but left an installation out of its list.
@@ -1250,6 +1253,17 @@ public sealed class DeviceProcessor
 
         var keep = new HashSet<Guid>();
         var keptProducts = new HashSet<Guid>();
+        HashSet<Guid>? reported = null;
+        // The product this one was until now, when only its name changed (a name given on the Software catalog page, or a
+        // rule for names): same publisher and version, and not reported under the name before any more.
+        (DateTimeOffset FirstReportedAt, bool AlreadyThere)? Renamed(SoftwareProductEntity product, string version)
+        {
+            reported ??= installs.Select(i => ProductCatalog.TryFind(products, i.Product, out var p) ? p.Id : Guid.Empty).ToHashSet();
+            var was = before.Where(c => versionById.TryGetValue(c.VersionId, out var v) && !reported.Contains(v.ProductId)
+                && SoftwareNormalizer.VersionKey(v.Version) == SoftwareNormalizer.VersionKey(version)
+                && SoftwareNormalizer.PublisherKey(productById.GetValueOrDefault(v.ProductId)?.Publisher) == SoftwareNormalizer.PublisherKey(product.Publisher)).ToList();
+            return was.Count == 1 && since.TryGetValue(productByVersionId[was[0].VersionId], out var known) ? known : null;
+        }
         foreach (var i in installs)
         {
             if (!ProductCatalog.TryFind(products, i.Product, out var product))
@@ -1279,8 +1293,10 @@ public sealed class DeviceProcessor
             if (!rowsByVersion.TryGetValue(version.Id, out var row))
             {
                 // The first list of a device or of a source says nothing about when its software was installed.
-                var (at, already) = since.TryGetValue(product.Id, out var first) ? first : (i.LastSeen < now ? i.LastSeen.Value : now, !i.Sources.Any(listedBefore.Contains));
-                row = new DeviceSoftwareEntity { DeviceId = d.Id, VersionId = version.Id, FirstReportedAt = at, AlreadyThere = already };
+                var updated = since.TryGetValue(product.Id, out var first);
+                var renamed = updated ? null : Renamed(product, i.Version);
+                var (at, already) = updated ? first : renamed ?? (i.LastSeen < now ? i.LastSeen.Value : now, !i.Sources.Any(listedBefore.Contains));
+                row = new DeviceSoftwareEntity { DeviceId = d.Id, VersionId = version.Id, FirstReportedAt = at, AlreadyThere = already, VersionAlreadyThere = !updated && already || renamed is not null };
                 db.DeviceSoftware.Add(row);
                 current.Add(row);
                 rowsByVersion[version.Id] = row;

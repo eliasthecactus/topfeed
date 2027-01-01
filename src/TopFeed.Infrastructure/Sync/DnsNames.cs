@@ -30,6 +30,8 @@ public static class DnsNames
         foreach (var zone in read.Zones)
         {
             if (!stored.Remove(zone.Name, out var e)) db.DnsZones.Add(e = new DnsZoneEntity { IntegrationId = integrationId, Zone = zone.Name });
+            // The first reading of a zone is no news: its names were there before.
+            else e.NewsJson = DnsNews.After(Json.TryRead<DnsNews>(e.NewsJson), Json.TryRead<List<DnsEntry>>(e.EntriesJson) ?? [], zone.Entries, read.IsComplete, now) is { } news ? Json.Write(news) : null;
             e.EntriesJson = Json.Write(zone.Entries);
             e.ReadAt = now;
         }

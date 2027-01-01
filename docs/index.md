@@ -19,6 +19,7 @@ TopFeed keeps the hardware and software assets in TOPdesk in line with what your
 | Install the agent on devices | [How the push agent works](./agent/overview.md), then [Windows](./agent/install-windows.md) or [Linux and macOS](./agent/install-linux-macos.md) |
 | Find a page in the web app | [Finding your way around](./guide/overview.md) |
 | Find a device, a user or an address | [Search](./guide/search.md) |
+| See what came in lately: assets, DNS names, software | [New in the inventory](./guide/new-in-the-inventory.md) |
 | Ask an AI assistant about your devices | [AI assistants](./guide/ai-assistants.md) |
 | Know why a record was linked, or was not | [Matching](./guide/matching.md) |
 | Know why a field has a certain value | [Merging](./guide/merging.md) |

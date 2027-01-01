@@ -535,6 +535,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("activity_state");
 
+                    b.Property<bool>("AlreadyThere")
+                        .HasColumnType("boolean")
+                        .HasColumnName("already_there");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -834,8 +838,16 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("source");
 
+                    b.Property<bool>("VersionAlreadyThere")
+                        .HasColumnType("boolean")
+                        .HasColumnName("version_already_there");
+
                     b.HasKey("DeviceId", "VersionId")
                         .HasName("pk_device_software");
+
+                    b.HasIndex("FirstReportedAt")
+                        .HasDatabaseName("ix_device_software_first_reported_at")
+                        .HasFilter("not already_there");
 
                     b.HasIndex("VersionId")
                         .HasDatabaseName("ix_device_software_version_id");
@@ -857,6 +869,10 @@ namespace TopFeed.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb")
                         .HasColumnName("entries_json");
+
+                    b.Property<string>("NewsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("news_json");
 
                     b.Property<DateTimeOffset>("ReadAt")
                         .HasColumnType("timestamp with time zone")

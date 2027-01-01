@@ -52,6 +52,7 @@ public static class DashboardCatalog
         ["os-time"] = Line(Devices, "Operating systems over time", "Devices per operating system and day.", TrendRecorder.OperatingSystem),
         ["templates-time"] = Line(Devices, "TOPdesk templates over time", "Devices per TOPdesk template and day.", TrendRecorder.Template),
         ["activity-time"] = Line(Devices, "Activity over time", "Active, inactive and without a source per day.", TrendRecorder.Activity),
+        ["news"] = Other(Devices, "New in the inventory", "How many assets, DNS names, software products, versions and installations are new today, in 7 and in 30 days.", DashboardSource.News, DashboardTileKind.List, DashboardWidth.Medium),
         ["not-seen-list"] = new(Devices, $"Names of the devices no source has seen for {NotSeenDays} days.",
             new DashboardTile { Title = $"Not seen for {NotSeenDays} days", Kind = DashboardTileKind.List, Width = DashboardWidth.Wide, Query = Query(NotSeen) with { Columns = [ExploreFields.LastSeen], Sort = ExploreFields.LastSeen } }),
 

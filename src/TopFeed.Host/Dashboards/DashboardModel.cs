@@ -32,6 +32,8 @@ public enum DashboardSource
     Integrations,
     /// <summary>Machines a source reports that have no asset in TOPdesk.</summary>
     NotInTopdesk,
+    /// <summary>How much came into the inventory lately, see InventoryNews.</summary>
+    News,
     LastSync,
 }
 

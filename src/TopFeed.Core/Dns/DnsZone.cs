@@ -26,6 +26,31 @@ public sealed record DnsZone(string Name, IReadOnlyList<DnsEntry> Entries)
 /// <param name="IsComplete">False when something could not be read: a zone that is missing here may still exist.</param>
 public sealed record DnsReading(IReadOnlyList<DnsZone> Zones, bool IsComplete);
 
+/// <summary>The static names of a zone that were not in it when it was read for the first time.</summary>
+/// <param name="Since">When each was read first.</param>
+/// <param name="Unread">Names that were missing in the last reading, which was incomplete: they are no news when they are back.</param>
+public sealed record DnsNews(IReadOnlyDictionary<string, DateTimeOffset> Since, IReadOnlyList<string> Unread)
+{
+    /// <summary>After this time a name is none that is new any more.</summary>
+    public static readonly TimeSpan Kept = TimeSpan.FromDays(90);
+
+    /// <summary>
+    /// The news after another reading of the zone. Only the name counts: one that gets another address is not new, and one
+    /// a device registered itself is nothing a person added. Null without any.
+    /// </summary>
+    public static DnsNews? After(DnsNews? news, IReadOnlyList<DnsEntry> before, IReadOnlyList<DnsEntry> read, bool isComplete, DateTimeOffset now)
+    {
+        static HashSet<string> Names(IReadOnlyList<DnsEntry> entries) => entries.Where(e => !e.Dynamic).Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+        var names = Names(read);
+        var known = Names(before);
+        known.UnionWith(news?.Unread ?? []);
+        var since = (news?.Since ?? new Dictionary<string, DateTimeOffset>()).Where(n => now - n.Value < Kept && (names.Contains(n.Key) || !isComplete)).ToDictionary(StringComparer.Ordinal);
+        foreach (var name in names.Where(n => !known.Contains(n))) since.TryAdd(name, now);
+        List<string> unread = isComplete ? [] : [.. known.Except(names).Order(StringComparer.Ordinal)];
+        return since.Count + unread.Count == 0 ? null : new DnsNews(since, unread);
+    }
+}
+
 /// <summary>A name in DNS that leads to a device.</summary>
 /// <param name="PointsTo">The address, or the name a CNAME points to.</param>
 /// <param name="Integration">ID of the integration that read the zone.</param>

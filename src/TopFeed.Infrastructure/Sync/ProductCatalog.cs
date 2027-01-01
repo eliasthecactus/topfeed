@@ -188,6 +188,7 @@ public static class ProductCatalog
         var rows = await Rows.LoadAsync(db, versionIds, ct);
         var left = new List<string>();
         var publishers = new Dictionary<Guid, string>();
+        var oldest = new Dictionary<Guid, DateTimeOffset>();
         var merged = 0;
         foreach (var g in groups)
         {
@@ -195,6 +196,8 @@ public static class ProductCatalog
                 .ThenBy(p => SoftwareNormalizer.HasGarbledSign(p.DisplayName)).ThenBy(p => p.CreatedAt).ThenBy(p => p.Id).First();
             if (string.IsNullOrWhiteSpace(keep.Publisher) && g.OrderBy(p => p.CreatedAt).ThenBy(p => p.Id).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Publisher)) is { } signed)
                 publishers[keep.Id] = signed.Publisher!;
+            // In the catalog since the first of them was: a merge makes no new product.
+            if (g.Min(p => p.CreatedAt) is var first && first < keep.CreatedAt) oldest[keep.Id] = first;
             foreach (var gone in g.Where(p => p.Id != keep.Id))
             {
                 foreach (var v in versions.Where(v => v.ProductId == gone.Id).ToList())
@@ -212,6 +215,8 @@ public static class ProductCatalog
         {
             foreach (var (id, publisher) in publishers)
                 await db.SoftwareProducts.Where(p => p.Id == id).ExecuteUpdateAsync(s => s.SetProperty(p => p.Publisher, publisher), ct);
+            foreach (var (id, first) in oldest)
+                await db.SoftwareProducts.Where(p => p.Id == id).ExecuteUpdateAsync(s => s.SetProperty(p => p.CreatedAt, first), ct);
         }, ct);
         return new(merged, left);
     }
@@ -275,6 +280,7 @@ public static class ProductCatalog
                     both.InstalledOn ??= row.InstalledOn;
                     (both.Source, both.OtherSources) = InstallSources.Store(InstallSources.Kinds(both.Source, both.OtherSources).Concat(InstallSources.Kinds(row.Source, row.OtherSources)));
                     if (row.FirstReportedAt < both.FirstReportedAt) (both.FirstReportedAt, both.AlreadyThere) = (row.FirstReportedAt, row.AlreadyThere);
+                    both.VersionAlreadyThere |= row.VersionAlreadyThere;
                     // Installed while one of the two is still reported.
                     if (row.MissingSince is null) (both.MissingSince, both.MissingCount) = (null, 0);
                     continue;
@@ -282,7 +288,7 @@ public static class ProductCatalog
                 var moved = new DeviceSoftwareEntity
                 {
                     DeviceId = row.DeviceId, VersionId = same.Id, Source = row.Source, OtherSources = row.OtherSources, LastSeenAt = row.LastSeenAt, MissingSince = row.MissingSince, MissingCount = row.MissingCount,
-                    InstalledOn = row.InstalledOn, FirstReportedAt = row.FirstReportedAt, AlreadyThere = row.AlreadyThere,
+                    InstalledOn = row.InstalledOn, FirstReportedAt = row.FirstReportedAt, AlreadyThere = row.AlreadyThere, VersionAlreadyThere = row.VersionAlreadyThere,
                 };
                 db.DeviceSoftware.Add(moved);
                 kept[row.DeviceId] = moved;
@@ -304,6 +310,7 @@ public static class ProductCatalog
             .Concat(v.SourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)).Distinct());
         if (same.TopdeskAssetId is null && v.TopdeskAssetId is not null) { same.TopdeskAssetId = v.TopdeskAssetId; same.Status = v.Status; same.Adopted = v.Adopted; }
         else if (v.TopdeskAssetId is not null) left.Add($"{product} {v.Version} ({v.TopdeskAssetId})");
+        if (v.CreatedAt < same.CreatedAt) same.CreatedAt = v.CreatedAt;
         same.GridHash = null;   // the list of devices is written again
         // The links too, and those of the link type before if another one is chosen.
         if ((same.LinksHash ?? v.LinksHash) is { } links) same.LinksHash = links.Split(':')[0] + ":";

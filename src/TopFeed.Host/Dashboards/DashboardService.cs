@@ -130,6 +130,7 @@ public sealed class DashboardService(IDbContextFactory<TopFeedDbContext> dbFacto
         DashboardSource.Integrations => await IntegrationsAsync(db, now, ct),
         DashboardSource.NotInTopdesk => new NumberData(Fmt.Number(await db.UnknownClusters.CountAsync(c => !c.Resolved, ct)), "Reported by a source, without an asset"),
         DashboardSource.LastSync => await LastSyncAsync(db, ct),
+        DashboardSource.News => await NewsAsync(db, templates, now, ct),
         _ => new ProblemData("This tile is from a newer version of TopFeed."),
     };
 
@@ -185,6 +186,15 @@ public sealed class DashboardService(IDbContextFactory<TopFeedDbContext> dbFacto
             return new ListRow([i.Name, Display.Health(health), i.LastSuccessAt is null ? "Never" : Fmt.Time(i.LastSuccessAt)], health switch { "Healthy" => "good", "Degraded" => "warning", "Unhealthy" => "bad", _ => null });
         }).OrderBy(r => r.Tone switch { "bad" => 0, "warning" => 1, null => 2, _ => 3 }).ToList(); // what needs a look must not be behind "+ 4 more"
         return new ListData(["System", "State", "Last sync"], rows, rows.Count, null);
+    }
+
+    private static async Task<TileData> NewsAsync(TopFeedDbContext db, List<string> templates, DateTimeOffset now, CancellationToken ct)
+    {
+        var counts = new List<NewsCounts>();
+        foreach (var days in new[] { 1, 7, 30 }) counts.Add(await InventoryNews.CountAsync(db, InventoryNews.Since(days, now), ct));
+        ListRow Row(string what, Func<NewsCounts, int> count) => new([what, .. counts.Select(c => Fmt.Number(count(c)))]);
+        List<ListRow> rows = [Row("Assets", c => c.Assets), Row("DNS names", c => c.DnsNames), Row("Software products", c => c.Products), Row("Software versions", c => c.Versions), Row("Installed on devices", c => c.Installations)];
+        return new ListData(["New", "Today", "7 days", "30 days"], rows, rows.Count, templates.Count > 0 ? "All TOPdesk templates" : null);
     }
 
     private static async Task<TileData> LastSyncAsync(TopFeedDbContext db, CancellationToken ct)

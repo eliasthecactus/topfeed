@@ -160,6 +160,8 @@ public sealed class DeviceEntity
     /// </summary>
     public string? TopdeskSerial { get; set; }
     public DateTimeOffset? TopdeskReadAt { get; set; }
+    /// <summary>The asset came with the first ones TopFeed read from its template: it is older than <see cref="CreatedAt"/> says.</summary>
+    public bool AlreadyThere { get; set; }
 
     public string ServerType { get; set; } = "Unknown";
     public string ServerRole { get; set; } = "Unknown";
@@ -337,6 +339,8 @@ public sealed class DeviceSoftwareEntity
     /// <see cref="FirstReportedAt"/> or at any time before.
     /// </summary>
     public bool AlreadyThere { get; set; }
+    /// <summary>This version was in that first list too: it did not come later, by an installation or an update.</summary>
+    public bool VersionAlreadyThere { get; set; }
 }
 
 /// <summary>
@@ -536,6 +540,8 @@ public sealed class DnsZoneEntity
     public string Zone { get; set; } = "";
     /// <summary>Addresses and aliases: a list of <see cref="Core.Dns.DnsEntry"/>.</summary>
     public string EntriesJson { get; set; } = "[]";
+    /// <summary>The names that came after the first reading, with the time: a <see cref="Core.Dns.DnsNews"/>; null without any.</summary>
+    public string? NewsJson { get; set; }
     public DateTimeOffset ReadAt { get; set; }
 }
 

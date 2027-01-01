@@ -47,7 +47,7 @@ The BIOS password comes from the push agent from version 1.10.0, on HP, Dell and
 
 **Edit**, then **Settings**: tick the TOPdesk templates whose devices belong on the dashboard, for example only notebooks and desktops. Without a tick all count. Phones, tablets and hypervisors report no drive encryption, for example, and would only add to the devices without a value.
 
-The choice applies to the tiles about devices and to the counts per day, which TopFeed keeps per template from the day of the update to this version. It does not apply to the spread of a software version per week, to connected systems, to machines that are not in TOPdesk and to alerts that belong to no device.
+The choice applies to the tiles about devices and to the counts per day, which TopFeed keeps per template from the day of the update to this version. It does not apply to what is new in the inventory, to the spread of a software version per week, to connected systems, to machines that are not in TOPdesk and to alerts that belong to no device.
 
 ## Links
 
