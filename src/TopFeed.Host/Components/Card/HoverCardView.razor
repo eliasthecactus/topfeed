@@ -1,0 +1,114 @@
+@* What wwwroot/hover-card.js puts on the screen. Rendered once on the server, without events: it only shows. *@
+@using System.Globalization
+@using TopFeed.Host.Card
+@switch (Card)
+{
+    case DeviceHoverCard d:
+        <div class="tf-hover-head">
+            <FluentIcon Value="@DeviceIcon(d)" Color="Color.Custom" CustomColor="currentColor" />
+            <div>
+                <div class="tf-hover-title">@Label(d.Name)</div>
+                <div class="tf-muted">@d.Kind</div>
+            </div>
+            <StatusBadge Status="@d.Activity" Text="@Display.Activity(d.Activity)" />
+        </div>
+        @if (d.AlertCount > 0)
+        {
+            <ul class="tf-hover-alerts">
+                @foreach (var a in d.Alerts) { <li>@a</li> }
+                @if (d.AlertCount > d.Alerts.Count) { <li>@Fmt.Number(d.AlertCount - d.Alerts.Count) more open @(d.AlertCount - d.Alerts.Count == 1 ? "alert" : "alerts")</li> }
+            </ul>
+        }
+        @Facts(d.Facts)
+        <div class="tf-hover-part">
+            @if (d.Sources.Count == 0) { <span class="tf-muted">Only in TOPdesk, no source reports it</span> }
+            else
+            {
+                <div class="tf-muted">@(d.LastSeen is null ? "Never seen, reported by" : $"Last seen {Fmt.Ago(d.LastSeen)}, reported by")</div>
+                <div class="tf-badges">
+                    @foreach (var s in d.Sources)
+                    {
+                        <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Text="@(Display.Source(s.Source) + (s.Weak ? " (weak)" : ""))" />
+                    }
+                </div>
+            }
+        </div>
+        break;
+
+    case SourceHoverCard s:
+        <div class="tf-hover-head">
+            <FluentIcon Value="@(new Icons.Regular.Size24.PlugConnected())" Color="Color.Custom" CustomColor="currentColor" />
+            <div>
+                <div class="tf-hover-title">@Display.Source(s.Source)</div>
+                <div class="tf-muted">@(s.Records == 1 ? "Record" : $"One of {Fmt.Number(s.Records)} records") of @s.Device.ToString()</div>
+            </div>
+            <StatusBadge Text="@(s.Weak ? "Weak link" : "Strong link")" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Success)" />
+        </div>
+        @if (s.Weak) { <ul class="tf-hover-alerts"><li>Linked by hostname only, needs review</li></ul> }
+        @Facts(s.Facts)
+        break;
+
+    case SoftwareHoverCard sw:
+        <div class="tf-hover-head">
+            <FluentIcon Value="@(new Icons.Regular.Size24.AppsList())" Color="Color.Custom" CustomColor="currentColor" />
+            <div>
+                <div class="tf-hover-title">@sw.Product @sw.Version</div>
+                <div class="tf-muted">@(sw.Publisher ?? "Publisher unknown")</div>
+            </div>
+        </div>
+        <div class="tf-hover-part">
+            @if (sw.Excluded) { <span class="tf-muted">Not tracked, so TopFeed keeps no list of its devices</span> }
+            else
+            {
+                <div>
+                    Installed on <strong>@Fmt.Number(sw.Devices) @(sw.Devices == 1 ? "device" : "devices")</strong>
+                    @if (sw.Unlinked > 0) { <span class="tf-muted">@($" and {Fmt.Number(sw.Unlinked)}") not in TOPdesk</span> }
+                </div>
+                @if (sw.Versions.Count > 0)
+                {
+                    <table class="tf-hover-versions">
+                        @foreach (var v in sw.Versions)
+                        {
+                            <tr class="@(v.Version == sw.Version ? "tf-hover-chosen" : null)">
+                                <td>@v.Version</td>
+                                <td><span class="tf-explore-share"><span style="width:@Share(v.Devices, sw.Devices)%"></span></span></td>
+                                <td class="tf-num">@Fmt.Number(v.Devices)</td>
+                            </tr>
+                        }
+                    </table>
+                }
+                @if (sw.VersionCount > sw.Versions.Count)
+                {
+                    <div class="tf-muted">and @Fmt.Number(sw.VersionCount - sw.Versions.Count) more @(sw.VersionCount - sw.Versions.Count == 1 ? "version" : "versions")</div>
+                }
+            }
+        </div>
+        break;
+}
+
+@code {
+    [Parameter, EditorRequired] public HoverCard Card { get; set; } = null!;
+
+    private static RenderFragment Label(DeviceLabel name) => @<text>@name.Asset@if (name.Also is { } also) { <span class="tf-hover-also"> (@also)</span> }</text>;
+
+    private static RenderFragment Facts(IReadOnlyList<(string Label, string Value)> facts) => @<text>
+        @if (facts.Count > 0)
+        {
+            <dl class="tf-hover-part tf-hover-facts">
+                @foreach (var (label, value) in facts) { <dt>@label</dt><dd>@value</dd> }
+            </dl>
+        }
+    </text>;
+
+    private static string Share(int devices, int all) => (all == 0 ? 0 : devices * 100.0 / all).ToString("0.#", CultureInfo.InvariantCulture);
+
+    private static Icon DeviceIcon(DeviceHoverCard d) => d.Type switch
+    {
+        DeviceType.Server => new Icons.Regular.Size24.Server(),
+        DeviceType.Computer => new Icons.Regular.Size24.Laptop(),
+        DeviceType.Phone => new Icons.Regular.Size24.Phone(),
+        DeviceType.Tablet => new Icons.Regular.Size24.Tablet(),
+        DeviceType.Network => new Icons.Regular.Size24.Router(),
+        _ => new Icons.Regular.Size24.DeveloperBoard(),
+    };
+}

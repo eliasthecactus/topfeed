@@ -902,6 +902,34 @@ body[data-theme="dark"] .tf-viz, body[data-theme="dark"] .tf-explore-share {
     box-shadow: var(--shadow8, 0 4px 8px rgba(0, 0, 0, .25));
 }
 
+/* The card with the details of a device, product or source (TopFeed.Host: hover-card.js, HoverCardView.razor). */
+.tf-hover {
+    position: fixed; inset: auto; margin: 0; width: 360px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 14px 16px;
+    color: var(--colorNeutralForeground1); background: var(--colorNeutralBackground1); border: 1px solid var(--colorNeutralStroke1); border-radius: 8px;
+    box-shadow: var(--shadow16, 0 8px 16px rgba(0, 0, 0, .24)); font-size: 13px; line-height: 18px; text-align: left; cursor: auto;
+}
+.tf-hover-head { display: flex; align-items: flex-start; gap: 10px; }
+.tf-hover-head > svg { flex: none; margin-top: 2px; color: var(--colorNeutralForeground3); }
+.tf-hover-head > div { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.tf-hover-head > .tf-pill { flex: none; }
+.tf-hover-title { font-size: 15px; font-weight: 600; line-height: 20px; }
+.tf-hover-also { font-weight: 400; }
+.tf-hover-alerts { margin: 10px 0 0 0; padding: 6px 10px; list-style: none; border-radius: 6px; color: #8a5a00; background: color-mix(in srgb, #8a5a00 11%, transparent); overflow-wrap: anywhere; }
+body[data-theme="dark"] .tf-hover-alerts { color: #f2c661; background: color-mix(in srgb, #f2c661 18%, transparent); }
+.tf-hover-part { margin: 10px 0 0 0; padding-top: 10px; border-top: 1px solid var(--colorNeutralStroke2); }
+.tf-hover-part > .tf-badges { margin-top: 6px; }
+.tf-hover-facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 5px 12px; }
+.tf-hover-facts dt { color: var(--colorNeutralForeground3); }
+.tf-hover-facts dd { margin: 0; overflow-wrap: anywhere; }
+.tf-hover-versions { width: 100%; margin-top: 8px; border-collapse: collapse; }
+.tf-hover-versions td { padding: 2px 0; }
+.tf-hover-versions td:first-child { width: 40%; padding-right: 12px; overflow-wrap: anywhere; }
+.tf-hover-versions .tf-explore-share { width: 100%; }
+.tf-hover-versions .tf-num { width: 56px; }
+.tf-hover-chosen { font-weight: 600; }
+/* A name in running text that has a card but is no link. */
+.tf-has-card { text-decoration: underline dotted; text-underline-offset: 3px; }
+
 /* Setup guide on the integration panel */
 .tf-guide { margin: 10px 0 4px 0; border: 1px solid var(--colorNeutralStroke2); border-radius: var(--borderRadiusMedium, 4px); background: var(--colorNeutralBackground2); }
 .tf-guide > summary { cursor: pointer; padding: 8px 12px; font-weight: 600; font-size: 13px; }

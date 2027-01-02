@@ -414,16 +414,20 @@
         _ => state,
     };
 
-    private string NextStep(ReviewRow x)
+    /// <summary>The names of assets open their card when the mouse rests on them; a click opens the machine, like everywhere in the row.</summary>
+    private RenderFragment NextStep(ReviewRow x)
     {
-        if (x.State == OutOfScope) return x.Candidates.Count == 0 ? "Nothing to do" : "-";
+        if (x.State == OutOfScope) return Step(x.Candidates.Count == 0 ? "Nothing to do" : "-");
         var c = x.Candidates.FirstOrDefault();
-        if (c is not null && c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId)).Any(_gone.Contains)) return "The next sync run decides again";
+        if (c is not null && c.Data.ConflictingDevices.Concat(c.Data.Candidates.Select(s => s.DeviceId)).Any(_gone.Contains)) return Step("The next sync run decides again");
         if (c is not null && c.Data.ConflictingDevices.Count > 0)
-            return $"Choose one of {string.Join(", ", c.Data.ConflictingDevices.Take(3).Select(Name))}";
-        if (c?.Data.Candidates.OrderByDescending(s => s.Score).FirstOrDefault() is { } best) return $"Confirm {Name(best.DeviceId)} (score {best.Score})";
+            return @<text>Choose one of @foreach (var (id, i) in c.Data.ConflictingDevices.Take(3).Select((id, i) => (id, i))) { @(i > 0 ? ", " : "")<span class="tf-has-card" data-tf-card="@($"device/{id}")">@Name(id)</span> }</text>;
+        if (c?.Data.Candidates.OrderByDescending(s => s.Score).FirstOrDefault() is { } best)
+            return @<text>Confirm <span class="tf-has-card" data-tf-card="@($"device/{best.DeviceId}")">@Name(best.DeviceId)</span> (score @best.Score)</text>;
         var t = MatchResolutionService.SuggestedTemplate(_mapping, x.SuggestedTemplate);
-        return t is null ? "Create in TOPdesk" : $"Create as {t.Name}";
+        return Step(t is null ? "Create in TOPdesk" : $"Create as {t.Name}");
+
+        static RenderFragment Step(string text) => @<text>@text</text>;
     }
 
     private IQueryable<ReviewRow> Filtered => (_state switch

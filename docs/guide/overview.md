@@ -22,6 +22,21 @@ The pages have a **Help** link at the top right that opens the matching page of 
 
 Hold the mouse over a button, badge, number or column header, or move to it with the keyboard, to see what it means or does.
 
+### Details without opening a page
+
+Rest the mouse on a device, a product or a source, and a card with the most important details opens next to it:
+
+| Rest the mouse on | The card shows |
+| --- | --- |
+| A device, wherever its name is a link | Hostname, open alerts, primary user, model, serial number, operating system, addresses, warranty, when it was last seen and by which sources. A server also has its CPU, memory and used system drive, a virtual machine its host, and a host the number of its virtual machines. |
+| A source in the column "Reported by" of the [Devices](./devices.md) page | How its record is linked to the asset, the hostname and serial number it has there, when it last saw the device, and which values TopFeed takes from it |
+| A product or a version of it | The publisher, how many devices have it, and the versions most of them have |
+
+- Only what is known is listed. When no source and no TOPdesk field has a hostname, the card shows the **VM name** of vCenter or Azure.
+- Where a card names an asset, the hostname stands in brackets behind it: `NB-1016 (PC-4711)`. It is left out when it is the same as the name of the asset.
+- The card stays open while the mouse is on it, so a serial number can be selected and copied. **Esc** closes it.
+- With the keyboard it opens when you move to the link with Tab. On a touch screen there is no card: a tap opens the page.
+
 ## Home
 
 Path `/`. The starting point.

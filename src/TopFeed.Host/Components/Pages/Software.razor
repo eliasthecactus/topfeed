@@ -27,7 +27,7 @@
                     <FluentDataGrid TGridItem="ProductRow" Items="Filtered" Pagination="_page" DisplayMode="DataGridDisplayMode.Table">
                         <ChildContent>
                             <TemplateColumn Title="Product" HeaderTooltip="The product name after the product name rules on the Names and settings tab." SortBy="_byName" IsDefaultSortColumn="true">
-                                <a href="@SoftwareDetail.Href(context.Entity.Id)" title="Show the versions and the devices that have them."><strong>@context.Entity.DisplayName</strong></a>
+                                <a href="@SoftwareDetail.Href(context.Entity.Id)"><strong>@context.Entity.DisplayName</strong></a>
                             </TemplateColumn>
                             <PropertyColumn Title="Publisher" Property="@(p => p.Entity.Publisher)" Sortable="true" />
                             <TemplateColumn Title="Versions" HeaderTooltip="Versions in the catalog, including those only TOPdesk still has." SortBy="_byVersions" Width="100px">@context.Versions</TemplateColumn>

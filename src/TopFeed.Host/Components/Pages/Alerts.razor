@@ -37,6 +37,10 @@
                     <strong class="tf-wrap">@context.Title</strong>
                     <div class="tf-muted tf-small">@Display.AlertType(context.Type)@if (context.Baseline) {<span title="Found in the first evaluation of this alert type. Not sent on its own, but listed once in the baseline report."> · initial report</span>}</div>
                 </TemplateColumn>
+                <TemplateColumn Title="Device" HeaderTooltip="The TOPdesk asset the alert is about. Empty for an alert about a machine without an asset, an integration or a certificate." Width="170px">
+                    @if (context.DeviceId is { } device) { <a href="@($"inventory/{device}")" @onclick:stopPropagation="true">@DeviceName(device)</a> }
+                    else { <span class="tf-muted">-</span> }
+                </TemplateColumn>
                 <TemplateColumn Title="Status" SortBy="@(GridSorting.Server<AlertEntity>())" Width="150px">
                     <StatusBadge Status="@context.Status" Text="@Display.AlertStatus(context.Status)" Tip="@(context.Status switch { "open" => "The problem exists and nobody has acknowledged it. Open alerts are sent as notifications and reminders.", "acknowledged" => "Someone is working on it. No reminders are sent; it resolves by itself when the problem is gone.", "suppressed" => "Muted: no notifications until the mute ends. Then it opens again if the problem still exists.", "resolved" => "The problem is gone or an admin resolved it. It opens again if a run finds the problem again.", _ => null })" />
                     @if (context.SuppressedUntil is { } u && context.Status == "suppressed") { <div class="tf-muted tf-small">until @Fmt.Date(u)</div> }
@@ -72,7 +76,7 @@
                 @if (a.SuppressedUntil is { } u) { <div><dt>Muted until</dt><dd>@Fmt.Date(u)</dd></div> }
                 @if (a.ResolvedAt is { } r) { <div><dt>Resolved</dt><dd>@Fmt.Time(r)</dd></div> }
                 @if (a.TopdeskIncidentId is not null) { <div><dt title="The TOPdesk incident TopFeed created for this alert.">TOPdesk incident</dt><dd>@a.TopdeskIncidentId</dd></div> }
-                @if (a.DeviceId is { } d) { <div><dt>Device</dt><dd><a href="@($"inventory/{d}")">Open device</a></dd></div> }
+                @if (a.DeviceId is { } d) { <div><dt>Device</dt><dd><a href="@($"inventory/{d}")">@DeviceName(d)</a></dd></div> }
             </dl>
             <h3>Details</h3>
             <pre class="tf-pre">@a.Details</pre>
@@ -118,6 +122,16 @@
     private int _suppressDays = 30;
     private AlertEntity? _sel;
     private bool _panelOpen;
+    /// <summary>The names of the devices whose alerts were listed or opened.</summary>
+    private readonly Dictionary<Guid, string> _names = [];
+    private string DeviceName(Guid id) => _names.GetValueOrDefault(id) ?? "Device that is gone";
+
+    private async Task NamesAsync(TopFeedDbContext db, IEnumerable<AlertEntity> alerts, CancellationToken ct = default)
+    {
+        var ids = alerts.Select(a => a.DeviceId).OfType<Guid>().Distinct().ToList();
+        if (ids.Count == 0) return;
+        foreach (var d in await db.Devices.AsNoTracking().Where(d => ids.Contains(d.Id)).Select(d => new { d.Id, d.TopdeskName }).ToListAsync(ct)) _names[d.Id] = d.TopdeskName;
+    }
 
     protected override void OnInitialized()
     {
@@ -154,6 +168,7 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         if (await db.Alerts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id) is { } a)
         {
+            await NamesAsync(db, [a]);
             Open(a);
             StateHasChanged();
         }
@@ -187,6 +202,7 @@
         var total = await q.CountAsync(ct);
         var items = await (q.ApplySort(req, ("Alert", a => a.Title), ("Status", a => a.Status), ("Last raised", a => a.LastRaisedAt),
                 ("Times", a => a.OccurrenceCount), ("Notified", a => a.LastSentAt)) ?? q.OrderByDescending(a => a.LastRaisedAt)).Skip(req.StartIndex).Take(req.Count ?? 50).ToListAsync(ct);
+        await NamesAsync(db, items, ct);
         return GridItemsProviderResult.From(items, total);
     }
 

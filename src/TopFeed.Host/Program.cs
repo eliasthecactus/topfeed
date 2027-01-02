@@ -41,6 +41,7 @@ builder.Services.AddSingleton<TopFeed.Host.Explore.ExploreService>();
 builder.Services.AddSingleton<ReportingService>();
 builder.Services.AddAssistants();
 builder.Services.AddSingleton<AssetCardService>();
+builder.Services.AddSingleton<HoverCardService>();
 builder.Services.AddSingleton<DashboardService>();
 builder.Services.AddSingleton<DashboardLinkService>();
 // The feed is text that repeats itself, and a table can have several hundred thousand rows.
@@ -309,6 +310,7 @@ app.MapTopFeedApi();
 app.MapReportingFeed();
 app.MapAssistants();
 app.MapAssetCard();
+app.MapHoverCards();
 app.MapDashboardLinks();
 app.MapAgentScripts();
 app.MapProxies();

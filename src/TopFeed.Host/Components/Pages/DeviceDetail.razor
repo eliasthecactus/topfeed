@@ -415,7 +415,7 @@
             <div class="tf-grid-scroll tf-grid-wide">
                 <FluentDataGrid TGridItem="SoftwareRow" Items="FilteredSoftware" Pagination="_swPage" DisplayMode="DataGridDisplayMode.Table">
                     <ChildContent>
-                        <TemplateColumn Title="Product" SortBy="_swByProduct"><a href="@SoftwareDetail.Href(context.ProductId)" title="Show every device with this product, and its versions.">@context.Product</a></TemplateColumn>
+                        <TemplateColumn Title="Product" SortBy="_swByProduct"><a href="@SoftwareDetail.Href(context.ProductId)">@context.Product</a></TemplateColumn>
                         <PropertyColumn Title="Version" Property="@(s => s.Version)" Sortable="true" Width="150px" />
                         <PropertyColumn Title="Publisher" Property="@(s => s.Publisher)" Sortable="true" />
                         <TemplateColumn Title="@InstalledOn.Title" HeaderTooltip="@InstalledOn.Tip" SortBy="_swByInstalled" Width="175px"><InstalledOn Day="context.InstalledOn" /></TemplateColumn>

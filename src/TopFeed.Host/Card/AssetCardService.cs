@@ -100,7 +100,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
         };
     }
 
-    private static string Kind(DeviceEntity d) => (d.DeviceType, d.ServerRole, d.ServerType, d.DeviceClass) switch
+    internal static string Kind(DeviceEntity d) => (d.DeviceType, d.ServerRole, d.ServerType, d.DeviceClass) switch
     {
         (nameof(DeviceType.Server), nameof(ServerRole.Hypervisor), _, _) => "Hypervisor host",
         (nameof(DeviceType.Server), _, nameof(ServerType.Virtual), _) => "Virtual server",
@@ -128,7 +128,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
     }
 
     /// <summary>Two values as one text; the first is left out when the second starts or ends with the same words.</summary>
-    private static string? Joined(string? first, string? second) =>
+    internal static string? Joined(string? first, string? second) =>
         first is null ? second : second is null ? first
         : second.StartsWith(first, StringComparison.OrdinalIgnoreCase) ? second
         : first.EndsWith(second, StringComparison.OrdinalIgnoreCase) ? first
@@ -183,7 +183,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
     }
 
     /// <summary>Memory and disks in units people use; everything else as it is.</summary>
-    private static string? Shown(string field, string? value) => field switch
+    internal static string? Shown(string field, string? value) => field switch
     {
         FieldKeys.RamMb when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var mb) =>
             mb < 1024 ? $"{mb:0} MB" : $"{Math.Round(mb / 1024m, 1).ToString("0.#", CultureInfo.InvariantCulture)} GB",
@@ -192,7 +192,7 @@ public sealed class AssetCardService(IDbContextFactory<TopFeedDbContext> dbFacto
     };
 
     /// <summary>The title of an alert without the name of the device, which the card has in its heading.</summary>
-    private static string WithoutName(string title, string name)
+    internal static string WithoutName(string title, string name)
     {
         if (name.Length == 0 || !title.StartsWith(name + ": ", StringComparison.OrdinalIgnoreCase) || title.Length <= name.Length + 2) return title;
         var rest = title[(name.Length + 2)..];

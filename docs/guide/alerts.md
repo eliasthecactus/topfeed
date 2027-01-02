@@ -147,4 +147,4 @@ The limit is **25 or 1 % of the fleet, whichever is larger**. For 5'000 devices 
 
 ## The Alerts page
 
-Path `/alerts`. Filter by text, type and status. Actions per alert: **Acknowledge**, **Resolve**, **Reopen**, **Mute** for a number of days.
+Path `/alerts`. Filter by text, type and status. The column "Device" leads to the affected device; rest the mouse on it to see [its details](./overview.md#details-without-opening-a-page). Actions per alert: **Acknowledge**, **Resolve**, **Reopen**, **Mute** for a number of days.

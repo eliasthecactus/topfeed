@@ -23,6 +23,7 @@ Columns: the asset name, the hostname, the asset ID, the type, the TOPdesk statu
 - **Hostname** is the merged value of the sources. If no source reports one, the hostname in TOPdesk is shown in grey.
 - **Columns** (top right) hides columns and adds any merged value, for example the serial number, the model or the primary user. The choice is kept per user and applies in every browser; "Reset to default" brings back the standard columns.
 - Click a column title to sort. Numbers sort by size, and devices without a value come last.
+- Rest the mouse on a name or on a source under "Reported by" to see [its details](./overview.md#details-without-opening-a-page) without opening the device.
 
 ## Device page
 
@@ -67,6 +68,8 @@ The other tabs of the Devices page (path `/inventory/review`) list machines that
 | Out of scope | Records TopFeed leaves out on purpose, for example personal phones. Nothing to do. |
 
 The list names a machine by its hostname. A virtual machine without one is listed with its name in vCenter or Azure, and "VM name, no hostname reported" below it. This happens when [VMware Tools do not run](../sources/vcenter.md#virtual-machines-without-a-hostname) in it. The search finds both names.
+
+The column "Next step" names the likely asset. Rest the mouse on the name to compare it with the machine: [the card](./overview.md#details-without-opening-a-page) shows its serial number, model, user and sources.
 
 Opening a machine shows its values, its records, its software (already in the software catalog, see [Software](./software.md)) and, for a likely asset or a conflict, the assets with the evidence and points. Actions:
 

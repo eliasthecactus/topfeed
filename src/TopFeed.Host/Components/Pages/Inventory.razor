@@ -99,7 +99,7 @@
                             @if (context.Sources.Count == 0) { <span class="tf-muted">Only in TOPdesk</span> }
                             @foreach (var s in context.Sources)
                             {
-                                <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" Tip="@(s.Weak ? "Weak link: needs review" : null)">
+                                <StatusBadge Appearance="BadgeAppearance.Outline" Color="@(s.Weak ? BadgeColor.Warning : BadgeColor.Informative)" data-tf-card="@($"source/{context.Id}/{s.Source}")">
                                     @Display.Source(s.Source)@(s.Weak ? " (weak)" : "")
                                 </StatusBadge>
                             }
