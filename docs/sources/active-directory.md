@@ -33,8 +33,26 @@ With **Also read DNS names**, TopFeed reads the DNS zones that Active Directory 
 ### What you need
 
 - The domain controller you entered must also be a **DNS server**. Otherwise it has no copy of the zones, and "Test connection" says so.
-- The account usually needs nothing more. Every domain account can read the zones and what an administrator entered there. What computers registered themselves is hidden from it by default, and TopFeed can do without (see [A name is missing](#a-name-is-missing)).
+- The account must be allowed to **read the entries**. Every domain account sees the zones and that an entry exists, but not always what it says: each entry has its own permissions, and they depend on how it was created. One alias can be readable and the next one not, although both lead to the same server. To get all of them, see [Let the account read every entry](#let-the-account-read-every-entry).
 - No further port. TopFeed reads the zones over the same LDAP connection and sends no DNS queries.
+
+### Let the account read every entry
+
+Do this once for each zone with names you want to see. It needs an administrator of the domain or of DNS.
+
+1. In the DNS console, right-click the zone and choose **Properties**, **Security**, **Advanced**, **Add**.
+2. Under **Select a principal**, choose the account TopFeed signs in with.
+3. Set **Type** to "Allow" and **Applies to** to "This object and all descendant objects". With "This object only" the entries stay hidden.
+4. Tick only **List contents**, **Read all properties** and **Read permissions**, then confirm everything with **OK**.
+5. In TopFeed, choose **Sync now** on the Integrations page.
+
+The same on the command line, for a zone that is stored for the domain (`DC=ForestDnsZones` instead of `DC=DomainDnsZones` when it is stored for the forest):
+
+```
+dsacls "DC=corp.example.com,CN=MicrosoftDNS,DC=DomainDnsZones,DC=corp,DC=example,DC=com" /I:T /G "CORP\svc-topfeed:GR"
+```
+
+The permission only reads, and it also counts for entries that are created later. An entry on which inheritance is switched off stays hidden.
 
 ### Which zones
 
@@ -66,7 +84,7 @@ Look at the last run under **Sync runs**. Two lines are about DNS:
 | `3 DNS zone(s) with 840 entries, 310 more that the account cannot read` | What was read. Without this line the switch is off, or Active Directory was not read in this run. |
 | `DNS names: 95 on 60 device(s), changed on 2` | How many of them lead to a device |
 
-- **Entries the account cannot read** are usually those computers registered themselves, and nothing is lost: TopFeed leaves them out anyway and finds the end of an alias by the hostname. If a static entry or an alias is among them, allow the account to read the zone: in the DNS console under **Properties**, **Security**, for the zone and all descendant objects.
+- **Entries the account cannot read** can be those computers registered themselves, and then nothing is lost: TopFeed leaves them out anyway and finds the end of an alias by the hostname. But static entries and aliases can be among them, and TopFeed cannot tell which. When a name is missing and this number is not 0, [let the account read every entry](#let-the-account-read-every-entry).
 - **An alias leads to a name that is not the hostname of the device**, and the entry of that name cannot be read: the same permission helps.
 - **No device has the address** of a static entry, or two have it: compare it with the addresses on the tab Network.
 

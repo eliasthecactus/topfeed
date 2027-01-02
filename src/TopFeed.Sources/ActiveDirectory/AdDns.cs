@@ -43,8 +43,9 @@ internal static class AdDns
     }
 
     /// <summary>
-    /// A zone with its entries; null when the account sees the zone but can read nothing in it. By default an account can read
-    /// what an administrator entered, but not what computers registered themselves: those only count as unreadable.
+    /// A zone with its entries; null when the account sees the zone but can read nothing in it. Each entry has permissions of
+    /// its own: an ordinary account often cannot read what computers registered, nor every entry made by hand. Those only count
+    /// as unreadable.
     /// </summary>
     public static async Task<DnsZone?> ReadAsync(DirectorySearch search, ZoneObject zone)
     {
