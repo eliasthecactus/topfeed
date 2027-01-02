@@ -126,6 +126,37 @@ public class DnsAssignmentTests
     }
 
     [Fact]
+    public void An_alias_of_a_name_whose_entry_is_unknown_belongs_to_the_device_called_like_it()
+    {
+        // An account of Active Directory often cannot read what computers register, and a Linux server reports no domain.
+        var server = Server("srv01", "10.10.1.15");
+        SourceZone[] zones =
+        [
+            Zone("corp.example.ch", Alias("files.corp.example.ch", "srv01.corp.example.ch"), Alias("self.corp.example.ch", "corp.example.ch")),
+            Zone("example.ch", Alias("intranet.example.ch", "files.corp.example.ch"), Alias("www.example.ch", "srv01.elsewhere.example.com")),
+        ];
+        Assert.Equal(["files.corp.example.ch", "intranet.example.ch"], NamesOf(server, zones));
+        // One that reports another domain is another machine. Its namesake without a domain is left.
+        var plant = Server("srv01.ot.example.net", "10.90.1.15");
+        Assert.Empty(NamesOf(plant, zones));
+        Assert.Equal(["files.corp.example.ch", "intranet.example.ch"], NamesOf(server, zones, plant));
+        // Two that could be meant, or one that is meant and has no asset.
+        Assert.Empty(NamesOf(server, zones, Server("srv01", "10.10.1.16")));
+        Assert.Empty(NamesOf(server, zones, Server("srv01.corp.example.ch", "10.10.1.16", asset: false)));
+        // A record of the same machine that is not linked yet is no second one.
+        Assert.Equal(2, NamesOf(server, zones, Server("srv01", "10.10.1.15", asset: false)).Count);
+        // The name of a domain is no machine.
+        Assert.Empty(NamesOf(Server("corp", "10.10.1.17"), zones));
+    }
+
+    [Fact]
+    public void An_entry_that_can_be_read_says_more_than_the_hostname()
+    {
+        var server = Server("srv01", "10.10.1.15");
+        Assert.Empty(NamesOf(server, [Zone("corp.example.ch", A("srv01.corp.example.ch", "10.10.9.9"), Alias("files.corp.example.ch", "srv01.corp.example.ch"))]));
+    }
+
+    [Fact]
     public void An_alias_of_a_name_with_two_addresses_belongs_to_both_machines()
     {
         DnsMachine one = Server("web1", "10.10.1.1"), two = Server("web2", "2001:db8::2");

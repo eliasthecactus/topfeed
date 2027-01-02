@@ -29,6 +29,8 @@ public sealed class DnsAssignment
     private readonly ILookup<string, (string Integration, DnsEntry Entry)> _entries;
     private readonly Dictionary<string, List<(DnsMachine Machine, SeenAddress Seen)>> _byAddress;
     private readonly ILookup<string, DnsMachine> _byFullName;
+    private readonly ILookup<string, DnsMachine> _byHostname;
+    private readonly HashSet<string> _zones;
 
     private DnsAssignment(IReadOnlyList<SourceZone> zones, IReadOnlyList<DnsMachine> machines)
     {
@@ -36,6 +38,8 @@ public sealed class DnsAssignment
         _byAddress = machines.SelectMany(m => m.Addresses.Select(a => (Machine: m, Seen: a))).GroupBy(x => x.Seen.Address, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => Current(g.ToList()), StringComparer.Ordinal);
         _byFullName = machines.Where(m => m.IsAsset).SelectMany(m => m.FullNames.Distinct(StringComparer.Ordinal).Select(n => (Name: n, Machine: m))).ToLookup(x => x.Name, x => x.Machine, StringComparer.Ordinal);
+        _byHostname = machines.Where(m => m.Hostname is not null).ToLookup(m => m.Hostname!, StringComparer.Ordinal);
+        _zones = zones.Select(z => z.Zone.Name).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>The names of each asset that has any, in a fixed order.</summary>
@@ -88,9 +92,37 @@ public sealed class DnsAssignment
                 continue;
             }
             // The name of a device says more than its address of today.
-            return _byFullName[name].Take(2).ToList() is [var device] ? [device.Id] : entries.Select(Owner).OfType<Guid>().Distinct().ToList();
+            if (_byFullName[name].Take(2).ToList() is [var device]) return [device.Id];
+            return entries.Count > 0 ? entries.Select(Owner).OfType<Guid>().Distinct().ToList() : CalledLike(name) is { } called ? [called] : [];
         }
         return [];
+    }
+
+    /// <summary>
+    /// The asset with the hostname of a name that no zone has an entry for. Active Directory hides what computers register from
+    /// most accounts, and a Linux server often reports no domain: then its hostname is all there is. Only for names in a zone
+    /// that was read: "mail" of another company is not the server called like it here.
+    /// </summary>
+    private Guid? CalledLike(string name)
+    {
+        var dot = name.IndexOf('.');
+        if (dot < 0 || _zones.Contains(name) || !InZone(name[(dot + 1)..])) return null;
+        var called = _byHostname[name[..dot]].ToList();
+        // It is known who has exactly this name: a machine without an asset, or several.
+        if (called.Any(m => m.FullNames.Contains(name))) return null;
+        // One that reports a domain is in another one.
+        return called.Where(m => m.IsAsset && m.FullNames.Count == 0).Take(2).ToList() is [var only] ? only.Id : null;
+    }
+
+    private bool InZone(string domain)
+    {
+        while (!_zones.Contains(domain))
+        {
+            var dot = domain.IndexOf('.');
+            if (dot < 0) return false;
+            domain = domain[(dot + 1)..];
+        }
+        return true;
     }
 
     /// <summary>

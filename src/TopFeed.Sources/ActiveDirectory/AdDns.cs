@@ -16,7 +16,8 @@ internal delegate Task<List<LdapEntry>> DirectorySearch(string baseDn, int scope
 /// </summary>
 internal static class AdDns
 {
-    private const string ZoneFilter = "(objectClass=dnsZone)", NodeFilter = "(&(objectClass=dnsNode)(!(dNSTombstoned=TRUE)))";
+    // Every object, because a filter on the class or on a value leaves out without a word what the account cannot read.
+    private const string ZoneFilter = "(objectClass=dnsZone)", NodeFilter = "(objectClass=*)";
     // Kinds of zones in the property with the number 1. A stub or forwarder only says who else to ask.
     private const uint ZoneTypeProperty = 1, PrimaryZone = 1, SecondaryZone = 2;
     /// <summary>The entry belongs to the zone. Lower ranks are hints about other servers.</summary>
@@ -41,21 +42,42 @@ internal static class AdDns
         return zones;
     }
 
-    /// <summary>The entries of a zone; null when the account sees the zone but nothing in it.</summary>
-    public static async Task<List<DnsEntry>?> EntriesAsync(DirectorySearch search, ZoneObject zone)
+    /// <summary>
+    /// A zone with its entries; null when the account sees the zone but can read nothing in it. By default an account can read
+    /// what an administrator entered, but not what computers registered themselves: those only count as unreadable.
+    /// </summary>
+    public static async Task<DnsZone?> ReadAsync(DirectorySearch search, ZoneObject zone)
     {
-        var nodes = await search(zone.Dn, LdapConnection.ScopeOne, NodeFilter, ["dc", "name", "dnsRecord"]).ConfigureAwait(false);
-        // Every zone has at least an entry for itself, with its name server.
-        if (nodes.Count == 0) return null;
+        var nodes = await search(zone.Dn, LdapConnection.ScopeOne, NodeFilter, ["dc", "name", "dnsRecord", "dNSTombstoned"]).ConfigureAwait(false);
         var entries = new List<DnsEntry>();
+        var (readable, unreadable) = (false, 0);
         foreach (var node in nodes)
         {
-            if (NameOf(node)?.ToLowerInvariant() is not { } relative) continue;
+            var attributes = node.GetAttributeSet();
+            // Without any attribute it is one the account may not read. Its name is still in its path.
+            var hidden = attributes.Count == 0;
+            readable |= !hidden;
+            if ((hidden ? NameInPath(node.Dn) : NameOf(node))?.ToLowerInvariant() is not { } relative) continue;
             var name = relative == "@" ? zone.Name : $"{relative}.{zone.Name}";
-            if (!IsWanted(name) || !node.GetAttributeSet().TryGetAttribute("dnsRecord", out var records)) continue;
-            entries.AddRange(records.ByteValueArray.Select(r => Parse(name, r)).OfType<DnsEntry>());
+            if (!IsWanted(name)) continue;
+            if (hidden) unreadable++;
+            else if (attributes.TryGetAttribute("dnsRecord", out var records) && !IsDeleted(attributes))
+                entries.AddRange(records.ByteValueArray.Select(r => Parse(name, r)).OfType<DnsEntry>());
         }
-        return [.. entries.Distinct().OrderBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Type).ThenBy(e => e.Value, StringComparer.Ordinal)];
+        // Every zone has at least an entry for itself, with its name server.
+        if (!readable) return null;
+        return new(zone.Name, [.. entries.Distinct().OrderBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Type).ThenBy(e => e.Value, StringComparer.Ordinal)]) { Unreadable = unreadable };
+    }
+
+    /// <summary>A deleted entry stays in the directory for some days.</summary>
+    private static bool IsDeleted(LdapAttributeSet attributes) =>
+        attributes.TryGetAttribute("dNSTombstoned", out var deleted) && string.Equals(deleted.StringValue, "TRUE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"srv01" of "DC=srv01,DC=corp.example.com,CN=MicrosoftDNS,…".</summary>
+    private static string? NameInPath(string dn)
+    {
+        var (start, end) = (dn.IndexOf('=') + 1, dn.IndexOf(','));
+        return start > 0 && end > start ? dn[start..end] : null;
     }
 
     /// <summary>

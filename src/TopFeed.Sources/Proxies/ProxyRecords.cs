@@ -24,7 +24,7 @@ public static class ProxyRecords
 
     /// <summary>A large zone is cut into pieces with the same name.</summary>
     public static List<byte[]> PackZones(IReadOnlyList<DnsZone> zones, int partSize = PartSize) =>
-        Pack(zones.SelectMany(z => z.Entries.Count == 0 ? [z] : z.Entries.Chunk(1000).Select(c => new DnsZone(z.Name, c))), partSize);
+        Pack(zones.SelectMany(z => z.Entries.Count == 0 ? [z] : z.Entries.Chunk(1000).Select((c, n) => new DnsZone(z.Name, c) { Unreadable = n == 0 ? z.Unreadable : 0 })), partSize);
 
     private static List<byte[]> Pack<T>(IEnumerable<T> items, int partSize)
     {
@@ -69,7 +69,7 @@ public static class ProxyRecords
     {
         static bool IsName(string? name) => name is { Length: > 0 and <= 255 };
         return [.. Unpack<DnsZone>(part).Select(z => z is { Entries: { } entries } && IsName(z.Name)
-            ? z with { Entries = [.. entries.Where(e => e is not null && IsName(e.Name) && IsName(e.Value) && (e.Type == DnsType.CNAME || DnsAddress.Normalize(e.Value) == e.Value))] }
+            ? z with { Unreadable = Math.Clamp(z.Unreadable, 0, 10_000_000), Entries = [.. entries.Where(e => e is not null && IsName(e.Name) && IsName(e.Value) && (e.Type == DnsType.CNAME || DnsAddress.Normalize(e.Value) == e.Value))] }
             : throw new InvalidDataException("a DNS zone has no name or no entries"))];
     }
 

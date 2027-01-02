@@ -6,7 +6,11 @@ using System.Text;
 namespace TopFeed.Sources.Tests;
 
 /// <summary>An object of the directory. Values are texts or bytes.</summary>
-internal sealed record DirectoryObject(string Dn, params (string Name, object Value)[] Attributes);
+internal sealed record DirectoryObject(string Dn, params (string Name, object Value)[] Attributes)
+{
+    /// <summary>The account may list it but read nothing of it: no filter on a value finds it, and it comes without attributes.</summary>
+    public bool Hidden { get; init; }
+}
 
 /// <summary>
 /// A small LDAP server with bind and paged search, so that the real client library, the real filters and the paging are
@@ -132,12 +136,12 @@ internal sealed class FakeDirectory : IAsyncDisposable
             {
                 var pair = r.ReadSequence(Context(3));
                 var (name, value) = (Text(pair), Text(pair));
-                return o => o.Attributes.Any(a => Same(a.Name, name) && a.Value is string s && Same(s, value));
+                return o => !o.Hidden && o.Attributes.Any(a => Same(a.Name, name) && a.Value is string s && Same(s, value));
             }
             case 7:
             {
                 var name = Encoding.UTF8.GetString(r.ReadOctetString(Context(7, constructed: false)));
-                return o => Same(name, "objectClass") || o.Attributes.Any(a => Same(a.Name, name));
+                return o => Same(name, "objectClass") || !o.Hidden && o.Attributes.Any(a => Same(a.Name, name));
             }
             default: throw new NotSupportedException($"filter {tag}");
         }
@@ -167,7 +171,7 @@ internal sealed class FakeDirectory : IAsyncDisposable
             {
                 w.WriteOctetString(Encoding.UTF8.GetBytes(o.Dn));
                 using (w.PushSequence())
-                    foreach (var g in o.Attributes.Where(a => wanted.Any(n => Same(n, a.Name))).GroupBy(a => a.Name))
+                    foreach (var g in o.Attributes.Where(a => !o.Hidden && wanted.Any(n => Same(n, a.Name))).GroupBy(a => a.Name))
                         using (w.PushSequence())
                         {
                             w.WriteOctetString(Encoding.UTF8.GetBytes(g.Key));

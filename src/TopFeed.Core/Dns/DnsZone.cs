@@ -15,11 +15,17 @@ public sealed record DnsEntry(string Name, DnsType Type, string Value, bool Dyna
 public sealed record DnsZone(string Name, IReadOnlyList<DnsEntry> Entries)
 {
     /// <summary>
+    /// How many more entries the account could see but not read. In Active Directory that is the default for what computers
+    /// register themselves, so it is no error.
+    /// </summary>
+    public int Unreadable { get; init; }
+
+    /// <summary>
     /// One zone for each name, with the entries of all that have it: a zone can be in two parts of the directory after it was
     /// moved, and a proxy sends a large one in pieces.
     /// </summary>
     public static List<DnsZone> Merge(IEnumerable<DnsZone> zones) => zones.GroupBy(z => z.Name, StringComparer.Ordinal)
-        .Select(g => new DnsZone(g.Key, [.. g.SelectMany(z => z.Entries).Distinct()])).OrderBy(z => z.Name, StringComparer.Ordinal).ToList();
+        .Select(g => new DnsZone(g.Key, [.. g.SelectMany(z => z.Entries).Distinct()]) { Unreadable = g.Sum(z => z.Unreadable) }).OrderBy(z => z.Name, StringComparer.Ordinal).ToList();
 }
 
 /// <summary>What one integration read from DNS.</summary>

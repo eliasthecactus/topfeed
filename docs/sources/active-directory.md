@@ -33,7 +33,7 @@ With **Also read DNS names**, TopFeed reads the DNS zones that Active Directory 
 ### What you need
 
 - The domain controller you entered must also be a **DNS server**. Otherwise it has no copy of the zones, and "Test connection" says so.
-- The account needs nothing more: by default every domain account can read the zones.
+- The account usually needs nothing more. Every domain account can read the zones and what an administrator entered there. What computers registered themselves is hidden from it by default, and TopFeed can do without (see [A name is missing](#a-name-is-missing)).
 - No further port. TopFeed reads the zones over the same LDAP connection and sends no DNS queries.
 
 ### Which zones
@@ -49,13 +49,26 @@ With **Also read DNS names**, TopFeed reads the DNS zones that Active Directory 
 ### Which device gets a name
 
 - **Static entries** (A and AAAA) belong to the device that has the address. Entries a computer registers by itself are left out: they only repeat its hostname.
-- An **alias** (CNAME) is followed to its end, also over several aliases and zones. It belongs to the device with that name or address, even when the entry at the end is not static.
+- An **alias** (CNAME) is followed to its end, also over several aliases and zones. It belongs to the device with that name or address, even when the entry at the end is not static. If no zone that was read has an entry for the name at the end, or the account cannot read it, the alias belongs to the device with that **hostname**, as long as only one has it and it reports no other domain.
 - An address counts only while **one** device has it. When two report it, the one that reported it in the last 7 days wins; if both did, nobody gets the name. Machines without an asset count as well.
 - **Computers, phones and tablets** get a name through their address only if the address is fixed, or the name is their own hostname. Otherwise a notebook at home would become the printer that has the same address in the office. Servers, virtual machines and OT devices have no such limit.
 - Two machines with the same hostname in two zones stay apart when a source reports their full name or domain.
 - Addresses in the [ignored IP ranges](../admin/rules.md#matching) give no name, and neither do archived assets.
 
 TopFeed compares names and addresses in every sync run, so a name follows an address that moves. It reads the zones as often as the computers; choose **Sync now** on the Integrations page to see the first names at once. If a zone cannot be read, the run shows a warning and the entries known before stay.
+
+### A name is missing
+
+Look at the last run under **Sync runs**. Two lines are about DNS:
+
+| Line | Meaning |
+| --- | --- |
+| `3 DNS zone(s) with 840 entries, 310 more that the account cannot read` | What was read. Without this line the switch is off, or Active Directory was not read in this run. |
+| `DNS names: 95 on 60 device(s), changed on 2` | How many of them lead to a device |
+
+- **Entries the account cannot read** are usually those computers registered themselves, and nothing is lost: TopFeed leaves them out anyway and finds the end of an alias by the hostname. If a static entry or an alias is among them, allow the account to read the zone: in the DNS console under **Properties**, **Security**, for the zone and all descendant objects.
+- **An alias leads to a name that is not the hostname of the device**, and the entry of that name cannot be read: the same permission helps.
+- **No device has the address** of a static entry, or two have it: compare it with the addresses on the tab Network.
 
 ### In TOPdesk
 

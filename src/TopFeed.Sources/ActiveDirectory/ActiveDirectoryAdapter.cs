@@ -94,7 +94,7 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
             }
             foreach (var zone in zones)
             {
-                if (await AdStep.RunAsync(AdStage.Search, () => AdDns.EntriesAsync(search, zone), ct).ConfigureAwait(false) is { } entries) read.Add(new(zone.Name, entries));
+                if (await AdStep.RunAsync(AdStage.Search, () => AdDns.ReadAsync(search, zone), ct).ConfigureAwait(false) is { } entries) read.Add(entries);
                 else
                 {
                     complete = false;
@@ -108,7 +108,7 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
             warnings.Add($"The DNS zones could not all be read ({read.Count} read): {AdErrors.Describe(ex, tls, target, "CN=MicrosoftDNS")}");
         }
         var merged = DnsZone.Merge(read);
-        logger.LogInformation("AD {Integration}: {Zones} DNS zones with {Count} entries", config.Name, merged.Count, merged.Sum(z => z.Entries.Count));
+        logger.LogInformation("AD {Integration}: {Zones} DNS zones with {Count} entries, {Unreadable} more cannot be read", config.Name, merged.Count, merged.Sum(z => z.Entries.Count), merged.Sum(z => z.Unreadable));
         return new(merged, complete);
     }
 

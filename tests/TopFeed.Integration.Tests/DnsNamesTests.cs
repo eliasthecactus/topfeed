@@ -198,6 +198,43 @@ public sealed class DnsNamesTests
     }
 
     [Fact]
+    public async Task An_alias_finds_a_Linux_server_whose_own_entry_the_account_cannot_read()
+    {
+        await using var p = await Pipeline.CreateAsync();
+        await p.RunAsync();
+        await using var db = await p.DbFactory.CreateDbContextAsync();
+        var server = FakeFleet.Default.Devices.First(d => d.Kind == FakeKind.VirtualServer && d.InVCenter && d.Ip is not null && !d.InAd);
+        var id = await db.SourceRecords.Where(r => r.Hostname != null && r.Hostname.ToLower() == server.Hostname.ToLower() && r.DeviceId != null && !r.IsDeleted).Select(r => r.DeviceId!.Value).Distinct().SingleAsync();
+        // As its sources report it: with its hostname only, or with the domain Linux has before it gets one.
+        async Task ReportAsync(string hostname)
+        {
+            foreach (var r in await db.SourceRecords.Where(r => r.DeviceId == id).ToListAsync())
+            {
+                var record = Json.Read<SourceRecord>(r.NormalizedJson);
+                r.NormalizedJson = Json.Write(record with
+                {
+                    Ids = record.Ids with { Hostname = hostname }, Fields = record.Fields.Where(f => f.Key is not (FieldKeys.Domain or FieldKeys.Hostname)).ToDictionary(f => f.Key, f => f.Value),
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+        var host = server.Hostname.ToLowerInvariant();
+        await DnsNames.StoreAsync(db, "ad", new([new(Domain, []) { Unreadable = 900 }, new(Services, [new($"topics.{Services}", DnsType.CNAME, $"{host}.{Domain}")])], IsComplete: true), DateTimeOffset.UtcNow, default);
+        async Task<List<DeviceDnsName>> NamesAsync()
+        {
+            await DnsNames.AssignAsync(db, ["ad"], [], default);
+            return NamesOf(await db.Devices.AsNoTracking().SingleAsync(d => d.Id == id));
+        }
+        foreach (var hostname in new[] { server.Hostname, $"{host}.localdomain" })
+        {
+            await ReportAsync($"{host}.elsewhere.example.net");
+            Assert.Empty(await NamesAsync());
+            await ReportAsync(hostname);
+            Assert.Equal([new DeviceDnsName($"topics.{Services}", DnsType.CNAME, $"{host}.{Domain}", Services, "ad")], await NamesAsync());
+        }
+    }
+
+    [Fact]
     public async Task A_zone_that_could_not_be_read_is_kept_and_zones_of_two_integrations_work_together()
     {
         await using var p = await Pipeline.CreateAsync();

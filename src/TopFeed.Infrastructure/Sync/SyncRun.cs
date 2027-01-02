@@ -268,7 +268,8 @@ internal sealed class SyncRun(
             if (result.Dns is { } dns)
             {
                 await DnsNames.StoreAsync(_db, cfg.Id, dns, _now, ct);
-                _summary.Add($"{cfg.Name}: {dns.Zones.Count} DNS zone(s) with {dns.Zones.Sum(z => z.Entries.Count)} entries");
+                var unreadable = dns.Zones.Sum(z => z.Unreadable);
+                _summary.Add($"{cfg.Name}: {dns.Zones.Count} DNS zone(s) with {dns.Zones.Sum(z => z.Entries.Count)} entries" + (unreadable > 0 ? $", {unreadable} more that the account cannot read" : ""));
             }
             await MarkIntegrationAsync(_db, cfg.Id, result.IsComplete ? null : "incomplete result: " + string.Join("; ", result.Warnings), stats.Returned, _now, ct, delivery?.ReadAt);
             if (delivery is not null) await delivery.FinishAsync(ct);

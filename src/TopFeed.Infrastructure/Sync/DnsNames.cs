@@ -97,7 +97,8 @@ public static class DnsNames
             if (HostnameNormalizer.Normalize(raw) is { } hostname)
             {
                 m.Hostname ??= hostname;
-                if (raw!.Length > hostname.Length) m.FullNames.Add(raw);
+                // "srv01.localdomain" is what Linux says as long as nobody gave it a domain.
+                if (raw!.Length > hostname.Length && !raw.EndsWith(".localdomain", StringComparison.Ordinal)) m.FullNames.Add(raw);
             }
             // Some sources say "CORP" here, which is no part of a name in DNS.
             if (r.Field(FieldKeys.Domain)?.Trim().Trim('.').ToLowerInvariant() is { } domain && domain.Contains('.')) m.Domains.Add(domain);

@@ -72,6 +72,15 @@ public sealed class ProxyAndTopFeedTests
             Assert.Equal((ProxyStatus.Approved, name), (Proxy.Worker.Contact.Status, Proxy.Worker.Contact.NameInTopFeed));
         }
 
+        /// <summary>A sync run. TopFeed starts one itself for what it asked the proxy to read now: then this one waits for its turn.</summary>
+        public async Task SyncAsync()
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var run = await p.Orchestrator.RunAsync("manual");
+            for (; run.Status == "skipped"; run = await p.Orchestrator.RunAsync("manual")) await Task.Delay(100, limit.Token);
+            Assert.Equal("ok", run.Status);
+        }
+
         public Task<IntegrationEntity> StoredAsync() => p.QueryAsync(db => db.Integrations.AsNoTracking().SingleAsync(i => i.ProxyId != null));
         public Task<List<string>> RecordsAsync() => p.QueryAsync(db => db.SourceRecords.Where(r => r.IntegrationId == "ot-hall-3-vcenter" && !r.IsDeleted).Select(r => r.RecordId).OrderBy(r => r).ToListAsync());
         public Task<int> DeliveriesAsync() => p.QueryAsync(db => db.ProxySnapshots.CountAsync());
@@ -95,14 +104,14 @@ public sealed class ProxyAndTopFeedTests
         Assert.NotNull(proxy.Worker.StateOf("vcenter").DeliveredAt);
         var stored = await both.StoredAsync();
         Assert.Equal(("ot-hall-3-vcenter", "vCenter OT", true, ProxiedState.On), (stored.Id, stored.Name, stored.DryRun, stored.ProxyState));
-        await both.P.RunAsync();
+        await both.SyncAsync();
         Assert.Equal(["vm-1", "vm-2"], await both.RecordsAsync());
 
         // Read now, from TopFeed.
         proxy.Sources.Read = (_, _) => Task.FromResult(SourceFetchResult.Complete(TestSources.Machines(1, 2, 3)));
         await both.Service.ReadNowAsync(stored.Id);
         await proxy.ContactAsync();
-        await both.P.RunAsync();
+        await both.SyncAsync();
         Assert.Equal((2, 3), (proxy.Sources.Reads, (await both.RecordsAsync()).Count));
         await proxy.ContactAsync();
         Assert.Equal(2, proxy.Sources.Reads);
@@ -117,7 +126,7 @@ public sealed class ProxyAndTopFeedTests
         await proxy.Integrations.SetEnabledAsync("vcenter", false, "admin");
         await proxy.ContactAsync();
         Assert.Equal((ProxiedState.Off, false, false), ((await both.StoredAsync()).ProxyState, (await both.StoredAsync()).DryRun, (await both.StoredAsync()).Paused));
-        await both.P.RunAsync();
+        await both.SyncAsync();
         Assert.Equal((2, 3), (proxy.Sources.Reads, (await both.RecordsAsync()).Count));
 
         await both.Service.RevokeAsync((await both.InTopFeedAsync()).Id, "admin");
@@ -136,7 +145,7 @@ public sealed class ProxyAndTopFeedTests
         await both.ApproveAsync();
         Assert.True(both.Proxy.Worker.StateOf("vcenter").Waiting);
         Assert.Equal(1, await both.DeliveriesAsync());
-        await both.P.RunAsync();
+        await both.SyncAsync();
         Assert.Equal(["vm-1", "vm-2"], await both.RecordsAsync());
         both.Line.CutAfter = _ => false;
         await both.Proxy.ContactAsync();
@@ -152,7 +161,7 @@ public sealed class ProxyAndTopFeedTests
         both.Proxy.Sources.Read = (_, _) => Task.FromResult(SourceFetchResult.Complete(TestSources.Machines(1, 2, 3, 4)));
         await both.Proxy.ContactAsync();
         Assert.Equal((ProxyStatus.Approved, 1), (both.Proxy.Worker.Contact.Status, both.Proxy.Sources.Reads));
-        await both.P.RunAsync();
+        await both.SyncAsync();
         Assert.Equal(["vm-1", "vm-2", "vm-3", "vm-4"], await both.RecordsAsync());
         Assert.Single(await both.Service.ListAsync());
     }
@@ -162,7 +171,7 @@ public sealed class ProxyAndTopFeedTests
     {
         await using var both = await Both.StartAsync();
         await both.ApproveAsync();
-        await both.P.RunAsync();
+        await both.SyncAsync();
         var before = await both.StoredAsync();
         await both.Service.SetAsync(before.Id, dryRun: false, paused: false, "admin");
         var old = both.Proxy;
@@ -176,7 +185,7 @@ public sealed class ProxyAndTopFeedTests
             var after = await both.StoredAsync();
             Assert.Equal((before.Id, false), (after.Id, after.DryRun));
             Assert.Equal((await both.InTopFeedAsync()).Id, after.ProxyId);
-            await both.P.RunAsync();
+            await both.SyncAsync();
             Assert.Equal(["vm-1", "vm-2"], await both.RecordsAsync());
             // The old one is still running somewhere.
             await old.ContactAsync();

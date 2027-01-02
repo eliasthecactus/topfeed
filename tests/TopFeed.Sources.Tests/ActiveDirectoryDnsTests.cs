@@ -152,6 +152,32 @@ public sealed class ActiveDirectoryDnsTests
     }
 
     [Fact]
+    public async Task Entries_the_account_may_not_read_are_counted_and_the_others_still_read()
+    {
+        // By default that is so for what computers register themselves, in a domain where everything else can be read.
+        static DirectoryObject Hide(DirectoryObject o) => o.Dn.StartsWith("DC=srv01,DC=corp.", StringComparison.Ordinal) || o.Dn.StartsWith("DC=_ldap._tcp,", StringComparison.Ordinal) ? o with { Hidden = true } : o;
+        await using var directory = new FakeDirectory([.. Directory().Select(Hide)]);
+        var result = await Adapter().FetchAsync(Config(directory), TestContext.Current.CancellationToken);
+        Assert.Empty(result.Warnings);
+        Assert.True(result.Dns!.IsComplete);
+        var corp = result.Dns.Zones.Single(z => z.Name == "corp.example.ch");
+        Assert.Contains(corp.Entries, e => e.Name == "files.corp.example.ch" && e.Value == "srv01.corp.example.ch");
+        Assert.DoesNotContain(corp.Entries, e => e.Name is "srv01.corp.example.ch" or "gone.corp.example.ch");
+        Assert.Equal(1, corp.Unreadable); // not the one for a service
+        Assert.All(result.Dns.Zones.Where(z => z != corp), z => Assert.Equal(0, z.Unreadable));
+    }
+
+    [Fact]
+    public async Task A_zone_with_nothing_but_unreadable_entries_is_a_warning()
+    {
+        await using var directory = new FakeDirectory([.. Directory().Select(o => o.Dn.Contains(",DC=ot.example.ch,") ? o with { Hidden = true } : o)]);
+        var result = await Adapter().FetchAsync(Config(directory), TestContext.Current.CancellationToken);
+        Assert.False(result.Dns!.IsComplete);
+        Assert.DoesNotContain(result.Dns.Zones, z => z.Name == "ot.example.ch");
+        Assert.Contains("ot.example.ch", Assert.Single(result.Warnings));
+    }
+
+    [Fact]
     public async Task Without_the_switch_no_zone_is_looked_for()
     {
         await using var directory = new FakeDirectory(Directory());
@@ -217,13 +243,15 @@ public sealed class ActiveDirectoryDnsTests
         List<DnsZone> zones =
         [
             new("corp.example.ch", [.. Enumerable.Range(0, 2500).Select(n => new DnsEntry($"h{n}.corp.example.ch", DnsType.A, $"10.1.{n / 250}.{n % 250 + 1}", Dynamic: n % 2 == 0))]),
-            new("empty.example.ch", []), new("example.ch", [new("www.example.ch", DnsType.CNAME, "h1.corp.example.ch")]),
+            new("empty.example.ch", []) { Unreadable = 3 }, new("example.ch", [new("www.example.ch", DnsType.CNAME, "h1.corp.example.ch")]),
         ];
+        zones[0] = zones[0] with { Unreadable = 40 };
         var parts = ProxyRecords.PackZones(zones, partSize: 50_000);
         Assert.True(parts.Count > 1);
         var arrived = DnsZone.Merge(parts.SelectMany(p => ProxyRecords.UnpackZones(p)));
         Assert.Equal(zones.Select(z => z.Name), arrived.Select(z => z.Name));
         for (var i = 0; i < zones.Count; i++) Assert.Equal(zones[i].Entries, arrived[i].Entries);
+        Assert.Equal([40, 3, 0], arrived.Select(z => z.Unreadable));
     }
 
     [Fact]
