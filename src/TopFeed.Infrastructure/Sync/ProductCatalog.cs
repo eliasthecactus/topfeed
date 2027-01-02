@@ -13,23 +13,28 @@ public static class ProductCatalog
     /// a name the current name rules would clean ("DBeaver 25.0.5 (current user)"), a name that is the reported one
     /// plus a leftover ("7-Zip 23.01 ( edition)", stored by earlier rules, for "7-Zip"), or a Store package's identity
     /// name ("Microsoft.PowerAutomateDesktop") where a readable name is reported now, or a name in which "®" became an "R"
-    /// ("SplashtopR Streamer"). A name only ever gets shorter or readable, so it settles.
+    /// ("SplashtopR Streamer"). A name only ever gets shorter or readable, so it settles. One that is fine but for its spaces
+    /// (<see cref="SoftwareNormalizer.PlainSpaces"/>) stays and gets plain ones.
     /// </summary>
     public static void Refresh(TopFeedDbContext db, SoftwareProductEntity product, ProductKey reported)
     {
         var stored = product.DisplayName;
-        var name = stored != reported.DisplayName && reported.DisplayName.Length > 0
-                   && (SoftwareNormalizer.CleanName(stored) != stored
-                       || stored.StartsWith(reported.DisplayName + " ", StringComparison.OrdinalIgnoreCase)
-                       || IsPackageIdentity(stored) && !IsPackageIdentity(reported.DisplayName)
-                       || SoftwareNormalizer.HasGarbledSign(stored) && !SoftwareNormalizer.HasGarbledSign(reported.DisplayName)
-                          && SoftwareNormalizer.TitleKey(stored) == SoftwareNormalizer.TitleKey(reported.DisplayName))
-                   // One year of a program that is not tracked stays apart from the program.
-                   && !(product.Excluded && SoftwareNormalizer.EndsWithYear(stored));
+        string? name = null;
+        // One year of a program that is not tracked stays apart from the program.
+        if (stored != reported.DisplayName && reported.DisplayName.Length > 0 && !(product.Excluded && SoftwareNormalizer.EndsWithYear(stored)))
+        {
+            var (clean, plain) = (SoftwareNormalizer.CleanName(stored), SoftwareNormalizer.PlainSpaces(stored));
+            if (plain != stored && clean == plain) name = plain;
+            else if (clean != stored
+                     || stored.StartsWith(reported.DisplayName + " ", StringComparison.OrdinalIgnoreCase)
+                     || IsPackageIdentity(stored) && !IsPackageIdentity(reported.DisplayName)
+                     || SoftwareNormalizer.HasGarbledSign(stored) && !SoftwareNormalizer.HasGarbledSign(reported.DisplayName)
+                        && SoftwareNormalizer.TitleKey(stored) == SoftwareNormalizer.TitleKey(reported.DisplayName)) name = reported.DisplayName;
+        }
         var publisher = product.Publisher is null && reported.Publisher is not null;
-        if (!name && !publisher) return;
+        if (name is null && !publisher) return;
         db.Tracked(product);
-        if (name) product.DisplayName = reported.DisplayName;
+        if (name is not null) product.DisplayName = name;
         if (publisher) product.Publisher = reported.Publisher;
     }
 

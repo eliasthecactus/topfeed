@@ -216,6 +216,41 @@ public class SoftwareTests
     [InlineData("Contoso Viewer 64 Bit", "Contoso Viewer")]
     public void Names_are_cleaned(string raw, string expected) => Assert.Equal(expected, SoftwareNormalizer.CleanName(raw));
 
+    /// <summary>A no-break space, a narrow one, a tab, two spaces, and characters nobody sees: a zero width space, a soft hyphen, a byte order mark.</summary>
+    [Theory]
+    [InlineData("Contoso SQL Server 2025\u00a0LocalDB")]
+    [InlineData("Contoso\u202fSQL Server\u20072025 LocalDB")]
+    [InlineData("Contoso SQL\tServer  2025 LocalDB \u00a0")]
+    [InlineData("\ufeffContoso SQL Ser\u00adver 2025 Local\u200bDB")]
+    public void A_name_that_only_looks_the_same_is_the_same_product(string raw)
+    {
+        const string plain = "Contoso SQL Server 2025 LocalDB";
+        Assert.Equal((plain, plain), (SoftwareNormalizer.CleanName(raw), SoftwareNormalizer.Product(new SoftwareItem(raw, "17.0", "Contoso"), Rules).DisplayName));
+        // As a source reports it, and as the catalog of an earlier version may hold it.
+        Assert.Equal(SoftwareNormalizer.Product(new SoftwareItem(plain, "17.0", "Contoso"), Rules), SoftwareNormalizer.Product(new SoftwareItem(raw, "17.0", "Contoso"), Rules));
+        Assert.Equal(SoftwareNormalizer.NameKey("Contoso", plain), SoftwareNormalizer.NameKey("Contoso", raw));
+        Assert.True(SoftwareNormalizer.Titles.Equals(plain, raw));
+    }
+
+    [Fact]
+    public void Rules_for_names_publishers_and_exclusions_find_a_name_with_other_spaces()
+    {
+        var rules = Rules with
+        {
+            Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Contoso Reader DC"] = "Contoso Reader", ["Contoso  Writer"] = "Writer" },
+            PublisherAliases = new Dictionary<string, string> { ["Contoso Holding"] = "Contoso", ["Two  Spaces"] = "Spaces" },
+            Exclusions = [new("^Contoso Helper$"), new("^Two  spaces$")],
+        };
+        Assert.Equal(new ProductKey("name:contoso|reader", "Contoso Reader", "Contoso"), SoftwareNormalizer.Product(new SoftwareItem("Contoso Reader\u00a0DC", "1", "Contoso\u00a0Holding AG"), rules));
+        Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem("Contoso\u00a0Helper", "1"), rules));
+        // A rule written with two spaces, as the source reports the name, still counts.
+        Assert.Equal("Writer", SoftwareNormalizer.Product(new SoftwareItem("Contoso  Writer", "1"), rules).DisplayName);
+        Assert.True(SoftwareNormalizer.IsExcluded(new SoftwareItem("Two  spaces", "1"), rules));
+        Assert.Equal("Spaces", SoftwareNormalizer.CanonicalPublisher("Two  Spaces Ltd", rules));
+        Assert.Equal(("Contoso Energy AG", "contoso energy"), (SoftwareNormalizer.CanonicalPublisher("Contoso\u00a0Energy\u200b  AG", Rules), SoftwareNormalizer.PublisherKey("Contoso\u00a0Energy\u200b AG")));
+        Assert.Equal("2.1", SoftwareNormalizer.VersionFromName("Contoso Tool\u00a02.1\u200b"));
+    }
+
     [Theory]
     [InlineData("Apache Directory Studio 2.0.0.v20210717-M17 - (remove only)", "2.0.0.v20210717-M17")]
     [InlineData("DBeaver 25.0.5 (current user)", "25.0.5")]

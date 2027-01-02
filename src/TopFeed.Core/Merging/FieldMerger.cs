@@ -133,9 +133,9 @@ public sealed class FieldMerger(MergePolicy policy)
     /// Goes up when the same records give other values or another type of device than before, so that every device is
     /// merged again in the first sync after an update. 2: one spelling for operating systems. 3: tablets by their model, and
     /// the family of the operating system from its name. 4: the longest DNS suffix goes from the hostname, not the first.
-    /// 5: names for the model numbers of Lenovo.
+    /// 5: names for the model numbers of Lenovo. 6: software names that differ only in their spaces are one.
     /// </summary>
-    public const int Rules = 5;
+    public const int Rules = 6;
 
     public MergedDevice Merge(
         IReadOnlyList<LinkedRecord> records,

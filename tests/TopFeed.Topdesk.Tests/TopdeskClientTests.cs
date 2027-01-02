@@ -439,6 +439,46 @@ public class TopdeskClientTests
         Assert.DoesNotContain(posts, r => r.Uri.AbsolutePath.EndsWith("/assets", StringComparison.Ordinal)); // none created
     }
 
+    // A row TOPdesk shows in the grid although the asset does not list it: what an interrupted write can leave behind.
+    private static readonly string StuckRows = RowsJson.Replace("\"dataSet\":[", "\"dataSet\":[{\"unid\":\"row-stuck\",\"source\":\"Intune\",\"name-1\":\"NB-1\",\"archived\":false},");
+    private static readonly Dictionary<string, string?>[] RightRows =
+        [new() { ["source"] = "Intune", ["name"] = "NB-1" }, new() { ["source"] = "vCenter", ["name"] = "NB-1" }];
+
+    [Fact]
+    public async Task A_row_the_grid_shows_but_the_asset_does_not_list_is_deleted()
+    {
+        var (client, handler, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("getGridFieldValues", StringComparison.Ordinal) ? StubHandler.Json(StuckRows) : GridTenant(r));
+        Assert.Equal(new GridDifference(0, 0, 1), await client.CompareGridAsync("host-1", GridKey, RightRows, ["source"], CancellationToken.None));
+        var change = await client.SetGridAsync("host-1", GridKey, RightRows, ["source"], CancellationToken.None);
+
+        // Only that one, although it has the values of a row that is wanted: the row the asset lists stays.
+        var post = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.EndsWith("/deleteGridFieldAsset", post.Uri.AbsolutePath);
+        Assert.Contains("assetId=row-stuck", post.Uri.Query);
+        Assert.Equal("""["row-keep","row-old"]""", (string?)JsonNode.Parse(post.Body!)![GridKey]);
+        Assert.Equal(("""{"Intune":"name: NB-1"}""", """{"Intune":null}"""), change.Text(["source"]));
+    }
+
+    [Fact]
+    public async Task A_stuck_row_TOPdesk_does_not_delete_holds_back_no_other_row_and_is_not_called_deleted()
+    {
+        var (client, handler, log) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("getGridFieldValues", StringComparison.Ordinal) ? StubHandler.Json(StuckRows)
+            : r.Uri.Query.Contains("assetId=row-stuck") ? new HttpResponseMessage(HttpStatusCode.BadRequest) : GridTenant(r));
+        var change = await client.SetGridAsync("host-1", GridKey, [RightRows[0], new Dictionary<string, string?> { ["source"] = "Push agent", ["name"] = "NB-1" }], ["source"], CancellationToken.None);
+
+        Assert.Equal("""["row-keep","row-new"]""", (string?)JsonNode.Parse(handler.Requests.Last().Body!)![GridKey]);
+        Assert.Contains(log.Messages, m => m.Contains("row-stuck"));
+        Assert.Equal(("""{"Push agent":null,"vCenter":"name: NB-1"}""", """{"Push agent":"name: NB-1","vCenter":null}"""), change.Text(["source"]));
+    }
+
+    [Fact]
+    public async Task Without_the_right_to_delete_a_stuck_row_the_write_fails()
+    {
+        var (client, _, _) = TestConfig.Client(r => r.Uri.AbsolutePath.EndsWith("getGridFieldValues", StringComparison.Ordinal) ? StubHandler.Json(StuckRows)
+            : r.Uri.Query.Contains("assetId=row-stuck") ? new HttpResponseMessage(HttpStatusCode.Forbidden) : GridTenant(r));
+        await Assert.ThrowsAsync<TopdeskApiException>(() => client.SetGridAsync("host-1", GridKey, RightRows, ["source"], CancellationToken.None));
+    }
+
     [Fact]
     public async Task A_row_TOPdesk_does_not_let_update_is_replaced()
     {

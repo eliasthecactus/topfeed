@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using TopFeed.Core.Software;
 using TopFeed.Infrastructure;
 using TopFeed.Sources.Fake;
@@ -416,6 +417,40 @@ public sealed class ProductMergeTests
             Assert.True(ProductCatalog.TryFind(index, SoftwareNormalizer.Product(new TopFeed.Core.Model.SoftwareItem(name, "1.0", publisher), new SoftwareRules()), out var found), $"{name}/{publisher}");
             Assert.Equal(name == "VMware Horizon Client" ? "Horizon Client" : name, found.DisplayName);
         }
+    }
+
+    [Fact]
+    public async Task A_name_that_only_looks_the_same_is_once_in_the_catalog_on_the_device_and_in_TOPdesk()
+    {
+        await using var p = await Pipeline.CreateAsync(live: true);
+        var settings = p.Services.GetRequiredService<SettingsStore>();
+        await settings.SetAsync(SettingKeys.TopdeskMapping, await settings.MappingAsync() with { InstalledSoftwareGridFieldId = FakeTopdeskClient.SoftwareGridField }, "test");
+        var pc = await SoftwareDatesTests.Computer.CreateAsync(p);
+        const string name = "Contoso SQL Server 2025 LocalDB", other = "Contoso SQL Server 2025\u00a0LocalDB";
+        TopFeed.Core.Model.SoftwareItem[] fromAgent = [new(name + " ", "17.0.1.2", "Contoso", UpgradeCode: "{AAAAAAAA-1111-2222-3333-444444444444}")], fromIntune = [new(other, "17.0.1.2", "Contoso")];
+        async Task OnceAsync()
+        {
+            Assert.Equal(name, Assert.Single(await p.QueryAsync(db => db.SoftwareProducts.Where(x => x.DisplayName.Contains("LocalDB")).Select(x => x.DisplayName).ToListAsync())));
+            var installed = await pc.OnlyAsync(name);
+            Assert.Equal(("17.0.1.2", "PushAgent", "Intune"), (installed.Version, installed.Row.Source, installed.Row.OtherSources));
+            var asset = await p.QueryAsync(db => db.Devices.Where(d => d.Id == pc.Id).Select(d => d.TopdeskAssetId).SingleAsync());
+            var row = Assert.Single(p.Topdesk.GetGrid(asset, FakeTopdeskClient.SoftwareGridField), r => r["product"]!.Contains("LocalDB"));
+            Assert.Equal((name, "Push agent"), (row["product"], row["source"]));
+        }
+        await pc.ReportAsync(fromAgent, fromIntune);
+        await OnceAsync();
+
+        // As the version before left it: a second product, here the older one, with a software asset of its own.
+        await p.QueryAsync(async db =>
+        {
+            var product = new SoftwareProductEntity { Id = Guid.CreateVersion7(), ProductKey = "name:contoso|sql server 2025\u00a0localdb", DisplayName = other, Publisher = "Contoso", CreatedAt = DateTimeOffset.UtcNow.AddDays(-9) };
+            var version = new SoftwareVersionEntity { Id = Guid.CreateVersion7(), ProductId = product.Id, Version = "17.0.1.2", SourcesCsv = "Intune", CreatedAt = product.CreatedAt, TopdeskAssetId = "left-over" };
+            db.AddRange(product, version, new DeviceSoftwareEntity { DeviceId = pc.Id, VersionId = version.Id, Source = "Intune", LastSeenAt = DateTimeOffset.UtcNow, FirstReportedAt = product.CreatedAt });
+            return await db.SaveChangesAsync();
+        });
+        await pc.ReportAsync(fromAgent, fromIntune);
+        await OnceAsync();
+        Assert.Contains("left over from the merge", await p.QueryAsync(db => db.SyncRuns.OrderByDescending(r => r.StartedAt).Select(r => r.Summary).FirstAsync()));
     }
 
     [Fact]

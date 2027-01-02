@@ -225,6 +225,31 @@ public sealed class GridCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task After_an_update_the_lists_left_for_a_week_are_compared_at_once()
+    {
+        await using var p = await StartAsync();
+        DateTimeOffset week = DateTimeOffset.UtcNow.AddDays(6), soon = DateTimeOffset.UtcNow.AddMinutes(30);
+        var (device, version) = (await DeviceAsync(p), await BiggestAsync(p));
+        await p.QueryAsync(async db =>
+        {
+            await db.Devices.ExecuteUpdateAsync(s => s.SetProperty(d => d.GridCheckAfter, d => d.Id == device.Id ? week : soon));
+            await db.SoftwareVersions.ExecuteUpdateAsync(s => s.SetProperty(v => v.GridCheckAfter, v => v.Id == version.Id ? week : soon));
+            var s = await db.Settings.SingleAsync(x => x.Key == SyncOrchestrator.RemergeStateKey);
+            s.ValueJson = Json.Write(new { LastRemerge = DateTimeOffset.UtcNow.AddHours(-1), Rules = 1 });
+            return await db.SaveChangesAsync();
+        });
+        p.Topdesk.EditGrid(device.TopdeskAssetId, FakeTopdeskClient.SoftwareGridField, r => r.Add(new Dictionary<string, string?> { ["product"] = "Stuck", ["source"] = "Intune" }));
+        p.Topdesk.EditGrid(version.TopdeskAssetId!, OnSoftware, r => r.Add(new Dictionary<string, string?> { ["device"] = "Stuck" }));
+
+        await p.RunAsync();   // merges every device, and a device is compared only once that is done
+        await p.RunAsync();
+        Assert.DoesNotContain(p.Topdesk.GetGrid(device.TopdeskAssetId, FakeTopdeskClient.SoftwareGridField), r => r["product"] == "Stuck");
+        Assert.DoesNotContain(p.Topdesk.GetGrid(version.TopdeskAssetId!, OnSoftware), r => r["device"] == "Stuck");
+        // Only those: the others keep their turn.
+        Assert.Equal(1, await p.QueryAsync(db => db.Devices.CountAsync(d => d.GridCheckAfter > DateTimeOffset.UtcNow.AddMinutes(31))));
+    }
+
+    [Fact]
     public async Task Failed_comparisons_stop_after_three_and_write_nothing()
     {
         await using var p = await StartAsync();

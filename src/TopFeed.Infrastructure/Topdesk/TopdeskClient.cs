@@ -692,8 +692,9 @@ public sealed class TopdeskClient : ITopdeskClient
     /// <c>@gridwidgetfield_{widget}</c>. Rows that are already there with the same values are kept. A row with the same
     /// <paramref name="rowKey"/> values but other values elsewhere is updated in place (<c>POST /assets/gridFieldAsset</c>);
     /// should TOPdesk refuse that, it is replaced instead. Rows no longer wanted are deleted
-    /// (<c>POST /assets/deleteGridFieldAsset</c>), the new ones are created (<c>POST /assets</c> with <c>type_id</c>), and
-    /// the host gets the new list of row IDs with its <c>@etag</c>, as the TOPdesk card does it.
+    /// (<c>POST /assets/deleteGridFieldAsset</c>), also those the grid shows although the host does not list them, the new ones
+    /// are created (<c>POST /assets</c> with <c>type_id</c>), and the host gets the new list of row IDs with its <c>@etag</c>,
+    /// as the TOPdesk card does it.
     /// Row keys are matched to the grid's columns by field ID, else by display name (TOPdesk names a column "name"
     /// <c>name-1</c>); values are cut to the column's maximum length.
     /// </summary>
@@ -732,6 +733,11 @@ public sealed class TopdeskClient : ITopdeskClient
         var etag = Str(host["data"] as JsonObject, "@etag");
 
         var (columns, existing) = await ReadGridAsync(assetId, grid.FieldId, ct).ConfigureAwait(false);
+        var current = ListIds(host, grid.FieldId);
+        // A row the grid shows but the host does not list, such as an interrupted write can leave behind, is stuck. Last, so
+        // that a listed row with the same values is the one that stays.
+        var listed = current.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        existing = existing.OrderBy(e => !listed.Contains(Str(e, "unid")!)).ToList();
         // Our keys → the grid's columns.
         var wanted = rows.Select(r => ToColumns(r, columns)).ToList();
         if (columns.Count > 0 && rows.Count > 0 && wanted.All(w => w.Count == 0))
@@ -781,8 +787,8 @@ public sealed class TopdeskClient : ITopdeskClient
             updated = true;
         }
 
-        var current = ListIds(host, grid.FieldId);
-        var hostChanges = toCreate.Count > 0 || current.Any(id => !used.Contains(id)) || !final.SequenceEqual(current);
+        var stuck = existing.Where(e => Str(e, "unid") is { } id && !listed.Contains(id) && !used.Contains(id)).ToList();
+        var hostChanges = toCreate.Count > 0 || stuck.Count > 0 || current.Any(id => !used.Contains(id)) || !final.SequenceEqual(current);
         if (updated && hostChanges)
         {
             // An updated row may have changed the host's etag: read it again before the host is written.
@@ -795,10 +801,18 @@ public sealed class TopdeskClient : ITopdeskClient
         foreach (var gone in current.Where(id => !used.Contains(id)))
         {
             remaining.Remove(gone);
-            var body = new JsonObject { ["unid"] = assetId, ["@etag"] = etag, [grid.FieldId] = new JsonArray(remaining.Select(x => (JsonNode?)x).ToArray()).ToJsonString() };
-            var result = await SendAsync(HttpMethod.Post, AssetApi + "assets/deleteGridFieldAsset?assetId=" + Uri.EscapeDataString(gone)
-                + "&hostAssetId=" + Uri.EscapeDataString(assetId), body, ct, allowNotFound: true).ConfigureAwait(false) as JsonObject;
-            etag = Str(result, "etag") ?? etag;
+            await DeleteAsync(gone).ConfigureAwait(false);
+        }
+        foreach (var row in stuck)
+        {
+            var id = Str(row, "unid")!;
+            try { await DeleteAsync(id).ConfigureAwait(false); }
+            catch (TopdeskApiException ex) when (ex.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests))
+            {
+                // It must not hold back the other rows. The change does not call it deleted, and the next comparison finds it again.
+                _logger.LogWarning("TOPdesk refused to delete row {Row} of grid {Grid} ({Status}), which it shows although the asset does not list it.", id, grid.Name, (int)ex.StatusCode);
+                change = change with { After = [.. change.After, change.Before[existing.IndexOf(row)]] };
+            }
         }
 
         foreach (var index in toCreate)
@@ -817,6 +831,14 @@ public sealed class TopdeskClient : ITopdeskClient
         if (etag is not null) update["@etag"] = etag;
         await SendAsync(HttpMethod.Post, hostPath, update, ct).ConfigureAwait(false);
         return change;
+
+        async Task DeleteAsync(string gone)
+        {
+            var body = new JsonObject { ["unid"] = assetId, ["@etag"] = etag, [grid.FieldId] = new JsonArray(remaining.Select(x => (JsonNode?)x).ToArray()).ToJsonString() };
+            var result = await SendAsync(HttpMethod.Post, AssetApi + "assets/deleteGridFieldAsset?assetId=" + Uri.EscapeDataString(gone)
+                + "&hostAssetId=" + Uri.EscapeDataString(assetId), body, ct, allowNotFound: true).ConfigureAwait(false) as JsonObject;
+            etag = Str(result, "etag") ?? etag;
+        }
 
         static string Norm(string? v) => (v ?? "").Trim();
     }

@@ -89,8 +89,10 @@ public static partial class SoftwareNormalizer
 {
     public static bool IsExcluded(SoftwareItem item, SoftwareRules rules)
     {
+        // As reported, and with plain spaces: a rule can be written either way.
+        var plain = PlainSpaces(item.Name);
         // A Store package is also checked by its package family name: the agent reports its readable name.
-        if (rules.Exclusions.Any(r => SafeRegex.IsMatch(r, item.Name) || (item.PackageFamilyName is { Length: > 0 } pfn && SafeRegex.IsMatch(r, pfn)))) return true;
+        if (rules.Exclusions.Any(r => SafeRegex.IsMatch(r, item.Name) || (plain != item.Name && SafeRegex.IsMatch(r, plain)) || (item.PackageFamilyName is { Length: > 0 } pfn && SafeRegex.IsMatch(r, pfn)))) return true;
         if (rules.PublisherExclusions.Count == 0 || string.IsNullOrWhiteSpace(item.Publisher)) return false;
         var canonical = CanonicalPublisher(item.Publisher, rules);
         return rules.PublisherExclusions.Any(r => SafeRegex.IsMatch(r, item.Publisher) || (canonical is not null && SafeRegex.IsMatch(r, canonical)));
@@ -99,13 +101,14 @@ public static partial class SoftwareNormalizer
     public static string? CanonicalPublisher(string? publisher, SoftwareRules rules)
     {
         if (string.IsNullOrWhiteSpace(publisher)) return null;
-        var p = publisher.Trim();
+        var p = PlainSpaces(publisher);
         // Store packages name their publisher as a certificate subject: "CN=Contoso Ltd., O=Contoso Ltd., C=CH".
-        if (DistinguishedNameRegex().Match(p) is { Success: true } dn) p = dn.Groups["o"].Success ? dn.Groups["o"].Value.Trim() : dn.Groups["cn"].Value.Trim();
+        var dn = DistinguishedNameRegex().Match(p);
+        if (dn.Success) p = dn.Groups["o"].Success ? dn.Groups["o"].Value.Trim() : dn.Groups["cn"].Value.Trim();
         if (p.Length == 0) return null;
         foreach (var (alias, canonical) in rules.PublisherAliases)
         {
-            if (p.Contains(alias, StringComparison.OrdinalIgnoreCase)) return canonical;
+            if (p.Contains(alias, StringComparison.OrdinalIgnoreCase) || publisher.Contains(alias, StringComparison.OrdinalIgnoreCase) && !dn.Success) return canonical;
         }
         return WithoutAddress(p);
     }
@@ -162,7 +165,7 @@ public static partial class SoftwareNormalizer
     /// </summary>
     public static string PublisherKey(string? publisher)
     {
-        var all = (publisher ?? "").ToLowerInvariant().Replace(',', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var all = PlainSpaces(publisher ?? "").ToLowerInvariant().Replace(',', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var words = all.Where(w => !IsWebAddress(w)).ToArray();
         if (words.Length == 0) words = all;
         var first = words.Length > 1 && words[0] == "the" ? 1 : 0;
@@ -227,8 +230,21 @@ public static partial class SoftwareNormalizer
     /// </summary>
     public static string TitleKey(string displayName)
     {
-        var s = MultiSpaceRegex().Replace(TradeMarkRegex().Replace(displayName, " "), " ").Trim();
+        var s = PlainSpaces(TradeMarkRegex().Replace(PlainSpaces(displayName), " "));
         return (s.Length == 0 ? displayName.Trim() : s).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// A text with plain spaces only. Names that look the same can differ in their spaces: a no-break space or a tab instead
+    /// of a plain one, two instead of one, or characters nobody sees (a zero width space, a soft hyphen, a byte order mark).
+    /// </summary>
+    public static string PlainSpaces(string s)
+    {
+        // Nearly every name is fine as it is, and there are many of them.
+        var plain = true;
+        for (var i = 0; plain && i < s.Length; i++)
+            plain = s[i] is > ' ' and <= '~' || (s[i] == ' ' && i > 0 && i < s.Length - 1 && s[i - 1] != ' ');
+        return plain ? s : AnySpaceRegex().Replace(UnseenRegex().Replace(s, ""), " ").Trim();
     }
 
     /// <summary>Compares product names as <see cref="TitleKey"/> does.</summary>
@@ -245,7 +261,7 @@ public static partial class SoftwareNormalizer
     /// </summary>
     public static string CleanName(string raw)
     {
-        var s = raw.Trim();
+        var s = PlainSpaces(raw);
         s = ScopeSuffixRegex().Replace(s, " ");
         s = ArchRegex().Replace(s, " ");
         s = EmptyParensRegex().Replace(s, " ");
@@ -253,7 +269,7 @@ public static partial class SoftwareNormalizer
         s = TrailingDashRegex().Replace(s, " ");
         s = TrailingVersionRegex().Replace(s, " ");
         s = UpdateNRegex().Replace(s, " ");
-        s = MultiSpaceRegex().Replace(s, " ").Trim(' ', '-', ',');
+        s = PlainSpaces(s).Trim(' ', '-', ',');
         return s.Length == 0 ? raw.Trim() : s;
     }
 
@@ -263,7 +279,7 @@ public static partial class SoftwareNormalizer
     /// </summary>
     public static string? VersionFromName(string raw)
     {
-        var s = raw.Trim();
+        var s = PlainSpaces(raw);
         s = ScopeSuffixRegex().Replace(s, " ");
         s = ArchRegex().Replace(s, " ");
         s = EmptyParensRegex().Replace(s, " ");
@@ -276,7 +292,7 @@ public static partial class SoftwareNormalizer
     public static ProductKey Product(SoftwareItem item, SoftwareRules rules)
     {
         var publisher = CanonicalPublisher(item.Publisher, rules);
-        var named = rules.Aliases.TryGetValue(item.Name.Trim(), out var alias);
+        var named = rules.Aliases.TryGetValue(item.Name.Trim(), out var alias) || rules.Aliases.TryGetValue(PlainSpaces(item.Name), out alias);
         var full = named ? alias! : CleanName(item.Name);
         var display = named ? full : WithoutYear(full, item.Version) ?? full;
         // Stable product keys win over names. The key keeps the year: a machine with Contoplan 2024 and 2025 has two versions of Contoplan.
@@ -342,8 +358,11 @@ public static partial class SoftwareNormalizer
     private static partial Regex TrailingVersionRegex();
     [GeneratedRegex(@"\bUpdate \d+\b", RegexOptions.IgnoreCase)]
     private static partial Regex UpdateNRegex();
-    [GeneratedRegex(@"\s{2,}")]
-    private static partial Regex MultiSpaceRegex();
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex AnySpaceRegex();
+    // Not the two joiners (200C, 200D): some languages spell words with them.
+    [GeneratedRegex(@"[\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]")]
+    private static partial Regex UnseenRegex();
     // The letter: a capital R at the end of a word in lower case.
     [GeneratedRegex(@"[®™©]|\((R|r|TM|tm)\)|(?<=\p{Ll}{2})R(?=\s|$)")]
     private static partial Regex TradeMarkRegex();

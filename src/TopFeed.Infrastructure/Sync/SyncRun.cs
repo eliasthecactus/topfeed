@@ -397,6 +397,13 @@ internal sealed class SyncRun(
             remergeState.UpdatedAt = _now;
             await _db.SaveChangesAsync(ct);
             _summary.Add($"{(otherRules ? "Merge after the update" : "Daily re-merge")}: {marked} device(s) marked");
+            // Lists that looked different right after they were written wait a week: this version may write them right.
+            if (otherRules)
+            {
+                var turn = _now + DeviceProcessor.GridCheckInterval;
+                await _db.Devices.Where(d => d.GridCheckAfter > turn).ExecuteUpdateAsync(s => s.SetProperty(d => d.GridCheckAfter, (DateTimeOffset?)null), ct);
+                await _db.SoftwareVersions.Where(v => v.GridCheckAfter > turn).ExecuteUpdateAsync(s => s.SetProperty(v => v.GridCheckAfter, (DateTimeOffset?)null), ct);
+            }
         }
         // Pending changes that can be written now (dry run switched off for them, or a write failed last time): their
         // devices are merged again, so the change is written in this run instead of at the next daily re-merge.
@@ -517,7 +524,7 @@ internal sealed class SyncRun(
         if (sw.LinkCheckError is { } linkError) _summary.Add("Some links of software assets could not be compared with TOPdesk: " + linkError);
         if (sw.GridCheckError is { } gridError) _summary.Add("Some device lists of software assets could not be compared with TOPdesk: " + gridError);
         if (_context.UnsettledGrids.Count + sw.UnsettledGrids is > 0 and var unsettled)
-            _summary.Add($"{unsettled} list(s) look different in TOPdesk right after they were written, probably because a column is not a text field. They are compared again in 7 days.");
+            _summary.Add($"{unsettled} list(s) look different in TOPdesk right after they were written, probably because a column is not a text field or TOPdesk does not delete a row. They are compared again in 7 days.");
         await _actions.SavePendingAsync(ct);
         // Products that nothing reports any more, for example spellings the name rules now merge into one product.
         var removedProducts = await ProductCatalog.RemoveUnusedAsync(_db, ct);

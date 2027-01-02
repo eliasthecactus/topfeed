@@ -51,6 +51,8 @@ The product name must be the same too. Publishers that differ in more than that 
 
 **Trademark signs do not count.** For the comparison "®", "™", "©", "(R)" and "(TM)" in a product name are left out, and so is the letter "R" that some programs write instead of "®": "Splashtop Streamer", "Splashtop® Streamer" and "SplashtopR Streamer" of one publisher are one product. It keeps the name it has in the catalog, except that a name with the letter gives way to a proper one.
 
+**Spaces do not count.** Two names can look the same and still differ: one source reports a no-break space or two spaces where another reports a plain one, or a character nobody sees, such as a zero width space. Such names are one product, and it is shown with plain spaces. Your own product names, publisher names and exclusions find a name with other spaces too.
+
 **The publisher in front of the name does not count.** CrowdStrike often shortens names: it reports "Horizon Client" by "VMware" where the agent and Intune report "VMware Horizon Client" by "VMware, Inc.". For the comparison the publisher's name at the start of a product name is left out, so this is one product. The publisher must be the same: "Horizon Client" by "Omnissa" is another one. The product keeps the name it has in the catalog, and its software assets keep their names in TOPdesk.
 
 > [!TIP]
@@ -65,7 +67,7 @@ The product name must be the same too. Publishers that differ in more than that 
 > [!NOTE]
 > **When two sources mean the same product**
 >
-> Two sources count as reporting the **same product** if their product keys are equal (same MSI upgrade code, same package family name) or their cleaned name and publisher are. The legal form and words such as "Team" or "Systems" in the publisher, trademark signs, and the publisher in front of the name do not matter. If Intune calls a product "Contoso Reader" and the push agent reports "Contoso Reader DC", these are two products until you unify the names on the Software catalog page.
+> Two sources count as reporting the **same product** if their product keys are equal (same MSI upgrade code, same package family name) or their cleaned name and publisher are. The legal form and words such as "Team" or "Systems" in the publisher, trademark signs, the kind of spaces, and the publisher in front of the name do not matter. If Intune calls a product "Contoso Reader" and the push agent reports "Contoso Reader DC", these are two products until you unify the names on the Software catalog page.
 
 **Zeros at the end of a version do not count.** The installer of Wireshark reports 5.0.1 and its MSI package 5.0.1.0, 7-Zip reports 23.01 and 23.01.00.0. That is one version, with one software asset. It keeps the spelling it has in the catalog; a new one is spelled as the source that is named reports it. 3.10 and 3.1 stay two versions. Versions the catalog already holds in two spellings are merged in the next sync run, as products are: the one with a TOPdesk software asset stays, of two with an asset the one on more devices, and the run names the asset that is left over.
 
@@ -232,7 +234,7 @@ By default a software asset stays in TOPdesk. Under Software catalog, **Names an
 
 TopFeed sees the checkbox when it lists the software assets at the start of each run. If that list cannot be read, nothing is removed in that run. More than 10 removals in one run (`Safety__SoftwareRemovals`) wait for a [write review](./dry-run.md). To see first what would be removed, put "Remove unused software assets" in dry run (Dry run page under Settings).
 
-The other direction, the software of one device on its hardware asset, is the optional **Installed software** grid (see [Special fields](../admin/special-fields.md)). It lists every title of the device, tracked or not.
+The other direction, the software of one device on its hardware asset, is the optional **Installed software** grid (see [Special fields](../admin/special-fields.md)). It lists the same titles as the Software tab of the device, one row for each product and version, without the products you set to not tracked.
 
 The catalog removes what nothing reports any more: a version that no device has and that has no TOPdesk software asset, and then a product left without versions. A product you set to not tracked stays, so the decision is kept. This also clears the products that the name rules now merge into one, for example one product per 7-Zip release from before. The version detail chosen for a product is stored under its name: set it again if a product was renamed.
 

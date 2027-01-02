@@ -70,6 +70,7 @@ For these it is not recorded that a real TOPdesk accepted them. Most are marked 
 - searching Asset-IDs over all templates (`GET /assetmgmt/assets?nameFragment=...&fields=name`, without `templateId`), for `{counter}` in an Asset-ID pattern; if TOPdesk refuses it, the counter only knows the assets TopFeed reads and skips a refused Asset-ID
 - archiving with a reason, and taking an asset out of the archive (a real TOPdesk refuses to archive without a reason)
 - writing data grid fields and their maximum size (the format follows the answers of a real TOPdesk)
+- deleting a row that a data grid shows although its asset does not list it: tested with made-up answers only
 - creating, deleting and listing asset links
 - looking up incident category and operator group, and the maximum request length
 
