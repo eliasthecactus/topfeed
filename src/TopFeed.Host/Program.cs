@@ -13,11 +13,8 @@ using TopFeed.Host.Startup;
 using TopFeed.Infrastructure;
 using TopFeed.Infrastructure.Sync;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.Identity.Web;
-using Microsoft.Identity.Web.UI;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Serilog;
 
@@ -55,14 +52,14 @@ builder.Services.AddHostedService<SchedulerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TopFeed.Infrastructure.Syslog.SyslogForwarder>());
 
 // Authentication. Production: the local administrator (created during the first-start setup window) signs in with a
-// cookie; Entra ID is an optional second way in. Development without Entra ID: every request is an admin.
-var entraConfigured = !string.IsNullOrWhiteSpace(builder.Configuration["AzureAd:ClientId"]);
-// The local administrator stays on by default, also next to Entra ID (the way back in when Entra ID sign-in or its roles
-// are not working). Next to Entra ID the setup page only exists when LocalAdmin__Enabled=true is set
-// explicitly (LocalAdminService.SetupOffered); LocalAdmin__Password creates the account either way. Turn it off with
-// LocalAdmin__Enabled=false once Entra ID works. LocalAdminService reads the setting through the same method.
+// cookie; Active Directory and Entra ID are optional further ways in, set up on the page Sign-in (SignInService).
+// Development without Entra ID in the configuration: every request is an admin.
+// The local administrator stays on, also next to the others: it is the way back in when they do not work. Next to them the
+// setup page only exists when it is asked for (LocalAdminService.SetupOffered); LocalAdmin__Password creates the account
+// either way. Only the configuration can turn it off (LocalAdmin__Enabled=false).
 var localAdminEnabled = LocalAdminService.IsEnabled(builder.Configuration);
-var devAuth = builder.Environment.IsDevelopment() && !entraConfigured && builder.Configuration.GetValue("DevAuth:Enabled", true);
+var devAuth = builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(builder.Configuration["AzureAd:ClientId"]) && builder.Configuration.GetValue("DevAuth:Enabled", true);
+builder.Services.AddSingleton<SignInService>();
 if (devAuth)
 {
     builder.Services.AddAuthentication(DevAuthHandler.Scheme)
@@ -70,56 +67,14 @@ if (devAuth)
 }
 else
 {
-    if (!localAdminEnabled && !entraConfigured)
-        throw new InvalidOperationException("LocalAdmin:Enabled=false needs Entra ID sign-in (AzureAd:ClientId).");
-    // Entra ID only: pages go straight to Microsoft, but /api must answer 401/403 and never a redirect to the identity
-    // provider. Its challenge goes to the cookie scheme, which answers 401 for /api (OnRedirectToLogin below).
-    const string entraOnlyChallenge = "TopFeed.EntraOnlyChallenge";
-    var auth = builder.Services.AddAuthentication(o =>
-    {
-        o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-        // With the local administrator the sign-in page offers both ways; without it, go straight to Entra ID.
-        o.DefaultChallengeScheme = localAdminEnabled ? CookieAuthenticationDefaults.AuthenticationScheme : entraOnlyChallenge;
-    });
-    if (!localAdminEnabled)
-        auth.AddPolicyScheme(entraOnlyChallenge, null, o => o.ForwardDefaultSelector = ctx =>
-            ctx.Request.Path.StartsWithSegments("/api") ? CookieAuthenticationDefaults.AuthenticationScheme : OpenIdConnectDefaults.AuthenticationScheme);
-    if (entraConfigured)
-    {
-        auth.AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"), OpenIdConnectDefaults.AuthenticationScheme, CookieAuthenticationDefaults.AuthenticationScheme);
-        builder.Services.AddControllersWithViews().AddMicrosoftIdentityUI();
-    }
-    else
-    {
-        auth.AddCookie();
-    }
+    builder.Services.AddSingleton<IExternalSignIn>(sp => sp.GetRequiredService<SignInService>());
+    // Everybody without a session goes to /login, which offers the ways in that are on.
+    builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie().AddEntraSignIn();
     var tlsCookieSecure = !builder.Environment.IsDevelopment()
         && (ServerCertificateService.IsEnabled(builder.Configuration, builder.Environment) || builder.Configuration.GetValue("ForwardedHeaders:Enabled", false));
-    builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o =>
-        LocalSignIn.ConfigureSession(o, "topfeed_session", tlsCookieSecure, localAdminEnabled));
+    builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o => LocalSignIn.ConfigureSession(o, "topfeed_session", tlsCookieSecure));
     // Open Blazor circuits are checked again every minute with the same rule.
     builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, LocalSessionRevalidator>();
-    if (entraConfigured)
-    {
-        // Entra ID metadata and keys over the same TLS check as all other outbound connections (uploaded CAs, e.g. a
-        // TLS-inspecting proxy). Configure runs before the handler builds its backchannel client.
-        builder.Services.AddOptions<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
-            // The identity provider may answer metadata, key and token requests with a redirect; only this backchannel follows them.
-            .Configure<TopFeed.Sources.Security.TrustedCaStore>((o, cas) => o.BackchannelHttpHandler ??= cas.CreateHandler(useCookies: false, allowAutoRedirect: true))
-            // Cancelled at Microsoft, a form that is too old, a token that is refused: a page instead of an error 500.
-            .PostConfigure<ILogger<Program>>((o, log) => o.Events.OnRemoteFailure = ctx =>
-            {
-                log.LogWarning(ctx.Failure, "The sign-in with Microsoft failed");
-                ctx.Response.Redirect(AccountEndpoints.SignInFailedPath);
-                ctx.HandleResponse();
-                return Task.CompletedTask;
-            });
-        // The check of the token's issuer reads the metadata once more, with a client of its own.
-        const string issuerClient = "TopFeed.EntraIssuer";
-        builder.Services.AddHttpClient(issuerClient).ConfigurePrimaryHttpMessageHandler(sp =>
-            sp.GetRequiredService<TopFeed.Sources.Security.TrustedCaStore>().CreateHandler(useCookies: false, allowAutoRedirect: true));
-        builder.Services.Configure<AadIssuerValidatorOptions>(o => o.HttpClientName = issuerClient);
-    }
 }
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(Policies.Admin, p => p.RequireRole(Roles.Admin))
@@ -269,6 +224,16 @@ catch (InvalidOperationException ex)
     };
 }
 
+var signIn = app.Services.GetRequiredService<SignInService>();
+await signIn.ReloadAsync();
+if (!devAuth)
+{
+    if (!localAdminEnabled && !signIn.Available)
+        throw new InvalidOperationException("LocalAdmin:Enabled=false needs another way to sign in: Active Directory or Entra ID on the page Sign-in, or AzureAd:ClientId. "
+                                            + "Remove the setting to sign in with the local administrator.");
+    app.UseEntraSignIn();
+}
+
 var firstStartSetup = !devAuth && localAdminEnabled;
 if (firstStartSetup) await app.PrepareAdministratorAsync();
 
@@ -281,7 +246,7 @@ app.Use((ctx, next) =>
 // Changes the path of what integration proxies pass on, so the routing comes after it (and not on its own at the very start).
 app.Use(app.Services.GetRequiredService<AgentRelay>().HandleAsync);
 app.UseRouting();
-app.UseSecurityHeaders(entraConfigured);
+app.UseSecurityHeaders();
 app.Use(networkAccess.HandleAsync);
 if (!app.Environment.IsDevelopment())
 {
@@ -297,9 +262,7 @@ app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments(ReportingEndpoints.Root),
 app.UseSerilogRequestLogging();
 app.UseRequestDecompression();
 app.UseRateLimiter();
-// With Entra ID configured the pages are not forced to the setup form: Entra admins can sign in even when nobody
-// set up the local administrator in time.
-if (firstStartSetup && !entraConfigured) app.UseFirstStartSetup();
+if (firstStartSetup) app.UseFirstStartSetup();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
@@ -316,14 +279,13 @@ app.MapAgentScripts();
 app.MapProxies();
 app.MapDocsImages();
 app.MapSender();
-if (!devAuth) app.MapAccountEndpoints(entraConfigured);
+if (!devAuth) app.MapAccountEndpoints();
 // Target of UseExceptionHandler: a plain answer without details.
 // A request the server could not read (body over the size limit, broken chunking, ...) is the client's error: 4xx.
 app.Map("/error", (HttpContext ctx) =>
     ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error is BadHttpRequestException { StatusCode: >= 400 and < 500 } bad
         ? Results.Problem(bad.StatusCode == StatusCodes.Status413PayloadTooLarge ? "The request body is too large." : "The request could not be read.", statusCode: bad.StatusCode)
         : Results.Problem("Something went wrong. The error is in the server log.", statusCode: 500)).AllowAnonymous();
-if (entraConfigured) app.MapControllers();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null) // part of the policy in SecurityHeaders
     .RequireAuthorization(Policies.Viewer);

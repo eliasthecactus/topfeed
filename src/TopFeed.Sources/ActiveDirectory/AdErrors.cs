@@ -200,6 +200,21 @@ public static partial class AdErrors
         };
     }
 
+    /// <summary>
+    /// Why Active Directory refused somebody whose password was right; null when the password was wrong. It gives these
+    /// reasons only after a right password, so they tell a stranger nothing. A locked account is not one of them.
+    /// </summary>
+    internal static string? PersonRefused(string? diagnostic) => (diagnostic is null ? null : AdDataCode().Match(diagnostic) is { Success: true } m ? m.Groups[1].Value.ToLowerInvariant() : null) switch
+    {
+        "530" => "Your account may not sign in at this time.",
+        "531" => "Your account may not sign in from TopFeed's server. Ask your administrator.",
+        "532" => "Your password has expired. Change it in Windows, then sign in here.",
+        "533" => "Your account is disabled.",
+        "701" => "Your account has expired.",
+        "773" => "You have to change your password first. Do that in Windows, then sign in here.",
+        _ => null,
+    };
+
     private static IEnumerable<Exception> Flatten(Exception? e)
     {
         for (var depth = 0; e is not null && depth < 10; depth++, e = e.InnerException)

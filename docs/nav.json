@@ -95,6 +95,7 @@
       "admin/fields",
       "admin/support-links",
       "admin/notifications",
+      "admin/sign-in",
       "admin/api-keys",
       "admin/certificates",
       "admin/network-access",

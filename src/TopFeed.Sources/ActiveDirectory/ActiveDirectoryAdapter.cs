@@ -207,32 +207,8 @@ public sealed class ActiveDirectoryAdapter(ILogger<ActiveDirectoryAdapter> logge
         }
     }
 
-    private async Task<LdapConnection> ConnectAsync(IntegrationConfig config, AdTarget target, TlsProbe tls, CancellationToken ct)
-    {
-        var bindDn = config.RequiredSetting("bindDn");
-        var password = config.RequiredSecret("password");
-        // The chain is validated by the platform; CA certificates uploaded in the admin UI are accepted in addition.
-        // There is no trust-all option. The probe keeps the reason when a certificate is rejected.
-        var options = new LdapConnectionOptions();
-        if (target.Security == LdapSecurity.Ldaps) options.UseSsl();
-        options.ConfigureRemoteCertificateValidationCallback(tls.Wrap(trustedCas is null ? null : trustedCas.Validate));
-        var conn = new LdapConnection(options) { ConnectionTimeout = 15_000 };
-        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        connectCts.CancelAfter(TimeSpan.FromSeconds(30));
-        try
-        {
-            await AdStep.RunAsync(AdStage.Connect, async () => { await conn.ConnectAsync(target.Host, target.Port, connectCts.Token).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
-            if (target.Security == LdapSecurity.StartTls)
-                await AdStep.RunAsync(AdStage.StartTls, async () => { await conn.StartTlsAsync(connectCts.Token).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
-            await AdStep.RunAsync(AdStage.Bind, async () => { await conn.BindAsync(LdapConnection.LdapV3, bindDn, password, connectCts.Token).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
-            return conn;
-        }
-        catch
-        {
-            conn.Dispose();
-            throw;
-        }
-    }
+    private Task<LdapConnection> ConnectAsync(IntegrationConfig config, AdTarget target, TlsProbe tls, CancellationToken ct) =>
+        AdSession.OpenAsync(target, config.RequiredSetting("bindDn"), config.RequiredSecret("password"), tls, trustedCas, TimeSpan.FromSeconds(30), ct);
 
     private static AdComputer ToComputer(LdapEntry e)
     {

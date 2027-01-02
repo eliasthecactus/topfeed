@@ -195,7 +195,7 @@ Set `TZ` to your time zone, for example `Europe/Berlin`. Without it the times on
 3. If TOPdesk or other internal systems use certificates from a company certificate authority, upload that authority on the same page.
 4. Add the TOPdesk integration and the sources. Everything starts in dry run.
 
-For people who only look things up, the administrator adds viewers on the Account page. Entra ID sign-in can be added as a second way in. See [Entra ID sign-in](https://eliasthecactus.github.io/topfeed/install/entra-id).
+Who else may sign in is set up on the page Sign-in: local users who only look things up, and people and groups of Active Directory or Entra ID, each with a role. See [Sign-in](https://eliasthecactus.github.io/topfeed/admin/sign-in).
 
 ## Try it locally from source
 

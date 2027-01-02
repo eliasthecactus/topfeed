@@ -29,7 +29,13 @@ public sealed record LocalViewers
 /// <summary>An account that signed in locally, with the stamp its session carries.</summary>
 public sealed record LocalAccount(string Username, string Role, string Stamp);
 
-public enum SignInResult { Success, Failed, LockedOut }
+/// <summary><see cref="Refused"/>: the password is right, but the directory does not let the person in (expired, for example).
+/// <see cref="Unavailable"/>: the directory did not answer.</summary>
+public enum SignInResult { Success, Failed, LockedOut, Refused, Unavailable }
+
+/// <summary>The answer to a name and password: on success either a local account or a session of a directory.</summary>
+/// <param name="Message">For the person, with <see cref="SignInResult.Refused"/> and <see cref="SignInResult.Unavailable"/>.</param>
+public sealed record SignInAnswer(SignInResult Result, LocalAccount? Account = null, ExternalSession? Session = null, string? Message = null);
 
 /// <summary>
 /// The accounts kept in the program itself: the built-in administrator, and the viewers an administrator adds.
@@ -46,11 +52,17 @@ public sealed class LocalAdminService
     public const int MaxPasswordLength = 256;
     private const int MaxFailures = 5;
     private static readonly TimeSpan LockoutTime = TimeSpan.FromMinutes(5);
+    /// <summary>With a directory a failed sign-in takes at least this long: how long it takes must not tell which names exist.</summary>
+    private static readonly TimeSpan FailureTakes = TimeSpan.FromSeconds(1);
 
     private readonly IStateStore _store;
     private readonly ILogger<LocalAdminService> _log;
     private readonly TimeProvider _time;
     private readonly Product _product;
+    private readonly IExternalSignIn? _external;
+    /// <summary>Without <see cref="_external"/>: what the configuration says.</summary>
+    private readonly bool _entraInConfiguration;
+    private readonly bool _setupAsked;
     private readonly PasswordHasher<string> _hasher = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     // One sign-in at a time per client address. A fixed set of locks shared by hash: nothing to create, grow or clear.
@@ -67,14 +79,16 @@ public sealed class LocalAdminService
     private volatile StampCache? _stamp;
     private static readonly TimeSpan StampCacheTime = TimeSpan.FromSeconds(30);
 
-    public LocalAdminService(IStateStore store, IConfiguration config, ILogger<LocalAdminService> log, TimeProvider? time = null, Product? product = null)
+    public LocalAdminService(IStateStore store, IConfiguration config, ILogger<LocalAdminService> log, TimeProvider? time = null, Product? product = null, IExternalSignIn? external = null)
     {
         _store = store;
         _log = log;
         _time = time ?? TimeProvider.System;
         _product = product ?? Product.TopFeed;
         Enabled = IsEnabled(config);
-        SetupOffered = Enabled && (string.IsNullOrWhiteSpace(config["AzureAd:ClientId"]) || config.GetValue<bool?>("LocalAdmin:Enabled") == true);
+        _external = external;
+        _entraInConfiguration = !string.IsNullOrWhiteSpace(config["AzureAd:ClientId"]);
+        _setupAsked = config.GetValue<bool?>("LocalAdmin:Enabled") == true || config.GetValue("LocalAdmin:Reset", false);
         SetupWindow = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("LocalAdmin:SetupWindowMinutes", 5), 1, 60));
         StartedAt = _time.GetUtcNow();
         _dummyHash = _hasher.HashPassword("", Guid.NewGuid().ToString());
@@ -86,15 +100,16 @@ public sealed class LocalAdminService
     /// </summary>
     public static bool IsEnabled(IConfiguration config) => config.GetValue<bool?>("LocalAdmin:Enabled") ?? true;
 
-    /// <summary>False when sign-in is left to Entra ID only (<c>LocalAdmin:Enabled=false</c>).</summary>
+    /// <summary>False when sign-in is left to Entra ID or Active Directory only (<c>LocalAdmin:Enabled=false</c>).</summary>
     public bool Enabled { get; }
 
     /// <summary>
-    /// Whether the anonymous first-start setup page may create the account. Next to Entra ID only when
-    /// <c>LocalAdmin:Enabled=true</c> is set explicitly: an Entra ID installation that never had a local administrator
-    /// must not offer the setup to the first visitor after every restart. <c>LocalAdmin:Password</c> works either way.
+    /// Whether the anonymous first-start setup page may create the account. Next to Entra ID or Active Directory only when
+    /// <c>LocalAdmin:Enabled=true</c> or <c>LocalAdmin:Reset=true</c> is set explicitly: an installation that never had a
+    /// local administrator must not offer the setup to the first visitor after every restart. <c>LocalAdmin:Password</c>
+    /// works either way.
     /// </summary>
-    public bool SetupOffered { get; }
+    public bool SetupOffered => Enabled && (_setupAsked || !(_external?.Available ?? _entraInConfiguration));
 
     /// <summary>Number of client addresses with failed sign-ins that are remembered right now.</summary>
     public int TrackedAddresses => _failures.Count;
@@ -271,7 +286,18 @@ public sealed class LocalAdminService
     /// <summary>Checks a local sign-in. On success with the account, its role and the stamp for the session.</summary>
     public async Task<(SignInResult Result, LocalAccount? Account)> VerifyAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
     {
+        var answer = await SignInAsync(username, password, remoteAddress, ct);
+        return (answer.Result, answer.Account);
+    }
+
+    /// <summary>
+    /// Checks a name and password: first the local accounts, then Active Directory when it is on. The name of a local account
+    /// is only checked here, so its password never leaves the program and the administrator gets in whatever the directory does.
+    /// </summary>
+    public async Task<SignInAnswer> SignInAsync(string username, string password, string? remoteAddress, CancellationToken ct = default)
+    {
         username = username.Trim();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var now = _time.GetUtcNow();
         // Counted per client address, whatever name is tried: one address cannot guess on, and a stranger cannot lock
         // the administrator out from elsewhere. The rate limit (20 attempts per address in 5 minutes) applies as well.
@@ -284,10 +310,10 @@ public sealed class LocalAdminService
             if (_failures.TryGetValue(key, out var f))
             {
                 if (f.Until <= now) _failures.TryRemove(key, out _);
-                else if (f.Count >= MaxFailures) return (SignInResult.LockedOut, null);
+                else if (f.Count >= MaxFailures) return new SignInAnswer(SignInResult.LockedOut);
             }
 
-            var (admin, viewers) = await ReadAccountsAsync(ct);
+            var (admin, viewers) = Enabled ? await ReadAccountsAsync(ct) : (null, []);
             // The administrator first: a viewer can never stand in for the account with that name.
             var (hash, account) = admin is not null && SameName(admin.Username, username)
                 ? (admin.PasswordHash, new LocalAccount(admin.Username, Roles.Admin, Stamp(admin)))
@@ -302,14 +328,31 @@ public sealed class LocalAdminService
             {
                 _failures.TryRemove(key, out _);
                 _log.LogInformation("Local account {Username} signed in from {RemoteAddress}", account.Username, remoteAddress);
-                return (SignInResult.Success, account);
+                return new SignInAnswer(SignInResult.Success, account);
+            }
+
+            if (_external is { Directory: true } external)
+            {
+                if (account is null && username.Length > 0 && password.Length is > 0 and <= MaxPasswordLength)
+                {
+                    var answer = await external.SignInAsync(username, password, ct);
+                    if (answer is { Result: SignInResult.Success, Session: { } session })
+                    {
+                        _failures.TryRemove(key, out _);
+                        _log.LogInformation("{Username} signed in with Active Directory from {RemoteAddress} as {Role}", session.Login, remoteAddress, session.Role);
+                        return answer;
+                    }
+                    if (answer.Result is SignInResult.Refused or SignInResult.Unavailable) return answer;
+                }
+                if (FailureTakes - System.Diagnostics.Stopwatch.GetElapsedTime(started) is { Ticks: > 0 } rest) await Task.Delay(rest, ct);
+                now = _time.GetUtcNow();
             }
 
             PruneFailures(now);
             var entry = _failures.AddOrUpdate(key, _ => (1, now + LockoutTime), (_, old) => old.Until <= now ? (1, now + LockoutTime) : (old.Count + 1, now + LockoutTime));
-            _log.LogWarning("Failed local sign-in from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
+            _log.LogWarning("Failed sign-in from {RemoteAddress} ({Count} in a row)", remoteAddress, entry.Count);
             if (entry.Count == MaxFailures) await _store.AuditAsync(Note("system", $"sign-in from {remoteAddress ?? "unknown address"} locked for {LockoutTime.TotalMinutes:0} minutes after {MaxFailures} failed attempts"), ct);
-            return (entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed, null);
+            return new SignInAnswer(entry.Count >= MaxFailures ? SignInResult.LockedOut : SignInResult.Failed);
         }
         finally
         {
@@ -359,12 +402,14 @@ public sealed class LocalAdminService
         }
     }
 
-    // ---------- viewers (managed by an administrator on the Account page) ----------
+    // ---------- viewers (managed by an administrator on the page Sign-in, in the proxy on the Account page) ----------
 
     private const string ViewerArea = "local_viewer";
     private const string NameOfViewer = "A viewer already has this user name. Choose another one.";
 
     private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public async Task<LocalAdminState?> AdministratorAsync(CancellationToken ct = default) => (await ReadAccountsAsync(ct)).Admin;
 
     public async Task<IReadOnlyList<LocalViewerState>> ViewersAsync(CancellationToken ct = default) =>
         (await ReadAccountsAsync(ct)).Viewers.OrderBy(v => v.Username, StringComparer.OrdinalIgnoreCase).ToList();
@@ -379,7 +424,7 @@ public sealed class LocalAdminService
             if ((ValidateUsername(username) ?? ValidatePassword(password, confirm, username)) is { } error) return error;
             if (items.Any(v => SameName(v.Username, username))) return NameOfViewer;
             if (admin is not null && SameName(admin.Username, username)) return "The administrator has this user name. Choose another one.";
-            if (items.Count >= MaxViewers) return $"There can be at most {MaxViewers} viewers. Use Entra ID for more.";
+            if (items.Count >= MaxViewers) return $"There can be at most {MaxViewers} viewers. For more people, use Active Directory or Entra ID (page Sign-in).";
             items.Add(new LocalViewerState { Username = username, PasswordHash = _hasher.HashPassword(username, password), CreatedAt = now, CreatedBy = by, PasswordChangedAt = now });
             return null;
         }, ct);

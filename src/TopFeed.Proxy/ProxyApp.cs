@@ -59,7 +59,7 @@ public sealed class ProxyApp
         {
             builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
             var secure = !development && ServerCertificateService.IsEnabled(builder.Configuration, builder.Environment);
-            builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o => LocalSignIn.ConfigureSession(o, "topfeed_proxy_session", secure, localAccounts: true));
+            builder.Services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, o => LocalSignIn.ConfigureSession(o, "topfeed_proxy_session", secure));
             builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider, LocalSessionRevalidator>();
         }
         builder.Services.AddAuthorizationBuilder().AddPolicy(Policies.Admin, p => p.RequireRole(Roles.Admin)).AddPolicy(Policies.Viewer, p => p.RequireRole(Roles.Admin, Roles.Viewer));
@@ -83,7 +83,7 @@ public sealed class ProxyApp
         await app.Services.GetRequiredService<ProxyIntegrations>().LoadAsync();
         if (!devAuth) await app.PrepareAdministratorAsync();
 
-        app.UseSecurityHeaders(entraConfigured: false);
+        app.UseSecurityHeaders();
         if (!development)
         {
             app.UseExceptionHandler("/error", createScopeForErrors: true);
@@ -100,7 +100,7 @@ public sealed class ProxyApp
 
         app.MapStaticAssets().AllowAnonymous();
         app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous();
-        if (!devAuth) app.MapAccountEndpoints(entraConfigured: false);
+        if (!devAuth) app.MapAccountEndpoints();
         app.Map("/error", () => Results.Problem("Something went wrong. The error is in the log of the proxy.", statusCode: 500)).AllowAnonymous();
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null).RequireAuthorization(Policies.Viewer);
         await app.RunAsync();

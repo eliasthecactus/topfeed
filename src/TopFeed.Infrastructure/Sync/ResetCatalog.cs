@@ -86,6 +86,7 @@ public static class ResetCatalog
         [SettingKeys.DryRun] = ResetGroup.Kept,
         [SettingKeys.ReverseProxy] = ResetGroup.Kept,
         [SettingKeys.NetworkAccess] = ResetGroup.Kept,
+        [SettingKeys.SignIn] = ResetGroup.Kept,
         // Forwarding of the audit log: a reset is still sent to the syslog server.
         [SettingKeys.Syslog] = ResetGroup.Kept,
         [CertificateAlerts.ServerCertificateKey] = ResetGroup.Kept,

@@ -41,7 +41,7 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | --- | --- | --- |
 | `ConnectionStrings__TopFeed` | Set by the compose file, and by the all-in-one image (unix socket inside the container) | PostgreSQL connection string |
 | `ASPNETCORE_ENVIRONMENT` | `Production` in the image | `Development` signs every visitor in as admin without a password and switches built-in HTTPS off. Never use it on a reachable server. |
-| `LocalAdmin__Enabled` | `true` | The local administrator and the first-start setup. `false` means Entra ID only and then needs `AzureAd__ClientId`. |
+| `LocalAdmin__Enabled` | `true` | The local administrator and the first-start setup. `false` switches the local accounts off. It needs Active Directory or Entra ID, set up on the page [Sign-in](../admin/sign-in.md) or with `AzureAd__ClientId`; without one of them TopFeed does not start. |
 | `LocalAdmin__SetupWindowMinutes` | `5` | Minutes after start in which the administrator password can be chosen. 1 to 60. |
 | `LocalAdmin__Reset` | `false` | `true` removes the local administrator at start, so the setup opens again. For a forgotten password. Remove it afterwards. |
 | `LocalAdmin__Password` | empty | Creates the local administrator at start with this password, without the browser setup. Only while no administrator exists: a password changed later is never replaced. At least 12 characters; an unusable value is reported in the log and the browser setup stays available. Together with `LocalAdmin__Reset=true` it sets the password again at every start. |
@@ -54,9 +54,10 @@ ASP.NET Core configuration keys use `:` in `appsettings.json` and `__` in enviro
 | `Tls__PublicPort` | not set | The HTTPS port clients use from outside, for example `443`. Target of the redirect from plain HTTP. Without it the redirect goes to the listening port. |
 | `Tls__Hostnames` | empty | Names and IP addresses for the self-signed certificate, separated by commas. The host of `Agent__PublicUrl`, the machine name, `localhost`, `127.0.0.1` and `::1` are always included. A name that is not a valid host name or IP address is left out with a warning in the log. The names also count as known host names for the agent scripts (see `Agent__PublicUrl`). |
 | `ASPNETCORE_HTTP_PORTS` | `8080` in the image | Only used when built-in HTTPS is off: the plain HTTP port |
-| `AzureAd__Instance` | `https://login.microsoftonline.com/` | Entra ID authority. All `AzureAd__` settings are optional: Entra ID is a second way to sign in. |
-| `AzureAd__TenantId` | empty | Tenant ID |
-| `AzureAd__ClientId` | empty | Application (client) ID. Setting it switches Entra ID sign-in on. |
+| `AzureAd__Instance` | `https://login.microsoftonline.com/` | Entra ID authority. All `AzureAd__` settings are optional: you can set Entra ID up on the page [Sign-in](../admin/sign-in.md) instead. |
+| `AzureAd__TenantId` | empty | Tenant ID. Counts until Entra ID is changed and saved on the page Sign-in. |
+| `AzureAd__ClientId` | empty | Application (client) ID. Setting it switches Entra ID sign-in on, until it is changed and saved on the page Sign-in. |
+| `AzureAd__ClientSecret` | empty | Optional: to search people and groups on the page Sign-in. Counts together with the client ID above. |
 | `AzureAd__CallbackPath` | `/signin-oidc` | Redirect path |
 | `AzureAd__SignedOutCallbackPath` | `/signout-callback-oidc` | Sign-out redirect path |
 | `DataProtection__KeyDirectory` | `/keys` in the standard image, `/data/keys` in the all-in-one image, `<content root>/.keys` otherwise | Folder of the key ring |

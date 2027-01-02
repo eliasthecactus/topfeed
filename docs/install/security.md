@@ -3,7 +3,7 @@
 This page describes the security model as it is implemented: who can do what, how secrets are stored, and which paths need to be reachable from where.
 
 > [!WARNING]
-> The optional Entra ID sign-in is tested against a stand-in, not against a real tenant. Verify role assignment and sign-out in your environment before you rely on them. See [Status and known limitations](../status.md).
+> The optional sign-in with Active Directory and Entra ID is tested against stand-ins, not against a real directory. Verify roles and sign-out in your environment before you rely on them. See [Status and known limitations](../status.md).
 
 ## Trust boundaries
 
@@ -44,7 +44,8 @@ flowchart LR
 | --- | --- | --- |
 | Local administrator | User name and password, session cookie | Admin UI and `POST /api/v1/admin/run`, admin role |
 | Local viewers | User name and password, session cookie | Admin UI, viewer role |
-| Admins and viewers from Entra ID (optional) | OpenID Connect with app roles | Admin UI and `POST /api/v1/admin/run` |
+| People from Active Directory (optional) | User name and password, checked by a domain controller over LDAPS or StartTLS; then a session cookie | Admin UI and `POST /api/v1/admin/run`, role from the page [Sign-in](../admin/sign-in.md) |
+| People from Entra ID (optional) | OpenID Connect; then a session cookie | Admin UI and `POST /api/v1/admin/run`, role from the page Sign-in or an app role |
 | Push agent, reporting | `X-Agent-Id` and `X-Agent-Secret`, one credential per device | `POST /api/v1/ingest/device` |
 | Push agent, registering | Nothing, or an enrollment key | `POST /api/v1/agent/enroll` |
 | [Integration proxy](../admin/integration-proxies.md#security) | `X-Proxy-Secret`, one secret per proxy, after an admin approved it | `/api/v1/proxy/*`: registration, contact, records of its integrations, requests of push agents behind it |
@@ -60,7 +61,7 @@ flowchart LR
 - Roles: `TopFeed.Viewer` can read, `TopFeed.Admin` can change. An admin is also a viewer.
 - Every page requires at least the viewer role.
 - Every change action checks the admin role in server-side code (Blazor Server runs page logic on the server). The read-only state of inputs is not the only protection.
-- The local administrator always has the admin role, local viewers always the viewer role. For Entra ID users the app role decides.
+- The local administrator always has the admin role, local viewers always the viewer role. For people from Active Directory and Entra ID the list on the page [Sign-in](../admin/sign-in.md) decides, and in Entra ID also an app role.
 - A content security policy allows scripts, fonts and connections only from TopFeed itself, no scripts written into a page, and no page of TopFeed inside another site's frame. The one exception is the [card inside TOPdesk](#cards-inside-topdesk), while an admin has it switched on. Styles written into a page are allowed, because the interface library needs them.
 
 ### The local administrator
@@ -73,17 +74,30 @@ flowchart LR
 - Creation, password changes, a lock and a reset are written to the audit log.
 - `LocalAdmin__Reset=true` removes the account at start. Whoever can change the container's configuration can therefore take over the administrator. That is the same level of access as reading the database and the key ring.
 - `LocalAdmin__Password` (or `LocalAdmin__PasswordFile`) creates the account at start without the browser setup, for unattended installations. It only applies while no administrator exists and never replaces a password that was changed later. The password is then readable by everyone who can read the container's configuration, so prefer the file form with a container secret, change the password after the first sign-in and remove the setting.
-- `LocalAdmin__Enabled=false` switches the account off. Sign-in is then Entra ID only. Without the setting the account stays on, also when Entra ID is configured: it is the way back in when Entra ID sign-in or its roles do not work. Next to Entra ID the setup page is only offered when `LocalAdmin__Enabled=true` is set explicitly; otherwise create the account with `LocalAdmin__Password` or `LocalAdmin__PasswordFile`. An installation that signs in with Entra ID and never had a local administrator therefore does not offer the setup to the first visitor after a restart.
-- With Entra ID as the only sign-in, `/api/*` answers 401 or 403 and never a redirect to Microsoft.
-- Sign-out of a user who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the user in again at once. The other way round it does not work: a role taken away, a blocked account or a sign-out elsewhere counts from the next sign-in on, not for a TopFeed session that is open.
-- With Entra ID configured, the pages are not forced to the setup form while no local administrator exists: Entra ID users can sign in even if nobody chose a local password in time.
+- The account stays on next to Active Directory and Entra ID: it is the way back in when they do not work. The web interface cannot switch it off. Its name is only checked in TopFeed, so its password never goes to a domain controller.
+- `LocalAdmin__Enabled=false` in the configuration switches the local accounts off. Sign-in is then with Active Directory or Entra ID only.
+- Next to Active Directory or Entra ID the setup page is only offered when `LocalAdmin__Reset=true` or `LocalAdmin__Enabled=true` is set explicitly; otherwise create the account with `LocalAdmin__Password` or `LocalAdmin__PasswordFile`. An installation that never had a local administrator therefore does not offer the setup to the first visitor after a restart.
+- Without a session, `/api/*` answers 401 or 403 and never a redirect to Microsoft.
+- With Active Directory or Entra ID set up, the pages are not forced to the setup form while no local administrator exists: their people can sign in even if nobody chose a local password in time.
+
+### People from Active Directory and Entra ID
+
+- Nobody gets in by having an account: a person or one of the person's groups must be in the list on the page [Sign-in](../admin/sign-in.md), or have an app role in Entra ID. Only an administrator can change the list, and every change is in the audit log.
+- **Active Directory.** The connection is always encrypted and the certificate is checked; there is no option without. TopFeed looks the person up with its own account, and only asks Active Directory about the password of somebody who may sign in. The password is neither stored nor logged. An empty password is refused before it gets there, because LDAP would take it for an anonymous sign-in.
+- A failed sign-in says the same for a wrong password, an unknown name and a person without access, and takes at least a second in every case. Only who enters the right password learns that it has expired or must be changed.
+- After 4 wrong passwords for one person within 15 minutes, from all addresses together, TopFeed stops asking Active Directory about this person. So a stranger cannot lock the account there. The limits per client address apply as well.
+- There is no second factor with Active Directory. Use Entra ID with Conditional Access if you need one.
+- **Entra ID.** One tenant only: "common" and "organizations", which let in people of every company, are refused. TopFeed gets a signed ID token and keeps the name, the ID and the groups that are in the list, not the token.
+- The role is worked out again at every request from the current list. Membership in groups and whether the account is enabled are asked again after 5 minutes; for Entra ID this needs a client secret. If the directory does not answer, a session goes on for at most 12 hours.
+- Sign-out of somebody who came through Entra ID also ends the Entra ID session (OpenID Connect sign-out). Otherwise the next page would sign the person in again at once. The other way round it does not work.
+- The password of TopFeed's account in Active Directory and the client secret are encrypted in the database and never shown again.
 
 ### Local viewers
 
-- An administrator adds and removes them on the Account page and sets new passwords there. At most 200; for more people use Entra ID.
+- An administrator adds and removes them on the page [Sign-in](../admin/sign-in.md#local-users) and sets new passwords there. At most 200; for more people use Active Directory or Entra ID.
 - The rules for the password, its storage, the lock after failed sign-ins and the session are those of the local administrator. A viewer can change the own password, nothing else.
 - Removing a viewer, a new password and switching local sign-in off end the sessions of that viewer, open pages within a minute.
-- A user name exists only once. A viewer stays a viewer: to give someone admin rights, use Entra ID.
+- A user name exists only once. A viewer stays a viewer: to give someone admin rights, use Active Directory or Entra ID.
 - `LocalAdmin__Reset=true` and a reset of the data keep the viewers. "Reset everything" removes them.
 - Adding, removing and password changes are in the audit log, without the password.
 
@@ -230,7 +244,7 @@ A container does not see the certificate store of its host. If an internal syste
 
 | | |
 | --- | --- |
-| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, the sign-in with Entra ID, CrowdStrike, SentinelOne, Tenable OT Security, Splashtop, the Lenovo warranty lookup, LDAPS to Active Directory, SMTP |
+| Used for | TOPdesk, vCenter, Microsoft Graph and Azure with the Entra ID token requests for them, the sign-in with Entra ID and Active Directory, CrowdStrike, SentinelOne, Tenable OT Security, Splashtop, the Lenovo warranty lookup, LDAPS to Active Directory, SMTP |
 | Not used for | The PostgreSQL connection and the certificate named in `DataProtection__CertificateThumbprint`. These use the system store (`SSL_CERT_DIR`). |
 | How it decides | The system's authorities are tried first. Only if the chain is not trusted there, it is checked again against the uploaded root certificates. That second check also requires the certificate to be meant for servers (extended key usage "server authentication", or none at all): a client or user certificate from the same PKI is refused. |
 | Still checked | The host name. An uploaded authority never makes a certificate for another name acceptable. There is no "trust everything" switch. |

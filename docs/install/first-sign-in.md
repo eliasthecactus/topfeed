@@ -1,6 +1,6 @@
 # First sign-in and administrator
 
-TopFeed has one local administrator. You choose the user name and password at the first start. The administrator can add [viewers](#viewers), who see everything and change nothing. Further administrators sign in through [Entra ID](./entra-id.md).
+TopFeed has one local administrator. You choose the user name and password at the first start. The administrator can add [viewers](#viewers), who see everything and change nothing. Further administrators and viewers can sign in with their account of Active Directory or Entra ID, see [Sign-in](../admin/sign-in.md).
 
 ## First start: the administrator
 
@@ -30,23 +30,16 @@ After 5 failed sign-ins in a row from one client address, sign-in from that addr
 ## The sign-in page
 
 - **First start.** While no administrator exists, every address leads to the setup form at `/setup`. Choose the user name and the password there within 5 minutes after the start.
-- **Sign-in** is at `/login` with the user name and password of the local administrator or of a viewer. If Entra ID is configured, the page also offers "Sign in with Microsoft".
+- **Sign-in** is at `/login` with the user name and password of the local administrator or of a viewer. With Active Directory switched on, people enter their Windows user name and password there. With Entra ID, the page also offers "Sign in with Microsoft".
 - After 5 failed attempts in a row, sign-in is locked for 5 minutes.
 
 ## The Account page
 
 Path `/account`, reached through the user name in the header.
 
-- **Change password** for a local account: current password, new password twice, at least 12 characters. The change ends all sessions of the account, including this one: the page goes to the sign-in form. Users signed in through Entra ID change their password there.
-- **Viewers** (administrators only): see below.
+- **Change password** for a local account: current password, new password twice, at least 12 characters. The change ends all sessions of the account, including this one: the page goes to the sign-in form. People who signed in with Active Directory or Entra ID change their password there.
 - **Sign out.** For an Entra ID user this also signs out at Microsoft.
 
 ## Viewers
 
-For people who need to look something up and have no Entra ID sign-in. A viewer sees every page; all inputs are read-only.
-
-1. Open the Account page as an administrator.
-2. Under **Viewers**, enter a user name and a password of at least 12 characters and select **Add viewer**.
-3. Give the password to the person in a safe way. They can change it on their own Account page.
-
-**New password** sets another password, for example when it was forgotten. **Remove** ends the account. Both sign the viewer out within a minute. There are at most 200 viewers.
+A viewer sees every page; all inputs are read-only. An administrator adds viewers on the page [Sign-in](../admin/sign-in.md): as a [local user](../admin/sign-in.md#local-users) with a password in TopFeed, or as a person or group of Active Directory or Entra ID.

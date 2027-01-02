@@ -55,6 +55,8 @@ public static class SourcesServiceCollectionExtensions
 
         services.TryAddSingleton<FalconTokenCache>();
         services.TryAddSingleton<IGraphCredentialFactory, GraphCredentialFactory>();
+        services.TryAddSingleton<SignIn.EntraSignIn>();
+        services.TryAddSingleton<AdSignIn>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, VCenterAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, IntuneAdapter>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISourceAdapter, AzureAdapter>());

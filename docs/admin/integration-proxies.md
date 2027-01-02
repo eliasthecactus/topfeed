@@ -163,4 +163,4 @@ TopFeed reads these:
 
 - A proxy behind another proxy.
 - Changing the settings of a proxy from TopFeed.
-- Entra ID sign-in and viewers in the proxy: it has one local administrator.
+- Sign-in with Active Directory or Entra ID in the proxy: it has local users only, the administrator and the viewers added on its Account page.

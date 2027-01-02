@@ -31,7 +31,7 @@ The spec (sections 12 to 14) defines the security and rollout requirements this 
 - A DNS name for the service, e.g. `topfeed.example.ch`, and a TLS certificate from a certificate authority the devices trust. The application starts with a self-signed certificate; you replace it in the admin UI (section 4).
 - Egress from the host only to the systems you connect: TOPdesk, `login.microsoftonline.com` and Graph (Intune, and Entra ID sign-in), the Falcon region host, Splashtop, the domain controllers on 636 (LDAPS), vCenter and the SMTP relay (spec 12.4). Nothing else: the image ships all files the server and the web UI need (no CDN, web fonts or update checks), so it runs in an air-gapped network.
 - Network path from the managed devices to the ingest endpoint (VPN or published, spec 15.2 question 5).
-- Optional: an Entra ID app registration as a second way to sign in (section 5).
+- Optional: a domain account or an Entra ID app registration, so that people sign in with their own account (section 5).
 
 ## 2. First start
 
@@ -132,7 +132,7 @@ All application settings are environment variables in `.env` (passed to the cont
 |---|---|---|---|
 | `ConnectionStrings__TopFeed` | set by Compose from `POSTGRES_*` | always | Npgsql connection string. Compose builds it; set it yourself only without Compose |
 | `ASPNETCORE_ENVIRONMENT` | `Production` | always | `Development` makes every visitor an admin without sign-in and switches built-in HTTPS off (never in production) |
-| `LocalAdmin__Enabled` | `true` | | Local administrator and first-start setup. `false` = Entra ID only (then `AzureAd__ClientId` is required) |
+| `LocalAdmin__Enabled` | `true` | | Local administrator and first-start setup. `false` = no local accounts (then Active Directory or Entra ID must be set up, section 5) |
 | `LocalAdmin__SetupWindowMinutes` | `5` | | Minutes after start in which the administrator can be created (1 to 60) |
 | `LocalAdmin__Reset` | `false` | forgotten password | `true` removes the local administrator at start; remove the setting afterwards |
 | `LocalAdmin__Password` | empty | unattended setup | Creates the administrator at start (at least 12 characters). Only while none exists; never replaces a changed password |
@@ -144,7 +144,7 @@ All application settings are environment variables in `.env` (passed to the cont
 | `Tls__Hostnames` | empty | recommended | Names for the self-signed certificate, comma-separated |
 | `AzureAd__Instance` | `https://login.microsoftonline.com/` | | Entra authority host |
 | `AzureAd__TenantId` | empty | with Entra ID | Directory (tenant) ID |
-| `AzureAd__ClientId` | empty | with Entra ID | Application (client) ID. Setting it adds Entra ID sign-in |
+| `AzureAd__ClientId` | empty | with Entra ID | Application (client) ID. Setting it adds Entra ID sign-in, until it is changed on the page Sign-in |
 | `AzureAd__CallbackPath` | `/signin-oidc` | | Redirect path, must match the redirect URI in Entra |
 | `AzureAd__SignedOutCallbackPath` | `/signout-callback-oidc` | | Post-logout redirect path |
 | `DataProtection__KeyDirectory` | `/keys` in the image | | Key ring directory (volume `dp-keys`) |
@@ -190,33 +190,16 @@ The change applies without a restart. Uploaded certificates are not renewed auto
 
 **Internal admin UI (spec 12.4):** if the ingest endpoint must be reachable from the internet, publish only `/api/v1/ingest/*`, `/api/v1/agent/*` and `/agent/*` there and keep the rest internal. `/api/v1/agent/*` is the registration (`enroll`), the check-in every 10 minutes (`checkin`) and the download of extensions (`extensions/<name>`); `/agent/*` are the agent scripts, which installed agents also fetch to update themselves. Without the check-in an agent reports only on its own interval and gets no update, no "Request data now" and no extensions. `caddy/Caddyfile` contains a commented example. In it, clients count as internal by their address, and the addresses of the Compose network (`TOPFEED_SUBNET`) are excluded on purpose: a connection Docker forwards itself (IPv6 to the IPv4-only Compose network, rootless Docker, Docker Desktop, a connection from the Docker host) reaches Caddy from the network's gateway, whoever the client is, and must not open the admin UI. Such clients get 403 there; give the Compose network IPv6 or reach the admin UI over IPv4 if that affects you.
 
-## 5. Entra ID app registration (optional)
+## 5. Sign-in with Active Directory or Entra ID (optional)
 
-Entra ID is a second way to sign in next to the local administrator; the sign-in page then shows "Sign in with Microsoft". With `LocalAdmin__Enabled=false` it is the only way. **This path has not been tested against a real tenant**, and the sign-in code changed when the local administrator was added. Test it with an admin and a viewer account before you rely on it.
+Both are set up in TopFeed on the page **Sign-in** (System), together with the people and groups who may sign in and their role. Nothing in `.env` is needed and no restart. The local administrator stays the way in when one of them does not work. **Neither has been tested against a real directory**: test with an admin and a viewer account before you rely on it.
 
-1. Entra admin center, **App registrations**, **New registration**. Name `TopFeed`, supported account types: *this organizational directory only*.
-2. Redirect URI: platform **Web**, `https://topfeed.example.ch/signin-oidc`. Under **Authentication**, "Implicit grant and hybrid flows", tick **ID tokens** (Microsoft refuses the sign-in with AADSTS700054 otherwise). "Access tokens" stays off.
-3. A client secret or certificate is not needed: the app only asks for an ID token, which Microsoft posts back signed.
-4. **App roles**, create two roles, allowed member types *Users/Groups*. The **Value** must match exactly (`src/TopFeed.Host/Security/DevAuthHandler.cs`, class `Roles`):
+- What to enter and what it does: [docs/admin/sign-in.md](../docs/admin/sign-in.md).
+- The app registration for Entra ID: [docs/install/entra-id.md](../docs/install/entra-id.md). The redirect URI is `https://topfeed.example.ch/signin-oidc`.
+- Egress: the domain controllers on 636 (LDAPS) or 389 (StartTLS); `login.microsoftonline.com` and, to search people and groups, `graph.microsoft.com`.
+- Recommended for Entra ID: a Conditional Access policy for the app (MFA, compliant device), spec 12.3. Active Directory has no second factor.
 
-   | Display name | Value | Access |
-   |---|---|---|
-   | TopFeed Admin | `TopFeed.Admin` | Everything: settings, integrations, dry run switch, API keys, manual runs |
-   | TopFeed Viewer | `TopFeed.Viewer` | Read-only UI |
-
-5. **Enterprise applications**, TopFeed, **Users and groups**, **Add user/group**: assign the admin group to `TopFeed.Admin` and the support group to `TopFeed.Viewer`. Group assignment needs Entra ID P1; otherwise assign users. Nested groups are not resolved.
-6. **Enterprise applications**, TopFeed, **Properties**: *Assignment required* = Yes, so that users without a role cannot obtain a token at all.
-7. Recommended: Conditional Access policy for this app (MFA, compliant device), spec 12.3.
-8. Copy **Directory (tenant) ID** and **Application (client) ID** into `.env`:
-
-   ```
-   AzureAd__TenantId=<tenant id>
-   AzureAd__ClientId=<client id>
-   ```
-
-No API permissions beyond the default `User.Read` (delegated) are needed for sign-in.
-
-**How roles reach the authorization policies:** Entra puts assigned app roles into the `roles` claim of the ID token. Microsoft.Identity.Web keeps `MapInboundClaims=true` on the OpenID Connect handler, so `roles` is mapped to `http://schemas.microsoft.com/ws/2008/06/identity/claims/role`, which is also the identity's role claim type. `RequireRole("TopFeed.Admin")` in `Program.cs` therefore works without extra mapping (`EntraSignInTests` signs in through the whole application with a token that has a `roles` claim).
+An installation that sets `AzureAd__TenantId` and `AzureAd__ClientId` in `.env` goes on to work. These values count until they are changed and saved on the page.
 
 ## 6. How agents reach the server
 
@@ -339,7 +322,7 @@ Alert on: `/health/ready` not 200 for 5 minutes; `/api/v1/health` status not `He
 - [ ] Local administrator created right after the first start, with a long password stored in the vault.
 - [ ] HTTPS certificate from a certificate authority the devices trust installed on the Certificates page; its expiry is in your calendar or monitoring.
 - [ ] Company certificate authority uploaded if internal systems need it; every integration's "Test connection" succeeds.
-- [ ] If Entra ID is used: app registration with both app roles, groups assigned, *Assignment required* on, Conditional Access; sign-in tested with an admin and a viewer account (viewer cannot change settings).
+- [ ] If Active Directory or Entra ID is used for signing in: "Test connection" succeeds, the list on the page Sign-in has only the groups that need access; sign-in tested with an admin, a viewer (cannot change settings) and somebody who is not in the list. Entra ID: Conditional Access.
 - [ ] If a reverse proxy is used: `ForwardedHeaders__Enabled=true` with only the proxy trusted; sign-in redirect uses `https`.
 - [ ] Admin UI reachable only internally; only `/api/v1/ingest/*`, `/api/v1/agent/*` and `/agent/*` published if agents come from outside.
 - [ ] `Agent__PublicUrl` set and `/agent/windows` shows that URL in the script.

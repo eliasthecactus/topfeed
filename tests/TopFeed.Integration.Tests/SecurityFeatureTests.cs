@@ -342,6 +342,7 @@ public sealed class LocalAdminTests
         Assert.False(await admin.IsSessionValidAsync(reset!.Stamp));
         Assert.Equal(SignInResult.Failed, (await admin.VerifyAsync("anna", last, null)).Result);
         Assert.Equal("beat", Assert.Single(await admin.ViewersAsync()).Username);
+        Assert.Equal("admin", (await admin.AdministratorAsync())?.Username);
 
         // Neither the stored accounts nor the audit log show a password.
         var stored = await p.QueryAsync(db => db.Settings.Where(s => s.Key == LocalAdminService.ViewersKey).Select(s => s.ValueJson).SingleAsync());

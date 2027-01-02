@@ -1,0 +1,135 @@
+@* The accounts whose password is kept here: the built-in administrator and the viewers. *@
+@inherits AppPage
+@inject LocalAdminService Admin
+@inject Product Product
+
+<SectionCard Title="Local users" Description="@Description">
+    @if (!Admin.Enabled)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false">Switched off by the configuration (LocalAdmin__Enabled=false), the administrator too. Remove that setting and restart @Product.Name to have a way back in.</FluentMessageBar>
+    }
+    else if (Loaded)
+    {
+        @if (_administrator is null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false">There is no local administrator yet. Start @Product.Name once with LocalAdmin__Reset=true and choose its password on the setup page, so that there is always a way in.</FluentMessageBar>
+        }
+        @if (_administrator is not null || _viewers.Count > 0)
+        {
+            <div class="tf-grid-scroll">
+                <table class="tf-table">
+                    <thead><tr><th>User name</th><th style="width:150px" title="Administrator: may change everything. Viewer: sees every page and changes nothing.">Role</th><th style="width:210px">Added</th><th style="width:150px">Password set</th><th style="width:230px"></th></tr></thead>
+                    <tbody>
+                        @if (_administrator is { } a)
+                        {
+                            <tr>
+                                <td><strong>@a.Username</strong><div class="tf-help">Built in, cannot be removed</div></td>
+                                <td>Administrator</td>
+                                <td><span title="@Fmt.Time(a.CreatedAt)">@Fmt.Date(a.CreatedAt)</span></td>
+                                <td><span title="@Fmt.Time(a.PasswordChangedAt)">@Fmt.Date(a.PasswordChangedAt)</span></td>
+                                <td>@if (_isAdministrator) { <a href="account">Change password</a> }</td>
+                            </tr>
+                        }
+                        @foreach (var v in _viewers)
+                        {
+                            <tr @key="v.Username">
+                                <td><strong>@v.Username</strong></td>
+                                <td>Viewer</td>
+                                <td><span title="@Fmt.Time(v.CreatedAt)">@Fmt.Date(v.CreatedAt) by @v.CreatedBy</span></td>
+                                <td><span title="@Fmt.Time(v.PasswordChangedAt)">@Fmt.Date(v.PasswordChangedAt)</span></td>
+                                <td>
+                                    @if (IsAdmin)
+                                    {
+                                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => Open(v.Username)" aria-label="@($"New password for {v.Username}")" Title="Set a new password, for example when it was forgotten. Ends the sessions of this user.">New password</FluentButton>
+                                        <FluentButton Size="ButtonSize.Small" Disabled="Busy" OnClick="() => Remove(v)" aria-label="@($"Remove the local user {v.Username}")" Title="Remove this user and end the sessions.">Remove</FluentButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (IsAdmin && !_open)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="Busy" OnClick="() => Open(null)" Title="Adds a user with a password kept here. Local users see every page and change nothing.">Add local user</FluentButton>
+            </div>
+        }
+        else if (IsAdmin)
+        {
+            <h3>@(_resetting is null ? "Add a local user" : $"New password for {_resetting}")</h3>
+            <div class="tf-form-stack">
+                @if (_resetting is null)
+                {
+                    <FluentTextInput Label="User name" @bind-Value="_name" Immediate="true" AutoComplete="off" Width="320px" />
+                }
+                <FluentTextInput Label="@($"Password (at least {LocalAdminService.MinPasswordLength} characters)")" TextInputType="TextInputType.Password" @bind-Value="_password" Immediate="true" AutoComplete="new-password" Width="320px" />
+                <FluentTextInput Label="Repeat password" TextInputType="TextInputType.Password" @bind-Value="_confirm" Immediate="true" AutoComplete="new-password" Width="320px" />
+            </div>
+            <div class="tf-row tf-mt-s">
+                @if (_resetting is null)
+                {
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrWhiteSpace(_name) || string.IsNullOrEmpty(_password))" OnClick="Add">Add user</FluentButton>
+                }
+                else
+                {
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(Busy || string.IsNullOrEmpty(_password))" OnClick="SetPassword">Set password</FluentButton>
+                }
+                <FluentButton Disabled="Busy" OnClick="Close">Cancel</FluentButton>
+            </div>
+            <p class="tf-help">@(_resetting is null ? "The user becomes a viewer: sees every page and changes nothing. " : "")Applies at once. Give the password to the person in a safe way; they can change it under their user name in the header.</p>
+        }
+    }
+</SectionCard>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? State { get; set; }
+    [Parameter] public string Description { get; set; } = "Accounts whose password is kept here. The built-in administrator can always sign in.";
+
+    private LocalAdminState? _administrator;
+    private IReadOnlyList<LocalViewerState> _viewers = [];
+    private bool _isAdministrator, _open;
+    private string? _name, _password, _confirm, _resetting;
+
+    protected override async Task LoadAsync()
+    {
+        (_administrator, _viewers) = (await Admin.AdministratorAsync(), await Admin.ViewersAsync());
+        _isAdministrator = IsAdmin && State is not null && (await State).User.HasClaim(System.Security.Claims.ClaimTypes.AuthenticationMethod, AccountEndpoints.LocalAuthenticationType);
+    }
+
+    private Task Add() => ChangeAsync(() => Admin.AddViewerAsync(_name ?? "", _password ?? "", _confirm ?? "", UserName), "User added.");
+
+    private Task SetPassword() => ChangeAsync(() => Admin.SetViewerPasswordAsync(_resetting ?? "", _password ?? "", _confirm ?? "", UserName), "Password set. The user has to sign in again.");
+
+    private async Task Remove(LocalViewerState v)
+    {
+        if (!await ConfirmAsync("Remove local user", $"Remove \"{v.Username}\"? The user can no longer sign in, and open pages end within a minute.", "Remove", destructive: true)) return;
+        await ChangeAsync(() => Admin.RemoveViewerAsync(v.Username, UserName), "User removed.");
+    }
+
+    private void Open(string? resetting)
+    {
+        Close();
+        (_open, _resetting) = (true, resetting);
+    }
+
+    private void Close()
+    {
+        _open = false;
+        _name = _password = _confirm = _resetting = null;
+    }
+
+    /// <summary>A refused change is shown and keeps what was typed.</summary>
+    private Task ChangeAsync(Func<Task<string?>> change, string success) => AdminAsync(async () =>
+    {
+        if (await change() is { } error)
+        {
+            await ToastError(error);
+            return;
+        }
+        Close();
+        await LoadAsync();
+        await ToastSuccess(success);
+    });
+}

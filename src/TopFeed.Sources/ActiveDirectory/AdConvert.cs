@@ -9,6 +9,47 @@ public static class AdConvert
     /// <summary>objectGUID (16 bytes, little-endian first three groups as in <see cref="Guid(byte[])"/>) → lowercase string.</summary>
     public static string? ObjectGuid(byte[]? bytes) => bytes is { Length: 16 } ? new Guid(bytes).ToString("D") : null;
 
+    /// <summary>A SID as text ("S-1-5-21-…-1104"); null when the bytes are not one.</summary>
+    public static string? Sid(byte[]? bytes)
+    {
+        if (bytes is not { Length: >= 8 } || bytes[0] != 1 || bytes.Length != 8 + bytes[1] * 4) return null;
+        var authority = 0L;
+        for (var i = 2; i < 8; i++) authority = (authority << 8) | bytes[i];
+        var sb = new StringBuilder(FormattableString.Invariant($"S-1-{authority}"));
+        for (var i = 8; i < bytes.Length; i += 4) sb.Append(CultureInfo.InvariantCulture, $"-{System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(i))}");
+        return sb.ToString();
+    }
+
+    /// <summary>The bytes of a SID given as text; null when it is not one.</summary>
+    public static byte[]? SidBytes(string? sid)
+    {
+        var parts = (sid ?? "").Split('-');
+        if (parts.Length is < 4 or > 18 || parts[0] != "S" || parts[1] != "1") return null;
+        if (!long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var authority) || authority >= 1L << 48) return null;
+        var bytes = new byte[8 + (parts.Length - 3) * 4];
+        (bytes[0], bytes[1]) = (1, (byte)(parts.Length - 3));
+        for (var i = 7; i >= 2; i--, authority >>= 8) bytes[i] = (byte)authority;
+        for (var i = 3; i < parts.Length; i++)
+        {
+            if (!uint.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out var part)) return null;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8 + (i - 3) * 4), part);
+        }
+        return bytes;
+    }
+
+    /// <summary>A value for an LDAP filter, so that nothing in it is read as part of the filter (RFC 4515).</summary>
+    public static string FilterValue(string value)
+    {
+        var sb = new StringBuilder(value.Length + 8);
+        foreach (var c in value)
+            if (c is '\\' or '*' or '(' or ')' or '\0') sb.Append(CultureInfo.InvariantCulture, $"\\{(int)c:x2}");
+            else sb.Append(c);
+        return sb.ToString();
+    }
+
+    /// <summary>Bytes for an LDAP filter.</summary>
+    public static string FilterValue(byte[] value) => string.Concat(value.Select(b => $"\\{b:x2}"));
+
     /// <summary>FILETIME (100 ns since 1601) as string, e.g. lastLogonTimestamp / pwdLastSet. 0 and "never" map to null.</summary>
     public static DateTimeOffset? FileTime(string? raw)
     {

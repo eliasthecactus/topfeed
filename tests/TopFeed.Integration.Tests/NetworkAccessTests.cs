@@ -286,7 +286,7 @@ public sealed class NetworkAccessTests
     {
         await using var p = await Pipeline.CreateAsync();
         await using var host = await StartAsync(p);
-        string[] signIn = ["/setup", "/login", "/logout", "/signed-out", "/sign-in-failed", "/access-denied", "/error"];
+        string[] signIn = ["/setup", "/login", "/login/microsoft", "/logout", "/signed-out", "/sign-in-failed", "/access-denied", "/error"];
         var open = host.Services.GetRequiredService<IEnumerable<EndpointDataSource>>().SelectMany(s => s.Endpoints).OfType<RouteEndpoint>()
             .Where(e => e.Metadata.GetMetadata<IAllowAnonymous>() is not null && e.Metadata.GetMetadata<AccessAreas>() is null)
             .Select(e => "/" + e.RoutePattern.RawText!.TrimStart('/')).Distinct().ToList();

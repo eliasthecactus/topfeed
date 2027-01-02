@@ -6,8 +6,7 @@ namespace TopFeed.Web.Security;
 /// <summary>The session cookie and the first start of a program with local accounts.</summary>
 public static class LocalSignIn
 {
-    /// <param name="localAccounts">Whether local accounts can sign in: only then there is a sign-in page.</param>
-    public static void ConfigureSession(CookieAuthenticationOptions o, string cookie, bool secure, bool localAccounts)
+    public static void ConfigureSession(CookieAuthenticationOptions o, string cookie, bool secure)
     {
         o.Cookie.Name = cookie;
         o.Cookie.HttpOnly = true;
@@ -15,21 +14,18 @@ public static class LocalSignIn
         o.Cookie.SecurePolicy = secure ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
         o.ExpireTimeSpan = TimeSpan.FromHours(12);
         o.SlidingExpiration = true;
-        o.AccessDeniedPath = "/access-denied";
-        if (localAccounts)
-        {
-            o.LoginPath = "/login";
-            o.ReturnUrlParameter = "returnUrl";
-        }
+        o.AccessDeniedPath = AccountEndpoints.AccessDeniedPath;
+        o.LoginPath = "/login";
+        o.ReturnUrlParameter = "returnUrl";
         // API endpoints return 401/403 instead of redirecting to HTML sign-in / access-denied pages.
         o.Events.OnRedirectToLogin = ApiGets(StatusCodes.Status401Unauthorized, o.Events.OnRedirectToLogin);
         o.Events.OnRedirectToAccessDenied = ApiGets(StatusCodes.Status403Forbidden, o.Events.OnRedirectToAccessDenied);
-        // Local sessions end when the password changes, the account is reset, or local sign-in is switched off.
+        // Sessions end when the account may no longer sign in: another password, an account that is gone, a changed list.
         var previous = o.Events.OnValidatePrincipal;
         o.Events.OnValidatePrincipal = async ctx =>
         {
             await previous(ctx);
-            if (ctx.Principal is not null) await AccountEndpoints.ValidateLocalSessionAsync(ctx);
+            if (ctx.Principal is not null) await AccountEndpoints.ValidateSessionAsync(ctx);
         };
     }
 

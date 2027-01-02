@@ -55,6 +55,7 @@ public static class NavPages
         ]),
         new("System",
         [
+            new("Sign-in", "sign-in", "How people sign in: local accounts, Active Directory and Entra ID, and which people and groups may do so with which role.", () => new Icons.Regular.Size20.PersonKey(), () => new Icons.Filled.Size20.PersonKey()),
             new("API keys", "api-keys", "Keys that let push agents register without approval, monitoring tools read detailed health, and Excel, Power BI and AI assistants read data.", () => new Icons.Regular.Size20.Key(), () => new Icons.Filled.Size20.Key()),
             new("Certificates", "certificates", "The HTTPS certificate of this server, the reverse proxy and the certificate authorities TopFeed trusts.", () => new Icons.Regular.Size20.Certificate(), () => new Icons.Filled.Size20.Certificate()),
             new("Network access", "network-access", "Which IP addresses and networks may open which part of TopFeed: the pages, the cards, the dashboards and more.", () => new Icons.Regular.Size20.ShieldGlobe(), () => new Icons.Filled.Size20.ShieldGlobe()),

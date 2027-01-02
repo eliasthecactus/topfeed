@@ -27,6 +27,8 @@ public static class SettingKeys
     public const string ReverseProxy = "reverse_proxy";
     /// <summary>Which addresses may open which part of TopFeed (<see cref="NetworkAccessConfig"/>).</summary>
     public const string NetworkAccess = "network_access";
+    /// <summary>Sign-in with Active Directory and Entra ID, and who may (<see cref="SignInConfig"/>).</summary>
+    public const string SignIn = "sign_in";
     public const string Syslog = "syslog";
     public const string Reporting = "reporting";
     /// <summary>Access for AI assistants (<see cref="Assistants.AssistantConfig"/>).</summary>

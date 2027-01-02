@@ -645,7 +645,7 @@ Template names and field IDs are mapped in the admin UI; TopFeed never assumes T
 
 ## 17. Admin UI
 
-Blazor Server + Fluent UI Blazor, local accounts or Entra ID login, roles `Admin` (everything) and `Viewer` (read-only). Pages:
+Blazor Server + Fluent UI Blazor, local accounts, Active Directory or Entra ID login, roles `Admin` (everything) and `Viewer` (read-only). Pages:
 
 | Page | Content |
 |---|---|

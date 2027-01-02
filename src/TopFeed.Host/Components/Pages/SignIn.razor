@@ -1,0 +1,447 @@
+@page "/sign-in"
+@inherits AppPage
+@using TopFeed.Sources.ActiveDirectory
+@using TopFeed.Sources.SignIn
+@inject SettingsStore Settings
+@inject SignInService SignIns
+@inject IntegrationStore Integrations
+@inject NavigationManager Nav
+@inject IConfiguration Configuration
+@inject IWebHostEnvironment Environment
+<PageTitle>Sign-in · TopFeed</PageTitle>
+
+<PageHeader Title="Sign-in" Docs="admin/sign-in" Description="How people sign in to TopFeed, and which people and groups may do so with which role. Local accounts always work; Active Directory and Entra ID come on top." />
+<ReadOnlyNotice IsAdmin="IsAdmin" />
+
+@if (_v is null)
+{
+    <SectionCard><LoadingSkeleton Rows="10" /></SectionCard>
+    return;
+}
+
+@if (_noSignIn)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" Title="No sign-in right now" Class="tf-block">
+        TopFeed runs in development mode, where everybody is an administrator. What you set up here counts once the sign-in is on (DevAuth__Enabled=false, or the Production environment).
+    </FluentMessageBar>
+}
+
+<LocalUsersCard Description="Accounts with a password kept in TopFeed. Their names and passwords are never sent to Active Directory or Microsoft, so the built-in administrator can sign in even when one of them does not work. Nothing on this page can remove it or switch it off." />
+
+<SectionCard Title="Active Directory" Description="People enter their Windows user name and password on the sign-in page of TopFeed. There is no second factor: if you need one, use Entra ID.">
+    <div class="tf-switch-row">
+        <FluentSwitch Label="Sign in with Active Directory" @bind-Value="_v.AdEnabled" Disabled="!IsAdmin" />
+    </div>
+    @if (_v.AdEnabled || _v.Servers.Count > 0)
+    {
+        @if (IsAdmin && _integrations.Count > 0)
+        {
+            <div class="tf-row tf-mt-s">
+                @foreach (var i in _integrations)
+                {
+                    <FluentButton Size="ButtonSize.Small" OnClick="() => TakeOver(i)" Title="Fills in the domain controller, the search base, the account and its password from this integration. Takes effect when you save.">Use the connection of "@i.Name"</FluentButton>
+                }
+            </div>
+        }
+        <div class="tf-form-grid tf-mt-s">
+            <div>
+                <div class="tf-label">Domain controllers</div>
+                <StringListEditor Items="_v.Servers" Validate="SignInService.CheckServer" ReadOnly="!IsAdmin" Monospace="true" ItemLabel="domain controller" Placeholder="dc1.corp.example.ch" EmptyText="None yet." OnChange="StateHasChanged" />
+                <div class="tf-field-help">If one does not answer, the next is asked. The certificate must name the server as you enter it.</div>
+            </div>
+            <div>
+                <FluentSelect Label="Encryption" TOption="Opt" TValue="string" Items="Encryptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" Value="@(_v.StartTls ? "starttls" : "ldaps")" ValueChanged="@(v => _v.StartTls = v == "starttls")" Disabled="!IsAdmin" Width="100%" />
+                <div class="tf-field-help">Always encrypted, because passwords go over this connection. If the certificate comes from your company CA, upload its root under <a href="certificates">Certificates</a>.</div>
+            </div>
+            <div>
+                <FluentTextInput Label="Port" @bind-Value="_v.Port" ReadOnly="!IsAdmin" Immediate="true" Placeholder="@(_v.StartTls ? "389" : "636")" Width="100%" Message="@(PortError ? "A number up to 65535." : null)" MessageState="@(PortError ? MessageState.Error : null)" />
+                <div class="tf-field-help">Empty: the standard port.</div>
+            </div>
+            <div>
+                <FluentTextInput Label="Search base" @bind-Value="_v.BaseDn" ReadOnly="!IsAdmin" Immediate="true" Placeholder="DC=corp,DC=example,DC=ch" Width="100%" />
+                <div class="tf-field-help">The domain, or the OU that contains the people and the groups.</div>
+            </div>
+            <div>
+                <FluentTextInput Label="Account of TopFeed" @bind-Value="_v.BindDn" ReadOnly="!IsAdmin" Immediate="true" Placeholder="svc-topfeed@corp.example.ch" Width="100%" AutoComplete="off" />
+                <div class="tf-field-help">Any ordinary domain account. TopFeed looks up people and groups with it and never writes.</div>
+            </div>
+            <div>
+                <FluentTextInput Label="Password of this account" TextInputType="TextInputType.Password" @bind-Value="_v.AdPassword" ReadOnly="!IsAdmin" Immediate="true" Width="100%" AutoComplete="new-password"
+                                 Placeholder="@(_takenOver is not null ? "Taken over from the integration" : _adPasswordSet ? "Saved. Type to replace it" : "Not set")" />
+                <div class="tf-field-help">Stored encrypted and never shown again.</div>
+            </div>
+        </div>
+        @if (IsAdmin)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentButton IconStart="@(new Icons.Regular.Size20.PlugConnected())" Disabled="Busy" OnClick="TestAd" Title="Signs in to every domain controller with the values above, saved or not, and looks for people below the search base.">Test connection</FluentButton>
+            </div>
+        }
+        @Result(_adTest)
+    }
+</SectionCard>
+
+<SectionCard Title="Entra ID" Description="People sign in at Microsoft, with the second factor and the rules your organisation has there. The sign-in page shows &quot;Sign in with Microsoft&quot;.">
+    <div class="tf-switch-row">
+        <FluentSwitch Label="Sign in with Microsoft (Entra ID)" @bind-Value="_v.EntraEnabled" Disabled="!IsAdmin" />
+    </div>
+    @if (_entraFromConfiguration)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" Class="tf-mt-s">These values come from the configuration (AzureAd__TenantId, AzureAd__ClientId). Once you change and save them here, the saved ones count and the configuration is no longer needed.</FluentMessageBar>
+    }
+    @if (_v.EntraEnabled || _v.ClientId is { Length: > 0 })
+    {
+        <details class="tf-guide" open="@(string.IsNullOrEmpty(_v.ClientId))">
+            <summary>How to set it up in Entra ID</summary>
+            <div class="tf-guide-body">
+                <ol>
+                    <li>Open the <a href="https://entra.microsoft.com" target="_blank" rel="noopener">Microsoft Entra admin center</a> as at least a <strong>Cloud Application Administrator</strong>.</li>
+                    <li><strong>Entra ID &gt; App registrations &gt; New registration</strong>. Name: for example <code>TopFeed</code>. Supported account types: <strong>Accounts in this organizational directory only</strong>. Redirect URI: platform <strong>Web</strong>, with this address:
+                        <CopyField Value="@RedirectUri" />
+                        People must open TopFeed with exactly this address. If there is a second one, add it too (<strong>Authentication</strong>).</li>
+                    <li>In the app registration: <strong>Authentication</strong>, tick <strong>ID tokens</strong> under "Implicit grant and hybrid flows", <strong>Save</strong>.</li>
+                    <li>From its <strong>Overview</strong>, copy the directory (tenant) ID and the application (client) ID into the fields below.</li>
+                    <li>So that you can search people and groups here: <strong>API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions</strong>, add <code>User.Read.All</code> and <code>GroupMember.Read.All</code>, then <strong>Grant admin consent</strong>. Under <strong>Certificates &amp; secrets</strong> create a client secret and copy its <strong>Value</strong> into the field below.</li>
+                </ol>
+                <p>Without step 5 sign-in works too. You then enter people and groups by their object ID, and for groups Entra ID has to put them into the token (<strong>Token configuration &gt; Add groups claim</strong>).</p>
+            </div>
+        </details>
+        <div class="tf-form-grid tf-mt-s">
+            <FluentTextInput Label="Directory (tenant) ID" @bind-Value="_v.TenantId" ReadOnly="!IsAdmin" Immediate="true" Placeholder="00000000-0000-0000-0000-000000000000" Width="100%" Class="tf-mono" />
+            <FluentTextInput Label="Application (client) ID" @bind-Value="_v.ClientId" ReadOnly="!IsAdmin" Immediate="true" Placeholder="00000000-0000-0000-0000-000000000000" Width="100%" Class="tf-mono" />
+            <div>
+                <FluentTextInput Label="Client secret (optional)" TextInputType="TextInputType.Password" @bind-Value="_v.EntraSecret" ReadOnly="@(!IsAdmin || _v.ClearEntraSecret)" Immediate="true" Width="100%" AutoComplete="new-password"
+                                 Placeholder="@(_entraSecretSet ? "Saved. Type to replace it" : "Not set")" />
+                <div class="tf-field-help">To search people and groups here, and to notice within minutes when somebody leaves a group. It expires: note the date.</div>
+                @if (_entraSecretSet && IsAdmin)
+                {
+                    <FluentCheckbox Label="Remove the saved secret" @bind-Value="_v.ClearEntraSecret" />
+                }
+            </div>
+        </div>
+        @if (IsAdmin)
+        {
+            <div class="tf-row tf-mt-s">
+                <FluentButton IconStart="@(new Icons.Regular.Size20.PlugConnected())" Disabled="Busy" OnClick="TestEntra" Title="Asks Microsoft whether the tenant exists and, with a client secret, whether TopFeed may read users and groups. Uses the values above, saved or not.">Test</FluentButton>
+            </div>
+        }
+        @Result(_entraTest)
+    }
+</SectionCard>
+
+<SectionCard Title="Who may sign in" Description="People and groups of Active Directory and Entra ID. Whoever is in the list, or in one of its groups, may sign in; everybody else is refused. Groups inside groups count too. If several entries fit, the higher role counts.">
+    @if (_v.Allowed.Count == 0)
+    {
+        <p class="tf-muted">Nobody yet. @(_v.AdEnabled || _v.EntraEnabled ? "Until you add somebody, only local accounts can sign in." : "Switch on Active Directory or Entra ID above to add people and groups.")</p>
+    }
+    else
+    {
+        <div class="tf-grid-scroll">
+            <table class="tf-table">
+                <thead><tr><th>Name</th><th style="width:150px">From</th><th style="width:210px" title="Administrator: may change everything. Viewer: sees every page and changes nothing.">Role</th><th style="width:210px">Added</th><th style="width:60px"></th></tr></thead>
+                <tbody>
+                    @foreach (var row in _v.Allowed)
+                    {
+                        <tr @key="row" class="@(IsOn(row.Source) ? null : "tf-row-off")">
+                            <td>
+                                <div class="tf-row tf-row-top">
+                                    <FluentIcon Value="@KindIcon(row.Kind)" Title="@(row.Kind == PrincipalKind.Group ? "Group" : "Person")" />
+                                    <div><strong title="@row.Id">@row.Name</strong><div class="tf-help">@(row.Kind == PrincipalKind.Group ? "Group" : "Person")@(row.Detail.Length > 0 ? ", " + row.Detail : "")</div></div>
+                                </div>
+                            </td>
+                            <td>@Name(row.Source)@if (!IsOn(row.Source)) { <div class="tf-warning-text tf-small">switched off</div> }</td>
+                            <td>
+                                <FluentSelect TOption="Opt" TValue="string" Items="RoleOptions" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" Value="@row.Role.ToString()" ValueChanged="v => SetRole(row, v)" Disabled="!IsAdmin" Width="180px" AriaLabel="@($"Role of {row.Name}")" />
+                            </td>
+                            <td><span title="@Fmt.Time(row.AddedAt)">@Fmt.Date(row.AddedAt) by @row.AddedBy</span></td>
+                            <td>
+                                @if (IsAdmin)
+                                {
+                                    <FluentButton Appearance="ButtonAppearance.Transparent" IconOnly="true" IconStart="@(new Icons.Regular.Size20.Delete())" Title="@($"Remove {row.Name} from the list. Takes effect when you save.")" aria-label="@($"Remove {row.Name}")" OnClick="() => _v.Allowed.Remove(row)" />
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    @if (IsAdmin && Sources.Count > 0)
+    {
+        <h3>Add people and groups</h3>
+        <div class="tf-row">
+            @if (Sources.Count > 1)
+            {
+                <FluentSelect Label="From" TOption="Opt" TValue="string" Items="Sources" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" Value="@Source.ToString()" ValueChanged="ChooseSource" Width="180px" />
+            }
+            @if (CanSearch)
+            {
+                <FluentTextInput Label="@(Source == SignInSource.EntraId ? "Name begins with" : "Name contains")" @bind-Value="_search" Immediate="true" @onkeydown="SearchKey" Width="300px" Placeholder="@(Sources.Count > 1 ? "Name of a person or group" : $"Person or group in {Name(Source)}")" AutoComplete="off" />
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Search())" Disabled="@(Busy || !SearchReady)" OnClick="Search" Title="Searches with the values above, saved or not. At least 2 characters.">Search</FluentButton>
+            }
+            else
+            {
+                <FluentSelect Label="Kind" TOption="Opt" TValue="string" Items="Kinds" OptionText="o => o?.Text ?? string.Empty" OptionValue="o => o?.Value" Value="@_manualKind.ToString()" ValueChanged="v => _manualKind = v == nameof(PrincipalKind.User) ? PrincipalKind.User : PrincipalKind.Group" Width="130px" />
+                <FluentTextInput Label="Object ID" @bind-Value="_manualId" Immediate="true" Width="330px" Class="tf-mono" Placeholder="00000000-0000-0000-0000-000000000000" AutoComplete="off" />
+                <FluentTextInput Label="Name (for this list)" @bind-Value="_manualName" Immediate="true" Width="220px" AutoComplete="off" />
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(Busy || !Guid.TryParse(_manualId, out _) || string.IsNullOrWhiteSpace(_manualName))" OnClick="AddManually" Title="Adds the entry as a viewer. You can change the role in the list.">Add</FluentButton>
+            }
+        </div>
+        @if (!CanSearch)
+        {
+            <p class="tf-help">With a client secret you can search by name instead. The object ID is on the overview page of the user or group in Entra ID.</p>
+        }
+        @if (_hits is { Count: 0 })
+        {
+            <p class="tf-muted tf-mt-s">Nobody found. @(Source == SignInSource.ActiveDirectory ? "TopFeed looks below the search base, and only for security groups." : "")</p>
+        }
+        else if (_hits is not null)
+        {
+            <div class="tf-grid-scroll tf-mt-s">
+                <table class="tf-table tf-table-compact">
+                    <thead><tr><th>Found</th><th style="width:330px">Add as</th></tr></thead>
+                    <tbody>
+                        @foreach (var hit in _hits)
+                        {
+                            <tr @key="hit.Id">
+                                <td><strong>@hit.Name</strong><div class="tf-help">@(hit.Kind == PrincipalKind.Group ? "Group" : "Person")@(hit.Detail.Length > 0 ? ", " + hit.Detail : "")</div></td>
+                                <td>
+                                    @if (_v.Allowed.Any(a => a.Source == Source && Same(a.Id, hit.Id)))
+                                    {
+                                        <span class="tf-muted">In the list</span>
+                                    }
+                                    else
+                                    {
+                                        <FluentButton Size="ButtonSize.Small" OnClick="() => Add(hit, SignInRole.Viewer)" aria-label="@($"Add {hit.Name} as viewer")">Viewer</FluentButton>
+                                        <FluentButton Size="ButtonSize.Small" OnClick="() => Add(hit, SignInRole.Admin)" aria-label="@($"Add {hit.Name} as administrator")">Administrator</FluentButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_hits.Count >= (Source == SignInSource.EntraId ? EntraSignIn.MaxHits / 2 : AdSignIn.MaxHits))
+            {
+                <p class="tf-help">There may be more. Enter more of the name.</p>
+            }
+        }
+        @if (CanSearch)
+        {
+            <h3>Check a person</h3>
+            <div class="tf-row">
+                <FluentTextInput Label="@($"User name in {Name(Source)}")" @bind-Value="_check" Immediate="true" Width="300px" Placeholder="@(Source == SignInSource.EntraId ? "anna@example.ch" : "anna")" AutoComplete="off" />
+                <FluentButton Disabled="@(Busy || string.IsNullOrWhiteSpace(_check))" OnClick="CheckPerson" Title="Shows which role this person gets with the list above, saved or not, also through groups inside groups.">Which role?</FluentButton>
+            </div>
+            @Result(_checked)
+        }
+    }
+</SectionCard>
+
+@if (Problem is { } problem && IsDirty)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Class="tf-block">@problem</FluentMessageBar>
+}
+
+<SaveBar IsAdmin="IsAdmin" IsDirty="IsDirty" Busy="Busy" CanSave="@(Problem is null)" OnSave="Save" OnDiscard="LoadAsync" SavedText="All changes saved. They apply at once." />
+
+@code {
+    private sealed class Vm
+    {
+        public bool AdEnabled { get; set; }
+        public List<string> Servers { get; set; } = [];
+        public bool StartTls { get; set; }
+        public string? Port { get; set; }
+        public string? BaseDn { get; set; }
+        public string? BindDn { get; set; }
+        public string? AdPassword { get; set; }
+        public bool EntraEnabled { get; set; }
+        public string? TenantId { get; set; }
+        public string? ClientId { get; set; }
+        public string? EntraSecret { get; set; }
+        public bool ClearEntraSecret { get; set; }
+        public List<AllowedPrincipal> Allowed { get; set; } = [];
+    }
+
+    private sealed record Outcome(bool Ok, string Text);
+
+    private static readonly List<Opt> Encryptions = [new("ldaps", "LDAPS (encrypted from the start)"), new("starttls", "StartTLS")];
+    private static readonly List<Opt> RoleOptions = [new(nameof(SignInRole.Viewer), "Viewer"), new(nameof(SignInRole.Admin), "Administrator")];
+    private static readonly List<Opt> Kinds = [new(nameof(PrincipalKind.Group), "Group"), new(nameof(PrincipalKind.User), "Person")];
+
+    [CascadingParameter] private Task<AuthenticationState>? Visitor { get; set; }
+
+    private Vm? _v;
+    private string _snapshot = "";
+    private bool _adPasswordSet, _entraSecretSet, _entraFromConfiguration, _noSignIn;
+    private IReadOnlyList<IntegrationConfig> _integrations = [];
+    /// <summary>The password of an integration whose connection was taken over. It stays on the server.</summary>
+    private string? _takenOver;
+    private SignInSource _source;
+    private string? _search, _check, _manualId, _manualName;
+    private PrincipalKind _manualKind = PrincipalKind.Group;
+    private IReadOnlyList<DirectoryHit>? _hits;
+    private Outcome? _adTest, _entraTest, _checked;
+
+    private string RedirectUri => Nav.BaseUri.TrimEnd('/') + (Configuration["AzureAd:CallbackPath"] is { Length: > 0 } path ? path : "/signin-oidc");
+    private List<Opt> Sources => [.. new[] { SignInSource.ActiveDirectory, SignInSource.EntraId }.Where(IsOn).Select(s => new Opt(s.ToString(), Name(s)))];
+    private SignInSource Source => IsOn(_source) ? _source : _source == SignInSource.ActiveDirectory ? SignInSource.EntraId : SignInSource.ActiveDirectory;
+    private bool CanSearch => Source == SignInSource.ActiveDirectory || !string.IsNullOrEmpty(_v!.EntraSecret) || (_entraSecretSet && !_v.ClearEntraSecret);
+    private bool SearchReady => _search?.Trim().Length >= 2;
+    private string? Secret(SignInSource source) => source == SignInSource.EntraId ? _v!.EntraSecret : !string.IsNullOrEmpty(_v!.AdPassword) ? _v.AdPassword : _takenOver;
+    private bool PortError => !string.IsNullOrWhiteSpace(_v!.Port) && !(int.TryParse(_v.Port, out var port) && port is > 0 and <= 65535);
+
+    private bool IsOn(SignInSource source) => source == SignInSource.ActiveDirectory ? _v!.AdEnabled : _v!.EntraEnabled;
+    private static Icon KindIcon(PrincipalKind kind) => kind == PrincipalKind.Group ? new Icons.Regular.Size20.PeopleTeam() : new Icons.Regular.Size20.Person();
+    private static string Name(SignInSource source) => source == SignInSource.ActiveDirectory ? "Active Directory" : "Entra ID";
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private bool IsDirty => _v is not null && (Json.Write(Build(_v)) != _snapshot || !string.IsNullOrEmpty(_v.AdPassword) || _takenOver is not null || !string.IsNullOrEmpty(_v.EntraSecret) || _v.ClearEntraSecret);
+
+    private string? Problem => _v is null ? null
+        : PortError ? "Active Directory: the port is a number up to 65535, or empty for the standard port."
+        : SignInService.Check(Build(_v)) ?? (!StringListEditor.IsValid(_v.Servers) ? "Active Directory: a domain controller is empty or listed twice."
+        : _v.AdEnabled && !_adPasswordSet && Secret(SignInSource.ActiveDirectory) is null or "" ? "Active Directory: enter the password of the account." : null);
+
+    private static SignInConfig Build(Vm v) => new()
+    {
+        ActiveDirectory = new ActiveDirectorySignInConfig
+        {
+            Enabled = v.AdEnabled, Servers = [.. v.Servers.Select(s => s.Trim())], StartTls = v.StartTls, Port = int.TryParse(v.Port, out var port) ? port : 0, BaseDn = v.BaseDn?.Trim() ?? "", BindDn = v.BindDn?.Trim() ?? "",
+        },
+        EntraId = new EntraSignInConfig { Enabled = v.EntraEnabled, TenantId = v.TenantId?.Trim() ?? "", ClientId = v.ClientId?.Trim() ?? "" },
+        Allowed = [.. v.Allowed],
+    };
+
+    private Vm Read(SignInConfig config)
+    {
+        var (ad, entra) = (config.ActiveDirectory, config.EntraId ?? SignIns.EntraInConfiguration);
+        return new Vm
+        {
+            AdEnabled = ad.Enabled, Servers = [.. ad.Servers], StartTls = ad.StartTls, Port = ad.Port > 0 ? ad.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", BaseDn = ad.BaseDn, BindDn = ad.BindDn,
+            EntraEnabled = entra.Enabled, TenantId = entra.TenantId, ClientId = entra.ClientId, Allowed = [.. config.Allowed],
+        };
+    }
+
+    protected override async Task LoadAsync()
+    {
+        var config = await Settings.GetAsync<SignInConfig>(SettingKeys.SignIn);
+        _v = Read(config);
+        _snapshot = Json.Write(Build(_v));
+        _takenOver = null;
+        (_hits, _adTest, _entraTest, _checked) = (null, null, null, null);
+        _adPasswordSet = !string.IsNullOrEmpty(config.ActiveDirectory.PasswordProtected);
+        _entraFromConfiguration = config.EntraId is null && SignIns.EntraInConfiguration.Enabled;
+        _entraSecretSet = config.EntraId is { } entra ? !string.IsNullOrEmpty(entra.SecretProtected) : _entraFromConfiguration && !string.IsNullOrEmpty(Configuration["AzureAd:ClientSecret"]);
+        _noSignIn = Services.GetService<IExternalSignIn>() is null;
+        if (IsAdmin)
+            _integrations = [.. (await Integrations.GetConfigsAsync()).Where(i => i is { Type: IntegrationType.ActiveDirectory, ReadByProxy: false, UseFake: false } && i.Setting("server") is not null)];
+    }
+
+    private void TakeOver(IntegrationConfig integration)
+    {
+        var startTls = string.Equals(integration.Setting("security"), "starttls", StringComparison.OrdinalIgnoreCase);
+        var unencrypted = integration.Setting("security") is { } s && !startTls && !Same(s, "ldaps");
+        _v!.Servers = [integration.Setting("server")!.Trim()];
+        _v.StartTls = startTls;
+        // An integration without encryption has a port that does not fit here.
+        _v.Port = unencrypted ? "" : integration.Setting("port");
+        _v.BaseDn = integration.Setting("baseDn");
+        _v.BindDn = integration.Setting("bindDn");
+        _v.AdPassword = null;
+        _takenOver = integration.Secrets.GetValueOrDefault("password") is { Length: > 0 } password ? password : null;
+    }
+
+    private Task TestAd() => AdminAsync(async () =>
+    {
+        try { _adTest = new Outcome(true, await SignIns.TestActiveDirectoryAsync(Build(_v!), Secret(SignInSource.ActiveDirectory))); }
+        catch (DirectoryException ex) { _adTest = new Outcome(false, ex.Message); }
+    });
+
+    private Task TestEntra() => AdminAsync(async () =>
+    {
+        var draft = Build(_v!);
+        try
+        {
+            if (SignInService.Check(new SignInConfig { EntraId = draft.EntraId! with { Enabled = true } }) is { } problem) throw new DirectoryException(problem);
+            await EntraSignInSetup.TestAsync(Services, draft.EntraId!.TenantId);
+            if (!CanSearchEntra) _entraTest = new Outcome(true, "Microsoft knows this tenant. Whether the client ID and the redirect URI are right shows at the first sign-in.");
+            else
+            {
+                await SignIns.TestEntraSecretAsync(draft, Secret(SignInSource.EntraId));
+                _entraTest = new Outcome(true, "Microsoft knows this tenant and the app registration, and TopFeed may read users and groups. Whether the redirect URI is right shows at the first sign-in.");
+            }
+        }
+        catch (Exception ex) when (ex is DirectoryException or InvalidOperationException) { _entraTest = new Outcome(false, ex.Message); }
+    });
+
+    private bool CanSearchEntra => !string.IsNullOrEmpty(_v!.EntraSecret) || (_entraSecretSet && !_v.ClearEntraSecret);
+
+    private void ChooseSource(string? value)
+    {
+        if (Enum.TryParse<SignInSource>(value, out var source)) _source = source;
+        (_hits, _checked) = (null, null);
+    }
+
+    private Task SearchKey(KeyboardEventArgs e) => e.Key == "Enter" && SearchReady && !Busy ? Search() : Task.CompletedTask;
+
+    private Task Search() => AdminAsync(async () =>
+    {
+        _hits = null;
+        _hits = await SignIns.SearchAsync(Build(_v!), Source, Secret(Source), _search!.Trim());
+    });
+
+    private Task CheckPerson() => AdminAsync(async () =>
+    {
+        var (draft, source) = (Build(_v!), Source);
+        try
+        {
+            var person = await SignIns.FindAsync(draft, source, Secret(source), _check!.Trim());
+            if (person is null) { _checked = new Outcome(false, $"There is nobody with this user name in {Name(source)}."); return; }
+            var through = draft.Allowed.Where(a => a.Source == source && (Same(a.Id, person.Id) || person.Groups.Contains(a.Id))).Select(a => a.Kind == PrincipalKind.Group ? $"the group {a.Name}" : "an entry of their own").ToList();
+            _checked = !person.Enabled ? new Outcome(false, $"{person.Name} ({person.Login}) may not sign in: the account is disabled or has expired.")
+                : draft.RoleOf(source, person) is { } role ? new Outcome(true, $"{person.Name} ({person.Login}) may sign in as {(role == SignInRole.Admin ? "administrator" : "viewer")}, through {string.Join(" and ", through)}.")
+                : new Outcome(false, $"{person.Name} ({person.Login}) may not sign in: neither the account nor one of its {person.Groups.Count} groups is in the list.");
+        }
+        catch (DirectoryException ex) { _checked = new Outcome(false, ex.Message); }
+    });
+
+    private void Add(DirectoryHit hit, SignInRole role) => _v!.Allowed.Add(new AllowedPrincipal { Source = Source, Kind = hit.Kind, Id = hit.Id, Name = hit.Name, Detail = hit.Detail, Role = role, AddedAt = DateTimeOffset.UtcNow, AddedBy = UserName });
+
+    private async Task AddManually()
+    {
+        var id = Guid.Parse(_manualId!).ToString();
+        if (_v!.Allowed.Any(a => a.Source == SignInSource.EntraId && Same(a.Id, id))) { await ToastError("This object ID is in the list already."); return; }
+        Add(new DirectoryHit(_manualKind, id, _manualName!.Trim(), id), SignInRole.Viewer);
+        (_manualId, _manualName) = (null, null);
+    }
+
+    private void SetRole(AllowedPrincipal row, string? value)
+    {
+        if (Enum.TryParse<SignInRole>(value, out var role) && _v!.Allowed.IndexOf(row) is >= 0 and var at) _v.Allowed[at] = row with { Role = role };
+    }
+
+    private async Task Save()
+    {
+        var draft = Build(_v!);
+        // Not an error: the local administrator can still get in. But nobody should do it by mistake.
+        if (Visitor is not null && ExternalSession.Read((await Visitor).User) is { } session && !SignInService.StaysAdmin(draft, session)
+            && !await ConfirmAsync("You will lose access", $"With these settings {UserName} can no longer change anything here, and your session ends or becomes read-only. Somebody has to sign in with the local administrator to undo it. Save anyway?", "Save", destructive: true)) return;
+        await AdminAsync(async () =>
+        {
+            // Another admin may have changed the page since it was opened, for example removed somebody.
+            if (Json.Write(Build(Read(await Settings.GetAsync<SignInConfig>(SettingKeys.SignIn)))) != _snapshot)
+                throw new InvalidOperationException("Somebody else has changed these settings in the meantime. Nothing was saved. Load the page again and repeat your change.");
+            await SignIns.SaveAsync(draft, Secret(SignInSource.ActiveDirectory), _v!.EntraSecret, _v.ClearEntraSecret, UserName);
+            await LoadAsync();
+        }, "Sign-in saved.");
+    }
+
+    private RenderFragment Result(Outcome? outcome) => @<text>
+        @if (outcome is not null)
+        {
+            <FluentMessageBar Intent="@(outcome.Ok ? MessageBarIntent.Success : MessageBarIntent.Error)" AllowDismiss="false" Class="tf-mt-s">@outcome.Text</FluentMessageBar>
+        }
+    </text>;
+}

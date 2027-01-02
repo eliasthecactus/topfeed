@@ -123,7 +123,7 @@ In one sentence per building block:
 - .NET 10, ASP.NET Core
 - Blazor Server admin UI with Fluent UI Blazor
 - EF Core with PostgreSQL 17
-- Shipped as two container images: the application alone, or the application and PostgreSQL in one container. Built-in HTTPS, a local administrator and optional Entra ID sign-in.
+- Shipped as two container images: the application alone, or the application and PostgreSQL in one container. Built-in HTTPS, a local administrator, and optional sign-in with Active Directory or Entra ID for the people and groups you choose.
 
 ## Where this documentation lives
 

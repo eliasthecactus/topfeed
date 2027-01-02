@@ -6,6 +6,10 @@ What to do when installing, signing in or connecting fails. For problems on a de
 
 Start TopFeed once with `LocalAdmin__Reset=true`. The local administrator is removed and the setup form opens again for 5 minutes. Choose the new password, then remove the setting and restart. If you leave it in place, every start removes the account again. Nothing else is lost.
 
+## Nobody can sign in with Active Directory or Microsoft
+
+Sign in with the local administrator, open [Sign-in](../admin/sign-in.md) and select **Test connection** or **Test**. The message names the reason: a certificate, a password or a client secret that has expired, a port that is closed. Why one person is refused is in the log of TopFeed, see [When somebody cannot sign in](../admin/sign-in.md#when-somebody-cannot-sign-in).
+
 ## "This part of TopFeed is not open to your address"
 
 The page [Network access](../admin/network-access.md) limits who may open what, and your address is not in the list. An administrator finds the address TopFeed sees in the table "Refused" there and can add it. If nobody gets in any more, see [Locked out](../admin/network-access.md#locked-out).

@@ -15,7 +15,7 @@ Navigation:
 | Operations | Alerts, Changes, Sync runs |
 | Push agent | Deployment, Approvals, Extensions |
 | Settings | Integrations, TOPdesk mapping, TOPdesk card, Rules, Fields, Notifications, Dry run |
-| System | API keys, Certificates, Network access, Syslog, Audit log, Reset |
+| System | Sign-in, API keys, Certificates, Network access, Syslog, Audit log, Reset |
 | Help | Documentation |
 
 The pages have a **Help** link at the top right that opens the matching page of this documentation in a new tab. **Documentation** in the menu, and the book icon in the header, open all of it, with a search over every section.
@@ -54,5 +54,5 @@ Charts and lists you put together yourself, also for a screen in the office, are
 
 | Role | Can do |
 | --- | --- |
-| Viewer (`TopFeed.Viewer`) | See every page and dashboard. All inputs are read-only and a notice says so. For Entra ID users with this role and for [local viewers](../install/first-sign-in.md#viewers). |
-| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, build dashboards and create links to them, start runs. The local administrator is always an admin. |
+| Viewer (`TopFeed.Viewer`) | See every page and dashboard. All inputs are read-only and a notice says so. For [local users](../admin/sign-in.md#local-users), and for people and groups of Active Directory or Entra ID who have this role on the page [Sign-in](../admin/sign-in.md). |
+| Admin (`TopFeed.Admin`) | Change settings, decide candidates, link and unlink, approve agents, manage keys, build dashboards and create links to them, start runs. The local administrator is always an admin; on the page Sign-in others can become one. |
